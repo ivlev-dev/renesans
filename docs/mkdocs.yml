@@ -1,0 +1,61 @@
+site_name: Renesans
+site_description: Документация асинхронного backend-фреймворка Renesans на PHP 8.6
+docs_dir: .
+site_dir: ../site
+use_directory_urls: false
+
+theme:
+  name: material
+  language: ru
+  features:
+    - navigation.sections
+    - navigation.top
+    - content.code.copy
+    - search.highlight
+
+markdown_extensions:
+  - admonition
+  - tables
+  - toc:
+      permalink: true
+  - pymdownx.details
+  - pymdownx.superfences:
+      custom_fences:
+        - name: mermaid
+          class: mermaid
+          format: !!python/name:pymdownx.superfences.fence_code_format
+  - pymdownx.tabbed:
+      alternate_style: true
+
+nav:
+  - Обзор: index.md
+  - Гайды:
+      - Установка и запуск: guides/installation.md
+      - Конфигурация, DI и консоль: guides/config-di-console.md
+      - HTTP-сервер: guides/http-server.md
+      - WebSocket: guides/websocket.md
+      - База данных и ORM: guides/database.md
+      - Redis и кэш: guides/redis-cache.md
+      - Сессии, cookies и CSRF: guides/sessions-cookies-csrf.md
+      - Аутентификация: guides/auth.md
+      - 2FA и WebAuthn: guides/two-factor-webauthn.md
+      - OAuth2 и OIDC: guides/oauth2-oidc.md
+      - WebDAV: guides/webdav.md
+      - Dev-режим: guides/dev-mode.md
+      - Production deployment: guides/production.md
+      - Тестирование: guides/testing.md
+  - Архитектура:
+      - Обзор: architecture/overview.md
+      - HTTP/1.1 и HTTP/2: architecture/http-lifecycle.md
+      - Event loop и корутины: architecture/event-loop.md
+      - Application и DI: architecture/application-di.md
+      - Auth-стек: architecture/auth-stack.md
+      - OAuth2 и OIDC: architecture/oauth2-oidc.md
+      - WebAuthn и 2FA: architecture/webauthn-2fa.md
+      - Персистентность: architecture/persistence.md
+      - Рантайм (dev/prod): architecture/runtime-dev.md
+  - Справочники:
+      - Пакеты: reference/packages.md
+      - Команды: reference/commands.md
+      - Бенчмарки: reference/benchmarks.md
+      - Окружение: reference/environment.md

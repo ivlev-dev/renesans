@@ -1,0 +1,149 @@
+# Пороговые проверки производительности
+
+`benchmarks/thresholds.json` задаёт минимальные абсолютные пороги для ключевых бенчмарков Renesans,
+а `benchmarks/bin/check-thresholds.php` проверяет по ним JSON-отчёты из `benchmarks/results/`.
+Скрипт не имеет зависимостей от Composer и работает на чистом PHP 8.6 (CLI).
+
+## Как устроены пороги
+
+```json
+{
+  "version": 1,
+  "defaults": {
+    "max_errors": 0,
+    "allow_missing": false,
+    "allow_skipped": false,
+    "warn_only": false,
+    "max_memory_peak_bytes": 268435456
+  },
+  "reports": {
+    "packages-latest.json": [
+      {
+        "benchmark": "di_singleton_get",
+        "group": "core",
+        "min_ops_per_sec": 7000000,
+        "max_errors": 0,
+        "max_memory_peak_bytes": 268435456,
+        "allow_missing": false,
+        "allow_skipped": false,
+        "warn_only": false,
+        "quick_min_ops_per_sec": 7000000,
+        "runtime": null
+      }
+    ]
+  }
+}
+```
+
+Поля порога:
+
+| Поле | Обязательно | Назначение |
+|------|-------------|------------|
+| `benchmark` | да | Имя записи в `records`/`results`/`benchmarks` отчёта |
+| `min_ops_per_sec` | да | Минимальный throughput (`ops_per_sec`, для `wrk`/WS допускается `requests_per_sec`/`messages_per_sec`) |
+| `quick_min_ops_per_sec` | нет | Альтернативный порог при запуске с `--quick` (если не задан — используется `min_ops_per_sec`) |
+| `runtime` | нет | Фильтр по полю `runtime` (нужен для `servers-latest.json`, где один `benchmark` встречается у разных серверов) |
+| `group` | нет | Дополнительный фильтр по полю `group` (`packages-latest.json`) |
+| `max_errors` | нет | Максимум `errors` в записи (по умолчанию `0`); `errors > max_errors` — провал |
+| `max_memory_peak_bytes` | нет | Максимум `memory_peak_bytes`, если поле есть в записи |
+| `allow_missing` | нет | Отсутствующая запись даёт `MISSING` и не валит проверку |
+| `allow_skipped` | нет | Запись с `"skipped": true` (или элемент верхнеуровневого `skipped`) даёт `MISSING` и не валит проверку |
+| `warn_only` | нет | Нарушение порога даёт `WARN` вместо `FAIL` |
+
+Проверяемые отчёты:
+
+- `latest.json` — микробенчмарки event loop/корутин (`timer`, `timer_cancel`, `defer`, `coroutine`, `tcp_echo`, `pingpong`);
+- `packages-latest.json` — группы `core`, `database`, `orm`, `mongodb`, `redis_cache`, `search`, `validation_serializer`, `webdav`, `auth`, `oauth2`, `webauthn`, `two_factor`, `rate_limit`, `dev_server`;
+- `http2-latest.json` — `http2_sequential`, `http2_concurrent`, `http2_multiplex`, `http2_push`;
+- `http-features-latest.json` — `compression_identity/gzip/zstd/brotli`, `cache_miss`, `cache_hit`;
+- `http-client-latest.json` — `http_client_sequential/blocking/concurrent`, `http_client_h2c_sequential/concurrent`;
+- `servers-latest.json` — Renesans-записи `http_basic`, `http_framework`, `ws_echo_openswoole`, `ws_echo_renesans`, `tcp_raw`.
+
+Пороги подобраны как 45–60% от quick-результатов в `benchmarks/results/*-latest.json`, чтобы
+оставить запас на различие CI-хостов и фоновую нагрузку. Для медленных cryptographic-бенчмарков
+(Argon2id verify, recovery-коды) запас больше — до ~40%. `dev_server_watcher_*` в текущих отчётах
+помечены `skipped` (в benchmark-образе нет констант inotify), поэтому для них явно включены
+`allow_skipped` и `allow_missing`.
+
+## Запуск
+
+Из корня репозитория (скрипт сам находит `benchmarks/results` и `benchmarks/thresholds.json`
+относительно своего расположения):
+
+```bash
+php benchmarks/bin/check-thresholds.php
+php benchmarks/bin/check-thresholds.php --quick
+docker compose exec -T php php benchmarks/bin/check-thresholds.php
+```
+
+Из benchmark-контейнера (рабочая директория `/app/benchmarks`):
+
+```bash
+docker compose -f benchmarks/docker-compose.yml run --rm bench php bin/check-thresholds.php --quick
+```
+
+Опции:
+
+```text
+--quick                Использовать quick_min_ops_per_sec (если задан)
+--file=FILE            Проверить только указанный отчёт (можно повторять или через запятую)
+--report-dir=DIR       Каталог с отчётами (по умолчанию benchmarks/results)
+--thresholds=FILE      Файл порогов (по умолчанию benchmarks/thresholds.json)
+--json                 Машиночитаемый JSON-вывод
+--help, -h             Справка
+```
+
+Примеры:
+
+```bash
+php benchmarks/bin/check-thresholds.php --file=packages-latest.json
+php benchmarks/bin/check-thresholds.php --file=packages-latest.json,http2-latest.json --json
+php benchmarks/bin/check-thresholds.php \
+  --report-dir=benchmarks/results \
+  --thresholds=benchmarks/thresholds.json
+```
+
+Статусы:
+
+- `PASS` — все метрики в пределах порогов;
+- `WARN` — нарушение при `warn_only: true`;
+- `MISSING` — запись отсутствует или пропущена, но это разрешено `allow_missing`/`allow_skipped`;
+- `FAIL` — `ops_per_sec < min`, `errors > max_errors`, `memory_peak_bytes > max_memory_peak_bytes`,
+  обязательная запись отсутствует/пропущена, либо в отчёте непустые `failures`/`leftover_servers`.
+
+Код возврата: `0` — нет `FAIL` (Warning/Missing не считаются провалом); `1` — есть `FAIL` или
+ошибка конфигурации/чтения JSON/неизвестная опция.
+
+## Как обновлять пороги
+
+1. Запустите быстрый прогон на актуальном `main`:
+   ```bash
+   make bench-packages-quick
+   make bench-http2-quick
+   make bench-http-features-quick
+   make bench-http-client-quick
+   make bench-servers-quick
+   make bench-quick
+   ```
+2. Проверьте новый отчёт на старых порогах:
+   ```bash
+   php benchmarks/bin/check-thresholds.php --quick
+   ```
+3. Для изменившихся бенчмарков обновите `min_ops_per_sec` в `benchmarks/thresholds.json`, оставляя
+   запас 40–60% от нового медианного/типичного результата. Не снижайте порог до значения, которое
+   проходит только на самом быстром хосте: цель — ловить регрессии в 2 раза и потери функциональности
+   (ошибки, skipped, memory leak), а не микроколебания.
+4. Новые ключевые бенчмарки добавляйте в `reports.<файл>` с указанием `benchmark` и, при
+   неоднозначности, `runtime`/`group`.
+5. Убедитесь, что `php benchmarks/bin/check-thresholds.php` возвращает `0` на обновлённых отчётах,
+   и приложите изменения порогов к PR, где изменилась производительность.
+
+## CI
+
+В `.github/workflows/ci.yml`:
+
+- job `thresholds-check` выполняется на каждый push/PR: проверяет синтаксис скрипта и прогоняет
+  `check-thresholds.php` по закоммиченным `benchmarks/results/*-latest.json` (быстро, без Docker-сервисов);
+- job `benchmarks` запускается по `workflow_dispatch` или push в `main`: собирает основной и
+  benchmark-образы, поднимает сервисы (Postgres, MySQL, Mongo, Redis, Qdrant, Manticore), выполняет
+  quick-прогоны всех групп бенчмарков и затем `check-thresholds.php --quick` по свежим отчётам.

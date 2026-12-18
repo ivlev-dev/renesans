@@ -1,0 +1,1010 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Renesans\Http\Internal;
+
+use Psr\Http\Message\ResponseInterface;
+use Psr\Http\Message\ServerRequestInterface;
+use Renesans\Coroutine\Future;
+use Renesans\Http\HttpServerOptions;
+use Renesans\Http\Message\ReasonPhrases;
+use Renesans\Http\Message\Response;
+use Renesans\Http\Message\Stream;
+use Renesans\Http2\ConnectionPreface;
+use Renesans\Http2\ErrorCode;
+use Renesans\Http2\Exception\CompressionException;
+use Renesans\Http2\Exception\FrameSizeException;
+use Renesans\Http2\Exception\HeaderException;
+use Renesans\Http2\Exception\ProtocolException;
+use Renesans\Http2\Flags;
+use Renesans\Http2\Frame;
+use Renesans\Http2\FrameParser;
+use Renesans\Http2\FrameType;
+use Renesans\Http2\GoAway;
+use Renesans\Http2\Hpack\HpackDecoder;
+use Renesans\Http2\Hpack\HpackEncoder;
+use Renesans\Http2\Ping;
+use Renesans\Http2\Server\RequestHead;
+use Renesans\Http2\Server\RequestHeaderValidator;
+use Renesans\Http2\Settings;
+use Renesans\Http2\WindowUpdate;
+use Renesans\Server\Connection;
+use Renesans\Server\Exception\ConnectionClosedException;
+use RuntimeException;
+use Throwable;
+use function Renesans\Coroutine\async;
+use function Renesans\Coroutine\await;
+
+final class Http2Connection
+{
+    private const int DEFAULT_WINDOW = 65535;
+
+    private readonly FrameParser $parser;
+
+    /**
+     * @var \Closure(int, int, int, string): bool
+     */
+    private readonly \Closure $rawFrameHandler;
+
+    private readonly HpackEncoder $encoder;
+
+    private readonly HpackDecoder $decoder;
+
+    private readonly Http2StreamRegistry $streams;
+
+    private readonly Http2HeaderBlockAssembler $headerBlocks;
+
+    private readonly Http2FrameWriter $writer;
+
+    private Http2ResponseSender $sender;
+
+    private readonly Http2PushManager $pushManager;
+
+    /** @var array{string, int} */
+    private readonly array $remoteAddress;
+
+    /** @var array{string, int} */
+    private readonly array $localAddress;
+
+    /** @var array<int, Future<mixed>> */
+    private array $tasks = [];
+
+    private int $nextTaskId = 0;
+
+    private int $peerInitialWindowSize = self::DEFAULT_WINDOW;
+
+    private int $localInitialWindowSize;
+
+    private int $connectionReceiveWindow = self::DEFAULT_WINDOW;
+
+    private bool $closing = false;
+
+    private bool $goAwaySent = false;
+
+    private bool $goAwayReceived = false;
+
+    /**
+     * @param callable(ServerRequestInterface): ResponseInterface $dispatch
+     * @param (callable(ServerRequestInterface): iterable<mixed>)|null $pushHandler
+     */
+    public function __construct(
+        private readonly Connection $connection,
+        private readonly HttpServerOptions $options,
+        private readonly mixed $dispatch,
+        private readonly mixed $pushHandler = null,
+    ) {
+        $this->parser = new FrameParser($options->http2MaxFrameSize);
+        $this->rawFrameHandler = $this->handleRawFrame(...);
+        $this->encoder = new HpackEncoder();
+        $this->decoder = new HpackDecoder();
+        $this->localInitialWindowSize = $options->http2InitialWindowSize;
+        $this->streams = new Http2StreamRegistry();
+        $this->headerBlocks = new Http2HeaderBlockAssembler();
+        $this->writer = new Http2FrameWriter($connection);
+        $this->remoteAddress = Http2RequestBuilder::splitAddress($connection->getRemoteAddress());
+        $this->localAddress = Http2RequestBuilder::splitAddress($connection->getLocalAddress());
+        $this->sender = new Http2ResponseSender(
+            $options,
+            $this->writer,
+            $this->encoder,
+            fn (Http2Stream $stream): bool => $this->isStreamWritable($stream),
+            function (Http2Stream $stream, ErrorCode $code): void {
+                $this->resetStream($stream, $code);
+            },
+        );
+        $this->pushManager = new Http2PushManager(
+            $options,
+            $this->streams,
+            $this->writer,
+            $this->encoder,
+            $pushHandler,
+            fn (Http2Stream $stream): bool => $this->isStreamWritable($stream),
+            fn (): bool => !$this->closing && !$this->goAwayReceived && !$connection->isClosed(),
+            function (callable $callback): void {
+                $this->spawn($callback);
+            },
+            function (Http2Stream $stream, RequestHead $head): void {
+                $this->runPushedRequest($stream, $head);
+            },
+            fn (): int => $this->peerInitialWindowSize,
+        );
+    }
+
+    public static function createSettingsFrame(HttpServerOptions $options): Settings
+    {
+        return new Settings(
+            headerTableSize: 4096,
+            enablePush: false,
+            maxConcurrentStreams: $options->http2MaxConcurrentStreams,
+            initialWindowSize: $options->http2InitialWindowSize,
+            maxFrameSize: $options->http2MaxFrameSize,
+            maxHeaderListSize: $options->maxHeaderBytes,
+        );
+    }
+
+    public function run(
+        string $initialData,
+        bool $prefaceExpected,
+        ?string $upgradeSettingsPayload = null,
+        ?ServerRequestInterface $upgradeRequest = null,
+    ): void {
+        try {
+            $this->writer->writeFrame(self::createSettingsFrame($this->options)->toFrame());
+
+            if ($upgradeSettingsPayload !== null) {
+                $this->applySettingsPayload($upgradeSettingsPayload);
+            }
+
+            if ($upgradeRequest !== null) {
+                $this->startUpgradeRequest($upgradeRequest);
+            }
+
+            $input = $initialData;
+
+            if ($prefaceExpected) {
+                $prefaceLength = \strlen(ConnectionPreface::BYTES);
+
+                while (\strlen($input) < $prefaceLength) {
+                    $chunk = $this->connection->read($this->options->readChunkSize);
+
+                    if ($chunk === '') {
+                        return;
+                    }
+
+                    $input .= $chunk;
+                }
+
+                if (!\str_starts_with($input, ConnectionPreface::BYTES)) {
+                    throw new Http2ConnectionError(ErrorCode::PROTOCOL_ERROR, 'Invalid HTTP/2 connection preface');
+                }
+
+                $input = \substr($input, $prefaceLength);
+            }
+
+            if ($input !== '') {
+                $this->processBytes($input);
+            }
+
+            while (!$this->closing && !$this->connection->isClosed()) {
+                $chunk = $this->connection->read($this->options->readChunkSize);
+
+                if ($chunk === '') {
+                    break;
+                }
+
+                $this->processBytes($chunk);
+            }
+        } catch (Http2ConnectionError $error) {
+            $this->sendGoAway($error->errorCode, $error->getMessage());
+        } catch (FrameSizeException $error) {
+            $this->sendGoAway(ErrorCode::FRAME_SIZE_ERROR, $error->getMessage());
+        } catch (CompressionException $error) {
+            $this->sendGoAway(ErrorCode::COMPRESSION_ERROR, $error->getMessage());
+        } catch (ProtocolException $error) {
+            $this->sendGoAway(ErrorCode::PROTOCOL_ERROR, $error->getMessage());
+        } catch (ConnectionClosedException) {
+        } catch (Throwable) {
+            $this->sendGoAway(ErrorCode::INTERNAL_ERROR, 'Internal server error');
+        } finally {
+            $this->closing = true;
+            $this->failOpenStreams();
+            $this->awaitTasks();
+        }
+    }
+
+    private function startUpgradeRequest(ServerRequestInterface $request): void
+    {
+        $stream = new Http2Stream(1, $this->peerInitialWindowSize, $this->localInitialWindowSize);
+        $stream->headersReceived = true;
+        $stream->endStreamReceived = true;
+        $stream->requestTime = \microtime(true);
+        $body = $request->getBody();
+        $rawBody = $body->getContents();
+        $bodySize = $body->getSize();
+
+        if ($body->isSeekable()) {
+            try {
+                $body->rewind();
+            } catch (Throwable) {
+                $request = $request->withBody(new Stream($rawBody));
+            }
+        } else {
+            $request = $request->withBody(new Stream($rawBody));
+        }
+
+        $bodyStream = new Http2BodyStream($bodySize);
+
+        try {
+            $bodyStream->push($rawBody);
+        } finally {
+            $bodyStream->finish();
+        }
+
+        $stream->bodyStream = $bodyStream;
+        $stream->head = null;
+        $this->streams->add($stream);
+        $this->streams->advanceClientStreamId(1);
+
+        $this->spawn(function () use ($stream, $request): void {
+            try {
+                $response = ($this->dispatch)($request);
+
+                try {
+                    $this->pushManager->maybeStartPushes($stream, $request);
+                } catch (Throwable) {
+                }
+
+                $this->sender->sendResponse($stream, $response, $request->getMethod(), $request);
+            } catch (Throwable) {
+            } finally {
+                $stream->responseDone = true;
+                $stream->bodyStream?->close();
+                $this->maybeCloseStream($stream);
+            }
+        });
+    }
+
+    private function processBytes(string $data): void
+    {
+        $this->parser->parse($data, $this->rawFrameHandler);
+    }
+
+    private function handleRawFrame(int $type, int $flags, int $streamId, string $payload): bool
+    {
+        if ($this->closing) {
+            return false;
+        }
+
+        $pendingHeadersStreamId = $this->headerBlocks->pendingStreamId();
+
+        if ($pendingHeadersStreamId !== null) {
+            if ($type !== FrameType::CONTINUATION->value || $streamId !== $pendingHeadersStreamId) {
+                throw new Http2ConnectionError(ErrorCode::PROTOCOL_ERROR, 'Expected CONTINUATION frame');
+            }
+
+            $this->handleContinuation($flags, $payload);
+
+            return !$this->closing;
+        }
+
+        match ($type) {
+            FrameType::DATA->value => $this->handleData($streamId, $flags, $payload),
+            FrameType::HEADERS->value => $this->handleHeaders($streamId, $flags, $payload),
+            FrameType::PRIORITY->value => $this->handlePriority($streamId, $payload),
+            FrameType::RST_STREAM->value => $this->handleRstStream($streamId, $payload),
+            FrameType::SETTINGS->value => $this->handleSettings($streamId, $flags, $payload),
+            FrameType::PUSH_PROMISE->value => throw new Http2ConnectionError(ErrorCode::PROTOCOL_ERROR, 'Client must not send PUSH_PROMISE'),
+            FrameType::PING->value => $this->handlePing($streamId, $flags, $payload),
+            FrameType::GOAWAY->value => $this->handleGoAway($streamId, $payload),
+            FrameType::WINDOW_UPDATE->value => $this->handleWindowUpdate($streamId, $payload),
+            FrameType::CONTINUATION->value => throw new Http2ConnectionError(ErrorCode::PROTOCOL_ERROR, 'Unexpected CONTINUATION frame'),
+            default => null,
+        };
+
+        return !$this->closing;
+    }
+
+    private function handleHeaders(int $streamId, int $flags, string $payload): void
+    {
+        if ($streamId === 0) {
+            throw new Http2ConnectionError(ErrorCode::PROTOCOL_ERROR, 'HEADERS frame must not be on stream 0');
+        }
+
+        if ($this->streams->has($streamId)) {
+            throw new Http2ConnectionError(ErrorCode::PROTOCOL_ERROR, 'HEADERS received for an existing stream');
+        }
+
+        if (($streamId % 2) === 0 || $streamId <= $this->streams->getLastClientStreamId()) {
+            throw new Http2ConnectionError(ErrorCode::PROTOCOL_ERROR, 'Invalid stream identifier');
+        }
+
+        $block = null;
+        $endStream = false;
+        $completed = $this->headerBlocks->startFlat(
+            $streamId,
+            $flags,
+            $payload,
+            $this->options->maxHeaderBytes,
+            $block,
+            $endStream,
+        );
+        $this->streams->advanceClientStreamId($streamId);
+
+        if ($completed) {
+            $this->finishHeaders($streamId, $block ?? '', $endStream);
+        }
+    }
+
+    private function handleContinuation(int $flags, string $payload): void
+    {
+        $block = null;
+        $endStream = false;
+        $streamId = $this->headerBlocks->appendFlat(
+            $flags,
+            $payload,
+            $this->options->maxHeaderBytes,
+            $block,
+            $endStream,
+        );
+
+        if ($streamId !== null) {
+            $this->finishHeaders($streamId, $block ?? '', $endStream);
+        }
+    }
+
+    private function finishHeaders(int $streamId, string $block, bool $endStream): void
+    {
+        try {
+            $headers = $this->decoder->decode($block);
+        } catch (CompressionException $error) {
+            throw new Http2ConnectionError(ErrorCode::COMPRESSION_ERROR, $error->getMessage());
+        }
+
+        if ($this->goAwayReceived) {
+            $this->writer->sendRstStream($streamId, ErrorCode::REFUSED_STREAM);
+
+            return;
+        }
+
+        if (
+            $this->decoder->getLastHeaderCount() > $this->options->maxHeaderCount
+            || $this->decoder->getLastHeaderSize() > $this->options->maxHeaderBytes
+        ) {
+            $this->startRejectingStream($streamId, 431, $endStream);
+
+            return;
+        }
+
+        try {
+            $head = RequestHeaderValidator::validate($headers);
+        } catch (HeaderException) {
+            $this->writer->sendRstStream($streamId, ErrorCode::PROTOCOL_ERROR);
+
+            return;
+        }
+
+        if ($this->streams->count() >= $this->options->http2MaxConcurrentStreams) {
+            $this->writer->sendRstStream($streamId, ErrorCode::REFUSED_STREAM);
+
+            return;
+        }
+
+        $contentLength = $head->getContentLength();
+
+        if ($contentLength !== null && $contentLength > $this->options->maxBodyBytes) {
+            $this->startRejectingStream($streamId, 413, $endStream, $head);
+
+            return;
+        }
+
+        $stream = new Http2Stream($streamId, $this->peerInitialWindowSize, $this->localInitialWindowSize);
+        $stream->headersReceived = true;
+        $stream->head = $head;
+        $stream->contentLength = $contentLength;
+        $stream->requestTime = \microtime(true);
+        $bodyStream = new Http2BodyStream($contentLength);
+        $stream->bodyStream = $bodyStream;
+        $this->streams->add($stream);
+
+        if ($endStream) {
+            $stream->endStreamReceived = true;
+
+            if ($contentLength !== null && $contentLength !== 0) {
+                $bodyStream->fail(new HttpException(400, 'Content-Length mismatch'));
+                $this->resetStream($stream, ErrorCode::PROTOCOL_ERROR);
+
+                return;
+            }
+
+            $bodyStream->finish();
+        }
+
+        $this->startRequest($stream, $head);
+    }
+
+    private function startRejectingStream(int $streamId, int $status, bool $endStream, ?RequestHead $head = null): void
+    {
+        $stream = new Http2Stream($streamId, $this->peerInitialWindowSize, $this->localInitialWindowSize);
+        $stream->headersReceived = true;
+        $stream->rejecting = true;
+        $stream->endStreamReceived = $endStream;
+        $stream->head = $head;
+        $stream->requestTime = \microtime(true);
+        $this->streams->add($stream);
+        $response = new Response($status, ['Content-Type' => 'text/plain'], ReasonPhrases::get($status));
+
+        $this->spawn(function () use ($stream, $response): void {
+            try {
+                $this->sender->sendResponse($stream, $response, 'GET');
+            } catch (Throwable) {
+            } finally {
+                $stream->responseDone = true;
+                $this->maybeCloseStream($stream);
+            }
+        });
+    }
+
+    private function startRequest(Http2Stream $stream, RequestHead $head): void
+    {
+        $this->spawn(function () use ($stream, $head): void {
+            try {
+                $bodyStream = $stream->bodyStream;
+
+                if ($bodyStream === null) {
+                    return;
+                }
+
+                $request = Http2RequestBuilder::build(
+                    $head,
+                    $bodyStream,
+                    $this->connection,
+                    $stream->requestTime,
+                    $this->remoteAddress,
+                    $this->localAddress,
+                );
+
+                $response = ($this->dispatch)($request);
+
+                if ($stream->errorStatus !== null) {
+                    $status = $stream->errorStatus;
+                    $response = new Response(
+                        $status,
+                        ['Content-Type' => 'text/plain'],
+                        ReasonPhrases::get($status),
+                    );
+                }
+
+                try {
+                    $this->pushManager->maybeStartPushes($stream, $request);
+                } catch (Throwable) {
+                }
+
+                $this->sender->sendResponse($stream, $response, $head->method, $request);
+            } catch (HttpException $error) {
+                if (!$stream->reset && !$this->closing) {
+                    try {
+                        $this->sender->sendResponse(
+                            $stream,
+                            new Response(
+                                $error->getStatusCode(),
+                                ['Content-Type' => 'text/plain'],
+                                ReasonPhrases::get($error->getStatusCode()),
+                            ),
+                            $head->method,
+                        );
+                    } catch (Throwable) {
+                    }
+                }
+            } catch (Throwable) {
+            } finally {
+                $stream->responseDone = true;
+                $stream->bodyStream?->close();
+                $this->maybeCloseStream($stream);
+            }
+        });
+    }
+
+    private function handleData(int $streamId, int $flags, string $payload): void
+    {
+        if ($streamId === 0) {
+            throw new Http2ConnectionError(ErrorCode::PROTOCOL_ERROR, 'DATA frame must not be on stream 0');
+        }
+
+        $stream = $this->streams->get($streamId);
+
+        if ($stream === null) {
+            if ($this->streams->isIdleStream($streamId)) {
+                throw new Http2ConnectionError(ErrorCode::PROTOCOL_ERROR, 'DATA frame on idle stream');
+            }
+
+            $this->writer->sendRstStream($streamId, ErrorCode::STREAM_CLOSED);
+
+            return;
+        }
+
+        if ($stream->endStreamReceived) {
+            $this->resetStream($stream, ErrorCode::STREAM_CLOSED);
+
+            return;
+        }
+
+        $length = \strlen($payload);
+        $offset = 0;
+        $padding = 0;
+
+        if (($flags & Flags::PADDED) !== 0) {
+            if ($length < 1) {
+                throw new Http2ConnectionError(ErrorCode::PROTOCOL_ERROR, 'Missing DATA padding length');
+            }
+
+            $padding = \ord($payload[0]);
+            $offset = 1;
+        }
+
+        if ($padding > $length - $offset) {
+            throw new Http2ConnectionError(ErrorCode::PROTOCOL_ERROR, 'Invalid DATA padding');
+        }
+
+        if ($offset === 0) {
+            $data = $payload;
+            $dataLength = $length;
+        } elseif ($padding === 0) {
+            $data = \substr($payload, $offset);
+            $dataLength = $length - $offset;
+        } else {
+            $data = \substr($payload, $offset, $length - $offset - $padding);
+            $dataLength = $length - $offset - $padding;
+        }
+
+        $endStream = ($flags & Flags::END_STREAM) !== 0;
+        $flowLength = $length;
+
+        if ($flowLength > $this->connectionReceiveWindow) {
+            throw new Http2ConnectionError(ErrorCode::FLOW_CONTROL_ERROR, 'Connection receive window exceeded');
+        }
+
+        $this->connectionReceiveWindow -= $flowLength;
+
+        if ($flowLength > $stream->receiveWindow) {
+            $this->connectionReceiveWindow += $flowLength;
+            $this->writer->writeWindowUpdate(0, $flowLength);
+            $this->resetStream($stream, ErrorCode::FLOW_CONTROL_ERROR);
+
+            return;
+        }
+
+        $stream->receiveWindow -= $flowLength;
+        $this->connectionReceiveWindow += $flowLength;
+
+        if ($flowLength > 0) {
+            $this->writer->writeWindowUpdate(0, $flowLength);
+
+            if (!$endStream) {
+                $stream->receiveWindow += $flowLength;
+                $this->writer->writeWindowUpdate($streamId, $flowLength);
+            }
+        }
+
+        if (!$stream->rejecting && $stream->errorStatus === null) {
+            $newLength = $stream->receivedBodyBytes + $dataLength;
+
+            if ($newLength > $this->options->maxBodyBytes) {
+                $stream->errorStatus = 413;
+                $stream->rejecting = true;
+                $stream->bodyStream?->fail(new HttpException(413));
+            } else {
+                $stream->receivedBodyBytes = $newLength;
+
+                if (!$stream->responseDone) {
+                    $stream->bodyStream?->push($data);
+                }
+            }
+        }
+
+        if ($endStream) {
+            $stream->endStreamReceived = true;
+
+            if (
+                $stream->errorStatus === null
+                && !$stream->rejecting
+                && $stream->contentLength !== null
+                && $stream->contentLength !== $stream->receivedBodyBytes
+            ) {
+                $stream->bodyStream?->fail(new HttpException(400, 'Content-Length mismatch'));
+                $this->resetStream($stream, ErrorCode::PROTOCOL_ERROR);
+
+                return;
+            }
+
+            $stream->bodyStream?->finish();
+            $this->maybeCloseStream($stream);
+        }
+    }
+
+    private function handlePriority(int $streamId, string $payload): void
+    {
+        if ($streamId === 0) {
+            throw new Http2ConnectionError(ErrorCode::PROTOCOL_ERROR, 'PRIORITY frame must not be on stream 0');
+        }
+
+        if (\strlen($payload) !== 5) {
+            throw new Http2ConnectionError(ErrorCode::FRAME_SIZE_ERROR, 'PRIORITY payload must be 5 bytes');
+        }
+    }
+
+    private function handleRstStream(int $streamId, string $payload): void
+    {
+        if ($streamId === 0) {
+            throw new Http2ConnectionError(ErrorCode::PROTOCOL_ERROR, 'RST_STREAM frame must not be on stream 0');
+        }
+
+        if (\strlen($payload) !== 4) {
+            throw new Http2ConnectionError(ErrorCode::FRAME_SIZE_ERROR, 'RST_STREAM payload must be 4 bytes');
+        }
+
+        $stream = $this->streams->get($streamId);
+
+        if ($stream === null) {
+            if ($this->streams->isIdleStream($streamId)) {
+                throw new Http2ConnectionError(ErrorCode::PROTOCOL_ERROR, 'RST_STREAM on idle stream');
+            }
+
+            return;
+        }
+
+        $this->resetStream($stream, null, false);
+    }
+
+    private function handleSettings(int $streamId, int $flags, string $payload): void
+    {
+        if ($streamId !== 0) {
+            throw new Http2ConnectionError(ErrorCode::PROTOCOL_ERROR, 'SETTINGS frame must be on stream 0');
+        }
+
+        if (($flags & Flags::ACK) !== 0) {
+            if ($payload !== '') {
+                throw new Http2ConnectionError(ErrorCode::PROTOCOL_ERROR, 'SETTINGS ACK must have empty payload');
+            }
+
+            return;
+        }
+
+        if (\strlen($payload) % 6 !== 0) {
+            throw new Http2ConnectionError(ErrorCode::FRAME_SIZE_ERROR, 'SETTINGS payload length must be a multiple of 6');
+        }
+
+        try {
+            Settings::fromFrame(new Frame(FrameType::SETTINGS->value, 0, 0, $payload));
+        } catch (ProtocolException $error) {
+            throw new Http2ConnectionError(ErrorCode::PROTOCOL_ERROR, $error->getMessage());
+        }
+
+        $entries = $this->parseSettingEntries($payload);
+        $this->applySettingEntries($entries);
+        $this->writer->writeFrame(Frame::settings('', true));
+    }
+
+    private function handlePing(int $streamId, int $flags, string $payload): void
+    {
+        if ($streamId !== 0) {
+            throw new Http2ConnectionError(ErrorCode::PROTOCOL_ERROR, 'PING frame must be on stream 0');
+        }
+
+        if (\strlen($payload) !== Ping::PAYLOAD_SIZE) {
+            throw new Http2ConnectionError(ErrorCode::FRAME_SIZE_ERROR, 'PING payload must be 8 bytes');
+        }
+
+        if (($flags & Flags::ACK) !== 0) {
+            return;
+        }
+
+        $this->writer->writeFrame(Ping::encode($payload, true));
+    }
+
+    private function handleGoAway(int $streamId, string $payload): void
+    {
+        GoAway::decode(new Frame(FrameType::GOAWAY->value, 0, $streamId, $payload));
+        $this->goAwayReceived = true;
+        $this->maybeCloseAfterGoAway();
+    }
+
+    private function handleWindowUpdate(int $streamId, string $payload): void
+    {
+        $length = \strlen($payload);
+
+        if ($length !== 4) {
+            if ($streamId === 0) {
+                throw new Http2ConnectionError(ErrorCode::FRAME_SIZE_ERROR, 'WINDOW_UPDATE payload must be 4 bytes');
+            }
+
+            $stream = $this->streams->get($streamId);
+
+            if ($stream !== null) {
+                $this->resetStream($stream, ErrorCode::FRAME_SIZE_ERROR);
+            } else {
+                $this->writer->sendRstStream($streamId, ErrorCode::FRAME_SIZE_ERROR);
+            }
+
+            return;
+        }
+
+        $increment = ((\ord($payload[0]) << 24)
+            | (\ord($payload[1]) << 16)
+            | (\ord($payload[2]) << 8)
+            | \ord($payload[3])) & WindowUpdate::MAX_INCREMENT;
+
+        if ($increment === 0) {
+            if ($streamId === 0) {
+                throw new Http2ConnectionError(ErrorCode::PROTOCOL_ERROR, 'Invalid WINDOW_UPDATE');
+            }
+
+            $stream = $this->streams->get($streamId);
+
+            if ($stream !== null) {
+                $this->resetStream($stream, ErrorCode::PROTOCOL_ERROR);
+            } else {
+                $this->writer->sendRstStream($streamId, ErrorCode::PROTOCOL_ERROR);
+            }
+
+            return;
+        }
+
+        if ($streamId === 0) {
+            if (!$this->sender->addConnectionWindow($increment)) {
+                throw new Http2ConnectionError(ErrorCode::FLOW_CONTROL_ERROR, 'Connection send window overflow');
+            }
+
+            foreach ($this->streams->all() as $stream) {
+                $this->sender->wakeStream($stream);
+            }
+
+            return;
+        }
+
+        $stream = $this->streams->get($streamId);
+
+        if ($stream === null) {
+            if ($this->streams->isIdleStream($streamId)) {
+                throw new Http2ConnectionError(ErrorCode::PROTOCOL_ERROR, 'WINDOW_UPDATE on idle stream');
+            }
+
+            return;
+        }
+
+        if (!$this->sender->addStreamWindow($stream, $increment)) {
+            $this->resetStream($stream, ErrorCode::FLOW_CONTROL_ERROR);
+
+            return;
+        }
+
+        $this->sender->wakeStream($stream);
+    }
+
+    private function applySettingsPayload(string $payload): void
+    {
+        if (\strlen($payload) % 6 !== 0) {
+            throw new Http2ConnectionError(ErrorCode::FRAME_SIZE_ERROR, 'SETTINGS payload length must be a multiple of 6');
+        }
+
+        try {
+            Settings::fromFrame(new Frame(FrameType::SETTINGS->value, 0, 0, $payload));
+        } catch (ProtocolException $error) {
+            throw new Http2ConnectionError(ErrorCode::PROTOCOL_ERROR, $error->getMessage());
+        }
+
+        $this->applySettingEntries($this->parseSettingEntries($payload));
+    }
+
+    /**
+     * @return array<int, int>
+     */
+    private function parseSettingEntries(string $payload): array
+    {
+        $entries = [];
+        $length = \strlen($payload);
+
+        for ($offset = 0; $offset < $length; $offset += 6) {
+            $entry = \unpack('nid/Nvalue', $payload, $offset);
+
+            if ($entry === false) {
+                throw new Http2ConnectionError(ErrorCode::PROTOCOL_ERROR, 'Unable to decode SETTINGS entry');
+            }
+
+            $entries[(int) $entry['id']] = (int) $entry['value'];
+        }
+
+        return $entries;
+    }
+
+    /**
+     * @param array<int, int> $entries
+     */
+    private function applySettingEntries(array $entries): void
+    {
+        foreach ($entries as $id => $value) {
+            switch ($id) {
+                case Settings::HEADER_TABLE_SIZE:
+                    $this->encoder->setMaxTableSize(\min($value, 4096));
+                    break;
+                case Settings::INITIAL_WINDOW_SIZE:
+                    $delta = $value - $this->peerInitialWindowSize;
+                    $this->peerInitialWindowSize = $value;
+
+                    foreach ($this->streams->all() as $stream) {
+                        if (!$this->sender->addStreamWindow($stream, $delta)) {
+                            throw new Http2ConnectionError(ErrorCode::FLOW_CONTROL_ERROR, 'Stream send window overflow');
+                        }
+
+                        if ($stream->sendWindow > 0) {
+                            $this->sender->wakeStream($stream);
+                        }
+                    }
+                    break;
+                case Settings::MAX_FRAME_SIZE:
+                    $this->writer->setPeerMaxFrameSize($value);
+                    break;
+                case Settings::ENABLE_PUSH:
+                    $this->pushManager->setPeerEnablePush($value === 1);
+                    break;
+                default:
+                    break;
+            }
+        }
+    }
+
+    private function runPushedRequest(Http2Stream $stream, RequestHead $head): void
+    {
+        try {
+            if (!$this->isStreamWritable($stream)) {
+                return;
+            }
+
+            $request = Http2RequestBuilder::build(
+                $head,
+                new Stream(''),
+                $this->connection,
+                $stream->requestTime,
+                $this->remoteAddress,
+                $this->localAddress,
+            );
+
+            $response = ($this->dispatch)($request);
+            $this->sender->sendResponse($stream, $response, $head->method, $request);
+        } catch (HttpException $error) {
+            if (!$stream->reset && !$this->closing) {
+                try {
+                    $status = $error->getStatusCode();
+                    $this->sender->sendResponse(
+                        $stream,
+                        new Response($status, ['Content-Type' => 'text/plain'], ReasonPhrases::get($status)),
+                        $head->method,
+                    );
+                } catch (Throwable) {
+                }
+            }
+        } catch (Throwable) {
+            if (!$stream->reset && !$this->closing) {
+                try {
+                    $this->sender->sendResponse(
+                        $stream,
+                        new Response(500, ['Content-Type' => 'text/plain'], ReasonPhrases::get(500)),
+                        $head->method,
+                    );
+                } catch (Throwable) {
+                }
+            }
+        } finally {
+            $stream->responseDone = true;
+            $this->maybeCloseStream($stream);
+        }
+    }
+
+    private function isStreamWritable(Http2Stream $stream): bool
+    {
+        return !$stream->reset
+            && !$this->closing
+            && !$this->connection->isClosed()
+            && $this->streams->get($stream->id) === $stream;
+    }
+
+    private function resetStream(Http2Stream $stream, ?ErrorCode $code, bool $sendFrame = true): void
+    {
+        if ($stream->reset) {
+            return;
+        }
+
+        $stream->reset = true;
+        $this->streams->remove($stream);
+        $stream->bodyStream?->fail(new RuntimeException('HTTP/2 stream reset'));
+        $this->sender->wakeStream($stream);
+
+        if ($sendFrame && $code !== null) {
+            $this->writer->sendRstStream($stream->id, $code);
+        }
+
+        $this->maybeCloseAfterGoAway();
+    }
+
+    private function maybeCloseStream(Http2Stream $stream): void
+    {
+        if ($stream->responseDone && $stream->endStreamReceived) {
+            $this->streams->remove($stream);
+        }
+
+        $this->maybeCloseAfterGoAway();
+    }
+
+    private function maybeCloseAfterGoAway(): void
+    {
+        if (!$this->goAwayReceived || !$this->streams->isEmpty() || $this->closing) {
+            return;
+        }
+
+        $this->closing = true;
+
+        if (!$this->connection->isClosed()) {
+            $this->connection->close();
+        }
+    }
+
+    private function sendGoAway(ErrorCode $code, string $debug = ''): void
+    {
+        if ($this->goAwaySent) {
+            return;
+        }
+
+        $this->goAwaySent = true;
+        $this->closing = true;
+
+        if ($this->connection->isClosed()) {
+            return;
+        }
+
+        try {
+            $debugData = \substr($debug, 0, 256);
+            $this->writer->writeFrame(GoAway::encode($this->streams->getLastClientStreamId(), $code, $debugData));
+        } catch (Throwable) {
+        }
+    }
+
+    private function failOpenStreams(): void
+    {
+        $error = new ConnectionClosedException('Connection is closed');
+
+        foreach ($this->streams->all() as $stream) {
+            $stream->bodyStream?->fail($error);
+            $this->sender->wakeStream($stream);
+        }
+    }
+
+    private function spawn(callable $callback): void
+    {
+        $id = ++$this->nextTaskId;
+
+        $future = async(function () use ($callback, $id): void {
+            try {
+                $callback();
+            } catch (Throwable) {
+            } finally {
+                unset($this->tasks[$id]);
+            }
+        });
+
+        $this->tasks[$id] = $future;
+    }
+
+    private function awaitTasks(): void
+    {
+        while ($this->tasks !== []) {
+            $tasks = $this->tasks;
+
+            foreach ($tasks as $task) {
+                try {
+                    await($task);
+                } catch (Throwable) {
+                }
+            }
+        }
+    }
+}

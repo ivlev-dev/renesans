@@ -1,0 +1,24 @@
+{
+    "name": "renesans/database-sqlite",
+    "description": "Renesans coroutine-aware SQLite database driver",
+    "type": "library",
+    "license": "proprietary",
+    "version": "0.1.0",
+    "require": {
+        "php": "^8.6",
+        "ext-sqlite3": "*",
+        "renesans/coroutine": "^0.1.0",
+        "renesans/database": "^0.1.0",
+        "renesans/event-loop": "^0.1.0"
+    },
+    "autoload": {
+        "psr-4": {
+            "Renesans\\Database\\Sqlite\\": "src/"
+        }
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "Renesans\\Database\\Sqlite\\Tests\\": "tests/"
+        }
+    }
+}

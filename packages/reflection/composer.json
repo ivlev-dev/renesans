@@ -1,0 +1,20 @@
+{
+    "name": "renesans/reflection",
+    "description": "Renesans reflection metadata cache with optional persistent storage",
+    "type": "library",
+    "license": "proprietary",
+    "version": "0.1.0",
+    "require": {
+        "php": "^8.6"
+    },
+    "autoload": {
+        "psr-4": {
+            "Renesans\\Reflection\\": "src/"
+        }
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "Renesans\\Reflection\\Tests\\": "tests/"
+        }
+    }
+}

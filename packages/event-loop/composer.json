@@ -1,0 +1,20 @@
+{
+    "name": "renesans/event-loop",
+    "description": "Renesans event loop built on the PHP 8.6 Polling API",
+    "type": "library",
+    "license": "proprietary",
+    "version": "0.1.0",
+    "require": {
+        "php": "^8.6"
+    },
+    "autoload": {
+        "psr-4": {
+            "Renesans\\EventLoop\\": "src/"
+        }
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "Renesans\\EventLoop\\Tests\\": "tests/"
+        }
+    }
+}

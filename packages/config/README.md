@@ -1,0 +1,80 @@
+# renesans/config
+
+Конфигурация с dot-нотацией и загрузкой PHP-файлов, а также окружение процесса и парсер `.env` без внешних зависимостей.
+
+## Установка
+
+```bash
+composer require renesans/config
+```
+
+## Быстрый старт
+
+```php
+<?php
+
+declare(strict_types=1);
+
+use Renesans\Config\Config;
+use Renesans\Config\Dotenv;
+use Renesans\Config\Env;
+
+$env = new Env(['APP_ENV' => 'development'])->withFile(__DIR__ . '/.env');
+$config = Config::fromDirectory(__DIR__ . '/config', $env);
+
+$driver = $config->get('database.driver', 'sqlite');
+$debug = $env->bool('APP_DEBUG', false);
+
+$dotenvValues = Dotenv::parse(<<<'ENV'
+HOST=localhost
+PORT=5432
+DSN="postgres://${HOST}:$PORT/db"
+ENV);
+```
+
+## Config
+
+[`Config`](src/Config.php) — неизменяемый снимок массива конфигурации (кроме `set()`):
+
+- `new Config(array $values = [])`, `Config::fromArray(array $values)`.
+- `Config::fromDirectory(string $directory, ?Env $env = null)`: загружает все `*.php` из каталога (сортировка по имени). Имя файла без расширения становится ключом верхнего уровня, файл должен возвращать `array`. Внутри подключаемого файла доступна переменная `$env` (`?Env`).
+- `Config::fromFile(string $path, ?Env $env = null)`: массив, возвращённый файлом, без обёртки именем файла.
+- `get(string $key, mixed $default = null)`: пустой ключ возвращает весь массив; `a.b.c` обходит вложенные массивы; если точное значение с точкой уже есть как ключ на текущем уровне, оно имеет приоритет (например, `'a.b'` в корне). Индексы списков доступны как `list.1`.
+- `has(string $key): bool` — учитывает `null`-значения (`has()` истинно для существующего `null`).
+- `set(string $key, mixed $value): void` — создаёт промежуточные массивы; пустой ключ запрещён.
+- `with(string $key, mixed $value): self` — возвращает копию с изменённым значением.
+- `all(): array`.
+
+Ошибки отсутствующего каталога/файла, не-массива или невалидного формата — `Renesans\Config\Exception\ConfigException`.
+
+## Env
+
+[`Env`](src/Env.php) хранит переменные окружения как строки:
+
+- `new Env(array $values = [])` — значения приводятся к строкам: `bool` → `'1'`/`'0'`, числа → строки; `null` и массивы игнорируются.
+- `Env::fromGlobals()` — объединяет `getenv()`, затем `$_SERVER`, затем `$_ENV` (более поздние источники переопределяют).
+- `withFile(string $path, bool $override = false): self` и `with(array $values, bool $override = false): self` — возвращают новый объект; по умолчанию существующие значения не перезаписываются. Отсутствие файла — `EnvNotFoundException`.
+- `get(string $name, ?string $default = null): ?string`, `has()`, `require(string $name): string` (бросает `EnvNotFoundException`).
+- `bool(string $name, bool $default = false)`: `true/1/yes/on` и `false/0/no/off` без учёта регистра; прочее — `default`.
+- `int(string $name, int $default = 0)` и `float(string $name, float $default = 0.0)`: невалидные значения возвращают `default`.
+- `all(): array`, `applyToProcess(): void` — записывает значения в `$_ENV`, `$_SERVER` и через `putenv()`.
+
+## Dotenv
+
+[`Dotenv`](src/Dotenv.php) — статический парсер файлов `.env`:
+
+- `Dotenv::parse(string $contents): array<string, string>`, `Dotenv::parseFile(string $path): array`.
+- Поддерживает комментарии `#`, префикс `export`, значения в `'одинарных'` и `"двойных"` кавычках, экранирование в двойных (`\n`, `\r`, `\t`, `\"`, `\\`, `\$`), инлайн-комментарии для значений без кавычек (только после пробела).
+- Интерполяция `$VAR` и `${VAR}` в неэкранированных значениях и двойных кавычках использует только ранее объявленные в этом файле переменные; в одинарных кавычках интерполяции нет. Неизвестные переменные остаются как есть.
+- Дубликаты ключей: побеждает последнее значение. Невалидные строки и ключи — `ConfigException`.
+
+## Интеграция
+
+Используется в [`renesans/application`](../application/README.md), [`renesans/console`](../console/README.md), [`renesans/logger`](../logger/README.md) и [`renesans/cache`](../cache/README.md). В `Application` файл `.env` в `basePath` подмешивается к окружению без перезаписи уже существующих переменных, а каталог `config/` загружается автоматически, если готовая `Config` не передана.
+
+## Тесты
+
+```bash
+make test ARGS="--testsuite=Config"
+docker compose exec -T php ./vendor/bin/phpunit packages/config/tests
+```

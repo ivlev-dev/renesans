@@ -1,0 +1,251 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<phpunit xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:noNamespaceSchemaLocation="vendor/phpunit/phpunit/phpunit.xsd"
+         bootstrap="vendor/autoload.php"
+         cacheDirectory=".phpunit.cache"
+         colors="true"
+         failOnWarning="true"
+         failOnRisky="true">
+    <testsuites>
+        <testsuite name="Root">
+            <directory>tests</directory>
+        </testsuite>
+        <testsuite name="EventLoop">
+            <directory>packages/event-loop/tests</directory>
+        </testsuite>
+        <testsuite name="Coroutine">
+            <directory>packages/coroutine/tests</directory>
+        </testsuite>
+        <testsuite name="Reflection">
+            <directory>packages/reflection/tests</directory>
+        </testsuite>
+        <testsuite name="DI">
+            <directory>packages/di/tests</directory>
+        </testsuite>
+        <testsuite name="Config">
+            <directory>packages/config/tests</directory>
+        </testsuite>
+        <testsuite name="Application">
+            <directory>packages/application/tests</directory>
+        </testsuite>
+        <testsuite name="Logger">
+            <directory>packages/logger/tests</directory>
+        </testsuite>
+        <testsuite name="Console">
+            <directory>packages/console/tests</directory>
+        </testsuite>
+        <testsuite name="Database">
+            <directory>packages/database/tests</directory>
+        </testsuite>
+        <testsuite name="DatabasePostgres">
+            <directory>packages/database-postgres/tests</directory>
+        </testsuite>
+        <testsuite name="DatabaseMysql">
+            <directory>packages/database-mysql/tests</directory>
+        </testsuite>
+        <testsuite name="DatabaseSqlite">
+            <directory>packages/database-sqlite/tests</directory>
+        </testsuite>
+        <testsuite name="MongoDb">
+            <directory>packages/mongodb/tests</directory>
+        </testsuite>
+        <testsuite name="MongoDbOdm">
+            <directory>packages/mongodb-odm/tests</directory>
+        </testsuite>
+        <testsuite name="Orm">
+            <directory>packages/orm/tests</directory>
+        </testsuite>
+        <testsuite name="Migrations">
+            <directory>packages/migrations/tests</directory>
+        </testsuite>
+        <testsuite name="Redis">
+            <directory>packages/redis/tests</directory>
+        </testsuite>
+        <testsuite name="Qdrant">
+            <directory>packages/qdrant/tests</directory>
+        </testsuite>
+        <testsuite name="Manticore">
+            <directory>packages/manticore/tests</directory>
+        </testsuite>
+        <testsuite name="Cache">
+            <directory>packages/cache/tests</directory>
+        </testsuite>
+        <testsuite name="Validation">
+            <directory>packages/validation/tests</directory>
+        </testsuite>
+        <testsuite name="Serializer">
+            <directory>packages/serializer/tests</directory>
+        </testsuite>
+        <testsuite name="HttpMessage">
+            <directory>packages/http-message/tests</directory>
+        </testsuite>
+        <testsuite name="Server">
+            <directory>packages/server/tests</directory>
+        </testsuite>
+        <testsuite name="Http">
+            <directory>packages/http/tests</directory>
+        </testsuite>
+        <testsuite name="HttpClient">
+            <directory>packages/http-client/tests</directory>
+        </testsuite>
+        <testsuite name="WebSocket">
+            <directory>packages/websocket/tests</directory>
+        </testsuite>
+        <testsuite name="StateMachine">
+            <directory>packages/state-machine/tests</directory>
+        </testsuite>
+        <testsuite name="Http2">
+            <directory>packages/http2/tests</directory>
+        </testsuite>
+        <testsuite name="Dns">
+            <directory>packages/dns/tests</directory>
+        </testsuite>
+        <testsuite name="WebDav">
+            <directory>packages/webdav/tests</directory>
+        </testsuite>
+        <testsuite name="Password">
+            <directory>packages/password/tests</directory>
+        </testsuite>
+        <testsuite name="Cookie">
+            <directory>packages/cookie/tests</directory>
+        </testsuite>
+        <testsuite name="Session">
+            <directory>packages/session/tests</directory>
+        </testsuite>
+        <testsuite name="Jwt">
+            <directory>packages/jwt/tests</directory>
+        </testsuite>
+        <testsuite name="Auth">
+            <directory>packages/auth/tests</directory>
+        </testsuite>
+        <testsuite name="OAuth2Server">
+            <directory>packages/oauth2-server/tests</directory>
+        </testsuite>
+        <testsuite name="OAuth2Client">
+            <directory>packages/oauth2-client/tests</directory>
+        </testsuite>
+        <testsuite name="Oidc">
+            <directory>packages/oidc/tests</directory>
+        </testsuite>
+        <testsuite name="WebAuthn">
+            <directory>packages/webauthn/tests</directory>
+        </testsuite>
+        <testsuite name="TwoFactor">
+            <directory>packages/two-factor/tests</directory>
+        </testsuite>
+        <testsuite name="RateLimit">
+            <directory>packages/rate-limit/tests</directory>
+        </testsuite>
+        <testsuite name="DevServer">
+            <directory>packages/dev-server/tests</directory>
+        </testsuite>
+        <testsuite name="Csrf">
+            <directory>packages/csrf/tests</directory>
+        </testsuite>
+        <testsuite name="AuthStorage">
+            <directory>packages/auth-storage/tests</directory>
+        </testsuite>
+        <testsuite name="Mailer">
+            <directory>packages/mailer/tests</directory>
+        </testsuite>
+        <testsuite name="Runtime">
+            <directory>packages/runtime/tests</directory>
+        </testsuite>
+        <testsuite name="Observability">
+            <directory>packages/observability/tests</directory>
+        </testsuite>
+        <testsuite name="Events">
+            <directory>packages/events/tests</directory>
+        </testsuite>
+        <testsuite name="Scheduler">
+            <directory>packages/scheduler/tests</directory>
+        </testsuite>
+        <testsuite name="Queue">
+            <directory>packages/queue/tests</directory>
+        </testsuite>
+        <testsuite name="Filesystem">
+            <directory>packages/filesystem/tests</directory>
+        </testsuite>
+        <testsuite name="Encryption">
+            <directory>packages/encryption/tests</directory>
+        </testsuite>
+        <testsuite name="Translation">
+            <directory>packages/translation/tests</directory>
+        </testsuite>
+        <testsuite name="Features">
+            <directory>packages/features/tests</directory>
+        </testsuite>
+        <testsuite name="OpenApi">
+            <directory>packages/openapi/tests</directory>
+        </testsuite>
+        <testsuite name="Testing">
+            <directory>packages/testing/tests</directory>
+        </testsuite>
+        <testsuite name="Security">
+            <directory>packages/security/tests</directory>
+        </testsuite>
+    </testsuites>
+    <source>
+        <include>
+            <directory>src</directory>
+            <directory>packages/event-loop/src</directory>
+            <directory>packages/coroutine/src</directory>
+            <directory>packages/reflection/src</directory>
+            <directory>packages/di/src</directory>
+            <directory>packages/config/src</directory>
+            <directory>packages/application/src</directory>
+            <directory>packages/logger/src</directory>
+            <directory>packages/console/src</directory>
+            <directory>packages/database/src</directory>
+            <directory>packages/database-postgres/src</directory>
+            <directory>packages/database-mysql/src</directory>
+            <directory>packages/database-sqlite/src</directory>
+            <directory>packages/mongodb/src</directory>
+            <directory>packages/mongodb-odm/src</directory>
+            <directory>packages/orm/src</directory>
+            <directory>packages/migrations/src</directory>
+            <directory>packages/redis/src</directory>
+            <directory>packages/qdrant/src</directory>
+            <directory>packages/manticore/src</directory>
+            <directory>packages/cache/src</directory>
+            <directory>packages/validation/src</directory>
+            <directory>packages/serializer/src</directory>
+            <directory>packages/http-message/src</directory>
+            <directory>packages/server/src</directory>
+            <directory>packages/http/src</directory>
+            <directory>packages/http-client/src</directory>
+            <directory>packages/websocket/src</directory>
+            <directory>packages/state-machine/src</directory>
+            <directory>packages/http2/src</directory>
+            <directory>packages/dns/src</directory>
+            <directory>packages/webdav/src</directory>
+            <directory>packages/password/src</directory>
+            <directory>packages/cookie/src</directory>
+            <directory>packages/session/src</directory>
+            <directory>packages/jwt/src</directory>
+            <directory>packages/auth/src</directory>
+            <directory>packages/oauth2-server/src</directory>
+            <directory>packages/oauth2-client/src</directory>
+            <directory>packages/oidc/src</directory>
+            <directory>packages/webauthn/src</directory>
+            <directory>packages/two-factor/src</directory>
+            <directory>packages/rate-limit/src</directory>
+            <directory>packages/dev-server/src</directory>
+            <directory>packages/csrf/src</directory>
+            <directory>packages/auth-storage/src</directory>
+            <directory>packages/mailer/src</directory>
+            <directory>packages/runtime/src</directory>
+            <directory>packages/observability/src</directory>
+            <directory>packages/events/src</directory>
+            <directory>packages/scheduler/src</directory>
+            <directory>packages/queue/src</directory>
+            <directory>packages/filesystem/src</directory>
+            <directory>packages/encryption/src</directory>
+            <directory>packages/translation/src</directory>
+            <directory>packages/features/src</directory>
+            <directory>packages/openapi/src</directory>
+            <directory>packages/testing/src</directory>
+            <directory>packages/security/src</directory>
+        </include>
+    </source>
+</phpunit>

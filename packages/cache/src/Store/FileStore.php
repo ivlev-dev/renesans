@@ -1,0 +1,219 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Renesans\Cache\Store;
+
+use Renesans\Cache\Exception\CacheException;
+
+final class FileStore implements StoreInterface
+{
+    private readonly string $directory;
+
+    private readonly string $namespaceHash;
+
+    private readonly string $extension;
+
+    private const MAX_CACHED_PATHS = 512;
+
+    /** @var array<string, string> */
+    private array $paths = [];
+
+    public function __construct(
+        string $directory,
+        string $namespace = 'renesans',
+        string $extension = '.cache',
+    ) {
+        $normalized = rtrim($directory, '/\\');
+
+        if ($normalized === '' || $extension === '') {
+            throw new CacheException('File cache directory and extension must not be empty');
+        }
+
+        $this->directory = $normalized;
+        $this->namespaceHash = hash('sha256', $namespace);
+        $this->extension = $extension;
+
+        $this->ensureDirectory();
+    }
+
+    public function get(string $key): ?CacheEntry
+    {
+        $path = $this->path($key);
+        $contents = @file_get_contents($path);
+
+        if ($contents === false) {
+            if (!is_file($path)) {
+                return null;
+            }
+
+            throw new CacheException(sprintf('Unable to read cache file: %s', $path));
+        }
+
+        $data = @unserialize($contents, ['allowed_classes' => true]);
+
+        if (!self::isValidPayload($data)) {
+            @unlink($path);
+
+            return null;
+        }
+
+        $expiresAt = $data['expiresAt'] === null ? null : (float) $data['expiresAt'];
+
+        if ($expiresAt !== null && $expiresAt <= microtime(true)) {
+            @unlink($path);
+
+            return null;
+        }
+
+        return new CacheEntry($data['value'], $expiresAt);
+    }
+
+    public function set(string $key, mixed $value, ?float $expiresAt): void
+    {
+        $path = $this->path($key);
+
+        if ($expiresAt !== null && $expiresAt <= microtime(true)) {
+            if (is_file($path) && !@unlink($path)) {
+                throw new CacheException(sprintf('Unable to delete expired cache file: %s', $path));
+            }
+
+            return;
+        }
+
+        try {
+            $contents = serialize([
+                'expiresAt' => $expiresAt,
+                'value' => $value,
+            ]);
+        } catch (\Throwable $error) {
+            throw new CacheException('Unable to serialize cache value', 0, $error);
+        }
+
+        $this->ensureDirectory(false);
+        $temporary = $path . '.tmp.' . bin2hex(random_bytes(8));
+
+        try {
+            if (@file_put_contents($temporary, $contents) !== strlen($contents)) {
+                throw new CacheException(sprintf('Unable to write cache file: %s', $temporary));
+            }
+
+            if (!@rename($temporary, $path)) {
+                throw new CacheException(sprintf('Unable to move cache file into place: %s', $path));
+            }
+        } catch (\Throwable $error) {
+            if (is_file($temporary)) {
+                @unlink($temporary);
+            }
+
+            if ($error instanceof CacheException) {
+                throw $error;
+            }
+
+            throw new CacheException(sprintf('Unable to write cache file: %s', $path), 0, $error);
+        }
+    }
+
+    public function delete(string $key): bool
+    {
+        $path = $this->path($key);
+
+        if (!is_file($path)) {
+            return false;
+        }
+
+        if (!@unlink($path) && is_file($path)) {
+            throw new CacheException(sprintf('Unable to delete cache file: %s', $path));
+        }
+
+        return true;
+    }
+
+    public function clear(): bool
+    {
+        $entries = @scandir($this->directory);
+
+        if ($entries === false) {
+            throw new CacheException(sprintf('Unable to scan cache directory: %s', $this->directory));
+        }
+
+        $prefix = $this->namespaceHash . '_';
+
+        foreach ($entries as $entry) {
+            if (!str_starts_with($entry, $prefix) || !str_ends_with($entry, $this->extension)) {
+                continue;
+            }
+
+            $path = $this->directory . \DIRECTORY_SEPARATOR . $entry;
+
+            if (!is_file($path)) {
+                continue;
+            }
+
+            if (!@unlink($path) && is_file($path)) {
+                throw new CacheException(sprintf('Unable to delete cache file: %s', $path));
+            }
+        }
+
+        return true;
+    }
+
+    public function has(string $key): bool
+    {
+        return $this->get($key) !== null;
+    }
+
+    private function path(string $key): string
+    {
+        if (isset($this->paths[$key])) {
+            return $this->paths[$key];
+        }
+
+        $keyHash = hash('sha256', $key);
+        $path = $this->directory . \DIRECTORY_SEPARATOR . $this->namespaceHash . '_' . $keyHash . $this->extension;
+
+        if (count($this->paths) >= self::MAX_CACHED_PATHS) {
+            array_shift($this->paths);
+        }
+
+        return $this->paths[$key] = $path;
+    }
+
+    private function ensureDirectory(bool $validateWritable = true): void
+    {
+        if (!is_dir($this->directory)) {
+            if (!@mkdir($this->directory, 0777, true) && !is_dir($this->directory)) {
+                throw new CacheException(sprintf('Unable to create cache directory: %s', $this->directory));
+            }
+        }
+
+        if (!$validateWritable) {
+            return;
+        }
+
+        if (!is_writable($this->directory)) {
+            throw new CacheException(sprintf('Cache directory is not writable: %s', $this->directory));
+        }
+
+        $permissions = @fileperms($this->directory);
+
+        if ($permissions === false || ($permissions & 0222) === 0) {
+            throw new CacheException(sprintf('Cache directory is not writable: %s', $this->directory));
+        }
+    }
+
+    private static function isValidPayload(mixed $data): bool
+    {
+        if (!is_array($data)) {
+            return false;
+        }
+
+        if (!array_key_exists('expiresAt', $data) || !array_key_exists('value', $data)) {
+            return false;
+        }
+
+        $expiresAt = $data['expiresAt'];
+
+        return $expiresAt === null || is_float($expiresAt) || is_int($expiresAt);
+    }
+}

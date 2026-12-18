@@ -1,0 +1,22 @@
+{
+    "name": "renesans/state-machine",
+    "description": "Renesans graph-based event-driven state machine with coroutine actions",
+    "type": "library",
+    "license": "proprietary",
+    "version": "0.1.0",
+    "require": {
+        "php": "^8.6",
+        "renesans/coroutine": "^0.1.0",
+        "renesans/event-loop": "^0.1.0"
+    },
+    "autoload": {
+        "psr-4": {
+            "Renesans\\StateMachine\\": "src/"
+        }
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "Renesans\\StateMachine\\Tests\\": "tests/"
+        }
+    }
+}

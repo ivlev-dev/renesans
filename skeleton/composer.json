@@ -1,0 +1,54 @@
+{
+    "name": "renesans/skeleton",
+    "description": "Application skeleton for the Renesans framework",
+    "type": "project",
+    "license": "proprietary",
+    "repositories": [
+        {
+            "type": "path",
+            "url": "../packages/*",
+            "options": {
+                "symlink": true
+            }
+        }
+    ],
+    "require": {
+        "php": "^8.6",
+        "renesans/application": "^0.1.0",
+        "renesans/config": "^0.1.0",
+        "renesans/console": "^0.1.0",
+        "renesans/coroutine": "^0.1.0",
+        "renesans/database": "^0.1.0",
+        "renesans/database-sqlite": "^0.1.0",
+        "renesans/dev-server": "^0.1.0",
+        "renesans/di": "^0.1.0",
+        "renesans/event-loop": "^0.1.0",
+        "renesans/http": "^0.1.0",
+        "renesans/http-message": "^0.1.0",
+        "renesans/logger": "^0.1.0",
+        "renesans/migrations": "^0.1.0",
+        "renesans/orm": "^0.1.0",
+        "renesans/reflection": "^0.1.0",
+        "renesans/server": "^0.1.0"
+    },
+    "require-dev": {
+        "phpunit/phpunit": "^12.0 || ^13.0"
+    },
+    "autoload": {
+        "psr-4": {
+            "App\\": "src/"
+        }
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "Skeleton\\Tests\\": "tests/"
+        }
+    },
+    "config": {
+        "sort-packages": true,
+        "allow-plugins": {}
+    },
+    "scripts": {
+        "test": "phpunit -c phpunit.xml"
+    }
+}

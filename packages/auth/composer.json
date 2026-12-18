@@ -1,0 +1,30 @@
+{
+    "name": "renesans/auth",
+    "description": "Renesans authentication guards, middleware, remember-me, roles and abilities",
+    "type": "library",
+    "license": "proprietary",
+    "version": "0.1.0",
+    "require": {
+        "php": "^8.6",
+        "psr/http-message": "^2.0",
+        "psr/http-server-handler": "^1.0",
+        "psr/http-server-middleware": "^1.0",
+        "renesans/cookie": "^0.1.0",
+        "renesans/http-message": "^0.1.0",
+        "renesans/jwt": "^0.1.0",
+        "renesans/password": "^0.1.0",
+        "renesans/redis": "^0.1.0",
+        "renesans/session": "^0.1.0",
+        "renesans/webauthn": "^0.1.0"
+    },
+    "autoload": {
+        "psr-4": {
+            "Renesans\\Auth\\": "src/"
+        }
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "Renesans\\Auth\\Tests\\": "tests/"
+        }
+    }
+}

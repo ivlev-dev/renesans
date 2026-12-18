@@ -1,0 +1,207 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Renesans\Http\Client;
+
+use InvalidArgumentException;
+
+final class HttpClientOptions
+{
+    private const TOKEN_PATTERN = '/^[!#$%&\'*+\-.^_`|~0-9A-Za-z]+$/';
+
+    /** @var list<array{name: string, values: list<string>}> */
+    private readonly array $normalizedDefaultHeaders;
+
+    /** @var array<string, array{name: string, values: list<string>}> */
+    private readonly array $normalizedDefaultHeaderMap;
+
+    /**
+     * @param array<string, string|list<string>> $defaultHeaders
+     */
+    public function __construct(
+        public readonly float $connectTimeout = 5.0,
+        public readonly float $requestTimeout = 30.0,
+        public readonly float $idleTimeout = 30.0,
+        public readonly int $maxRedirects = 10,
+        public readonly bool $followRedirects = true,
+        public readonly int $maxHeaderBytes = 65536,
+        public readonly int $maxResponseBytes = 16777216,
+        public readonly bool $decompress = true,
+        public readonly bool $keepAlive = true,
+        public readonly int $maxIdleConnectionsPerOrigin = 64,
+        public readonly ?string $userAgent = 'Renesans HttpClient/0.1',
+        public readonly array $defaultHeaders = [],
+        public readonly bool $verifyPeer = true,
+        public readonly bool $verifyPeerName = true,
+        public readonly bool $allowSelfSigned = false,
+        public readonly ?string $caFile = null,
+        public readonly ?string $caPath = null,
+        public readonly bool $http2 = true,
+        public readonly bool $h2c = false,
+        public readonly bool $h2cUpgrade = false,
+        public readonly bool $bufferRequestBodies = false,
+        public readonly int $responseBufferThreshold = 8192,
+        public readonly bool $http2Push = false,
+        public readonly ?string $acceptEncoding = null,
+    ) {
+        self::validateTimeout($this->connectTimeout, 'Connect timeout');
+        self::validateTimeout($this->requestTimeout, 'Request timeout');
+        self::validateTimeout($this->idleTimeout, 'Idle timeout');
+
+        if ($this->maxRedirects < 0) {
+            throw new InvalidArgumentException('Max redirects must not be negative');
+        }
+
+        if ($this->maxHeaderBytes < 1) {
+            throw new InvalidArgumentException('Max header bytes must be at least 1');
+        }
+
+        if ($this->maxResponseBytes < 1) {
+            throw new InvalidArgumentException('Max response bytes must be at least 1');
+        }
+
+        if ($this->maxIdleConnectionsPerOrigin < 0) {
+            throw new InvalidArgumentException('Max idle connections per origin must not be negative');
+        }
+
+        if ($this->responseBufferThreshold < 0) {
+            throw new InvalidArgumentException('Response buffer threshold must not be negative');
+        }
+
+        if ($this->userAgent !== null && strcspn($this->userAgent, "\r\n") !== strlen($this->userAgent)) {
+            throw new InvalidArgumentException('User-Agent must not contain CR or LF characters');
+        }
+
+        if ($this->acceptEncoding !== null) {
+            self::validateAcceptEncoding($this->acceptEncoding);
+        }
+
+        $normalized = [];
+        $normalizedMap = [];
+
+        foreach ($this->defaultHeaders as $name => $value) {
+            self::validateHeaderName($name);
+            self::validateHeaderValue($value, $name);
+            $entry = [
+                'name' => $name,
+                'values' => is_string($value) ? [$value] : $value,
+            ];
+            $normalized[] = $entry;
+            $normalizedMap[strtolower($name)] = $entry;
+        }
+
+        $this->normalizedDefaultHeaders = $normalized;
+        $this->normalizedDefaultHeaderMap = $normalizedMap;
+    }
+
+    /**
+     * @return list<array{name: string, values: list<string>}>
+     */
+    public function getNormalizedDefaultHeaders(): array
+    {
+        return $this->normalizedDefaultHeaders;
+    }
+
+    /**
+     * @internal
+     * @return array<string, array{name: string, values: list<string>}>
+     */
+    public function getNormalizedDefaultHeaderMap(): array
+    {
+        return $this->normalizedDefaultHeaderMap;
+    }
+
+    private static function validateTimeout(float $value, string $name): void
+    {
+        if (!is_finite($value) || $value < 0.0) {
+            throw new InvalidArgumentException($name . ' must be a finite non-negative number');
+        }
+    }
+
+    private static function validateHeaderName(mixed $name): void
+    {
+        if (!is_string($name) || $name === '' || preg_match(self::TOKEN_PATTERN, $name) !== 1) {
+            throw new InvalidArgumentException('Invalid default header name');
+        }
+    }
+
+    private static function validateHeaderValue(mixed $value, string $name): void
+    {
+        if (is_string($value)) {
+            self::validateHeaderValueString($value, $name);
+
+            return;
+        }
+
+        if (!is_array($value) || !array_is_list($value)) {
+            throw new InvalidArgumentException('Default header value must be a string or a list of strings: ' . $name);
+        }
+
+        foreach ($value as $item) {
+            if (!is_string($item)) {
+                throw new InvalidArgumentException('Default header value must be a string or a list of strings: ' . $name);
+            }
+
+            self::validateHeaderValueString($item, $name);
+        }
+    }
+
+    private static function validateHeaderValueString(string $value, string $name): void
+    {
+        if (strcspn($value, "\r\n") !== strlen($value)) {
+            throw new InvalidArgumentException('Default header value must not contain CR or LF characters: ' . $name);
+        }
+    }
+
+    private static function validateAcceptEncoding(string $value): void
+    {
+        if (strcspn($value, "\r\n") !== strlen($value)) {
+            throw new InvalidArgumentException('Accept-Encoding must not contain CR or LF characters');
+        }
+
+        if ($value === '') {
+            return;
+        }
+
+        foreach (explode(',', $value) as $part) {
+            $part = trim($part, " \t");
+
+            if ($part === '') {
+                throw new InvalidArgumentException('Invalid Accept-Encoding value');
+            }
+
+            $segments = explode(';', $part);
+            $codingSegment = array_shift($segments);
+            $coding = trim($codingSegment, " \t");
+
+            if ($coding === '' || preg_match(self::TOKEN_PATTERN, $coding) !== 1) {
+                throw new InvalidArgumentException('Invalid Accept-Encoding value');
+            }
+
+            foreach ($segments as $segment) {
+                $segment = trim($segment, " \t");
+                $equals = strpos($segment, '=');
+
+                if ($equals === false) {
+                    throw new InvalidArgumentException('Invalid Accept-Encoding value');
+                }
+
+                $name = trim(substr($segment, 0, $equals), " \t");
+                $parameter = trim(substr($segment, $equals + 1), " \t");
+
+                if ($name === '' || preg_match(self::TOKEN_PATTERN, $name) !== 1 || $parameter === '') {
+                    throw new InvalidArgumentException('Invalid Accept-Encoding value');
+                }
+
+                if (strtolower($name) === 'q') {
+                    if (preg_match('/^(?:0(?:\.\d{0,3})?|1(?:\.0{0,3})?)$/', $parameter) !== 1) {
+                        throw new InvalidArgumentException('Invalid Accept-Encoding quality value');
+                    }
+                } elseif (preg_match(self::TOKEN_PATTERN, $parameter) !== 1) {
+                    throw new InvalidArgumentException('Invalid Accept-Encoding value');
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,28 @@
+{
+    "name": "renesans/cache",
+    "description": "Renesans PSR-6 and PSR-16 cache with memory, file and Redis stores",
+    "type": "library",
+    "license": "proprietary",
+    "version": "0.1.0",
+    "require": {
+        "php": "^8.6",
+        "psr/cache": "^3.0",
+        "psr/simple-cache": "^3.0",
+        "renesans/application": "^0.1.0",
+        "renesans/config": "^0.1.0",
+        "renesans/coroutine": "^0.1.0",
+        "renesans/di": "^0.1.0",
+        "renesans/event-loop": "^0.1.0",
+        "renesans/redis": "^0.1.0"
+    },
+    "autoload": {
+        "psr-4": {
+            "Renesans\\Cache\\": "src/"
+        }
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "Renesans\\Cache\\Tests\\": "tests/"
+        }
+    }
+}

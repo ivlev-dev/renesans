@@ -1,0 +1,26 @@
+{
+    "name": "renesans/session",
+    "description": "Renesans session manager with cookie middleware, flash, CSRF and pluggable stores",
+    "type": "library",
+    "license": "proprietary",
+    "version": "0.1.0",
+    "require": {
+        "php": "^8.6",
+        "psr/http-message": "^2.0",
+        "psr/http-server-handler": "^1.0",
+        "psr/http-server-middleware": "^1.0",
+        "renesans/cookie": "^0.1.0",
+        "renesans/http-message": "^0.1.0",
+        "renesans/redis": "^0.1.0"
+    },
+    "autoload": {
+        "psr-4": {
+            "Renesans\\Session\\": "src/"
+        }
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "Renesans\\Session\\Tests\\": "tests/"
+        }
+    }
+}

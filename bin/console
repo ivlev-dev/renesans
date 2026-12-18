@@ -1,0 +1,15 @@
+#!/usr/bin/env php
+<?php
+
+declare(strict_types=1);
+
+use Renesans\Application\Application;
+use Renesans\Console\ConsoleKernel;
+
+require dirname(__DIR__) . '/vendor/autoload.php';
+
+$application = new Application(dirname(__DIR__));
+$kernel = new ConsoleKernel($application);
+$argv = $_SERVER['argv'] ?? [];
+
+exit($kernel->run(is_array($argv) ? array_values(array_map('strval', $argv)) : []));

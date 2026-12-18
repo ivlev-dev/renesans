@@ -1,0 +1,256 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Renesans\Session;
+
+use InvalidArgumentException;
+
+final class FileSessionStore implements SessionStoreInterface
+{
+    private const string ID_CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-';
+
+    private const string FILE_SUFFIX = '.session';
+
+    private readonly string $directory;
+
+    /**
+     * @var \Closure(): int
+     */
+    private readonly \Closure $clock;
+
+    public function __construct(string $directory, ?\Closure $clock = null)
+    {
+        $normalized = rtrim($directory, '/\\');
+
+        if ($normalized === '') {
+            throw new InvalidArgumentException('Session directory must not be empty');
+        }
+
+        $this->directory = $normalized;
+        $this->clock = $clock ?? static fn (): int => time();
+        $this->ensureDirectory();
+    }
+
+    public function read(string $id): ?array
+    {
+        if (!self::isValidId($id)) {
+            return null;
+        }
+
+        $path = $this->pathForId($id);
+
+        if (!is_file($path)) {
+            return null;
+        }
+
+        $contents = @file_get_contents($path);
+
+        if ($contents === false) {
+            throw new SessionStoreException(sprintf('Unable to read session file: %s', $path));
+        }
+
+        $envelope = SessionCodec::decodeEnvelope($contents);
+
+        if ($envelope === null) {
+            @unlink($path);
+
+            return null;
+        }
+
+        if ($envelope['expiresAt'] <= $this->now()) {
+            @unlink($path);
+
+            return null;
+        }
+
+        return $envelope['data'];
+    }
+
+    public function write(string $id, array $data, int $ttlSeconds): void
+    {
+        self::assertValidId($id);
+
+        if ($ttlSeconds <= 0) {
+            throw new InvalidArgumentException('Session TTL must be positive');
+        }
+
+        $this->ensureDirectory();
+        $path = $this->pathForId($id);
+        $expiresAt = $this->now() + $ttlSeconds;
+
+        try {
+            $contents = SessionCodec::encodeEnvelope($data, $expiresAt);
+        } catch (InvalidArgumentException $error) {
+            throw new SessionStoreException('Unable to encode session data', 0, $error);
+        }
+
+        $temporary = $this->directory . \DIRECTORY_SEPARATOR . '.tmp-' . bin2hex(random_bytes(8));
+        $handle = @fopen($temporary, 'xb');
+
+        if ($handle === false) {
+            throw new SessionStoreException(sprintf('Unable to create temporary session file: %s', $temporary));
+        }
+
+        $closed = false;
+
+        try {
+            if (!@chmod($temporary, 0600)) {
+                throw new SessionStoreException(sprintf('Unable to set permissions on session file: %s', $temporary));
+            }
+
+            $length = strlen($contents);
+            $written = 0;
+
+            while ($written < $length) {
+                $chunk = @fwrite($handle, $written === 0 ? $contents : substr($contents, $written));
+
+                if ($chunk === false || $chunk === 0) {
+                    throw new SessionStoreException(sprintf('Unable to write session file: %s', $path));
+                }
+
+                $written += $chunk;
+            }
+
+            if (!@fflush($handle)) {
+                throw new SessionStoreException(sprintf('Unable to flush session file: %s', $path));
+            }
+
+            if (!@fclose($handle)) {
+                throw new SessionStoreException(sprintf('Unable to close session file: %s', $path));
+            }
+
+            $closed = true;
+
+            if (!@rename($temporary, $path)) {
+                throw new SessionStoreException(sprintf('Unable to move session file into place: %s', $path));
+            }
+        } catch (\Throwable $error) {
+            if (!$closed && is_resource($handle)) {
+                @fclose($handle);
+            }
+
+            if (is_file($temporary)) {
+                @unlink($temporary);
+            }
+
+            if ($error instanceof SessionStoreException) {
+                throw $error;
+            }
+
+            throw new SessionStoreException(sprintf('Unable to write session file: %s', $path), 0, $error);
+        }
+    }
+
+    public function destroy(string $id): void
+    {
+        self::assertValidId($id);
+        $path = $this->pathForId($id);
+
+        if (!is_file($path)) {
+            return;
+        }
+
+        if (!@unlink($path) && is_file($path)) {
+            throw new SessionStoreException(sprintf('Unable to delete session file: %s', $path));
+        }
+    }
+
+    public function gc(int $maxLifetimeSeconds): int
+    {
+        if ($maxLifetimeSeconds < 0) {
+            throw new InvalidArgumentException('Session GC max lifetime must not be negative');
+        }
+
+        $entries = @scandir($this->directory);
+
+        if ($entries === false) {
+            throw new SessionStoreException(sprintf('Unable to scan session directory: %s', $this->directory));
+        }
+
+        $now = $this->now();
+        $removed = 0;
+
+        foreach ($entries as $entry) {
+            if (!str_ends_with($entry, self::FILE_SUFFIX)) {
+                continue;
+            }
+
+            $id = substr($entry, 0, -strlen(self::FILE_SUFFIX));
+
+            if (!self::isValidId($id)) {
+                continue;
+            }
+
+            $path = $this->directory . \DIRECTORY_SEPARATOR . $entry;
+
+            if (!is_file($path)) {
+                continue;
+            }
+
+            $contents = @file_get_contents($path);
+
+            if ($contents === false) {
+                throw new SessionStoreException(sprintf('Unable to read session file: %s', $path));
+            }
+
+            $envelope = SessionCodec::decodeEnvelope($contents);
+            $remove = false;
+
+            if ($envelope === null || $envelope['expiresAt'] <= $now) {
+                $remove = true;
+            } else {
+                $mtime = @filemtime($path);
+
+                if ($mtime !== false && $mtime <= $now - $maxLifetimeSeconds) {
+                    $remove = true;
+                }
+            }
+
+            if ($remove && @unlink($path)) {
+                $removed++;
+            }
+        }
+
+        return $removed;
+    }
+
+    private function ensureDirectory(): void
+    {
+        if (!is_dir($this->directory)) {
+            if (!@mkdir($this->directory, 0700, true) && !is_dir($this->directory)) {
+                throw new SessionStoreException(sprintf('Unable to create session directory: %s', $this->directory));
+            }
+
+            @chmod($this->directory, 0700);
+        }
+
+        if (!is_writable($this->directory)) {
+            throw new SessionStoreException(sprintf('Session directory is not writable: %s', $this->directory));
+        }
+    }
+
+    private function pathForId(string $id): string
+    {
+        return $this->directory . \DIRECTORY_SEPARATOR . $id . self::FILE_SUFFIX;
+    }
+
+    private function now(): int
+    {
+        return ($this->clock)();
+    }
+
+    private static function isValidId(string $id): bool
+    {
+        $length = strlen($id);
+
+        return $length >= 1 && $length <= 128 && strspn($id, self::ID_CHARS) === $length;
+    }
+
+    private static function assertValidId(string $id): void
+    {
+        if (!self::isValidId($id)) {
+            throw new InvalidSessionException('Invalid session ID');
+        }
+    }
+}

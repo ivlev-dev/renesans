@@ -1,0 +1,576 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Renesans\Redis;
+
+use Renesans\Coroutine\Coroutine;
+use Renesans\EventLoop\EventLoop;
+use Renesans\EventLoop\Loop;
+use Renesans\Redis\Exception\CommandException;
+use Renesans\Redis\Exception\ConnectionException;
+use Renesans\Redis\Exception\CoroutineRequiredException;
+use Renesans\Redis\Exception\TimeoutException;
+use Renesans\Redis\Internal\IncompleteFrameException;
+use Renesans\Redis\Internal\Io;
+use Renesans\Redis\Internal\ProtocolException;
+use Renesans\Redis\Internal\RespDecoder;
+use Renesans\Redis\Internal\RespEncoder;
+use Renesans\Redis\Internal\RespError;
+use Renesans\Redis\Internal\RespPush;
+
+final class RedisConnection
+{
+    private const READ_CHUNK_SIZE = 65536;
+
+    private const WRITE_CHUNK_SIZE = 65536;
+
+    /** @var resource|null */
+    private mixed $stream;
+
+    private string $buffer = '';
+
+    private int $bufferOffset = 0;
+
+    private bool $closed = false;
+
+    private bool $subscribed = false;
+
+    private function __construct(
+        mixed $stream,
+        private readonly RedisOptions $options,
+        EventLoop $loop,
+    ) {
+        unset($loop);
+        if (!is_resource($stream)) {
+            throw new \InvalidArgumentException('Stream must be a valid resource');
+        }
+
+        $this->stream = $stream;
+        stream_set_blocking($this->stream, false);
+    }
+
+    public static function connect(RedisOptions $options, ?EventLoop $loop = null): self
+    {
+        self::requireCoroutine();
+        $loop ??= Coroutine::requireCurrent()->getLoop();
+        $deadline = self::deadlineAfter($options->connectTimeout);
+        $context = stream_context_create([
+            'socket' => [
+                'tcp_nodelay' => true,
+            ],
+        ]);
+        $errno = 0;
+        $errstr = '';
+        $address = sprintf('tcp://%s:%d', $options->host, $options->port);
+        $stream = @stream_socket_client(
+            $address,
+            $errno,
+            $errstr,
+            0.0,
+            STREAM_CLIENT_CONNECT | STREAM_CLIENT_ASYNC_CONNECT,
+            $context,
+        );
+
+        if ($stream === false) {
+            throw new ConnectionException(
+                sprintf('Failed to connect to Redis at %s: [%d] %s', $address, $errno, $errstr),
+            );
+        }
+
+        try {
+            stream_set_blocking($stream, false);
+            Io::await(false, $stream, $deadline, 'Redis connection timed out');
+
+            if (@stream_socket_get_name($stream, true) === false) {
+                throw new ConnectionException(sprintf('Failed to connect to Redis at %s', $address));
+            }
+        } catch (\Throwable $error) {
+            if (is_resource($stream)) {
+                @fclose($stream);
+            }
+
+            if ($error instanceof ConnectionException) {
+                throw $error;
+            }
+
+            throw new ConnectionException('Failed to connect to Redis: ' . $error->getMessage(), 0, $error);
+        }
+
+        $connection = new self($stream, $options, $loop);
+
+        try {
+            $connection->handshake();
+        } catch (\Throwable $error) {
+            $connection->close();
+
+            if ($error instanceof ConnectionException) {
+                throw $error;
+            }
+
+            throw new ConnectionException('Redis handshake failed: ' . $error->getMessage(), 0, $error);
+        }
+
+        return $connection;
+    }
+
+    public function command(string $name, mixed ...$args): mixed
+    {
+        self::requireCoroutine();
+        $this->ensureOpen();
+        $this->ensureNotSubscribed();
+        $deadline = self::deadlineAfter($this->options->commandTimeout);
+        $this->writeAll(RespEncoder::encodeCommand($name, $args), $deadline);
+        $reply = $this->readReply($deadline);
+
+        if ($reply instanceof RespError) {
+            throw $reply->toException();
+        }
+
+        return $reply;
+    }
+
+    /**
+     * @param array<array-key, mixed> $commands
+     * @return list<mixed>
+     */
+    public function pipeline(array $commands): array
+    {
+        self::requireCoroutine();
+        $this->ensureOpen();
+        $this->ensureNotSubscribed();
+
+        if ($commands === []) {
+            return [];
+        }
+
+        $payload = '';
+        $count = 0;
+
+        foreach ($commands as $command) {
+            $payload .= $this->encodeCommandList($command);
+            $count++;
+        }
+
+        $deadline = self::deadlineAfter($this->options->commandTimeout);
+        $this->writeAll($payload, $deadline);
+        $results = [];
+
+        for ($index = 0; $index < $count; $index++) {
+            $reply = $this->readReply($deadline);
+            $results[] = $reply instanceof RespError ? $reply->toException() : $reply;
+        }
+
+        return $results;
+    }
+
+    /**
+     * @param callable(RedisTransaction): void $callback
+     * @return list<mixed>
+     */
+    public function multi(callable $callback): array
+    {
+        self::requireCoroutine();
+        $this->ensureOpen();
+        $this->ensureNotSubscribed();
+        $deadline = self::deadlineAfter($this->options->commandTimeout);
+        $this->writeAll(RespEncoder::encodeCommand('MULTI'), $deadline);
+        $reply = $this->readReply($deadline);
+
+        if ($reply instanceof RespError) {
+            throw $reply->toException();
+        }
+
+        $transaction = new RedisTransaction();
+
+        try {
+            $callback($transaction);
+        } catch (\Throwable $error) {
+            try {
+                $discardDeadline = self::deadlineAfter($this->options->commandTimeout);
+                $this->writeAll(RespEncoder::encodeCommand('DISCARD'), $discardDeadline);
+                $this->readReply($discardDeadline);
+            } catch (\Throwable) {
+                $this->close();
+            }
+
+            throw $error;
+        }
+
+        $commands = $transaction->commands();
+        $payload = '';
+
+        foreach ($commands as $command) {
+            $payload .= RespEncoder::encodeCommandList($command);
+        }
+
+        $payload .= RespEncoder::encodeCommand('EXEC');
+        $this->writeAll($payload, $deadline);
+
+        foreach ($commands as $ignored) {
+            $this->readReply($deadline);
+        }
+
+        $reply = $this->readReply($deadline);
+
+        if ($reply instanceof RespError) {
+            throw $reply->toException();
+        }
+
+        if ($reply === null) {
+            return [];
+        }
+
+        if (!is_array($reply)) {
+            throw new ConnectionException('Unexpected EXEC reply from Redis');
+        }
+
+        $results = [];
+
+        foreach ($reply as $item) {
+            $results[] = $item instanceof RespError ? $item->toException() : $item;
+        }
+
+        return $results;
+    }
+
+    /**
+     * @param array<array-key, mixed> $channels
+     * @param callable(string, string): mixed $callback
+     */
+    public function subscribe(array $channels, callable $callback): void
+    {
+        self::requireCoroutine();
+        $this->ensureOpen();
+
+        if ($channels === []) {
+            throw new \InvalidArgumentException('At least one Redis channel must be provided');
+        }
+
+        $args = [];
+
+        foreach ($channels as $channel) {
+            if (!is_string($channel) || $channel === '') {
+                throw new \InvalidArgumentException('Redis channel names must be non-empty strings');
+            }
+
+            $args[] = $channel;
+        }
+
+        $deadline = self::deadlineAfter($this->options->commandTimeout);
+        $this->writeAll(RespEncoder::encodeCommand('SUBSCRIBE', $args), $deadline);
+        $this->subscribed = true;
+
+        while (true) {
+            if ($this->isClosed()) {
+                return;
+            }
+
+            $deadline = self::deadlineAfter($this->options->commandTimeout);
+
+            try {
+                $frame = $this->readFrame($deadline);
+            } catch (TimeoutException $error) {
+                $this->close();
+                throw $error;
+            } catch (ConnectionException) {
+                return;
+            }
+
+            if ($frame instanceof RespError) {
+                throw $frame->toException();
+            }
+
+            if ($frame instanceof RespPush) {
+                $frame = $frame->items;
+            }
+
+            if (!is_array($frame) || $frame === []) {
+                continue;
+            }
+
+            $kind = $frame[0] ?? null;
+
+            if (!is_string($kind)) {
+                continue;
+            }
+
+            $kind = strtolower($kind);
+
+            if ($kind === 'message' && isset($frame[1], $frame[2])) {
+                $result = $callback((string) $frame[1], (string) $frame[2]);
+
+                if ($result === false) {
+                    return;
+                }
+            } elseif ($kind === 'pmessage' && isset($frame[1], $frame[2], $frame[3])) {
+                $result = $callback((string) $frame[2], (string) $frame[3]);
+
+                if ($result === false) {
+                    return;
+                }
+            }
+        }
+    }
+
+    public function close(): void
+    {
+        if ($this->closed) {
+            return;
+        }
+
+        $this->closed = true;
+        $this->buffer = '';
+        $this->bufferOffset = 0;
+        $stream = $this->stream;
+        $this->stream = null;
+
+        if (is_resource($stream)) {
+            @fclose($stream);
+        }
+    }
+
+    public function isClosed(): bool
+    {
+        return $this->closed || !is_resource($this->stream);
+    }
+
+    public function isSubscribed(): bool
+    {
+        return $this->subscribed;
+    }
+
+    private function handshake(): void
+    {
+        $credentialsProvided = ($this->options->password !== null && $this->options->password !== '')
+            || ($this->options->username !== null && $this->options->username !== '');
+
+        if ($credentialsProvided) {
+            try {
+                if ($this->options->username !== null && $this->options->username !== '') {
+                    $this->command('AUTH', $this->options->username, $this->options->password ?? '');
+                } else {
+                    $this->command('AUTH', $this->options->password ?? '');
+                }
+            } catch (CommandException $error) {
+                throw new ConnectionException('Redis authentication failed: ' . $error->getMessage(), 0, $error);
+            }
+        }
+
+        try {
+            $this->command('HELLO', 3);
+        } catch (CommandException) {
+        }
+
+        if ($this->options->database !== 0) {
+            try {
+                $this->command('SELECT', $this->options->database);
+            } catch (CommandException $error) {
+                throw new ConnectionException('Redis SELECT failed: ' . $error->getMessage(), 0, $error);
+            }
+        }
+
+        try {
+            $this->command('CLIENT', 'SETNAME', $this->options->clientName);
+        } catch (CommandException) {
+        } catch (ConnectionException $error) {
+            if ($error instanceof TimeoutException || $this->isClosed()) {
+                throw $error;
+            }
+        }
+    }
+
+    /**
+     * @param mixed $command
+     */
+    private function encodeCommandList(mixed $command): string
+    {
+        if (!is_array($command) || $command === [] || !array_is_list($command)) {
+            throw new \InvalidArgumentException('Pipeline command must be a non-empty list of arguments');
+        }
+
+        return RespEncoder::encodeCommandList($command);
+    }
+
+    private function readReply(int $deadline): mixed
+    {
+        while (true) {
+            $value = $this->readFrame($deadline);
+
+            if ($value instanceof RespPush) {
+                continue;
+            }
+
+            return $value;
+        }
+    }
+
+    private function readFrame(int $deadline): mixed
+    {
+        while (true) {
+            if ($this->isClosed()) {
+                throw new ConnectionException('Redis connection is closed');
+            }
+
+            $length = strlen($this->buffer);
+
+            if ($this->bufferOffset >= $length) {
+                $this->buffer = '';
+                $this->bufferOffset = 0;
+                $this->fill($deadline);
+                continue;
+            }
+
+            try {
+                $end = $this->bufferOffset;
+                $value = RespDecoder::decode($this->buffer, $this->bufferOffset, $end);
+                $this->bufferOffset = $end;
+
+                if ($this->bufferOffset >= $length) {
+                    $this->buffer = '';
+                    $this->bufferOffset = 0;
+                } elseif ($this->bufferOffset > self::READ_CHUNK_SIZE) {
+                    $this->buffer = substr($this->buffer, $this->bufferOffset);
+                    $this->bufferOffset = 0;
+                }
+
+                return $value;
+            } catch (IncompleteFrameException) {
+                $this->fill($deadline);
+            } catch (ProtocolException $error) {
+                $this->close();
+
+                throw new ConnectionException('Invalid RESP frame: ' . $error->getMessage(), 0, $error);
+            }
+        }
+    }
+
+    private function fill(int $deadline): void
+    {
+        while (true) {
+            if ($this->closed) {
+                throw new ConnectionException('Redis connection is closed');
+            }
+
+            $stream = $this->stream;
+
+            if (!is_resource($stream)) {
+                $this->closed = true;
+
+                throw new ConnectionException('Redis connection is closed');
+            }
+
+            $chunk = @fread($stream, self::READ_CHUNK_SIZE);
+
+            if ($chunk === false) {
+                $this->close();
+
+                throw new ConnectionException('Failed to read from Redis connection');
+            }
+
+            if ($chunk !== '') {
+                $this->buffer .= $chunk;
+
+                return;
+            }
+
+            if (feof($stream)) {
+                $this->close();
+
+                throw new ConnectionException('Redis connection closed by peer');
+            }
+
+            try {
+                Io::await(true, $stream, $deadline, 'Redis read timed out');
+            } catch (TimeoutException $error) {
+                $this->close();
+                throw $error;
+            } catch (ConnectionException $error) {
+                $this->close();
+                throw $error;
+            }
+        }
+    }
+
+    private function writeAll(string $data, int $deadline): void
+    {
+        $total = strlen($data);
+
+        if ($total === 0) {
+            return;
+        }
+
+        $offset = 0;
+
+        while ($offset < $total) {
+            if ($this->closed) {
+                throw new ConnectionException('Redis connection is closed');
+            }
+
+            $stream = $this->stream;
+
+            if (!is_resource($stream)) {
+                $this->closed = true;
+
+                throw new ConnectionException('Redis connection is closed');
+            }
+
+            $chunk = $offset === 0 ? $data : substr($data, $offset, self::WRITE_CHUNK_SIZE);
+            $written = @fwrite($stream, $chunk);
+
+            if ($written === false) {
+                $this->close();
+
+                throw new ConnectionException('Failed to write to Redis connection');
+            }
+
+            if ($written > 0) {
+                $offset += $written;
+
+                continue;
+            }
+
+            if (feof($stream)) {
+                $this->close();
+
+                throw new ConnectionException('Redis connection closed by peer');
+            }
+
+            try {
+                Io::await(false, $stream, $deadline, 'Redis write timed out');
+            } catch (TimeoutException $error) {
+                $this->close();
+                throw $error;
+            } catch (ConnectionException $error) {
+                $this->close();
+                throw $error;
+            }
+        }
+    }
+
+    private function ensureOpen(): void
+    {
+        if ($this->isClosed()) {
+            throw new ConnectionException('Redis connection is closed');
+        }
+    }
+
+    private function ensureNotSubscribed(): void
+    {
+        if ($this->subscribed) {
+            throw new ConnectionException('Redis connection is in subscribe mode');
+        }
+    }
+
+    private static function requireCoroutine(): void
+    {
+        if (Coroutine::getCurrent() === null) {
+            throw new CoroutineRequiredException('Redis connection operations must be called inside a coroutine');
+        }
+    }
+
+    private static function deadlineAfter(float $seconds): int
+    {
+        return hrtime(true) + (int) ($seconds * 1_000_000_000);
+    }
+}

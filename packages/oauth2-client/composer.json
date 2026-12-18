@@ -1,0 +1,25 @@
+{
+    "name": "renesans/oauth2-client",
+    "description": "Renesans PSR-18 OAuth2 client with authorization code PKCE, refresh rotation and token storage",
+    "type": "library",
+    "license": "proprietary",
+    "version": "0.1.0",
+    "require": {
+        "php": "^8.6",
+        "psr/http-client": "^1.0",
+        "psr/http-message": "^2.0",
+        "renesans/http-message": "^0.1.0",
+        "renesans/jwt": "^0.1.0",
+        "renesans/redis": "^0.1.0"
+    },
+    "autoload": {
+        "psr-4": {
+            "Renesans\\OAuth2\\Client\\": "src/"
+        }
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "Renesans\\OAuth2\\Client\\Tests\\": "tests/"
+        }
+    }
+}

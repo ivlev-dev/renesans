@@ -1,0 +1,5 @@
+/vendor/
+/.env
+/.phpunit.cache/
+/storage/*
+!/storage/.gitignore

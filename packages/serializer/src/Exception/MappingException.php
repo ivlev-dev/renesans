@@ -1,0 +1,11 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Renesans\Serializer\Exception;
+
+use RuntimeException;
+
+final class MappingException extends RuntimeException
+{
+}

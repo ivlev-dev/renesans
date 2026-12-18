@@ -1,0 +1,326 @@
+# OAuth 2.0 и OpenID Connect
+
+Пакеты: [`renesans/oauth2-server`](../../packages/oauth2-server/README.md),
+[`renesans/oauth2-client`](../../packages/oauth2-client/README.md),
+[`renesans/oidc`](../../packages/oidc/README.md),
+[`renesans/jwt`](../../packages/jwt/README.md),
+[`renesans/auth-storage`](../../packages/auth-storage/README.md).
+
+## OAuth2 server
+
+```php
+<?php
+
+declare(strict_types=1);
+
+use Renesans\OAuth2\Server\Authorization\AuthorizationEndpoint;
+use Renesans\OAuth2\Server\Authorization\AuthorizationRequest;
+use Renesans\OAuth2\Server\Authorization\AuthorizationRequestResult;
+use Renesans\OAuth2\Server\Model\Client;
+use Renesans\OAuth2\Server\OAuth2Server;
+use Renesans\OAuth2\Server\ServerOptions;
+use Renesans\OAuth2\Server\Store\InMemoryAccessTokenStore;
+use Renesans\OAuth2\Server\Store\InMemoryAuthorizationCodeStore;
+use Renesans\OAuth2\Server\Store\InMemoryClientStore;
+use Renesans\OAuth2\Server\Store\InMemoryRefreshTokenStore;
+
+$clock = static fn (): int => time();
+$options = new ServerOptions(
+    issuer: 'https://auth.example.com',
+    accessTokenTtl: 3600,
+    refreshTokenTtl: 2592000,
+    authorizationCodeTtl: 600,
+    enableRefreshRotation: true,
+    clock: $clock,
+);
+
+$clients = new InMemoryClientStore();
+$clients->addClient(Client::confidential(
+    clientId: 'web-app',
+    secret: 'app-secret',
+    redirectUris: ['https://client.example/callback'],
+    scopes: ['openid', 'profile', 'email'],
+    allowedGrantTypes: ['authorization_code', 'refresh_token'],
+));
+$clients->addClient(Client::public(
+    clientId: 'spa',
+    redirectUris: ['https://spa.example/callback'],
+    scopes: ['read', 'write'],
+    allowedGrantTypes: ['authorization_code', 'refresh_token'],
+));
+$clients->addClient(Client::confidential(
+    clientId: 'service',
+    secret: 'service-secret',
+    scopes: ['read', 'write'],
+    allowedGrantTypes: ['client_credentials'],
+));
+
+$codes = new InMemoryAuthorizationCodeStore($clock);
+$accessTokens = new InMemoryAccessTokenStore($clock);
+$refreshTokens = new InMemoryRefreshTokenStore($clock);
+
+$server = new OAuth2Server($clients, $codes, $accessTokens, $refreshTokens, $options);
+
+$tokenEndpoint = $server->tokenEndpoint();
+$revocationEndpoint = $server->revocationEndpoint();
+$introspectionEndpoint = $server->introspectionEndpoint();
+$middleware = $server->bearerMiddleware(['read']);
+$metadata = $server->metadata(
+    'https://auth.example.com',
+    'https://auth.example.com/authorize',
+    'https://auth.example.com/token',
+    'https://auth.example.com/revoke',
+    'https://auth.example.com/introspect',
+    'https://auth.example.com/.well-known/jwks.json',
+    ['openid', 'profile', 'email', 'read', 'write'],
+);
+
+$authEndpoint = AuthorizationEndpoint::withDecision(
+    $clients,
+    $codes,
+    $options,
+    static function (AuthorizationRequest $request): AuthorizationRequestResult {
+        return AuthorizationRequestResult::approve(
+            userId: 'user-1',
+            scopes: $request->scopes,
+            authTime: time(),
+        );
+    },
+);
+```
+
+Возможности:
+
+- `authorization_code` с обязательным PKCE (`S256`/`plain`) для public-клиентов, одноразовые коды,
+  точное сравнение `redirect_uri`;
+- `refresh_token` с ротацией и отзывом всего семейства при повторном использовании;
+- `client_credentials` только для confidential-клиентов;
+- `RevocationEndpoint` (RFC 7009) и `IntrospectionEndpoint` (RFC 7662);
+- `BearerTokenMiddleware` с проверкой scopes, `401`/`403` и `WWW-Authenticate`;
+- опциональные JWT access-токены через `jwtManager`/`jwtAlgorithm` в `ServerOptions`;
+- discovery-документ RFC 8414 (`metadata()`/`ServerMetadata`).
+
+В хранилище сохраняются только SHA-256 хеши кодов/токенов и `secretHash` клиентов. Production-хранилища:
+`RedisClientStore`, `RedisAuthorizationCodeStore`, `RedisAccessTokenStore`, `RedisRefreshTokenStore`
+или `Database*Store` из `renesans/auth-storage`. JWT access-токен всё равно сохраняется в
+`AccessTokenStore` (по хешу/`jti`), чтобы работали revocation и introspection.
+
+## OAuth2 client
+
+```php
+<?php
+
+declare(strict_types=1);
+
+use Renesans\Http\Client\HttpClient;
+use Renesans\OAuth2\Client\InMemoryAuthorizationStateStore;
+use Renesans\OAuth2\Client\InMemoryTokenStore;
+use Renesans\OAuth2\Client\OAuth2Client;
+use Renesans\OAuth2\Client\OAuth2ClientOptions;
+use Renesans\OAuth2\Client\OAuth2Token;
+use Renesans\Http\Message\Request;
+
+$httpClient = new HttpClient();
+$options = new OAuth2ClientOptions(
+    clientId: 'web-app',
+    clientSecret: 'app-secret',
+    redirectUri: 'https://app.example.com/callback',
+    authorizationEndpoint: 'https://auth.example.com/authorize',
+    tokenEndpoint: 'https://auth.example.com/token',
+    revocationEndpoint: 'https://auth.example.com/revoke',
+    introspectionEndpoint: 'https://auth.example.com/introspect',
+    scopes: ['openid', 'profile'],
+    tokenEndpointAuthMethod: 'client_secret_basic',
+    leeway: 30,
+);
+
+$client = new OAuth2Client(
+    $options,
+    $httpClient,
+    new InMemoryAuthorizationStateStore(ttl: 600),
+    new InMemoryTokenStore(),
+);
+
+$authRequest = $client->createAuthorizationUrl();
+$token = $client->exchangeAuthorizationCode($_GET['code'] ?? '', $_GET['state'] ?? '');
+$refreshed = $client->refreshToken($token);
+$serviceToken = $client->clientCredentials(['api:read']);
+
+$client->revokeToken($token, 'access_token');
+$info = $client->introspectToken($token->accessToken);
+
+$response = $client->sendAuthorizedRequest(new Request('GET', 'https://api.example.com/me'));
+```
+
+`createAuthorizationUrl()` (или `buildAuthorizationUrl()` из README) генерирует PKCE verifier,
+`code_challenge`, state и сохраняет их для одноразового `consume()`. `sendAuthorizedRequest()`
+подставляет Bearer-токен, обновляет истёкший токен с учётом `leeway` и при `401` делает одно
+обновление и один повтор запроса. Для production доступны `RedisAuthorizationStateStore` и
+`RedisTokenStore`, а также SQL-реализации.
+
+## OIDC relying party
+
+```php
+<?php
+
+declare(strict_types=1);
+
+use Renesans\Oidc\Client\OidcClient;
+use Renesans\Oidc\Client\OidcOptions;
+
+$options = new OidcOptions(
+    issuer: 'https://auth.example.com',
+    clientId: 'web-app',
+    clientSecret: 'app-secret',
+    redirectUri: 'https://app.example.com/callback',
+    scopes: ['openid', 'profile', 'email'],
+    postLogoutRedirectUri: 'https://app.example.com/logout',
+);
+
+$client = new OidcClient($options, $httpClient);
+
+$auth = $client->createAuthorizationUrl();
+$url = $auth->url;
+
+$result = $client->exchangeAuthorizationCode($_GET['code'] ?? '', $_GET['state'] ?? '');
+$claims = $result->claims;
+$token = $result->token;
+
+$userinfo = $client->fetchUserInfo($token);
+$refreshed = $client->refreshToken($token);
+$logoutUrl = $client->buildEndSessionUrl($result->idToken(), null, 'logout-state');
+```
+
+`OidcClient` самостоятельно выполняет discovery (`${issuer}/.well-known/openid-configuration`) с
+кешем, генерирует `state`/`nonce`/PKCE, проверяет ID Token по JWKS (подпись, `iss`, `aud`/`azp`,
+`exp`/`iat`/`nbf`, `nonce`, `at_hash`/`c_hash`, `max_age`), загружает UserInfo и строит end-session
+URL. При неизвестном `kid` выполняется одно принудительное обновление JWKS. Redis-кеши:
+`RedisOidcAuthorizationStateStore`, `RedisDiscoveryCache`, `RedisJwksCache`.
+
+## OIDC provider
+
+```php
+<?php
+
+declare(strict_types=1);
+
+use Renesans\Jwt\JwtManager;
+use Renesans\Jwt\JwtOptions;
+use Renesans\OAuth2\Server\OAuth2Server;
+use Renesans\OAuth2\Server\ServerOptions;
+use Renesans\Oidc\Provider\InMemoryUserInfoProvider;
+use Renesans\Oidc\Provider\OidcProvider;
+use Renesans\Oidc\Provider\OidcProviderOptions;
+
+$providerOptions = OidcProviderOptions::fromKey(
+    issuer: 'https://auth.example.com',
+    key: $rsaKey,
+    userInfoProvider: new InMemoryUserInfoProvider([
+        'user-1' => ['name' => 'Alice', 'email' => 'alice@example.com'],
+    ]),
+    signingAlgorithm: 'RS256',
+);
+$provider = new OidcProvider($providerOptions);
+
+$oauth2Options = new ServerOptions(
+    issuer: 'https://auth.example.com',
+    allowedScopes: ['openid', 'profile', 'email'],
+    idTokenProvider: $provider->idTokenProvider(),
+);
+$oauth2Server = new OAuth2Server(
+    $clients,
+    $codes,
+    $accessTokens,
+    $refreshTokens,
+    $oauth2Options,
+);
+
+$discoveryHandler = $provider->discoveryHandler();
+$jwksHandler = $provider->jwksHandler();
+$userInfoHandler = $provider->userInfoHandler($accessTokens, $oauth2Options);
+```
+
+Провайдер отдаёт `/.well-known/openid-configuration`, `/.well-known/jwks.json` (с `ETag`/`304`),
+`/userinfo` (Bearer или form `access_token` для POST, требует scope `openid`) и выпускает ID Token
+через хук `IdTokenProviderInterface` в `OAuth2Server` для `authorization_code` и `refresh_token`
+(если в scope есть `openid`). Поддерживаются RS*/ES*/EdDSA.
+
+## Advanced flows: device grant, PAR, DPoP, JAR/JARM
+
+OAuth2 server поддерживает расширенные RFC помимо базовых grants; опции включаются через
+`ServerOptions` и `OAuth2Server`:
+
+- **Device Authorization Grant (RFC 8628)** — опции `deviceCodeTtl`, `devicePollingInterval`,
+  `deviceVerificationUri`; grant `urn:ietf:params:oauth:grant-type:device_code` в
+  `allowedGrantTypes` клиента. Эндпоинты: `$server->deviceAuthorizationEndpoint()`,
+  `$server->deviceVerificationEndpoint($rateLimiter)`; `DeviceAuthorizationService` создаёт
+  device/user-коды, подтверждает/отклоняет их, `TokenEndpoint` отвечает
+  `authorization_pending`/`slow_down`/`access_denied`/`expired_token` и выдаёт токены после
+  approval. Хранилище — `InMemoryDeviceCodeStore` или `RedisDeviceCodeStore`.
+- **Pushed Authorization Requests (RFC 9126)** — `$server->pushedAuthorizationEndpoint()`
+  (`POST` с аутентификацией клиента, возвращает `201` с `request_uri` и `expires_in`),
+  `AuthorizationEndpoint` принимает только `client_id` + `request_uri` и одноразово потребляет
+  запись; `requirePushedAuthorizationRequests: true` в `ServerOptions`/`Client` запрещает обычные
+  authorization requests. TTL — `pushedAuthorizationRequestTtl` (по умолчанию 90 секунд),
+  хранилища — `InMemoryPushedAuthorizationRequestStore`/`RedisPushedAuthorizationRequestStore`.
+- **DPoP (RFC 9449)** — `DpopKeyThumbprint` (RFC 7638 `jkt`), `DpopProof::verify()` (асимметричные
+  `ES*`/`RS*`/`EdDSA`, `typ=dpop+jwt`, проверка `htm`/`htu`/`iat`/`jti`/`nonce`/`ath`),
+  `DpopProofVerifier` с replay-защитой (`InMemoryDpopReplayStore`/`RedisDpopReplayStore`). При
+  заголовке `DPoP` `TokenEndpoint` выдаёт `token_type: "DPoP"`, сохраняет `dpopJkt` и добавляет
+  `cnf.jkt` в JWT; `$server->dpopMiddleware(['read'])` требует `Authorization: DPoP` + proof, а
+  `BearerTokenMiddleware` отклоняет DPoP-bound токены.
+- **JAR / JARM (RFC 9101 / RFC 9205)** — `RequestObjectValidator` проверяет подписанный `request`
+  JWT по ключам `Client::$jwks` (`iss`/`client_id`/`aud`/`exp`/`iat`/`nbf`, одноразовость `jti`,
+  запрет вложенных `request`/`request_uri`), `AuthorizationEndpoint` принимает `request` и
+  `response_mode` `query`/`fragment`/`form_post` и JWT-варианты `*.jwt`/`jwt` через
+  `JarmResponder`; подпись ответов задаётся `authorizationResponseJwtManager`,
+  `authorizationResponseSigningAlgorithm` и `authorizationResponseTtl`.
+
+```php
+<?php
+
+declare(strict_types=1);
+
+use Renesans\Jwt\JwtManager;
+use Renesans\OAuth2\Server\ServerOptions;
+
+$options = new ServerOptions(
+    issuer: 'https://auth.example.com',
+    clock: $clock,
+    deviceCodeTtl: 600,
+    devicePollingInterval: 5,
+    deviceVerificationUri: 'https://auth.example.com/device',
+    pushedAuthorizationRequestTtl: 90,
+    requirePushedAuthorizationRequests: true,
+    dpopProofLifetime: 300,
+    authorizationResponseJwtManager: $jarmJwtManager,
+    authorizationResponseSigningAlgorithm: 'RS256',
+);
+$server = new OAuth2Server($clients, $codes, $accessTokens, $refreshTokens, $options);
+$deviceEndpoint = $server->deviceAuthorizationEndpoint();
+$verificationEndpoint = $server->deviceVerificationEndpoint();
+$pushedEndpoint = $server->pushedAuthorizationEndpoint();
+$dpopMiddleware = $server->dpopMiddleware(['read']);
+```
+
+`ServerMetadata`/`$server->metadata()` отражают `device_authorization_endpoint`,
+`device_verification_endpoint`, `pushed_authorization_request_endpoint`,
+`require_pushed_authorization_requests`, `grant_types_supported`, `response_modes_supported`,
+`request_parameter_supported`, `request_uri_parameter_supported`,
+`authorization_signing_alg_values_supported` и `dpop_signing_alg_values_supported`. Для
+распределённого развёртывания используйте Redis/SQL-хранилища device/PAR/DPoP replay, а
+`packages/oauth2-server/tests` покрывает `DeviceAuthorizationFlowTest`,
+`PushedAuthorizationFlowTest`, `DpopFlowTest`, `JarJarmFlowTest`, `FuzzSecurityTest` и
+`RedisAdvancedStoreTest`.
+
+## Хранилища
+
+`AuthSchema` из `renesans/auth-storage` создаёт таблицы для OAuth2 server/client, OIDC state/кешей
+и остальных auth-сущностей: `oauth2_clients`, `oauth2_authorization_codes`, `oauth2_access_tokens`,
+`oauth2_refresh_tokens`, `oauth2_client_states`, `oauth2_client_tokens`, `oidc_client_states`,
+`oidc_discovery_cache`, `oidc_jwks_cache` и др. SQL-реализации атомарны: `consume` кодов/состояний
+выполняется условным удалением/обновлением в транзакции, отзыв семейства — по `family_id`.
+
+См. также [`packages/oidc/README.md`](../../packages/oidc/README.md),
+[`packages/oauth2-server/README.md`](../../packages/oauth2-server/README.md),
+[`packages/oauth2-client/README.md`](../../packages/oauth2-client/README.md).

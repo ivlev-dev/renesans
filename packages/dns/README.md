@@ -1,0 +1,94 @@
+# renesans/dns
+
+DNS wire-кодек и корутиновый UDP/TCP-клиент поверх `renesans/event-loop` и `renesans/coroutine`: сообщения с EDNS0, основные типы записей, повторы, TCP-fallback для усечённых ответов.
+
+## Установка
+
+```bash
+composer require renesans/dns
+```
+
+## Быстрый старт
+
+```php
+<?php
+
+declare(strict_types=1);
+
+use Renesans\Coroutine\Future;
+use Renesans\Dns\DnsClient;
+use Renesans\Dns\DnsClientOptions;
+use Renesans\Dns\RecordType;
+use Renesans\EventLoop\Loop;
+use function Renesans\Coroutine\async;
+
+$client = new DnsClient(
+    '127.0.0.1:53',
+    new DnsClientOptions(timeout: 2.0, retries: 1, tcpFallbackOnTruncated: true),
+);
+
+$future = async(static function () use ($client): array {
+    $addresses = $client->resolve('example.com', RecordType::A);
+    $response = $client->query('example.com', RecordType::MX);
+
+    return [$addresses, $response->rcode, $response->answers];
+});
+
+Loop::run();
+[$addresses, $rcode, $answers] = $future->await();
+```
+
+`query()`/`resolve()` выполняются только внутри корутины; вне её — `LogicException`.
+
+## DnsClient
+
+[`DnsClient`](src/DnsClient.php):
+
+- Конструктор `new DnsClient(string $nameserver, ?DnsClientOptions $options = null, ?EventLoop $loop = null)`. `$nameserver` — IPv4, hostname, IPv6 в скобках `[::1]:5353` либо без скобок; можно указать порт через `host:port`, иначе берётся `options->port`. Невалидный адрес/порт — `InvalidArgumentException`.
+- `query(string $name, RecordType|int $type = RecordType::A, ?int $id = null): Message` — отправляет запрос по UDP (ID генерируется случайно, если не передан) и возвращает раскодированный ответ. Ответы с чужим ID или не-ответы игнорируются до таймаута. Ошибки DNS в ответе (NXDOMAIN, SERVFAIL и т.п.) **не** бросаются исключением — проверяйте `rcode`/`getRcode()`.
+- `resolve(string $name, RecordType|int $type = RecordType::A): array` — выбирает из `answers` строковые значения записей A/AAAA.
+- `getOptions(): DnsClientOptions`, `getNameserver(): string` (`host:port`).
+- Повторы: всего `retries + 1` попыток по UDP; после исчерпания — `TransportException` с предыдущим `TimeoutException`/`TransportException`.
+- EDNS0: если `useEdns` и `udpPayloadSize > 512`, в additional добавляется OPT-запись с `class = udpPayloadSize`.
+- Если пришёл ответ с `tc = true` и `tcpFallbackOnTruncated = true`, запрос повторяется по TCP (2-байтовый префикс длины). Таймаут TCP-этапа также превращается в `TransportException`.
+
+[`DnsClientOptions`](src/DnsClientOptions.php) — `readonly`-объект:
+
+| Поле | По умолчанию | Ограничения |
+|------|--------------|-------------|
+| `timeout` | `2.0` | Положительное конечное число (сек). |
+| `retries` | `1` | ≥ 0. |
+| `udpPayloadSize` | `1232` | 0…65535. |
+| `useEdns` | `true` | — |
+| `tcpFallbackOnTruncated` | `true` | — |
+| `port` | `53` | 1…65535. |
+
+## Модель сообщений и кодек
+
+- [`Message`](src/Message.php): публичные поля `id`, `qr`, `opcode`, `aa`, `tc`, `rd`, `ra`, `rcode`, массивы `questions`, `answers`, `authorities`, `additionals`. Фабрики `Message::query(DnsName|string $name, RecordType|int $type = RecordType::A, bool $rd = true, ?int $id = null)` и `Message::responseTo(self $query, Rcode|int $rcode = Rcode::NOERROR, bool $aa = false, bool $tc = false, bool $ra = false)` (копирует id/opcode/rd/questions). Методы `isResponse()`, `getRcode()`.
+- [`DnsName`](src/DnsName.php): валидация меток 1…63 байт и имени ≤ 255 wire-байт; `fromString()`, `getLabels()`, `getName()` (без завершающей точки), `toString()` (с точкой; корень — `'.'`), `isRoot()`, `equals()` (без учёта регистра), `toWire()`, `fromWire(string $data, int &$offset, int $maxJumps = 128)` с защитой от циклов/выхода за границы (`FormatException`).
+- [`Question`](src/Question.php): `DnsName $name`, `int $type`, `int $class` (по умолчанию IN).
+- [`ResourceRecord`](src/ResourceRecord.php): `DnsName $name`, `int $type`, `int $class`, `int $ttl`, `mixed $data`; `data` нормализуется по типу: A/AAAA — строки IP, NS/CNAME/PTR — `DnsName`, MX — [`MxRecord`](src/MxRecord.php), SRV — [`SrvRecord`](src/SrvRecord.php), SOA — [`SoaRecord`](src/SoaRecord.php), TXT — [`TxtRecord`](src/TxtRecord.php), CAA — [`CaaRecord`](src/CaaRecord.php), неизвестные типы — сырая строка. Принимаются как объекты, так и массивы с соответствующими полями.
+- [`DnsCodec`](src/DnsCodec.php): `encode(Message $message): string`, `decode(string $data): Message` (сжатие имён, защита от циклов, лимиты; ошибки формата — `FormatException`), `isResponse(string $data): bool`.
+- Перечисления: [`RecordType`](src/RecordType.php) (`A`, `NS`, `CNAME`, `SOA`, `PTR`, `MX`, `TXT`, `AAAA`, `SRV`, `OPT`, `CAA`, плюс произвольный `int`), [`RecordClass`](src/RecordClass.php) (`IN`, `CH`, `HS`, `ANY`), [`Rcode`](src/Rcode.php) (`NOERROR`, `FORMERR`, `SERVFAIL`, `NXDOMAIN`, `NOTIMP`, `REFUSED`, `YXDOMAIN`, `YXRRSET`, `NXRRSET`, `NOTAUTH`, `NOTZONE`, `BADVERS`; 4-битное поле в заголовке ограничивает `rcode` значением 0…15).
+
+## Исключения
+
+Базовый `DnsException` (`RuntimeException`), наследники: `FormatException` (некорректный пакет), `TransportException` (сетевые ошибки/таймауты после повторов), `DnsServerException`. Ошибки конфигурации/аргументов — стандартный `InvalidArgumentException`.
+
+## Ограничения
+
+- DNS-сервер в пакет не входит.
+- AXFR/IXFR, DNSSEC-валидация и запись OPT в декодированные additional не реализованы как отдельные сервисы: кодек декодирует OPT как запись с сырыми данными.
+- Используются блокирующие с точки зрения процесса сокеты в неблокирующем режиме с ожиданием через `awaitReadable()`/`awaitWritable()`.
+
+## Интеграция
+
+Зависит от `renesans/coroutine` и `renesans/event-loop`; может использоваться для собственного резолвинга в приложении/HTTP-клиенте.
+
+## Тесты
+
+```bash
+make test ARGS="--testsuite=Dns"
+docker compose exec -T php ./vendor/bin/phpunit packages/dns/tests
+```

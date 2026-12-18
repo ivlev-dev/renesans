@@ -1,0 +1,22 @@
+{
+    "name": "renesans/encryption",
+    "description": "Renesans encryption, key rotation and secrets management",
+    "type": "library",
+    "license": "proprietary",
+    "version": "0.1.0",
+    "require": {
+        "php": "^8.6",
+        "ext-openssl": "*",
+        "ext-sodium": "*"
+    },
+    "autoload": {
+        "psr-4": {
+            "Renesans\\Encryption\\": "src/"
+        }
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "Renesans\\Encryption\\Tests\\": "tests/"
+        }
+    }
+}

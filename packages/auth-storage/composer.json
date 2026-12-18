@@ -1,0 +1,30 @@
+{
+    "name": "renesans/auth-storage",
+    "description": "Renesans database and ORM persistence adapters for auth, OAuth2, OIDC, WebAuthn and two-factor",
+    "type": "library",
+    "license": "proprietary",
+    "version": "0.1.0",
+    "require": {
+        "php": "^8.6",
+        "psr/http-message": "^2.0",
+        "renesans/auth": "^0.1.0",
+        "renesans/database": "^0.1.0",
+        "renesans/oauth2-client": "^0.1.0",
+        "renesans/oauth2-server": "^0.1.0",
+        "renesans/oidc": "^0.1.0",
+        "renesans/orm": "^0.1.0",
+        "renesans/two-factor": "^0.1.0",
+        "renesans/webauthn": "^0.1.0",
+        "renesans/rate-limit": "^0.1.0"
+    },
+    "autoload": {
+        "psr-4": {
+            "Renesans\\AuthStorage\\": "src/"
+        }
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "Renesans\\AuthStorage\\Tests\\": "tests/"
+        }
+    }
+}

@@ -1,0 +1,25 @@
+{
+    "name": "renesans/websocket",
+    "description": "Renesans coroutine WebSocket server and client (RFC 6455)",
+    "type": "library",
+    "license": "proprietary",
+    "version": "0.1.0",
+    "require": {
+        "php": "^8.6",
+        "renesans/coroutine": "^0.1.0",
+        "renesans/event-loop": "^0.1.0",
+        "renesans/http": "^0.1.0",
+        "renesans/http-message": "^0.1.0",
+        "renesans/server": "^0.1.0"
+    },
+    "autoload": {
+        "psr-4": {
+            "Renesans\\WebSocket\\": "src/"
+        }
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "Renesans\\WebSocket\\Tests\\": "tests/"
+        }
+    }
+}

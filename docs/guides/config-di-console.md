@@ -1,0 +1,266 @@
+# Конфигурация, DI, Application и консоль
+
+Пакеты: [`renesans/config`](../../packages/config/README.md),
+[`renesans/di`](../../packages/di/README.md),
+[`renesans/application`](../../packages/application/README.md),
+[`renesans/console`](../../packages/console/README.md),
+[`renesans/logger`](../../packages/logger/README.md).
+
+## Конфигурация и окружение
+
+`Config` хранит массив с dot-нотацией и умеет загружать `config/*.php`. `Env` — типизированная
+обёртка над окружением, `Dotenv` — парсер `.env` без зависимостей.
+
+```php
+<?php
+
+declare(strict_types=1);
+
+use Renesans\Config\Config;
+use Renesans\Config\Dotenv;
+use Renesans\Config\Env;
+
+$env = new Env(['APP_ENV' => 'development'])->withFile(__DIR__ . '/.env');
+$config = Config::fromDirectory(__DIR__ . '/config', $env);
+
+$driver = $config->get('database.driver', 'sqlite');
+$debug = $env->bool('APP_DEBUG', false);
+
+$values = Dotenv::parse("HOST=localhost\nPORT=5432\nDSN=\"postgres://\${HOST}:\$PORT/db\"\n");
+```
+
+В подключаемом файле `config/<name>.php` доступна переменная `$env` и он должен возвращать массив:
+
+```php
+<?php
+
+declare(strict_types=1);
+
+return [
+    'default' => 'sqlite',
+    'connections' => [
+        'sqlite' => ['driver' => 'sqlite', 'database' => __DIR__ . '/../storage/database.sqlite'],
+    ],
+];
+```
+
+## DI-контейнер
+
+`Container` реализует PSR-11, поддерживает автовайринг, времена жизни `Singleton`/`Scoped`/`Transient`,
+асинхронные фабрики (`Future`) и атрибуты `#[Singleton]`, `#[Scoped]`, `#[Transient]`, `#[Inject]`.
+
+```php
+<?php
+
+declare(strict_types=1);
+
+use Renesans\DI\Attribute\Inject;
+use Renesans\DI\Container;
+use Renesans\DI\Lifetime;
+
+interface Clock
+{
+    public function now(): int;
+}
+
+final class SystemClock implements Clock
+{
+    public function now(): int
+    {
+        return time();
+    }
+}
+
+final class Greeter
+{
+    public function __construct(
+        #[Inject(Clock::class)] private readonly Clock $clock,
+    ) {
+    }
+
+    public function greet(): string
+    {
+        return 'now=' . $this->clock->now();
+    }
+}
+
+$container = new Container();
+$container->bind(Clock::class, SystemClock::class, Lifetime::Singleton);
+$container->singleton('config', static fn (): array => ['debug' => true]);
+$container->factory('request_id', static fn (): string => bin2hex(random_bytes(8)), Lifetime::Scoped);
+
+echo $container->get(Greeter::class)->greet() . "\n";
+```
+
+`Scoped`-сервисы изолированы по корутинам и освобождаются после `withScope()` или завершения
+корутины. Объекты, реализующие `DisposableInterface` / `AsyncDisposableInterface`, освобождаются
+контейнером в обратном порядке создания.
+
+## Application
+
+`Application` — точка сборки приложения: читает `.env` и `config/*.php` из `basePath`, создаёт
+`Container` и `EventLoop`, регистрирует сервисы и провайдеров.
+
+```php
+<?php
+
+declare(strict_types=1);
+
+use Renesans\Application\AbstractServiceProvider;
+use Renesans\Application\Application;
+use Renesans\Config\Config;
+use Renesans\Config\Env;
+
+final class AppServiceProvider extends AbstractServiceProvider
+{
+    public function register(Application $app): void
+    {
+        $app->getContainer()->value('app.name', $app->config('app.name', 'renesans'));
+    }
+
+    public function boot(Application $app): void
+    {
+    }
+}
+
+$app = new Application(__DIR__, new Config([
+    'app' => [
+        'env' => 'development',
+        'providers' => [AppServiceProvider::class],
+    ],
+]), new Env());
+
+$app->onShutdown(static function (): void {
+    error_log('shutdown');
+});
+
+$app->boot();
+echo $app->get('app.name');
+$app->shutdown();
+```
+
+Провайдеры регистрируются через `app.providers` или вручную `$app->register(new AppServiceProvider())`.
+`Application::boot()` идемпотентен: сначала `register()`, затем `boot()` у всех провайдеров.
+`shutdown()` вызывает shutdown-колбэки в обратном порядке и закрывает контейнер.
+
+## HttpKernel
+
+`HttpKernel` собирает `HttpServer` из секции `http.*` и обеспечивает graceful shutdown по
+`SIGTERM`/`SIGINT`:
+
+```php
+<?php
+
+declare(strict_types=1);
+
+use Renesans\Application\Application;
+use Renesans\Application\HttpKernel;
+use Renesans\Config\Config;
+use Renesans\Http\Message\Response;
+
+$app = new Application(__DIR__, new Config([
+    'http' => [
+        'address' => '127.0.0.1:8080',
+        'handler' => static fn ($request) => new Response(200, ['Content-Type' => 'text/plain'], 'OK'),
+        'middleware' => [],
+        'options' => ['keep_alive_timeout' => 10.0],
+        'shutdown_timeout' => 5.0,
+    ],
+]));
+
+(new HttpKernel($app))->run();
+```
+
+## Логгер
+
+```php
+<?php
+
+declare(strict_types=1);
+
+use Psr\Log\LoggerInterface;
+use Renesans\Application\Application;
+use Renesans\Config\Config;
+use Renesans\Logger\LoggerServiceProvider;
+
+$app = new Application(__DIR__, new Config([
+    'logging' => [
+        'channel' => 'app',
+        'level' => 'info',
+        'format' => '[{timestamp}] {channel}.{level}: {message}',
+        'handlers' => [
+            ['stream' => 'stderr', 'level' => 'debug'],
+            ['stream' => __DIR__ . '/var/log/app.log', 'level' => 'error'],
+        ],
+    ],
+]));
+
+$app->register(new LoggerServiceProvider());
+$app->boot();
+
+$logger = $app->get(LoggerInterface::class);
+$logger->info('Пользователь {user} вошёл', ['user' => 'иван']);
+```
+
+## Консоль
+
+Команда наследует `AbstractCommand`, описывает аргументы/опции в `configure()` и возвращает код
+выхода из `execute()`. `ConsoleKernel` подключает команды из секции `console.commands`.
+
+```php
+<?php
+
+declare(strict_types=1);
+
+use Renesans\Application\Application;
+use Renesans\Config\Config;
+use Renesans\Console\AbstractCommand;
+use Renesans\Console\ConsoleKernel;
+use Renesans\Console\Input;
+use Renesans\Console\InputArgument;
+use Renesans\Console\InputDefinition;
+use Renesans\Console\InputOption;
+use Renesans\Console\Output;
+
+final class GreetCommand extends AbstractCommand
+{
+    public function name(): string
+    {
+        return 'greet';
+    }
+
+    public function description(): string
+    {
+        return 'Поприветствовать пользователя';
+    }
+
+    public function configure(InputDefinition $definition): void
+    {
+        $definition->addArgument(new InputArgument('name', 'Имя', false, 'world'));
+        $definition->addOption(new InputOption('uppercase', 'u', InputOption::VALUE_NONE, 'Верхний регистр'));
+    }
+
+    public function execute(Input $input, Output $output): int
+    {
+        $name = (string) $input->getArgument('name');
+        $text = 'Hello, ' . $name . '!';
+        if ($input->getOption('uppercase') === true) {
+            $text = strtoupper($text);
+        }
+        $output->writeln($text);
+
+        return 0;
+    }
+}
+
+$app = new Application(__DIR__, new Config([
+    'console' => ['commands' => [GreetCommand::class]],
+]));
+
+exit((new ConsoleKernel($app))->run());
+```
+
+Встроенные команды: `list`, `help`. Глобальные опции: `--help`, `--quiet`, `--verbose`,
+`--no-interaction`, `--ansi`, `--no-ansi`. Коды возврата: `0` успех, `2` неизвестная команда или
+невалидный ввод, `1` исключение команды. Подробнее — в
+[`packages/console/README.md`](../../packages/console/README.md).

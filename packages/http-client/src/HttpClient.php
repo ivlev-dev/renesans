@@ -1,0 +1,1195 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Renesans\Http\Client;
+
+use Psr\Http\Client\ClientInterface;
+use Psr\Http\Message\RequestInterface;
+use Psr\Http\Message\ResponseInterface;
+use Renesans\Coroutine\Channel;
+use Renesans\Coroutine\Coroutine;
+use Renesans\Coroutine\Deferred;
+use Renesans\Coroutine\Exception\ChannelClosedException;
+use Renesans\Coroutine\Future;
+use Renesans\EventLoop\EventLoop;
+use Renesans\EventLoop\Loop;
+use Renesans\Http\Client\Exception\HttpClientException;
+use Renesans\Http\Client\Exception\NetworkException;
+use Renesans\Http\Client\Exception\RequestException;
+use Renesans\Http\Client\Exception\TimeoutException;
+use Renesans\Http\Client\Exception\TooManyRedirectsException;
+use Renesans\Http\Client\Internal\Connection;
+use Renesans\Http\Client\Internal\ConnectionPool;
+use Renesans\Http\Client\Internal\Http1ResponseHead;
+use Renesans\Http\Client\Internal\Http1ResponseReader;
+use Renesans\Http\Client\Internal\Http1ResponseSource;
+use Renesans\Http\Client\Internal\Http2\Http2Connection;
+use Renesans\Http\Client\Internal\Http2\Http2ConnectionPool;
+use Renesans\Http\Client\Internal\Http2\Http2Response;
+use Renesans\Http\Client\Internal\Origin;
+use Renesans\Http\Client\Internal\ProtocolException;
+use Renesans\Http\Client\Internal\RedirectResolver;
+use Renesans\Http\Client\Internal\RequestBody;
+use Renesans\Http\Client\Internal\RequestSerializer;
+use Renesans\Http\Client\Internal\ResponseBodySource;
+use Renesans\Http\Client\Internal\ResponseBodyStream;
+use Renesans\Http\Client\Internal\ResponseDecoder;
+use Renesans\Http\Client\Internal\SerializedRequest;
+use Renesans\Http\Client\Internal\SyncResult;
+use Renesans\Http\Client\Internal\TimeoutManager;
+use Renesans\Http\Client\Internal\TransportException;
+use Renesans\Http\Message\Response;
+use Renesans\Http\Message\Stream;
+use Time\Duration;
+use function Renesans\Coroutine\await;
+
+final class HttpClient implements ClientInterface
+{
+    private const IDEMPOTENT_METHODS = ['GET', 'HEAD', 'PUT', 'DELETE', 'OPTIONS', 'TRACE'];
+
+    private const REDIRECT_STATUSES = [301, 302, 303, 307, 308];
+
+    private readonly HttpClientOptions $options;
+
+    private readonly EventLoop $loop;
+
+    private readonly ConnectionPool $pool;
+
+    private readonly Http2ConnectionPool $http2Pool;
+
+    private readonly TimeoutManager $timeouts;
+
+    private readonly Http1ResponseReader $reader;
+
+    /** @var (\Closure(RequestInterface, ResponseInterface): void)|null */
+    private ?\Closure $pushHandler = null;
+
+    /** @var Channel<RequestInterface>|null */
+    private ?Channel $syncChannel = null;
+
+    private readonly SyncResult $syncResult;
+
+    /** @var array<string, Deferred<mixed>> */
+    private array $pendingConnections = [];
+
+    public function __construct(?HttpClientOptions $options = null, ?EventLoop $loop = null)
+    {
+        $this->options = $options ?? new HttpClientOptions();
+        $this->loop = $loop ?? Loop::get();
+        $this->pool = new ConnectionPool($this->options);
+        $this->http2Pool = new Http2ConnectionPool($this->options);
+        $this->timeouts = new TimeoutManager($this->loop);
+        $this->reader = new Http1ResponseReader($this->options);
+        $this->syncResult = new SyncResult();
+    }
+
+    public function getOptions(): HttpClientOptions
+    {
+        return $this->options;
+    }
+
+    /**
+     * @param (callable(RequestInterface, ResponseInterface): void)|null $handler
+     */
+    public function setPushHandler(?callable $handler): self
+    {
+        $this->pushHandler = $handler === null ? null : \Closure::fromCallable($handler);
+
+        return $this;
+    }
+
+    /**
+     * @param (callable(RequestInterface, ResponseInterface): void)|null $handler
+     */
+    public function onPush(?callable $handler): self
+    {
+        return $this->setPushHandler($handler);
+    }
+
+    private function dispatchPush(RequestInterface $request, ResponseInterface $response): void
+    {
+        $handler = $this->pushHandler;
+
+        if ($handler === null) {
+            return;
+        }
+
+        $handler($request, $response);
+    }
+
+    public function close(): void
+    {
+        $this->pool->close();
+        $this->http2Pool->close();
+        $this->timeouts->close();
+
+        if ($this->syncChannel !== null) {
+            $this->syncChannel->close();
+            $this->syncChannel = null;
+        }
+    }
+
+    public function sendRequest(RequestInterface $request): ResponseInterface
+    {
+        if (Coroutine::getCurrent() !== null) {
+            return $this->sendInternal($request);
+        }
+
+        if ($this->loop->isRunning()) {
+            throw new \LogicException(
+                'HttpClient::sendRequest() cannot be called outside a coroutine while the event loop is running',
+            );
+        }
+
+        $channel = $this->syncChannel;
+
+        if ($channel === null) {
+            $channel = new Channel(1);
+            $this->syncChannel = $channel;
+            Coroutine::createOn($this->loop, fn() => $this->runSyncWorker($channel));
+        }
+
+        $result = $this->syncResult;
+        $result->reset();
+
+        if (!$channel->trySend($request)) {
+            throw new HttpClientException('Synchronous HTTP client queue is full');
+        }
+
+        $tick = Duration::fromMicroseconds(50);
+
+        while (!$result->isDone()) {
+            $this->loop->runOnce($tick);
+
+            if (!$result->isDone() && $this->loop->isIdle()) {
+                throw new HttpClientException('Event loop became idle before HTTP request completed');
+            }
+        }
+
+        return $result->take();
+    }
+
+    /**
+     * @param Channel<RequestInterface> $channel
+     */
+    private function runSyncWorker(Channel $channel): void
+    {
+        while (true) {
+            try {
+                $request = $channel->receive();
+            } catch (ChannelClosedException) {
+                return;
+            }
+
+            try {
+                $this->syncResult->complete($this->sendInternal($request));
+            } catch (\Throwable $error) {
+                $this->syncResult->fail($error);
+            }
+        }
+    }
+
+    private function sendInternal(RequestInterface $request): ResponseInterface
+    {
+        $deadline = $this->options->requestTimeout > 0.0
+            ? (int) hrtime(true) + (int) ($this->options->requestTimeout * 1_000_000_000)
+            : null;
+
+        $currentRequest = $request;
+        $body = RequestBody::fromRequest($request, $this->options);
+        $redirects = 0;
+
+        while (true) {
+            $uri = $currentRequest->getUri();
+            $scheme = strtolower($uri->getScheme());
+
+            if ($scheme !== 'http' && $scheme !== 'https') {
+                throw new RequestException('Unsupported URI scheme: ' . $scheme, $currentRequest);
+            }
+
+            if ($uri->getHost() === '') {
+                throw new RequestException('Request URI must include a host', $currentRequest);
+            }
+
+            if ($scheme === 'https' && !extension_loaded('openssl')) {
+                throw new RequestException('HTTPS requests require the OpenSSL extension', $currentRequest);
+            }
+
+            $origin = Origin::fromUri($uri);
+            $response = $this->sendOnce($currentRequest, $body, $origin, $deadline);
+
+            if (!$this->options->followRedirects) {
+                return $response;
+            }
+
+            $status = $response->getStatusCode();
+
+            if (!in_array($status, self::REDIRECT_STATUSES, true)) {
+                return $response;
+            }
+
+            $locations = $response->getHeader('Location');
+            $location = $locations === [] ? '' : trim($locations[0]);
+
+            if ($location === '') {
+                return $response;
+            }
+
+            if ($redirects >= $this->options->maxRedirects) {
+                $this->discardResponseBody($response);
+
+                throw new TooManyRedirectsException(
+                    'Too many redirects (maximum ' . $this->options->maxRedirects . ')',
+                );
+            }
+
+            $redirects++;
+            $this->discardResponseBody($response);
+
+            try {
+                $newUri = RedirectResolver::resolve($currentRequest->getUri(), $location);
+            } catch (\Throwable $error) {
+                throw new HttpClientException('Invalid redirect location: ' . $location, 0, $error);
+            }
+
+            $newScheme = strtolower($newUri->getScheme());
+
+            if ($newScheme !== 'http' && $newScheme !== 'https') {
+                throw new RequestException('Redirect to unsupported URI scheme: ' . $newScheme, $currentRequest);
+            }
+
+            $oldOrigin = $origin;
+            $newOrigin = Origin::fromUri($newUri);
+            $newRequest = $currentRequest->withUri($newUri)->withoutHeader('Host');
+            $newBody = $body;
+            $method = $currentRequest->getMethod();
+            $upperMethod = strtoupper($method);
+
+            if ($status === 303 || (($status === 301 || $status === 302) && $upperMethod === 'POST')) {
+                $method = 'GET';
+                $newBody = RequestBody::empty($newRequest);
+                $newRequest = $newRequest
+                    ->withMethod($method)
+                    ->withoutHeader('Content-Type')
+                    ->withoutHeader('Content-Length')
+                    ->withoutHeader('Transfer-Encoding');
+            } elseif (!$body->rewind()) {
+                throw new RequestException(
+                    'Cannot resend non-rewindable request body after redirect',
+                    $currentRequest,
+                );
+            }
+
+            if (!$oldOrigin->equals($newOrigin)) {
+                $newRequest = $newRequest
+                    ->withoutHeader('Authorization')
+                    ->withoutHeader('Proxy-Authorization')
+                    ->withoutHeader('Cookie');
+            }
+
+            $currentRequest = $newRequest;
+            $body = $newBody;
+        }
+    }
+
+    private function sendOnce(
+        RequestInterface $request,
+        RequestBody $body,
+        Origin $origin,
+        ?int $deadline,
+    ): ResponseInterface {
+        if ($origin->scheme === 'http' && $this->options->http2) {
+            if ($this->options->h2c) {
+                return $this->sendHttp2Cleartext($request, $body, $origin, $deadline);
+            }
+
+            if ($this->options->h2cUpgrade) {
+                return $this->sendH2cUpgrade($request, $body, $origin, $deadline);
+            }
+        }
+
+        if ($origin->scheme === 'https' && $this->options->http2) {
+            return $this->sendHttps($request, $body, $origin, $deadline);
+        }
+
+        return $this->sendHttp1Once($request, $body, $origin, $deadline);
+    }
+
+    private function sendHttp1Once(
+        RequestInterface $request,
+        RequestBody $body,
+        Origin $origin,
+        ?int $deadline,
+        ?Connection $presetConnection = null,
+    ): ResponseInterface {
+        $length = $body->getLength();
+        $chunked = $length === null;
+        $serialized = RequestSerializer::buildHead($request, $this->options, $length, $chunked, origin: $origin);
+        $method = strtoupper($request->getMethod());
+        $retried = false;
+        $provided = $presetConnection;
+
+        while (true) {
+            if ($provided !== null) {
+                $connection = $provided;
+                $provided = null;
+                $isReused = false;
+            } else {
+                $connection = $this->pool->acquire($origin);
+                $isReused = $connection !== null;
+
+                if ($connection === null) {
+                    try {
+                        $connection = Connection::connect(
+                            $origin,
+                            $this->options,
+                            $this->connectDeadline($deadline),
+                            $this->loop,
+                            $this->timeouts,
+                        );
+                        $this->pool->track($connection);
+                    } catch (TransportException $error) {
+                        throw $this->mapTransportException($error, $request);
+                    }
+                }
+            }
+
+            $bytesBefore = $connection->getBytesRead();
+            $connection->setHoldOpen(true);
+
+            try {
+                $connection->writeAll($serialized->data, $deadline);
+                $this->writeRequestBodyHttp1($request, $connection, $body, $length, $chunked, $deadline);
+                $head = $this->reader->readHead($connection, $method, $deadline);
+                $baseReusable = $this->canReuseHttp1Base($serialized, $head);
+                $source = new Http1ResponseSource(
+                    $connection,
+                    $head,
+                    $this->options,
+                    $baseReusable,
+                    $this->pool,
+                    $origin,
+                );
+
+                return $this->buildResponseFromSource(
+                    $request,
+                    $head->status,
+                    $head->version,
+                    $head->reason,
+                    $head->headers,
+                    $source,
+                    $deadline,
+                );
+            } catch (TransportException $error) {
+                $received = $connection->getBytesRead() - $bytesBefore;
+                $connection->close();
+                $this->pool->discard($origin, $connection);
+
+                if (
+                    $isReused
+                    && $received === 0
+                    && !$retried
+                    && self::isIdempotent($method)
+                    && $body->rewind()
+                ) {
+                    $retried = true;
+
+                    continue;
+                }
+
+                throw $this->mapTransportException($error, $request);
+            } catch (ProtocolException $error) {
+                $connection->close();
+                $this->pool->discard($origin, $connection);
+
+                throw new HttpClientException($error->getMessage(), 0, $error);
+            } catch (\Throwable $error) {
+                $connection->close();
+                $this->pool->discard($origin, $connection);
+
+                throw $error;
+            }
+        }
+    }
+
+    private function sendHttps(
+        RequestInterface $request,
+        RequestBody $body,
+        Origin $origin,
+        ?int $deadline,
+    ): ResponseInterface {
+        $method = strtoupper($request->getMethod());
+        $retried = false;
+
+        while (true) {
+            $h2 = $this->http2Pool->acquire($origin);
+
+            if ($h2 !== null) {
+                try {
+                    return $this->sendHttp2Attempt($request, $body, $origin, $h2, $deadline);
+                } catch (TransportException $error) {
+                    $this->http2Pool->discard($origin, $h2);
+
+                    if (
+                        !$retried
+                        && !$error->isTimeout()
+                        && self::isIdempotent($method)
+                        && $body->rewind()
+                    ) {
+                        $retried = true;
+
+                        continue;
+                    }
+
+                    throw $this->mapTransportException($error, $request);
+                } catch (ProtocolException $error) {
+                    $this->http2Pool->discard($origin, $h2);
+
+                    throw new HttpClientException($error->getMessage(), 0, $error);
+                }
+            }
+
+            $connection = $this->pool->acquire($origin);
+
+            if ($connection !== null) {
+                return $this->sendHttp1Once($request, $body, $origin, $deadline, $connection);
+            }
+
+            $key = $origin->getKey();
+
+            if (isset($this->pendingConnections[$key])) {
+                $pending = $this->pendingConnections[$key];
+
+                try {
+                    await($pending->getFuture());
+                } catch (\Throwable $error) {
+                    $this->throwMappedConnectionError($error, $request);
+                }
+
+                continue;
+            }
+
+            $pending = new Deferred($this->loop);
+            $this->pendingConnections[$key] = $pending;
+            $connectDeadline = $this->connectDeadline($deadline);
+            $connection = null;
+            $h2 = null;
+
+            try {
+                $connection = Connection::connect(
+                    $origin,
+                    $this->options,
+                    $connectDeadline,
+                    $this->loop,
+                    $this->timeouts,
+                    ['h2', 'http/1.1'],
+                );
+
+                if ($connection->getAlpnProtocol() === 'h2') {
+                    $h2 = new Http2Connection(
+                        $connection,
+                        $this->options,
+                        $this->loop,
+                        $this->dispatchPush(...),
+                        $origin,
+                    );
+                    $h2->start($connectDeadline);
+                    $this->http2Pool->register($origin, $h2);
+                } else {
+                    $this->pool->track($connection);
+                }
+
+                if (!$pending->isSettled()) {
+                    $pending->resolve(null);
+                }
+            } catch (\Throwable $error) {
+                if ($connection !== null) {
+                    $connection->close();
+                }
+
+                if (!$pending->isSettled()) {
+                    $pending->reject($error);
+                }
+
+                $this->throwMappedConnectionError($error, $request);
+            } finally {
+                unset($this->pendingConnections[$key]);
+            }
+
+            if ($h2 !== null) {
+                try {
+                    return $this->sendHttp2Attempt($request, $body, $origin, $h2, $deadline);
+                } catch (TransportException $error) {
+                    $this->http2Pool->discard($origin, $h2);
+
+                    throw $this->mapTransportException($error, $request);
+                } catch (ProtocolException $error) {
+                    $this->http2Pool->discard($origin, $h2);
+
+                    throw new HttpClientException($error->getMessage(), 0, $error);
+                }
+            }
+
+            return $this->sendHttp1Once($request, $body, $origin, $deadline, $connection);
+        }
+    }
+
+    private function sendHttp2Cleartext(
+        RequestInterface $request,
+        RequestBody $body,
+        Origin $origin,
+        ?int $deadline,
+    ): ResponseInterface {
+        $method = strtoupper($request->getMethod());
+        $retried = false;
+
+        while (true) {
+            $h2 = $this->http2Pool->acquire($origin);
+            $isReused = $h2 !== null;
+
+            if ($h2 === null) {
+                $key = $origin->getKey();
+
+                if (isset($this->pendingConnections[$key])) {
+                    $pending = $this->pendingConnections[$key];
+
+                    try {
+                        await($pending->getFuture());
+                    } catch (\Throwable $error) {
+                        $this->throwMappedConnectionError($error, $request);
+                    }
+
+                    continue;
+                }
+
+                $pending = new Deferred($this->loop);
+                $this->pendingConnections[$key] = $pending;
+                $connectDeadline = $this->connectDeadline($deadline);
+                $connection = null;
+
+                try {
+                    $connection = Connection::connect(
+                        $origin,
+                        $this->options,
+                        $connectDeadline,
+                        $this->loop,
+                        $this->timeouts,
+                    );
+                    $h2 = new Http2Connection(
+                        $connection,
+                        $this->options,
+                        $this->loop,
+                        $this->dispatchPush(...),
+                        $origin,
+                    );
+                    $h2->start($connectDeadline);
+                    $this->http2Pool->register($origin, $h2);
+
+                    if (!$pending->isSettled()) {
+                        $pending->resolve(null);
+                    }
+                } catch (\Throwable $error) {
+                    if ($connection !== null) {
+                        $connection->close();
+                    }
+
+                    if (!$pending->isSettled()) {
+                        $pending->reject($error);
+                    }
+
+                    $this->throwMappedConnectionError($error, $request);
+                } finally {
+                    unset($this->pendingConnections[$key]);
+                }
+            }
+
+            try {
+                return $this->sendHttp2Attempt($request, $body, $origin, $h2, $deadline);
+            } catch (TransportException $error) {
+                $this->http2Pool->discard($origin, $h2);
+
+                if (
+                    $isReused
+                    && !$retried
+                    && !$error->isTimeout()
+                    && self::isIdempotent($method)
+                    && $body->rewind()
+                ) {
+                    $retried = true;
+
+                    continue;
+                }
+
+                throw $this->mapTransportException($error, $request);
+            } catch (ProtocolException $error) {
+                $this->http2Pool->discard($origin, $h2);
+
+                throw new HttpClientException($error->getMessage(), 0, $error);
+            }
+        }
+    }
+
+    private function sendH2cUpgrade(
+        RequestInterface $request,
+        RequestBody $body,
+        Origin $origin,
+        ?int $deadline,
+    ): ResponseInterface {
+        $method = strtoupper($request->getMethod());
+        $retried = false;
+
+        while (true) {
+            $h2 = $this->http2Pool->acquire($origin);
+
+            if ($h2 !== null) {
+                try {
+                    return $this->sendHttp2Attempt($request, $body, $origin, $h2, $deadline);
+                } catch (TransportException $error) {
+                    $this->http2Pool->discard($origin, $h2);
+
+                    if (
+                        !$retried
+                        && !$error->isTimeout()
+                        && self::isIdempotent($method)
+                        && $body->rewind()
+                    ) {
+                        $retried = true;
+
+                        continue;
+                    }
+
+                    throw $this->mapTransportException($error, $request);
+                } catch (ProtocolException $error) {
+                    $this->http2Pool->discard($origin, $h2);
+
+                    throw new HttpClientException($error->getMessage(), 0, $error);
+                }
+            }
+
+            $connection = $this->pool->acquire($origin);
+
+            if ($connection !== null) {
+                return $this->sendHttp1Once($request, $body, $origin, $deadline, $connection);
+            }
+
+            $key = $origin->getKey();
+
+            if (isset($this->pendingConnections[$key])) {
+                $pending = $this->pendingConnections[$key];
+
+                try {
+                    await($pending->getFuture());
+                } catch (\Throwable $error) {
+                    $this->throwMappedConnectionError($error, $request);
+                }
+
+                continue;
+            }
+
+            $pending = new Deferred($this->loop);
+            $this->pendingConnections[$key] = $pending;
+            $connectDeadline = $this->connectDeadline($deadline);
+            $connection = null;
+            $h2 = null;
+
+            try {
+                $connection = Connection::connect(
+                    $origin,
+                    $this->options,
+                    $connectDeadline,
+                    $this->loop,
+                    $this->timeouts,
+                );
+                $connection->setHoldOpen(true);
+                $settingsPayload = Http2Connection::createLocalSettings($this->options)->toFrame()->payload;
+                $encodedSettings = rtrim(strtr(base64_encode($settingsPayload), '+/', '-_'), '=');
+                $length = $body->getLength();
+                $chunked = $length === null;
+                $serialized = RequestSerializer::buildHead(
+                    $request,
+                    $this->options,
+                    $length,
+                    $chunked,
+                    'Upgrade, HTTP2-Settings',
+                    'h2c',
+                    $encodedSettings,
+                    $origin,
+                );
+                $connection->writeAll($serialized->data, $deadline);
+                [$head, $bodyWritten] = $this->exchangeH2cUpgradeHead(
+                    $request,
+                    $connection,
+                    $body,
+                    $length,
+                    $chunked,
+                    $method,
+                    $deadline,
+                );
+
+                if ($head->status === 101) {
+                    if (!$bodyWritten) {
+                        throw new ProtocolException('Server switched protocols before request body was fully sent');
+                    }
+
+                    if (
+                        $head->version !== '1.1'
+                        || !self::hasHeaderToken($head->headers, 'upgrade', 'h2c')
+                        || !self::hasHeaderToken($head->headers, 'connection', 'upgrade')
+                    ) {
+                        throw new ProtocolException('Invalid HTTP/1.1 101 response for h2c upgrade');
+                    }
+
+                    $h2 = new Http2Connection(
+                        $connection,
+                        $this->options,
+                        $this->loop,
+                        $this->dispatchPush(...),
+                        $origin,
+                    );
+                    $upgradeStream = $h2->beginUpgrade($request, $connectDeadline);
+                    $this->http2Pool->register($origin, $h2);
+
+                    if (!$pending->isSettled()) {
+                        $pending->resolve(null);
+                    }
+
+                    unset($this->pendingConnections[$key]);
+                    $response = $h2->awaitUpgradedResponse($upgradeStream, $deadline);
+
+                    return $this->buildHttp2Response($request, $origin, $h2, $response, $deadline);
+                }
+
+                $this->pool->track($connection);
+                $baseReusable = $bodyWritten && $this->canReuseHttp1Base($serialized, $head);
+                $source = new Http1ResponseSource(
+                    $connection,
+                    $head,
+                    $this->options,
+                    $baseReusable,
+                    $this->pool,
+                    $origin,
+                );
+
+                if (!$pending->isSettled()) {
+                    $pending->resolve(null);
+                }
+            } catch (\Throwable $error) {
+                if ($h2 !== null) {
+                    $this->http2Pool->discard($origin, $h2);
+                } elseif ($connection !== null) {
+                    $connection->close();
+                    $this->pool->discard($origin, $connection);
+                }
+
+                if (!$pending->isSettled()) {
+                    $pending->reject($error);
+                }
+
+                $this->throwMappedConnectionError($error, $request);
+            } finally {
+                unset($this->pendingConnections[$key]);
+            }
+
+            return $this->buildResponseFromSource(
+                $request,
+                $head->status,
+                $head->version,
+                $head->reason,
+                $head->headers,
+                $source,
+                $deadline,
+            );
+        }
+    }
+
+    /**
+     * @return array{0: Http1ResponseHead, 1: bool}
+     */
+    private function exchangeH2cUpgradeHead(
+        RequestInterface $request,
+        Connection $connection,
+        RequestBody $body,
+        ?int $length,
+        bool $chunked,
+        string $method,
+        ?int $deadline,
+    ): array {
+        if (!$chunked && ($length === null || $length === 0)) {
+            return [$this->reader->readHead($connection, $method, $deadline, true), true];
+        }
+
+        $writer = Coroutine::createOn(
+            $this->loop,
+            function () use ($request, $connection, $body, $length, $chunked, $deadline): void {
+                $this->writeRequestBodyHttp1($request, $connection, $body, $length, $chunked, $deadline);
+            },
+        );
+        $writeFuture = $writer->getFuture();
+        $reader = Coroutine::createOn(
+            $this->loop,
+            fn(): Http1ResponseHead => $this->reader->readHead($connection, $method, $deadline, true),
+        );
+        $headFuture = $reader->getFuture();
+        $writeFailure = new Deferred($this->loop);
+        $writeFuture->then(
+            static function (): void {
+            },
+            static function (\Throwable $error) use ($writeFailure): void {
+                if (!$writeFailure->isSettled()) {
+                    $writeFailure->reject($error);
+                }
+            },
+        );
+
+        try {
+            $head = await(Future::race([$headFuture, $writeFailure->getFuture()]));
+        } catch (\Throwable $error) {
+            $this->cancelCoroutine($writer);
+            $this->cancelCoroutine($reader);
+
+            throw $error;
+        }
+
+        if (!$head instanceof Http1ResponseHead) {
+            $this->cancelCoroutine($writer);
+            $this->cancelCoroutine($reader);
+
+            throw new ProtocolException('Unexpected HTTP/1.1 upgrade response state');
+        }
+
+        if ($writeFuture->isRejected()) {
+            $this->cancelCoroutine($reader);
+            await($writeFuture);
+
+            throw new ProtocolException('Request body write failed during HTTP/1.1 upgrade');
+        }
+
+        if (!$writeFuture->isFulfilled()) {
+            $this->cancelCoroutine($writer);
+
+            return [$head, false];
+        }
+
+        return [$head, true];
+    }
+
+    private function cancelCoroutine(Coroutine $coroutine): void
+    {
+        if ($coroutine->isTerminated()) {
+            return;
+        }
+
+        $coroutine->cancel();
+
+        try {
+            await($coroutine->getFuture());
+        } catch (\Throwable) {
+        }
+    }
+
+    private function sendHttp2Attempt(
+        RequestInterface $request,
+        RequestBody $body,
+        Origin $origin,
+        Http2Connection $connection,
+        ?int $deadline,
+    ): ResponseInterface {
+        $response = $connection->sendRequest($request, $body, $deadline);
+
+        return $this->buildHttp2Response($request, $origin, $connection, $response, $deadline);
+    }
+
+    private function buildHttp2Response(
+        RequestInterface $request,
+        Origin $origin,
+        Http2Connection $connection,
+        Http2Response $response,
+        ?int $deadline,
+    ): ResponseInterface {
+        try {
+            $result = $this->buildResponseFromSource(
+                $request,
+                $response->status,
+                '2.0',
+                '',
+                $response->headers,
+                $response->body,
+                $deadline,
+            );
+        } catch (\Throwable $error) {
+            $this->http2Pool->discard($origin, $connection);
+
+            throw $error;
+        }
+
+        if (!$this->options->keepAlive) {
+            try {
+                $bodyStream = $result->getBody();
+
+                if ($bodyStream instanceof ResponseBodyStream) {
+                    $result = $result->withBody(new Stream($bodyStream->getContents()));
+                }
+            } catch (\Throwable $error) {
+                $this->http2Pool->discard($origin, $connection);
+
+                throw $error;
+            }
+
+            $this->http2Pool->discard($origin, $connection);
+
+            return $result;
+        }
+
+        if ($connection->isClosed()) {
+            $this->http2Pool->discard($origin, $connection);
+        } else {
+            $this->http2Pool->touch($origin, $connection);
+        }
+
+        return $result;
+    }
+
+    private function writeRequestBodyHttp1(
+        RequestInterface $request,
+        Connection $connection,
+        RequestBody $body,
+        ?int $length,
+        bool $chunked,
+        ?int $deadline,
+    ): void {
+        if ($chunked) {
+            while (true) {
+                $chunk = $body->read(65536);
+
+                if ($chunk === '') {
+                    break;
+                }
+
+                $connection->writeAll(dechex(strlen($chunk)) . "\r\n" . $chunk . "\r\n", $deadline);
+            }
+
+            $connection->writeAll("0\r\n\r\n", $deadline);
+
+            return;
+        }
+
+        if ($length === null || $length === 0) {
+            return;
+        }
+
+        $remaining = $length;
+
+        while ($remaining > 0) {
+            $chunk = $body->read(min(65536, $remaining));
+
+            if ($chunk === '') {
+                throw new RequestException('Request body ended before declared Content-Length', $request);
+            }
+
+            $take = substr($chunk, 0, $remaining);
+            $connection->writeAll($take, $deadline);
+            $remaining -= strlen($take);
+        }
+    }
+
+    /**
+     * @param array<string, list<string>> $headers
+     */
+    private function buildResponseFromSource(
+        RequestInterface $request,
+        int $status,
+        string $version,
+        string $reason,
+        array $headers,
+        ResponseBodySource $source,
+        ?int $deadline,
+    ): ResponseInterface {
+        if (ResponseDecoder::shouldDecode($headers, $this->options)) {
+            $raw = $this->readSourceEager($source, $request, $deadline);
+
+            try {
+                $decoded = ResponseDecoder::decode($headers, $raw, $this->options);
+            } catch (ProtocolException $error) {
+                $source->close();
+
+                throw new HttpClientException($error->getMessage(), 0, $error);
+            }
+
+            return new Response($status, $decoded['headers'], $decoded['body'], $version, $reason);
+        }
+
+        $threshold = $this->options->responseBufferThreshold;
+        $prefetched = '';
+        $prefetchedLength = 0;
+
+        try {
+            while ($prefetchedLength < $threshold && !$source->isComplete()) {
+                $chunk = $source->readChunk($threshold - $prefetchedLength, false, $deadline);
+
+                if ($chunk === '') {
+                    break;
+                }
+
+                $prefetched .= $chunk;
+                $prefetchedLength += strlen($chunk);
+            }
+        } catch (TransportException $error) {
+            $source->close();
+
+            throw $this->mapSourceTransportException($error, $request);
+        } catch (ProtocolException $error) {
+            $source->close();
+
+            throw new HttpClientException($error->getMessage(), 0, $error);
+        }
+
+        if ($source->isComplete()) {
+            return new Response($status, $headers, $prefetched, $version, $reason);
+        }
+
+        $body = new ResponseBodyStream($source, $prefetched, $request, $this->loop, $deadline);
+
+        return new Response($status, $headers, $body, $version, $reason);
+    }
+
+    private function readSourceEager(
+        ResponseBodySource $source,
+        RequestInterface $request,
+        ?int $deadline,
+    ): string {
+        $result = '';
+
+        try {
+            while (true) {
+                if ($source->isComplete()) {
+                    break;
+                }
+
+                $chunk = $source->readChunk(65536, true, $deadline);
+
+                if ($chunk === '') {
+                    continue;
+                }
+
+                $result .= $chunk;
+            }
+        } catch (TransportException $error) {
+            $source->close();
+
+            throw $this->mapSourceTransportException($error, $request);
+        } catch (ProtocolException $error) {
+            $source->close();
+
+            throw new HttpClientException($error->getMessage(), 0, $error);
+        }
+
+        return $result;
+    }
+
+    private function discardResponseBody(ResponseInterface $response): void
+    {
+        $body = $response->getBody();
+
+        if ($body instanceof ResponseBodyStream) {
+            $body->close();
+        }
+    }
+
+    private function canReuseHttp1Base(SerializedRequest $serialized, Http1ResponseHead $head): bool
+    {
+        if (
+            !$this->options->keepAlive
+            || $serialized->closeRequested
+            || $head->version !== '1.1'
+            || $head->connectionClose
+        ) {
+            return false;
+        }
+
+        return true;
+    }
+
+    private function connectDeadline(?int $requestDeadline): ?int
+    {
+        if ($this->options->connectTimeout <= 0.0) {
+            return $requestDeadline;
+        }
+
+        $candidate = hrtime(true) + (int) ($this->options->connectTimeout * 1_000_000_000);
+
+        if ($requestDeadline === null || $candidate < $requestDeadline) {
+            return $candidate;
+        }
+
+        return $requestDeadline;
+    }
+
+    private function mapTransportException(TransportException $error, RequestInterface $request): HttpClientException
+    {
+        if ($error->isTimeout()) {
+            return new TimeoutException($error->getMessage(), $request, $error);
+        }
+
+        return new NetworkException($error->getMessage(), $request, $error);
+    }
+
+    private function mapSourceTransportException(
+        TransportException $error,
+        RequestInterface $request,
+    ): HttpClientException {
+        if ($error->isTimeout()) {
+            return new TimeoutException($error->getMessage(), $request, $error);
+        }
+
+        return new NetworkException($error->getMessage(), $request, $error);
+    }
+
+    private function throwMappedConnectionError(\Throwable $error, RequestInterface $request): never
+    {
+        if ($error instanceof TransportException) {
+            throw $this->mapTransportException($error, $request);
+        }
+
+        if ($error instanceof ProtocolException) {
+            throw new HttpClientException($error->getMessage(), 0, $error);
+        }
+
+        throw $error;
+    }
+
+    private static function isIdempotent(string $method): bool
+    {
+        return in_array(strtoupper($method), self::IDEMPOTENT_METHODS, true);
+    }
+
+    /**
+     * @param list<string> $values
+     */
+    private static function hasConnectionToken(array $values, string $token): bool
+    {
+        foreach ($values as $value) {
+            foreach (explode(',', $value) as $part) {
+                if (strtolower(trim($part)) === $token) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * @param array<string, list<string>> $headers
+     */
+    private static function hasHeaderToken(array $headers, string $name, string $token): bool
+    {
+        foreach ($headers as $headerName => $values) {
+            if (strtolower($headerName) === $name) {
+                return self::hasConnectionToken($values, $token);
+            }
+        }
+
+        return false;
+    }
+}

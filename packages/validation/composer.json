@@ -1,0 +1,21 @@
+{
+    "name": "renesans/validation",
+    "description": "Renesans validation library with attribute-based constraints",
+    "type": "library",
+    "license": "proprietary",
+    "version": "0.1.0",
+    "require": {
+        "php": "^8.6",
+        "renesans/reflection": "^0.1.0"
+    },
+    "autoload": {
+        "psr-4": {
+            "Renesans\\Validation\\": "src/"
+        }
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "Renesans\\Validation\\Tests\\": "tests/"
+        }
+    }
+}

@@ -1,0 +1,994 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Renesans\EventLoop;
+
+use Io\Poll\Backend;
+use Io\Poll\Context;
+use Io\Poll\Event;
+use Io\Poll\FailedPollWaitException;
+use Io\Poll\Watcher;
+use Renesans\EventLoop\Exception\EventLoopException;
+use Renesans\EventLoop\Exception\LoopAlreadyRunningException;
+use Renesans\EventLoop\Internal\CallbackQueue;
+use Renesans\EventLoop\Internal\DurationUtil;
+use Renesans\EventLoop\Internal\SignalState;
+use Renesans\EventLoop\Internal\StreamState;
+use Renesans\EventLoop\Internal\TimerQueue;
+use StreamPollHandle;
+use Time\Duration;
+
+final class EventLoop
+{
+    private const TICK_BATCH_LIMIT = 1024;
+
+    private const MAX_EVENTS = 1024;
+
+    private const MAX_SIGNAL = 64;
+
+    private Context $context;
+
+    private CallbackQueue $microtasks;
+
+    private CallbackQueue $deferred;
+
+    private TimerQueue $timers;
+
+    /** @var array<int, StreamState> */
+    private array $streamStates = [];
+
+    /** @var array<int, SignalState> */
+    private array $signalStatesById = [];
+
+    /** @var array<int, list<SignalState>> */
+    private array $signalStatesBySignal = [];
+
+    /** @var resource|null */
+    private mixed $signalRead = null;
+
+    /** @var resource|null */
+    private mixed $signalWrite = null;
+
+    private ?Watcher $signalPollWatcher = null;
+
+    /** @var (\Closure(int): void)|null */
+    private ?\Closure $signalHandler = null;
+
+    private int $nextSignalId = 0;
+
+    /** @var (\Closure(\Throwable): void)|null */
+    private ?\Closure $errorHandler = null;
+
+    private bool $running = false;
+
+    private bool $stopRequested = false;
+
+    public function __construct(Backend $backend = Backend::Auto)
+    {
+        $this->context = new Context($backend);
+        $this->microtasks = new CallbackQueue();
+        $this->deferred = new CallbackQueue();
+        $this->timers = new TimerQueue();
+    }
+
+    public function __destruct()
+    {
+        foreach ($this->signalStatesById as $state) {
+            $state->active = false;
+            foreach ($state->signals as $signal) {
+                unset($this->signalStatesBySignal[$signal]);
+                \pcntl_signal($signal, \SIG_DFL);
+            }
+        }
+
+        $this->signalStatesById = [];
+        $this->signalStatesBySignal = [];
+        $this->closeSignalPipe();
+    }
+
+    public function setErrorHandler(?callable $handler): void
+    {
+        $this->errorHandler = $handler === null ? null : \Closure::fromCallable($handler);
+    }
+
+    public function isIdle(): bool
+    {
+        if ($this->streamStates !== []) {
+            $this->pruneInvalidStreams();
+        }
+
+        return $this->microtasks->isEmpty()
+            && $this->deferred->isEmpty()
+            && $this->timers->isEmpty()
+            && $this->streamStates === []
+            && $this->signalStatesById === [];
+    }
+
+    public function getBackend(): Backend
+    {
+        return $this->context->getBackend();
+    }
+
+    /**
+     * @param resource $stream
+     * @param callable(resource, StreamWatcher): void $callback
+     */
+    public function onReadable(mixed $stream, callable $callback, bool $oneShot = false): StreamWatcher
+    {
+        return $this->registerStream($stream, \Closure::fromCallable($callback), null, $oneShot, false);
+    }
+
+    /**
+     * @param resource $stream
+     * @param callable(resource, StreamWatcher): void $callback
+     */
+    public function onWritable(mixed $stream, callable $callback, bool $oneShot = false): StreamWatcher
+    {
+        return $this->registerStream($stream, null, \Closure::fromCallable($callback), $oneShot, false);
+    }
+
+    /**
+     * @param resource $stream
+     * @param (callable(resource, StreamWatcher): void)|null $onReadable
+     * @param (callable(resource, StreamWatcher): void)|null $onWritable
+     */
+    public function onStream(
+        mixed $stream,
+        ?callable $onReadable,
+        ?callable $onWritable,
+        bool $oneShot = false,
+    ): StreamWatcher {
+        if ($onReadable === null && $onWritable === null) {
+            throw new \InvalidArgumentException('At least one stream callback is required');
+        }
+
+        return $this->registerStream(
+            $stream,
+            $onReadable === null ? null : \Closure::fromCallable($onReadable),
+            $onWritable === null ? null : \Closure::fromCallable($onWritable),
+            $oneShot,
+            true,
+        );
+    }
+
+    /**
+     * @param mixed ...$args
+     */
+    public function delay(Duration|int|float $delay, callable $callback, mixed ...$args): Timer
+    {
+
+        if (\is_float($delay)) {
+            if ($delay < 0.0 || $delay >= 1.0e12) {
+                throw new \InvalidArgumentException('Delay must be finite and not negative');
+            }
+
+            $delayNs = (int) ($delay * 1_000_000_000);
+        } elseif (\is_int($delay)) {
+            if ($delay < 0) {
+                throw new \InvalidArgumentException('Delay must not be negative');
+            }
+
+            $delayNs = $delay * 1_000_000_000;
+        } elseif ($delay instanceof Duration) {
+            if ($delay->negative) {
+                throw new \InvalidArgumentException('Duration must not be negative');
+            }
+
+            $delayNs = $delay->seconds * 1_000_000_000 + $delay->nanoseconds;
+        } else {
+            throw new \InvalidArgumentException('Invalid delay');
+        }
+
+        $id = $this->timers->schedule(\hrtime(true), $delayNs, $callback, $args === [] ? [] : \array_values($args), 0);
+
+        return new Timer($this->timers, $id);
+    }
+
+    /**
+     * @param mixed ...$args
+     */
+    public function repeat(Duration|int|float $interval, callable $callback, mixed ...$args): Timer
+    {
+
+        if (\is_float($interval)) {
+            if ($interval < 0.0 || $interval >= 1.0e12) {
+                throw new \InvalidArgumentException('Delay must be finite and not negative');
+            }
+
+            $intervalNs = (int) ($interval * 1_000_000_000);
+        } elseif (\is_int($interval)) {
+            if ($interval < 0) {
+                throw new \InvalidArgumentException('Delay must not be negative');
+            }
+
+            $intervalNs = $interval * 1_000_000_000;
+        } elseif ($interval instanceof Duration) {
+            if ($interval->negative) {
+                throw new \InvalidArgumentException('Duration must not be negative');
+            }
+
+            $intervalNs = $interval->seconds * 1_000_000_000 + $interval->nanoseconds;
+        } else {
+            throw new \InvalidArgumentException('Invalid interval');
+        }
+
+        if ($intervalNs <= 0) {
+            throw new \InvalidArgumentException('Repeat interval must be positive');
+        }
+
+        $id = $this->timers->schedule(\hrtime(true), $intervalNs, $callback, $args === [] ? [] : \array_values($args), $intervalNs);
+
+        return new Timer($this->timers, $id);
+    }
+
+    /**
+     * @param mixed ...$args
+     */
+    public function defer(callable $callback, mixed ...$args): void
+    {
+        $deferred = $this->deferred;
+        $closure = $callback instanceof \Closure ? $callback : \Closure::fromCallable($callback);
+
+        if ($args === []) {
+            $deferred->items[] = $closure;
+            $deferred->size++;
+            return;
+        }
+
+        $deferred->pushWithArguments($closure, \array_values($args));
+    }
+
+    /**
+     * @internal
+     */
+    public function queueClosure(\Closure $callback): void
+    {
+        $microtasks = $this->microtasks;
+        $microtasks->items[] = $callback;
+        $microtasks->size++;
+    }
+
+    /**
+     * @param mixed ...$args
+     */
+    public function queue(callable $callback, mixed ...$args): void
+    {
+        $microtasks = $this->microtasks;
+        $closure = $callback instanceof \Closure ? $callback : \Closure::fromCallable($callback);
+
+        if ($args === []) {
+            $microtasks->items[] = $closure;
+            $microtasks->size++;
+            return;
+        }
+
+        $microtasks->pushWithArguments($closure, \array_values($args));
+    }
+
+    /**
+     * @param int|array<int, int> $signals
+     * @param callable(int, SignalWatcher): void $callback
+     */
+    public function onSignal(int|array $signals, callable $callback): SignalWatcher
+    {
+        $normalized = $this->normalizeSignals($signals);
+        \pcntl_async_signals(true);
+        $this->ensureSignalPipe();
+
+        $handler = $this->signalHandler;
+
+        if ($handler === null) {
+            throw new EventLoopException('Signal handler is not initialized');
+        }
+
+        foreach ($normalized as $signal) {
+            if (($this->signalStatesBySignal[$signal] ?? []) === []) {
+                \pcntl_signal($signal, $handler);
+            }
+        }
+
+        $state = new SignalState(
+            ++$this->nextSignalId,
+            $normalized,
+            \Closure::fromCallable($callback),
+        );
+        $watcher = new SignalWatcher($this, $state);
+        $state->publicWatcher = $watcher;
+        $this->signalStatesById[$state->id] = $state;
+
+        foreach ($normalized as $signal) {
+            $this->signalStatesBySignal[$signal][] = $state;
+        }
+
+        return $watcher;
+    }
+
+    public function run(): void
+    {
+        if ($this->running) {
+            throw new LoopAlreadyRunningException('Event loop is already running');
+        }
+
+        $this->running = true;
+        $this->stopRequested = false;
+
+        try {
+            $iteration = 0;
+
+            while ($this->shouldContinue()) {
+                $this->tick(null, ($iteration++ & 255) === 0);
+            }
+        } finally {
+            $this->running = false;
+            $this->stopRequested = false;
+        }
+    }
+
+    public function runOnce(?Duration $timeout = null): bool
+    {
+        $timeoutNs = $timeout === null ? null : DurationUtil::toNanoseconds($timeout);
+
+        if (!$this->running) {
+            $this->stopRequested = false;
+        }
+
+        try {
+            return $this->tick($timeoutNs);
+        } finally {
+            if (!$this->running) {
+                $this->stopRequested = false;
+            }
+        }
+    }
+
+    public function stop(): void
+    {
+        $this->stopRequested = true;
+    }
+
+    public function isRunning(): bool
+    {
+        return $this->running;
+    }
+
+    /**
+     * @internal
+     */
+    public function cancelStreamState(StreamState $state): void
+    {
+        if (!$state->active) {
+            return;
+        }
+
+        $state->active = false;
+        unset($this->streamStates[$state->id]);
+
+        $watcher = $state->watcher;
+        $state->watcher = null;
+        $state->publicWatcher = null;
+
+        if ($watcher !== null && $watcher->isActive()) {
+            $watcher->remove();
+        }
+    }
+
+    /**
+     * @internal
+     */
+    public function cancelSignalState(SignalState $state): void
+    {
+        if (!$state->active) {
+            return;
+        }
+
+        $state->active = false;
+        $state->publicWatcher = null;
+        unset($this->signalStatesById[$state->id]);
+
+        foreach ($state->signals as $signal) {
+            $remaining = [];
+
+            foreach ($this->signalStatesBySignal[$signal] ?? [] as $candidate) {
+                if ($candidate !== $state) {
+                    $remaining[] = $candidate;
+                }
+            }
+
+            if ($remaining === []) {
+                unset($this->signalStatesBySignal[$signal]);
+                \pcntl_signal($signal, \SIG_DFL);
+            } else {
+                $this->signalStatesBySignal[$signal] = $remaining;
+            }
+        }
+
+        if ($this->signalStatesById === []) {
+            $this->closeSignalPipe();
+        }
+    }
+
+    private function tick(?int $timeoutNs, bool $prune = true): bool
+    {
+        if ($this->stopRequested) {
+            return false;
+        }
+
+        if ($prune && $this->streamStates !== []) {
+            $this->pruneInvalidStreams();
+        }
+
+        $didWork = false;
+        $processed = 0;
+        $microtasks = $this->microtasks;
+
+        while ($processed < self::TICK_BATCH_LIMIT && $microtasks->size > 0) {
+            $head = $microtasks->head;
+            $callback = $microtasks->items[$head];
+            $arguments = null;
+
+            if ($microtasks->arguments !== []) {
+                $arguments = $microtasks->arguments[$head] ?? null;
+
+                if ($arguments !== null) {
+                    unset($microtasks->arguments[$head]);
+                }
+            }
+
+            $microtasks->items[$head] = null;
+            $microtasks->head = $head + 1;
+            $microtasks->size--;
+
+            if ($callback === null) {
+                continue;
+            }
+
+            try {
+                if ($arguments === null) {
+                    $callback();
+                } else {
+                    $callback(...$arguments);
+                }
+            } catch (\Throwable $error) {
+                $this->handleError($error);
+            }
+
+            $didWork = true;
+            $processed++;
+
+            if ($this->stopRequested) {
+                $microtasks->afterDrain();
+                return $didWork;
+            }
+        }
+
+        if ($processed > 0) {
+            $microtasks->afterDrain();
+        }
+
+        $microtasksRemaining = $processed === self::TICK_BATCH_LIMIT && $microtasks->size > 0;
+        $hasTimers = !$this->timers->isEmpty();
+
+        if ($hasTimers) {
+            $now = \hrtime(true);
+            [$timerCallbacks, $timerArgs] = $this->timers->drainDueBatches($now);
+            $timerCount = \count($timerCallbacks);
+
+            for ($i = 0; $i < $timerCount; $i++) {
+                $this->invokeTimerArgs($timerCallbacks[$i], $timerArgs[$i]);
+                $didWork = true;
+
+                if ($this->stopRequested) {
+                    return $didWork;
+                }
+            }
+        }
+
+        if ($this->stopRequested) {
+            return $didWork;
+        }
+
+        $now = $hasTimers ? \hrtime(true) : 0;
+        $nextTimer = $hasTimers ? $this->timers->nextExpiration() : null;
+        $readyImmediate = $microtasksRemaining
+            || $this->deferred->size > 0
+            || ($nextTimer !== null && $nextTimer <= $now);
+        $hasWatchers = $this->streamStates !== [] || $this->signalStatesById !== [];
+        $shouldWait = $hasWatchers || $nextTimer !== null || $readyImmediate;
+
+        if ($shouldWait) {
+            if ($readyImmediate) {
+                $waitNs = 0;
+            } elseif ($nextTimer !== null) {
+                $waitNs = \max(0, $nextTimer - $now);
+            } elseif ($hasWatchers) {
+                $waitNs = null;
+            } else {
+                $waitNs = 0;
+            }
+
+            if ($timeoutNs !== null && ($waitNs === null || $timeoutNs < $waitNs)) {
+                $waitNs = \max(0, $timeoutNs);
+            }
+
+            if ($hasWatchers || $this->hasPositiveWait($waitNs)) {
+                try {
+                    $events = $this->context->wait(
+                        $waitNs === null ? null : DurationUtil::fromNanoseconds((int) $waitNs),
+                        self::MAX_EVENTS,
+                    );
+                } catch (FailedPollWaitException) {
+                    $events = [];
+                }
+
+                foreach ($events as $pollWatcher) {
+                    if ($this->stopRequested) {
+                        return $didWork;
+                    }
+
+                    if ($pollWatcher === $this->signalPollWatcher) {
+                        if ($this->dispatchSignals()) {
+                            $didWork = true;
+                        }
+
+                        continue;
+                    }
+
+                    $state = $pollWatcher->getData();
+
+                    if (!$state instanceof StreamState || !$state->active) {
+                        continue;
+                    }
+
+                    $stream = $state->stream;
+
+                    if (!\is_resource($stream)) {
+                        $this->cancelStreamState($state);
+                        continue;
+                    }
+
+                    $errorTriggered = $pollWatcher->hasTriggered(Event::Error);
+                    $hangUpTriggered = $pollWatcher->hasTriggered(Event::HangUp);
+                    $readTriggered = $pollWatcher->hasTriggered(Event::Read) || $errorTriggered || $hangUpTriggered;
+                    $writeTriggered = $pollWatcher->hasTriggered(Event::Write);
+                    $publicWatcher = $state->publicWatcher;
+                    $didWork = true;
+
+                    if ($readTriggered && $state->onReadable !== null && $publicWatcher !== null) {
+                        try {
+                            ($state->onReadable)($stream, $publicWatcher);
+                        } catch (\Throwable $error) {
+                            $this->handleError($error);
+                        }
+                    }
+
+                    if ($this->isStreamActive($state) && !$this->shouldStop() && $writeTriggered && $state->onWritable !== null && $publicWatcher !== null) {
+                        try {
+                            ($state->onWritable)($stream, $publicWatcher);
+                        } catch (\Throwable $error) {
+                            $this->handleError($error);
+                        }
+                    }
+
+                    if (!$this->isStreamActive($state)) {
+                        continue;
+                    }
+
+                    if (($state->oneShot && ($readTriggered || $writeTriggered)) || $errorTriggered || $hangUpTriggered || !$this->isResourceOpen($stream)) {
+                        $this->cancelStreamState($state);
+                    }
+                }
+
+                if ($this->signalStatesById !== [] && $this->dispatchSignals()) {
+                    $didWork = true;
+                }
+            }
+
+            if ($this->stopRequested) {
+                return $didWork;
+            }
+
+            if (!$this->timers->isEmpty()) {
+                $now = \hrtime(true);
+                [$timerCallbacks, $timerArgs] = $this->timers->drainDueBatches($now);
+                $timerCount = \count($timerCallbacks);
+
+                for ($i = 0; $i < $timerCount; $i++) {
+                    $this->invokeTimerArgs($timerCallbacks[$i], $timerArgs[$i]);
+                    $didWork = true;
+
+                    if ($this->stopRequested) {
+                        return $didWork;
+                    }
+                }
+            }
+
+            if ($this->signalStatesById !== [] && $this->dispatchSignals()) {
+                $didWork = true;
+            }
+
+            if ($this->shouldStop()) {
+                return $didWork;
+            }
+        }
+
+        $batch = $this->deferred->size;
+
+        if ($batch > self::TICK_BATCH_LIMIT) {
+            $batch = self::TICK_BATCH_LIMIT;
+        }
+
+        $deferred = $this->deferred;
+
+        for ($i = 0; $i < $batch; $i++) {
+            $head = $deferred->head;
+            $callback = $deferred->items[$head];
+            $arguments = null;
+
+            if ($deferred->arguments !== []) {
+                $arguments = $deferred->arguments[$head] ?? null;
+
+                if ($arguments !== null) {
+                    unset($deferred->arguments[$head]);
+                }
+            }
+
+            $deferred->items[$head] = null;
+            $deferred->head = $head + 1;
+            $deferred->size--;
+
+            if ($callback === null) {
+                continue;
+            }
+
+            try {
+                if ($arguments === null) {
+                    $callback();
+                } else {
+                    $callback(...$arguments);
+                }
+            } catch (\Throwable $error) {
+                $this->handleError($error);
+            }
+
+            $didWork = true;
+
+            if ($this->stopRequested) {
+                $deferred->afterDrain();
+                return $didWork;
+            }
+        }
+
+        if ($batch > 0) {
+            $deferred->afterDrain();
+        }
+
+        return $didWork;
+    }
+
+    /**
+     * @param resource $stream
+     * @param (\Closure(resource, StreamWatcher): void)|null $onReadable
+     * @param (\Closure(resource, StreamWatcher): void)|null $onWritable
+     */
+    private function registerStream(
+        mixed $stream,
+        ?\Closure $onReadable,
+        ?\Closure $onWritable,
+        bool $oneShot,
+        bool $fromStream,
+    ): StreamWatcher {
+        if (!\is_resource($stream)) {
+            throw new \InvalidArgumentException('Stream must be a valid resource');
+        }
+
+        $id = (int) $stream;
+        $existing = $this->streamStates[$id] ?? null;
+
+        if ($existing !== null) {
+            return $this->addStreamCallbacks($existing, $onReadable, $onWritable, $oneShot, $fromStream);
+        }
+
+        if ($onReadable === null && $onWritable === null) {
+            throw new \InvalidArgumentException('At least one stream callback is required');
+        }
+
+        \stream_set_blocking($stream, false);
+        $handle = new StreamPollHandle($stream);
+        $state = new StreamState(
+            $id,
+            $stream,
+            $handle,
+            null,
+            $onReadable,
+            $onWritable,
+            $oneShot,
+        );
+        $pollWatcher = $this->context->add(
+            $handle,
+            self::eventsFor($onReadable, $onWritable),
+            $state,
+        );
+        $state->watcher = $pollWatcher;
+        $watcher = new StreamWatcher($this, $state);
+        $state->publicWatcher = $watcher;
+        $this->streamStates[$id] = $state;
+
+        return $watcher;
+    }
+
+    /**
+     * @param (\Closure(resource, StreamWatcher): void)|null $onReadable
+     * @param (\Closure(resource, StreamWatcher): void)|null $onWritable
+     */
+    private function addStreamCallbacks(
+        StreamState $state,
+        ?\Closure $onReadable,
+        ?\Closure $onWritable,
+        bool $oneShot,
+        bool $fromStream,
+    ): StreamWatcher {
+        if ($fromStream) {
+            throw new \LogicException('Stream is already watched');
+        }
+
+        if ($onReadable !== null) {
+            if ($state->onReadable !== null) {
+                throw new \LogicException('Readable callback is already registered for this stream');
+            }
+
+            $state->onReadable = $onReadable;
+        }
+
+        if ($onWritable !== null) {
+            if ($state->onWritable !== null) {
+                throw new \LogicException('Writable callback is already registered for this stream');
+            }
+
+            $state->onWritable = $onWritable;
+        }
+
+        if ($oneShot) {
+            $state->oneShot = true;
+        }
+
+        $watcher = $state->watcher;
+
+        if ($watcher !== null && $watcher->isActive()) {
+            $watcher->modifyEvents(self::eventsFor($state->onReadable, $state->onWritable));
+        }
+
+        $publicWatcher = $state->publicWatcher;
+
+        if ($publicWatcher === null) {
+            throw new EventLoopException('Stream watcher is not initialized');
+        }
+
+        return $publicWatcher;
+    }
+
+    /**
+     * @param (\Closure(resource, StreamWatcher): void)|null $onReadable
+     * @param (\Closure(resource, StreamWatcher): void)|null $onWritable
+     * @return list<Event>
+     */
+    private static function eventsFor(?\Closure $onReadable, ?\Closure $onWritable): array
+    {
+        $events = [];
+
+        if ($onReadable !== null) {
+            $events[] = Event::Read;
+        }
+
+        if ($onWritable !== null) {
+            $events[] = Event::Write;
+        }
+
+        return $events;
+    }
+
+    private function dispatchSignals(): bool
+    {
+        $didWork = false;
+
+        while ($this->signalRead !== null && \is_resource($this->signalRead)) {
+            $chunk = @\fread($this->signalRead, 8192);
+
+            if ($chunk === false || $chunk === '') {
+                break;
+            }
+
+            $length = \strlen($chunk);
+
+            for ($i = 0; $i < $length; $i++) {
+                if ($this->stopRequested) {
+                    return $didWork;
+                }
+
+                $signal = \ord($chunk[$i]);
+                $states = $this->signalStatesBySignal[$signal] ?? [];
+
+                foreach ($states as $state) {
+                    if (!$state->active) {
+                        continue;
+                    }
+
+                    $publicWatcher = $state->publicWatcher;
+
+                    if ($publicWatcher === null) {
+                        continue;
+                    }
+
+                    $this->invokeSignal($state->callback, $signal, $publicWatcher);
+                    $didWork = true;
+
+                    if ($this->stopRequested) {
+                        return $didWork;
+                    }
+                }
+            }
+        }
+
+        return $didWork;
+    }
+
+    private function handleError(\Throwable $error): void
+    {
+        if ($this->errorHandler !== null) {
+            ($this->errorHandler)($error);
+            return;
+        }
+
+        throw $error;
+    }
+
+    /**
+     * @param array<int, mixed> $args
+     */
+    private function invokeTimerArgs(\Closure $callback, array $args): void
+    {
+        try {
+            if ($args === []) {
+                $callback();
+            } else {
+                $callback(...$args);
+            }
+        } catch (\Throwable $error) {
+            $this->handleError($error);
+        }
+    }
+
+    private function invokeSignal(\Closure $callback, int $signal, SignalWatcher $watcher): void
+    {
+        try {
+            $callback($signal, $watcher);
+        } catch (\Throwable $error) {
+            $this->handleError($error);
+        }
+    }
+
+    /**
+     * @param int|array<int, int> $signals
+     * @return list<int>
+     */
+    private function normalizeSignals(int|array $signals): array
+    {
+        $list = \is_int($signals) ? [$signals] : $signals;
+
+        if ($list === []) {
+            throw new \InvalidArgumentException('At least one signal is required');
+        }
+
+        $result = [];
+        $seen = [];
+
+        foreach ($list as $signal) {
+            if ($signal < 1 || $signal > self::MAX_SIGNAL) {
+                throw new \InvalidArgumentException('Invalid signal number');
+            }
+
+            if (isset($seen[$signal])) {
+                continue;
+            }
+
+            $seen[$signal] = true;
+            $result[] = $signal;
+        }
+
+        return $result;
+    }
+
+    private function ensureSignalPipe(): void
+    {
+        if ($this->signalRead !== null && $this->signalWrite !== null && $this->signalPollWatcher !== null) {
+            return;
+        }
+
+        $pair = @\stream_socket_pair(\STREAM_PF_UNIX, \STREAM_SOCK_STREAM, \STREAM_IPPROTO_IP);
+
+        if ($pair === false) {
+            throw new EventLoopException('Failed to create signal pipe');
+        }
+
+        \stream_set_blocking($pair[0], false);
+        \stream_set_blocking($pair[1], false);
+        $this->signalRead = $pair[0];
+        $this->signalWrite = $pair[1];
+        $handle = new StreamPollHandle($this->signalRead);
+        $this->signalPollWatcher = $this->context->add($handle, [Event::Read], null);
+        $write = $this->signalWrite;
+        $this->signalHandler = static function (int $signal) use ($write): void {
+            @\fwrite($write, \chr($signal & 0xFF));
+        };
+    }
+
+    private function closeSignalPipe(): void
+    {
+        $watcher = $this->signalPollWatcher;
+
+        if ($watcher !== null) {
+            if ($watcher->isActive()) {
+                $watcher->remove();
+            }
+
+            $this->signalPollWatcher = null;
+        }
+
+        if ($this->signalRead !== null && \is_resource($this->signalRead)) {
+            @\fclose($this->signalRead);
+        }
+
+        if ($this->signalWrite !== null && \is_resource($this->signalWrite)) {
+            @\fclose($this->signalWrite);
+        }
+
+        $this->signalRead = null;
+        $this->signalWrite = null;
+        $this->signalHandler = null;
+    }
+
+    private function pruneInvalidStreams(): void
+    {
+        foreach ($this->streamStates as $state) {
+            $watcher = $state->watcher;
+
+            if (!$state->active || !\is_resource($state->stream) || ($watcher !== null && !$watcher->isActive())) {
+                $this->cancelStreamState($state);
+            }
+        }
+    }
+
+    private function hasWork(): bool
+    {
+        return !$this->microtasks->isEmpty()
+            || !$this->deferred->isEmpty()
+            || !$this->timers->isEmpty()
+            || $this->streamStates !== []
+            || $this->signalStatesById !== [];
+    }
+
+    private function shouldContinue(): bool
+    {
+        return !$this->stopRequested && $this->hasWork();
+    }
+
+    private function shouldStop(): bool
+    {
+        return $this->stopRequested;
+    }
+
+    private function isStreamActive(StreamState $state): bool
+    {
+        return $state->active;
+    }
+
+    private function isResourceOpen(mixed $resource): bool
+    {
+        return \is_resource($resource);
+    }
+
+    private function hasPositiveWait(int|float|null $waitNs): bool
+    {
+        return $waitNs !== null && $waitNs > 0;
+    }
+}

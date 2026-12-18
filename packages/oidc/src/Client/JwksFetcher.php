@@ -1,0 +1,119 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Renesans\Oidc\Client;
+
+use Closure;
+use JsonException;
+use Psr\Http\Client\ClientExceptionInterface;
+use Psr\Http\Client\ClientInterface;
+use Renesans\Http\Message\Request;
+use Renesans\Jwt\Exception\JwtException;
+use Renesans\Jwt\Key\JwkSet;
+use Renesans\Jwt\Key\KeySet;
+use Renesans\Oidc\Exception\JwksException;
+
+final class JwksFetcher implements JwksProviderInterface
+{
+    private readonly JwksCacheInterface $cache;
+
+    /**
+     * @param (Closure(): int)|null $clock
+     */
+    public function __construct(
+        private readonly ClientInterface $httpClient,
+        private readonly ?Closure $clock = null,
+        private readonly int $ttlSeconds = 3600,
+        ?JwksCacheInterface $cache = null,
+    ) {
+        if ($this->ttlSeconds < 1) {
+            throw new \InvalidArgumentException('JWKS cache TTL must be positive');
+        }
+
+        $this->cache = $cache ?? new InMemoryJwksCache($this->clock, $this->ttlSeconds);
+    }
+
+    public function getKeys(string $jwksUri, bool $forceRefresh = false): KeySet
+    {
+        $now = $this->now();
+
+        if (!$forceRefresh) {
+            $cached = $this->cache->get($jwksUri, $now);
+
+            if ($cached !== null) {
+                return $cached;
+            }
+        }
+
+        $keys = $this->fetch($jwksUri);
+        $this->cache->set($jwksUri, $keys, $now + $this->ttlSeconds);
+
+        return $keys;
+    }
+
+    public function clearCache(?string $jwksUri = null): void
+    {
+        if ($jwksUri === null) {
+            $this->cache->clear();
+
+            return;
+        }
+
+        $this->cache->delete($jwksUri);
+    }
+
+    private function fetch(string $jwksUri): KeySet
+    {
+        $request = new Request('GET', $jwksUri, [
+            'Accept' => 'application/json',
+        ]);
+
+        try {
+            $response = $this->httpClient->sendRequest($request);
+        } catch (ClientExceptionInterface $exception) {
+            throw new JwksException('JWKS request failed: ' . $exception->getMessage(), 0, $exception);
+        }
+
+        $status = $response->getStatusCode();
+
+        if ($status < 200 || $status >= 300) {
+            throw new JwksException('JWKS request failed with HTTP ' . $status);
+        }
+
+        $body = (string) $response->getBody();
+
+        if ($body === '' || strspn($body, " \t\n\r\0\x0B") === strlen($body)) {
+            throw new JwksException('JWKS response is empty');
+        }
+
+        try {
+            $decoded = json_decode($body, true, 512, JSON_THROW_ON_ERROR);
+        } catch (JsonException $exception) {
+            throw new JwksException('JWKS response is not valid JSON', 0, $exception);
+        }
+
+        if (!is_array($decoded)) {
+            throw new JwksException('JWKS response must be a JSON object');
+        }
+
+        if (!array_key_exists('keys', $decoded) || !is_array($decoded['keys']) || $decoded['keys'] === []) {
+            throw new JwksException('JWKS response must contain a non-empty "keys" array');
+        }
+
+        try {
+            return JwkSet::fromArray($decoded)->toKeySet();
+        } catch (JwtException $exception) {
+            throw new JwksException('JWKS response is invalid: ' . $exception->getMessage(), 0, $exception);
+        }
+    }
+
+    private function now(): int
+    {
+        if ($this->clock === null) {
+            return time();
+        }
+
+        return ($this->clock)();
+    }
+}

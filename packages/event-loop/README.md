@@ -1,0 +1,100 @@
+# renesans/event-loop
+
+Event loop для PHP 8.6, построенный на нативном Polling API (`Io\Poll\Context`, `Io\Poll\Backend`, `Io\Poll\Watcher`) без C-расширений и `stream_select()`. Поддерживает таймеры, потоки ввода-вывода, сигналы POSIX и две очереди колбэков.
+
+## Установка
+
+```bash
+composer require renesans/event-loop
+```
+
+Требуется PHP `^8.6`. Для работы с сигналами нужно расширение `pcntl`.
+
+## Быстрый старт
+
+```php
+<?php
+
+declare(strict_types=1);
+
+use Renesans\EventLoop\EventLoop;
+use Renesans\EventLoop\Loop;
+use Renesans\EventLoop\Timer;
+
+$loop = new EventLoop();
+
+$loop->queue(static function (): void {
+    echo "микрозадача\n";
+});
+
+$loop->defer(static function (): void {
+    echo "конец тика\n";
+});
+
+$ticks = 0;
+$repeat = null;
+
+$repeat = $loop->repeat(0.01, static function () use (&$ticks, &$repeat): void {
+    echo 'тик ' . (++$ticks) . "\n";
+
+    if ($ticks === 3 && $repeat instanceof Timer) {
+        $repeat->cancel();
+    }
+});
+
+$loop->delay(0.05, static function (string $tag): void {
+    echo "задержка: {$tag}\n";
+}, 'DONE');
+
+$loop->run();
+```
+
+`delay()` и `repeat()` дополнительно передают в колбэк все аргументы после колбэка. Задержка и интервал принимаются как `int` (секунды), `float` (секунды с долями) или `Time\Duration`. Отрицательные значения и нулевой интервал `repeat()` отклоняются с `InvalidArgumentException`.
+
+## Основные классы
+
+- [`EventLoop`](src/EventLoop.php) — самостоятельный экземпляр цикла; конструктор `__construct(Backend $backend = Backend::Auto)`.
+- [`Loop`](src/Loop.php) — статический фасад над циклом по умолчанию: `get()`, `set(EventLoop)`, `reset()`.
+- [`Timer`](src/Timer.php) — возвращается из `delay()`/`repeat()`, методы `cancel()`, `isActive()`.
+- [`StreamWatcher`](src/StreamWatcher.php) — возвращается из `onReadable()`/`onWritable()`/`onStream()`, методы `cancel()`, `isActive()`, `getStream()`, `isReadable()`, `isWritable()`, `isOneShot()`.
+- [`SignalWatcher`](src/SignalWatcher.php) — возвращается из `onSignal()`, методы `cancel()`, `isActive()`, `getSignals()`.
+
+## API цикла
+
+| Метод | Назначение |
+|-------|------------|
+| `queue(callable $cb, ...$args)` | Микрозадача: выполняется в начале тика до опроса I/O и таймеров. |
+| `defer(callable $cb, ...$args)` | Колбэк конца тика: выполняется после обработки I/O и таймеров. |
+| `delay(Duration\|int\|float $d, callable $cb, ...$args): Timer` | Однократный таймер. |
+| `repeat(Duration\|int\|float $i, callable $cb, ...$args): Timer` | Периодический таймер с положительным интервалом. |
+| `onReadable($stream, callable $cb, bool $oneShot = false): StreamWatcher` | Ожидание читаемости потока; колбэк получает `($stream, StreamWatcher)`. |
+| `onWritable($stream, callable $cb, bool $oneShot = false): StreamWatcher` | Ожидание готовности потока к записи. |
+| `onStream($stream, ?callable $onReadable, ?callable $onWritable, bool $oneShot = false): StreamWatcher` | Регистрация обоих направлений на потоке. |
+| `onSignal(int\|array $signals, callable $cb): SignalWatcher` | Обработка сигналов; колбэк получает `(int $signal, SignalWatcher)`. |
+| `run(): void` | Крутит цикл, пока есть работа (таймеры, watcher'ы, колбэки). |
+| `runOnce(?Duration $timeout = null): bool` | Выполняет один тик, возвращает `true`, если была выполнена работа. |
+| `stop(): void` | Останавливает цикл после текущего шага; оставшиеся таймеры не срабатывают. |
+| `isRunning(): bool` | Запущен ли цикл. |
+| `isIdle(): bool` | Нет ли таймеров, watcher'ов и колбэков. |
+| `getBackend(): Backend` | Используемый backend Polling API. |
+| `setErrorHandler(?callable $handler): void` | Обработчик `Throwable`, которые не были обработаны (например, из `go()` или исключений в колбэках). |
+
+## Особенности поведения
+
+- `run()` бросает `LoopAlreadyRunningException`, если вызван повторно из работающего цикла. Исключения из колбэков передаются error handler; если он не задан, исключение пробрасывается из `run()`.
+- Потоки переводятся в неблокирующий режим. Повторная регистрация `onReadable()` на тот же поток без снятия предыдущего читающего колбэка бросает `LogicException`; `onReadable()` и `onWritable()` на один поток возвращают общий `StreamWatcher`.
+- При `oneShot = true` watcher автоматически снимается после первого срабатывания. При ошибке, hang-up или закрытии потока watcher также снимается.
+- Сигналы используют `pcntl_async_signals(true)` и внутренний pipe; доставка происходит во время работы цикла. После отмены последнего watcher'а для сигнала восстанавливается `SIG_DFL`.
+- Статический фасад `Loop` лениво создаёт экземпляр. Если запускаете несколько независимых сценариев в одном процессе, вызывайте `Loop::reset()` между ними.
+
+## Интеграция
+
+На этом пакете построены [`renesans/coroutine`](../coroutine/README.md), серверы, DNS-клиент, БД-драйверы и `HttpKernel` из [`renesans/application`](../application/README.md). `renesans/coroutine` использует `EventLoop` для «спящих» корутин и ожидания потоков, а приложение — для graceful shutdown по сигналам.
+
+## Тесты
+
+```bash
+make test ARGS="--testsuite=EventLoop"
+# или внутри контейнера php:
+docker compose exec -T php ./vendor/bin/phpunit packages/event-loop/tests
+```

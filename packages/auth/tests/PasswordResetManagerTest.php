@@ -1,0 +1,157 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Renesans\Auth\Tests;
+
+use PHPUnit\Framework\Attributes\Test;
+use PHPUnit\Framework\TestCase;
+use Renesans\Auth\GenericUser;
+use Renesans\Auth\InMemoryPasswordResetStore;
+use Renesans\Auth\InMemoryUserProvider;
+use Renesans\Auth\PasswordAuthenticator;
+use Renesans\Auth\PasswordResetException;
+use Renesans\Auth\PasswordResetManager;
+use Renesans\Auth\PasswordResetOptions;
+use Renesans\Auth\Tests\Support\AuthTestSupport;
+use Renesans\Password\PasswordPolicy;
+use Renesans\Password\PasswordPolicyException;
+
+final class PasswordResetManagerTest extends TestCase
+{
+    use AuthTestSupport;
+
+    private int $now = 1000;
+
+    private InMemoryUserProvider $provider;
+
+    private InMemoryPasswordResetStore $store;
+
+    private PasswordResetManager $manager;
+
+    protected function setUp(): void
+    {
+        $this->now = 1000;
+        $clock = function (): int {
+            return $this->now;
+        };
+        $hasher = $this->fastHasher();
+        $this->provider = new InMemoryUserProvider();
+        $this->provider->add(
+            new GenericUser('u-1', $hasher->hash('OldPass123'), ['user'], [], ['email' => 'alice@example.com']),
+            ['email' => 'alice@example.com'],
+        );
+        $this->store = new InMemoryPasswordResetStore();
+        $this->manager = new PasswordResetManager(
+            $this->store,
+            $this->provider,
+            $hasher,
+            new PasswordPolicy(minLength: 8),
+            new PasswordResetOptions(ttl: 600, tokenBytes: 32),
+            $clock,
+        );
+    }
+
+    #[Test]
+    public function itRequestsValidatesAndResetsPasswordOnce(): void
+    {
+        $result = $this->manager->request('u-1');
+
+        self::assertSame('u-1', $result->userId());
+        self::assertSame(1600, $result->expiresAt());
+        self::assertNotSame('', $result->plainToken);
+        self::assertSame(hash('sha256', $result->plainToken), $result->token->tokenHash);
+        self::assertNull($this->store->findByTokenHash($result->plainToken));
+        self::assertSame($result->token, $this->store->findByTokenHash(hash('sha256', $result->plainToken)));
+        self::assertSame('u-1', $this->manager->validateToken($result->plainToken));
+        self::assertSame(1, $this->store->count());
+
+        $updated = $this->manager->resetPassword($result->plainToken, 'NewPass123');
+
+        self::assertNotNull($updated);
+        self::assertSame('u-1', $updated->getAuthIdentifier());
+        self::assertNotNull($updated->getAuthPassword());
+        $hasher = $this->fastHasher();
+        self::assertTrue($hasher->verify('NewPass123', $updated->getAuthPassword() ?? ''));
+        $stored = $this->provider->retrieveById('u-1');
+        self::assertNotNull($stored);
+        self::assertTrue($hasher->verify('NewPass123', $stored->getAuthPassword() ?? ''));
+
+        $authenticator = new PasswordAuthenticator($this->provider, $hasher);
+        self::assertNull($authenticator->validate(['email' => 'alice@example.com', 'password' => 'OldPass123']));
+        self::assertNotNull($authenticator->validate(['email' => 'alice@example.com', 'password' => 'NewPass123']));
+
+        self::assertNull($this->manager->validateToken($result->plainToken));
+        self::assertNull($this->manager->resetPassword($result->plainToken, 'Another123'));
+        self::assertNull($this->manager->resetPassword('invalid-token', 'Another123'));
+    }
+
+    #[Test]
+    public function newRequestInvalidatesPreviousTokenAndRevokeForUserWorks(): void
+    {
+        $first = $this->manager->request('u-1');
+        $second = $this->manager->request('u-1');
+
+        self::assertNull($this->manager->validateToken($first->plainToken));
+        self::assertNull($this->manager->resetPassword($first->plainToken, 'NewPass123'));
+        self::assertSame(1, $this->store->count());
+        self::assertSame('u-1', $this->manager->validateToken($second->plainToken));
+
+        $this->manager->revokeForUser('u-1');
+        self::assertSame(0, $this->store->count());
+        self::assertNull($this->manager->validateToken($second->plainToken));
+        self::assertNull($this->manager->resetPassword($second->plainToken, 'NewPass123'));
+    }
+
+    #[Test]
+    public function itRejectsExpiredTokensWithoutConsumingWeakPasswordTokens(): void
+    {
+        $result = $this->manager->request('u-1');
+
+        try {
+            $this->manager->resetPassword($result->plainToken, 'weak');
+            self::fail('Expected PasswordPolicyException.');
+        } catch (PasswordPolicyException) {
+            self::addToAssertionCount(1);
+        }
+
+        self::assertSame('u-1', $this->manager->validateToken($result->plainToken));
+        self::assertNotNull($this->manager->resetPassword($result->plainToken, 'ValidPass123'));
+
+        $expired = $this->manager->request('u-1');
+        $this->now = 1600;
+
+        self::assertNull($this->manager->validateToken($expired->plainToken));
+        self::assertNull($this->manager->resetPassword($expired->plainToken, 'ValidPass123'));
+        self::assertSame(0, $this->store->count());
+    }
+
+    #[Test]
+    public function itValidatesRequestsAndGarbageCollects(): void
+    {
+        foreach ([
+            fn () => $this->manager->request('missing'),
+            fn () => $this->manager->request(''),
+        ] as $call) {
+            try {
+                $call();
+                self::fail('Expected PasswordResetException.');
+            } catch (PasswordResetException) {
+                self::addToAssertionCount(1);
+            }
+        }
+
+        $result = $this->manager->request('u-1');
+        $this->now = 1600;
+        self::assertSame(1, $this->manager->gc(1600));
+        self::assertSame(0, $this->store->count());
+        self::assertSame('u-1', $result->userId());
+    }
+
+    private function clock(mixed &$now): \Closure
+    {
+        return static function () use (&$now): int {
+            return (int) $now;
+        };
+    }
+}

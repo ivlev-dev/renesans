@@ -1,0 +1,24 @@
+{
+    "name": "renesans/scheduler",
+    "description": "Renesans cron scheduler with jobs, due checks and event-loop integration",
+    "type": "library",
+    "license": "proprietary",
+    "version": "0.1.0",
+    "require": {
+        "php": "^8.6",
+        "psr/log": "^3.0",
+        "renesans/coroutine": "^0.1.0",
+        "renesans/event-loop": "^0.1.0",
+        "renesans/redis": "^0.1.0"
+    },
+    "autoload": {
+        "psr-4": {
+            "Renesans\\Scheduler\\": "src/"
+        }
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "Renesans\\Scheduler\\Tests\\": "tests/"
+        }
+    }
+}

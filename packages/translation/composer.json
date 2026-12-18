@@ -1,0 +1,20 @@
+{
+    "name": "renesans/translation",
+    "description": "Renesans i18n translator with catalogs, pluralization, fallback and locale formatting",
+    "type": "library",
+    "license": "proprietary",
+    "version": "0.1.0",
+    "require": {
+        "php": "^8.6"
+    },
+    "autoload": {
+        "psr-4": {
+            "Renesans\\Translation\\": "src/"
+        }
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "Renesans\\Translation\\Tests\\": "tests/"
+        }
+    }
+}

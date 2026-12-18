@@ -1,0 +1,294 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Renesans\TwoFactor;
+
+use InvalidArgumentException;
+use Renesans\Password\PasswordHasher;
+use Renesans\TwoFactor\Internal\VerificationStoreInterface;
+
+final class TwoFactorManager
+{
+    public function __construct(
+        private readonly TwoFactorOptions $options,
+        private readonly TwoFactorStoreInterface $store,
+        private readonly RecoveryCodeStoreInterface $recoveryStore,
+        private readonly TotpManager $totp,
+        private readonly RecoveryCodeManager $recoveryCodes,
+    ) {
+    }
+
+    public static function create(
+        TwoFactorOptions $options,
+        TwoFactorStoreInterface $store,
+        RecoveryCodeStoreInterface $recoveryStore,
+        PasswordHasher $hasher,
+        ?TimeStepStoreInterface $timeStepStore = null,
+    ): self {
+        $totp = new Totp(
+            $options->algorithm,
+            $options->digits,
+            $options->period,
+            $options->clock,
+        );
+        $totpManager = new TotpManager(
+            $totp,
+            $timeStepStore ?? new InMemoryTimeStepStore($options->clock),
+            $options->clock,
+            $options->window,
+        );
+
+        return new self(
+            $options,
+            $store,
+            $recoveryStore,
+            $totpManager,
+            new RecoveryCodeManager($hasher, $options->recoveryOptions()),
+        );
+    }
+
+    public function options(): TwoFactorOptions
+    {
+        return $this->options;
+    }
+
+    public function store(): TwoFactorStoreInterface
+    {
+        return $this->store;
+    }
+
+    public function recoveryStore(): RecoveryCodeStoreInterface
+    {
+        return $this->recoveryStore;
+    }
+
+    public function totp(): TotpManager
+    {
+        return $this->totp;
+    }
+
+    public function recoveryCodes(): RecoveryCodeManager
+    {
+        return $this->recoveryCodes;
+    }
+
+    public function beginEnrollment(string $userId, string $accountName, ?string $issuer = null): EnrollmentResult
+    {
+        self::assertUserId($userId);
+        $accountName = trim($accountName);
+
+        if ($accountName === '') {
+            throw new InvalidArgumentException('Account name must not be empty.');
+        }
+
+        $resolvedIssuer = trim($issuer ?? $this->options->issuer);
+
+        if ($resolvedIssuer === '') {
+            throw new InvalidArgumentException('Issuer must not be empty.');
+        }
+
+        $secret = $this->totp->generateSecret($this->options->secretBytes);
+        $codes = $this->recoveryCodes->generate($this->options->recoveryCount);
+        $uri = $this->totp->provisioningUri(
+            $resolvedIssuer,
+            $accountName,
+            $secret,
+            $this->options->digits,
+            $this->options->period,
+            $this->options->algorithm,
+        );
+
+        $this->store->storePendingSecret($userId, $secret);
+        $this->store->storePendingRecoveryCodes($userId, $codes->hashedCodes);
+
+        return new EnrollmentResult($secret, $uri, $codes->plainCodes, $codes->hashedCodes);
+    }
+
+    public function confirmEnrollment(string $userId, string $code, ?string $identifier = null): bool
+    {
+        self::assertUserId($userId);
+        $pending = $this->store->getPendingSecret($userId);
+
+        if ($pending === null) {
+            return false;
+        }
+
+        $verified = $this->totp->verifyWithReplayProtection(
+            $identifier ?? $userId,
+            $pending,
+            $code,
+            $this->options->now(),
+            $this->options->window,
+        );
+
+        if (!$verified) {
+            return false;
+        }
+
+        $hashedCodes = $this->store->getPendingRecoveryCodes($userId);
+
+        if ($hashedCodes === []) {
+            $hashedCodes = $this->recoveryCodes->generate($this->options->recoveryCount)->hashedCodes;
+        }
+
+        $this->store->storeSecret($userId, $pending);
+        $this->recoveryStore->store($userId, $hashedCodes);
+        $this->store->enable($userId);
+        $this->store->clearPendingSecret($userId);
+        $this->store->clearPendingRecoveryCodes($userId);
+
+        return true;
+    }
+
+    public function cancelEnrollment(string $userId): void
+    {
+        self::assertUserId($userId);
+        $this->store->clearPendingSecret($userId);
+        $this->store->clearPendingRecoveryCodes($userId);
+    }
+
+    public function hasPendingEnrollment(string $userId): bool
+    {
+        self::assertUserId($userId);
+
+        return $this->store->getPendingSecret($userId) !== null;
+    }
+
+    public function disable(string $userId, string $code): bool
+    {
+        self::assertUserId($userId);
+
+        if (!$this->verify($userId, $code)) {
+            return false;
+        }
+
+        $this->store->disable($userId);
+        $this->recoveryStore->clear($userId);
+
+        return true;
+    }
+
+    public function verify(string $userId, string $code): bool
+    {
+        $secret = $this->resolveEnabledSecret($userId);
+
+        if ($secret === null) {
+            return false;
+        }
+
+        $compact = $this->compactTotpCode($code);
+
+        if ($compact !== null) {
+            return $this->totp->verifyWithReplayProtection(
+                $userId,
+                $secret,
+                $compact,
+                $this->options->now(),
+                $this->options->window,
+            );
+        }
+
+        return $this->recoveryStore->consume($userId, $code);
+    }
+
+    public function verifyTotp(string $userId, string $code, ?int &$matchedStep = null): bool
+    {
+        $secret = $this->resolveEnabledSecret($userId);
+
+        if ($secret === null) {
+            $matchedStep = null;
+
+            return false;
+        }
+
+        return $this->totp->verifyWithReplayProtection(
+            $userId,
+            $secret,
+            $code,
+            $this->options->now(),
+            $this->options->window,
+            $matchedStep,
+        );
+    }
+
+    public function verifyRecoveryCode(string $userId, string $code): bool
+    {
+        if (!$this->store->isEnabled($userId)) {
+            return false;
+        }
+
+        return $this->recoveryStore->consume($userId, $code);
+    }
+
+    public function regenerateRecoveryCodes(string $userId): ?RecoveryCodesResult
+    {
+        if (!$this->store->isEnabled($userId)) {
+            return null;
+        }
+
+        $result = $this->recoveryCodes->generate($this->options->recoveryCount);
+        $this->recoveryStore->store($userId, $result->hashedCodes);
+
+        return $result;
+    }
+
+    public function remainingRecoveryCodes(string $userId): int
+    {
+        return $this->recoveryStore->count($userId);
+    }
+
+    public function status(string $userId): bool
+    {
+        return $this->store->isEnabled($userId);
+    }
+
+    private function resolveEnabledSecret(string $userId): ?string
+    {
+        if ($this->store instanceof VerificationStoreInterface) {
+            return $this->store->getEnabledSecret($userId);
+        }
+
+        if (!$this->store->isEnabled($userId)) {
+            return null;
+        }
+
+        return $this->store->getSecret($userId);
+    }
+
+    private function compactTotpCode(string $code): ?string
+    {
+        $digits = $this->options->digits;
+        $length = strlen($code);
+
+        if ($length === $digits) {
+            return ctype_digit($code) ? $code : null;
+        }
+
+        if ($length < $digits || strpbrk($code, " \t\n\r\v\f") === false) {
+            return null;
+        }
+
+        $compact = strtr($code, [
+            ' ' => '',
+            "\t" => '',
+            "\n" => '',
+            "\r" => '',
+            "\v" => '',
+            "\f" => '',
+        ]);
+
+        if (strlen($compact) !== $digits || !ctype_digit($compact)) {
+            return null;
+        }
+
+        return $compact;
+    }
+
+    private static function assertUserId(string $userId): void
+    {
+        if ($userId === '' || str_contains($userId, "\0")) {
+            throw new InvalidArgumentException('User ID must be a non-empty string without null bytes.');
+        }
+    }
+}

@@ -1,0 +1,28 @@
+services:
+  web:
+    build:
+      context: ../../../..
+      dockerfile: packages/runtime/examples/docker/Dockerfile
+    image: renesans/runtime:8.6
+    restart: unless-stopped
+    stop_signal: SIGTERM
+    stop_grace_period: 15s
+    environment:
+      RENESANS_ADDRESS: 0.0.0.0:8080
+      RENESANS_WORKERS: 4
+      RENESANS_GRACEFUL_TIMEOUT: 10
+      RENESANS_MAX_CONNECTIONS: 10000
+      RENESANS_READ_TIMEOUT: 30
+      RENESANS_WRITE_TIMEOUT: 30
+      RENESANS_IDLE_TIMEOUT: 60
+      RENESANS_MEMORY_LIMIT_MB: 256
+      RENESANS_MEMORY_CHECK_INTERVAL: 0.5
+      RENESANS_MAX_RESTARTS: 5
+      RENESANS_RESTART_BACKOFF: 0.2
+      RENESANS_MAX_RESTART_BACKOFF: 5
+    ports:
+      - "8080:8080"
+    deploy:
+      resources:
+        limits:
+          memory: 1g

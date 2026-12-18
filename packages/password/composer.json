@@ -1,0 +1,20 @@
+{
+    "name": "renesans/password",
+    "description": "Renesans password hashing and policy API with Argon2id support",
+    "type": "library",
+    "license": "proprietary",
+    "version": "0.1.0",
+    "require": {
+        "php": "^8.6"
+    },
+    "autoload": {
+        "psr-4": {
+            "Renesans\\Password\\": "src/"
+        }
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "Renesans\\Password\\Tests\\": "tests/"
+        }
+    }
+}

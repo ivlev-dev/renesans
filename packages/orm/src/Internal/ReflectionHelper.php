@@ -1,0 +1,268 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Renesans\Orm\Internal;
+
+use Closure;
+use ReflectionClass;
+use ReflectionProperty;
+use Renesans\Orm\Exception\OrmException;
+use Throwable;
+
+final class ReflectionHelper
+{
+    /** @var array<string, array<string, ReflectionProperty>> */
+    private static array $properties = [];
+
+    /** @var array<string, ReflectionClass<object>> */
+    private static array $classes = [];
+
+    /** @var array<string, bool> */
+    private static array $instantiable = [];
+
+    /** @var array<string, bool> */
+    private static array $final = [];
+
+    /** @var array<string, array<string, Closure>> */
+    private static array $readers = [];
+
+    /** @var array<string, array<string, Closure>> */
+    private static array $writers = [];
+
+    public static function getProperty(string $class, string $property): ?ReflectionProperty
+    {
+        $key = strtolower($class);
+
+        if (!isset(self::$properties[$key])) {
+            self::loadProperties($key, $class);
+        }
+
+        return self::$properties[$key][$property] ?? null;
+    }
+
+    public static function read(object $entity, string $property, mixed $default = null): mixed
+    {
+        $key = strtolower($entity::class);
+
+        if (!isset(self::$properties[$key])) {
+            self::loadProperties($key, $entity::class);
+        }
+
+        $reader = self::$readers[$key][$property] ?? null;
+
+        if ($reader !== null) {
+            try {
+                return $reader($entity);
+            } catch (Throwable) {
+                return $default;
+            }
+        }
+
+        $reflection = self::$properties[$key][$property] ?? null;
+
+        if ($reflection === null) {
+            return $default;
+        }
+
+        try {
+            if (!$reflection->isInitialized($entity)) {
+                return $default;
+            }
+
+            return $reflection->getValue($entity);
+        } catch (Throwable) {
+            return $default;
+        }
+    }
+
+    public static function write(object $entity, string $property, mixed $value): void
+    {
+        $key = strtolower($entity::class);
+
+        if (!isset(self::$properties[$key])) {
+            self::loadProperties($key, $entity::class);
+        }
+
+        $writer = self::$writers[$key][$property] ?? null;
+
+        if ($writer !== null) {
+            try {
+                $writer($entity, $value);
+
+                return;
+            } catch (Throwable $error) {
+                throw new OrmException(
+                    "Failed to set property '" . $entity::class . "::{$property}': {$error->getMessage()}",
+                    0,
+                    $error,
+                );
+            }
+        }
+
+        $reflection = self::$properties[$key][$property] ?? null;
+
+        if ($reflection === null) {
+            throw new OrmException("Property '" . $entity::class . "::{$property}' does not exist");
+        }
+
+        try {
+            $reflection->setValue($entity, $value);
+        } catch (Throwable $error) {
+            throw new OrmException(
+                "Failed to set property '" . $entity::class . "::{$property}': {$error->getMessage()}",
+                0,
+                $error,
+            );
+        }
+    }
+
+    public static function isInitialized(object $entity, string $property): bool
+    {
+        $reflection = self::getProperty($entity::class, $property);
+
+        if ($reflection === null) {
+            return false;
+        }
+
+        try {
+            return $reflection->isInitialized($entity);
+        } catch (Throwable) {
+            return false;
+        }
+    }
+
+    /**
+     * @return list<string>
+     */
+    public static function getPropertyNames(string $class): array
+    {
+        $key = strtolower($class);
+        self::loadProperties($key, $class);
+
+        return array_keys(self::$properties[$key] ?? []);
+    }
+
+    public static function instantiate(string $class): object
+    {
+        $key = strtolower($class);
+
+        try {
+            /** @var class-string $classString */
+            $classString = $class;
+            $reflection = self::$classes[$key] ??= new ReflectionClass($classString);
+
+            if (!isset(self::$instantiable[$key])) {
+                self::$instantiable[$key] = $reflection->isInstantiable();
+            }
+
+            if (!self::$instantiable[$key]) {
+                throw new OrmException("Class '{$class}' is not instantiable");
+            }
+
+            return $reflection->newInstanceWithoutConstructor();
+        } catch (OrmException $error) {
+            throw $error;
+        } catch (Throwable $error) {
+            throw new OrmException("Failed to instantiate '{$class}': {$error->getMessage()}", 0, $error);
+        }
+    }
+
+    public static function isFinal(string $class): bool
+    {
+        $key = strtolower($class);
+
+        if (isset(self::$final[$key])) {
+            return self::$final[$key];
+        }
+
+        try {
+            /** @var class-string $classString */
+            $classString = $class;
+            $reflection = self::$classes[$key] ??= new ReflectionClass($classString);
+
+            return self::$final[$key] = $reflection->isFinal();
+        } catch (Throwable) {
+            return self::$final[$key] = false;
+        }
+    }
+
+    public static function copyState(object $target, object $source, string $entityClass): void
+    {
+        /** @var class-string $entityClassName */
+        $entityClassName = $entityClass;
+        $reflection = new ReflectionClass($entityClassName);
+
+        for ($current = $reflection; $current !== false; $current = $current->getParentClass()) {
+            foreach ($current->getProperties() as $property) {
+                if ($property->isStatic() || $property->getDeclaringClass()->getName() !== $current->getName()) {
+                    continue;
+                }
+
+                if (!$property->isInitialized($source)) {
+                    continue;
+                }
+
+                try {
+                    $property->setValue($target, $property->getValue($source));
+                } catch (Throwable) {
+                }
+            }
+        }
+    }
+
+    private static function loadProperties(string $key, string $class): void
+    {
+        if (isset(self::$properties[$key])) {
+            return;
+        }
+
+        $properties = [];
+        $readers = [];
+        $writers = [];
+
+        if (!class_exists($class) && !interface_exists($class) && !trait_exists($class) && !enum_exists($class)) {
+            self::$properties[$key] = [];
+
+            return;
+        }
+
+        $reflection = new ReflectionClass($class);
+
+        for ($current = $reflection; $current !== false; $current = $current->getParentClass()) {
+            foreach ($current->getProperties() as $property) {
+                if ($property->isStatic()) {
+                    continue;
+                }
+
+                $name = $property->getName();
+
+                if (!isset($properties[$name])) {
+                    $properties[$name] = $property;
+                    $declaring = $property->getDeclaringClass()->getName();
+                    $reader = Closure::bind(
+                        static function (object $entity) use ($name): mixed {
+                            return $entity->{$name};
+                        },
+                        null,
+                        $declaring,
+                    );
+                    $writer = Closure::bind(
+                        static function (object $entity, mixed $value) use ($name): void {
+                            $entity->{$name} = $value;
+                        },
+                        null,
+                        $declaring,
+                    );
+
+                    $readers[$name] = $reader;
+                    $writers[$name] = $writer;
+                }
+            }
+        }
+
+        self::$properties[$key] = $properties;
+        self::$readers[$key] = $readers;
+        self::$writers[$key] = $writers;
+    }
+}

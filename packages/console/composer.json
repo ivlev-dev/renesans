@@ -1,0 +1,23 @@
+{
+    "name": "renesans/console",
+    "description": "Renesans console input/output, commands and console kernel",
+    "type": "library",
+    "license": "proprietary",
+    "version": "0.1.0",
+    "require": {
+        "php": "^8.6",
+        "renesans/application": "^0.1.0",
+        "renesans/config": "^0.1.0",
+        "renesans/di": "^0.1.0"
+    },
+    "autoload": {
+        "psr-4": {
+            "Renesans\\Console\\": "src/"
+        }
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "Renesans\\Console\\Tests\\": "tests/"
+        }
+    }
+}

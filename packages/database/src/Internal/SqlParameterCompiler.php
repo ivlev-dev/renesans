@@ -1,0 +1,353 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Renesans\Database\Internal;
+
+use Renesans\Database\Exception\DatabaseException;
+
+final class SqlParameterCompiler
+{
+    /**
+     * @param array<int|string, mixed> $params
+     * @return array{sql: string, params: list<mixed>}
+     */
+    public static function compile(string $sql, array $params, bool $numbered = false): array
+    {
+        if ($params === [] && \strpbrk($sql, '?:') === false) {
+            return [
+                'sql' => $sql,
+                'params' => [],
+            ];
+        }
+
+        if (\strpbrk($sql, "'\"`/:") === false && !\str_contains($sql, '--')) {
+            if (!\str_contains($sql, '?')) {
+                return [
+                    'sql' => $sql,
+                    'params' => [],
+                ];
+            }
+
+            if (!\array_is_list($params)) {
+                throw new DatabaseException('Positional parameters must be a list');
+            }
+
+            $placeholderCount = \substr_count($sql, '?');
+            $paramCount = \count($params);
+
+            if ($placeholderCount > $paramCount) {
+                throw new DatabaseException('Missing positional parameter at index ' . $paramCount);
+            }
+
+            if ($placeholderCount < $paramCount) {
+                throw new DatabaseException('Extra positional parameters provided');
+            }
+
+            if (!$numbered) {
+                return [
+                    'sql' => $sql,
+                    'params' => $params,
+                ];
+            }
+
+            $output = '';
+            $offset = 0;
+            $number = 0;
+
+            while (($position = \strpos($sql, '?', $offset)) !== false) {
+                $output .= \substr($sql, $offset, $position - $offset) . '$' . (++$number);
+                $offset = $position + 1;
+            }
+
+            return [
+                'sql' => $output . \substr($sql, $offset),
+                'params' => $params,
+            ];
+        }
+
+        if (
+            \strpbrk($sql, "'\"`/?") === false
+            && !\str_contains($sql, '--')
+            && \str_contains($sql, ':')
+        ) {
+            return self::compileNamedSimple($sql, $params, $numbered);
+        }
+
+        $length = \strlen($sql);
+        $isList = \array_is_list($params);
+        $output = '';
+        $compiledParams = [];
+        $style = null;
+        $usedNamed = [];
+        $position = 0;
+        $number = 0;
+        $index = 0;
+
+        while ($index < $length) {
+            $span = \strcspn($sql, "'\"`:?/-", $index);
+
+            if ($span > 0) {
+                $output .= \substr($sql, $index, $span);
+                $index += $span;
+
+                if ($index >= $length) {
+                    break;
+                }
+            }
+
+            $char = $sql[$index];
+
+            if ($char === "'" || $char === '"' || $char === '`') {
+                [$chunk, $index] = self::copyQuoted($sql, $index, $char);
+                $output .= $chunk;
+                continue;
+            }
+
+            if ($char === '-' && $index + 1 < $length && $sql[$index + 1] === '-') {
+                $end = strpos($sql, "\n", $index);
+
+                if ($end === false) {
+                    $output .= substr($sql, $index);
+                    $index = $length;
+                } else {
+                    $output .= substr($sql, $index, $end - $index + 1);
+                    $index = $end + 1;
+                }
+
+                continue;
+            }
+
+            if ($char === '/' && $index + 1 < $length && $sql[$index + 1] === '*') {
+                $end = strpos($sql, '*/', $index + 2);
+
+                if ($end === false) {
+                    $output .= substr($sql, $index);
+                    $index = $length;
+                } else {
+                    $output .= substr($sql, $index, $end - $index + 2);
+                    $index = $end + 2;
+                }
+
+                continue;
+            }
+
+            if ($char === ':' && $index + 1 < $length && $sql[$index + 1] === ':') {
+                $output .= '::';
+                $index += 2;
+                continue;
+            }
+
+            if ($char === '?') {
+                if ($style === 'named') {
+                    throw new DatabaseException('Cannot mix positional and named parameters');
+                }
+
+                $style = 'positional';
+
+                if (!$isList) {
+                    throw new DatabaseException('Positional parameters must be a list');
+                }
+
+                if (!array_key_exists($position, $params)) {
+                    throw new DatabaseException('Missing positional parameter at index ' . $position);
+                }
+
+                $compiledParams[] = $params[$position];
+                $position++;
+                $number++;
+                $output .= $numbered ? '$' . $number : '?';
+                $index++;
+                continue;
+            }
+
+            if ($char === ':') {
+                $start = $index + 1;
+
+                if ($start >= $length || !self::isIdentifierStart($sql[$start])) {
+                    $output .= $char;
+                    $index++;
+                    continue;
+                }
+
+                $end = $start + 1;
+
+                while ($end < $length && self::isIdentifierPart($sql[$end])) {
+                    $end++;
+                }
+
+                $name = substr($sql, $start, $end - $start);
+
+                if ($style === 'positional') {
+                    throw new DatabaseException('Cannot mix positional and named parameters');
+                }
+
+                $style = 'named';
+
+                if ($isList && $params !== []) {
+                    throw new DatabaseException('Named parameters must be an associative array');
+                }
+
+                if (!array_key_exists($name, $params)) {
+                    throw new DatabaseException('Missing named parameter: :' . $name);
+                }
+
+                $usedNamed[$name] = true;
+                $compiledParams[] = $params[$name];
+                $number++;
+                $output .= $numbered ? '$' . $number : '?';
+                $index = $end;
+                continue;
+            }
+
+            $output .= $char;
+            $index++;
+        }
+
+        if ($style === 'positional' && $position !== count($params)) {
+            throw new DatabaseException('Extra positional parameters provided');
+        }
+
+        if ($style === 'named') {
+            foreach ($params as $key => $value) {
+                if (!is_string($key) || !isset($usedNamed[$key])) {
+                    throw new DatabaseException('Extra named parameter: ' . (string) $key);
+                }
+            }
+        }
+
+        return [
+            'sql' => $output,
+            'params' => $compiledParams,
+        ];
+    }
+
+    /**
+     * @param array<int|string, mixed> $params
+     * @return array{sql: string, params: list<mixed>}
+     */
+    private static function compileNamedSimple(string $sql, array $params, bool $numbered): array
+    {
+        $isList = \array_is_list($params);
+        $length = \strlen($sql);
+        $output = '';
+        $compiledParams = [];
+        $usedNamed = [];
+        $index = 0;
+        $number = 0;
+        $hasNamed = false;
+
+        while (($position = \strpos($sql, ':', $index)) !== false) {
+            $output .= \substr($sql, $index, $position - $index);
+
+            if ($position + 1 >= $length) {
+                $output .= ':';
+                $index = $position + 1;
+                continue;
+            }
+
+            $next = $sql[$position + 1];
+
+            if ($next === ':') {
+                $output .= '::';
+                $index = $position + 2;
+                continue;
+            }
+
+            if (!\ctype_alpha($next) && $next !== '_') {
+                $output .= ':';
+                $index = $position + 1;
+                continue;
+            }
+
+            $start = $position + 2;
+            $end = $start + \strspn($sql, 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_', $start);
+            $name = \substr($sql, $position + 1, $end - $position - 1);
+
+            if (!$hasNamed) {
+                if ($isList && $params !== []) {
+                    throw new DatabaseException('Named parameters must be an associative array');
+                }
+
+                $hasNamed = true;
+            }
+
+            if (!\array_key_exists($name, $params)) {
+                throw new DatabaseException('Missing named parameter: :' . $name);
+            }
+
+            $usedNamed[$name] = true;
+            $compiledParams[] = $params[$name];
+            $number++;
+            $output .= $numbered ? '$' . $number : '?';
+            $index = $end;
+        }
+
+        if (!$hasNamed) {
+            return [
+                'sql' => $sql,
+                'params' => [],
+            ];
+        }
+
+        $output .= \substr($sql, $index);
+
+        if (\count($params) !== \count($usedNamed)) {
+            foreach ($params as $key => $value) {
+                if (!\is_string($key) || !isset($usedNamed[$key])) {
+                    throw new DatabaseException('Extra named parameter: ' . (string) $key);
+                }
+            }
+        }
+
+        return [
+            'sql' => $output,
+            'params' => $compiledParams,
+        ];
+    }
+
+    /**
+     * @return array{0: string, 1: int}
+     */
+    private static function copyQuoted(string $sql, int $index, string $quote): array
+    {
+        $length = strlen($sql);
+        $result = $sql[$index];
+        $index++;
+        $start = $index;
+
+        while ($index < $length) {
+            $char = $sql[$index];
+
+            if ($char === $quote) {
+                if ($index + 1 < $length && $sql[$index + 1] === $quote) {
+                    $result .= substr($sql, $start, $index - $start + 2);
+                    $index += 2;
+                    $start = $index;
+                    continue;
+                }
+
+                $result .= substr($sql, $start, $index - $start + 1);
+                $index++;
+
+                return [$result, $index];
+            }
+
+            $index++;
+        }
+
+        $result .= substr($sql, $start);
+
+        return [$result, $index];
+    }
+
+    private static function isIdentifierStart(string $char): bool
+    {
+        return ctype_alpha($char) || $char === '_';
+    }
+
+    private static function isIdentifierPart(string $char): bool
+    {
+        return ctype_alnum($char) || $char === '_';
+    }
+}

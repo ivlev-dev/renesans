@@ -1,0 +1,9 @@
+parameters:
+	level: 8
+	paths:
+		- src
+		- packages
+	tmpDir: .phpstan.cache
+	excludePaths:
+		- vendor
+		- packages/*/tests

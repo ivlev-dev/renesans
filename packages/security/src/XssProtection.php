@@ -1,0 +1,29 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Renesans\Security;
+
+enum XssProtection: string
+{
+    case Disabled = '0';
+    case Enabled = '1';
+    case ModeBlock = '1; mode=block';
+
+    public static function normalize(self|string $value): self
+    {
+        if ($value instanceof self) {
+            return $value;
+        }
+
+        $normalized = strtolower(trim($value));
+
+        foreach (self::cases() as $case) {
+            if ($case->value === $normalized) {
+                return $case;
+            }
+        }
+
+        throw new InvalidSecurityHeaderException('Invalid X-XSS-Protection value.');
+    }
+}

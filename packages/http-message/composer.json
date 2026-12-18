@@ -1,0 +1,22 @@
+{
+    "name": "renesans/http-message",
+    "description": "Renesans PSR-7 and PSR-17 HTTP message implementation",
+    "type": "library",
+    "license": "proprietary",
+    "version": "0.1.0",
+    "require": {
+        "php": "^8.6",
+        "psr/http-factory": "^1.1",
+        "psr/http-message": "^2.0"
+    },
+    "autoload": {
+        "psr-4": {
+            "Renesans\\Http\\Message\\": "src/"
+        }
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "Renesans\\Http\\Message\\Tests\\": "tests/"
+        }
+    }
+}

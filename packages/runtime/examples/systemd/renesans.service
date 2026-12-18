@@ -1,0 +1,34 @@
+[Unit]
+Description=Renesans HTTP runtime workers
+Documentation=file:///srv/renesans/packages/runtime/README.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=renesans
+Group=renesans
+WorkingDirectory=/srv/renesans
+EnvironmentFile=-/etc/renesans/runtime.env
+Environment=APP_ENV=production
+Environment=RENESANS_ADDRESS=0.0.0.0:8080
+Environment=RENESANS_WORKERS=4
+Environment=RENESANS_GRACEFUL_TIMEOUT=10
+Environment=RENESANS_MAX_CONNECTIONS=10000
+Environment=RENESANS_READ_TIMEOUT=30
+Environment=RENESANS_WRITE_TIMEOUT=30
+Environment=RENESANS_IDLE_TIMEOUT=60
+Environment=RENESANS_MEMORY_LIMIT_MB=256
+Environment=RENESANS_MAX_RESTARTS=5
+ExecStart=/usr/bin/php /srv/renesans/packages/runtime/examples/serve.php
+ExecReload=/bin/kill -HUP $MAINPID
+Restart=always
+RestartSec=1
+KillSignal=SIGTERM
+KillMode=mixed
+TimeoutStopSec=15
+SendSIGKILL=yes
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target

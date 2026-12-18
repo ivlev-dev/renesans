@@ -1,0 +1,122 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Renesans\Session\Tests;
+
+use InvalidArgumentException;
+use PHPUnit\Framework\Attributes\Test;
+use PHPUnit\Framework\TestCase;
+use Renesans\Session\InMemorySessionStore;
+
+final class InMemorySessionStoreTest extends TestCase
+{
+    #[Test]
+    public function itStoresReadsOverwritesAndDestroysSessions(): void
+    {
+        $store = new InMemorySessionStore($this->clock($now));
+        $now = 1000;
+
+        self::assertNull($store->read('first'));
+        self::assertSame(0, $store->count());
+
+        $store->write('first', ['user' => 1], 60);
+        $store->write('second', ['user' => 2], 60);
+
+        self::assertSame(['user' => 1], $store->read('first'));
+        self::assertSame(['user' => 2], $store->read('second'));
+        self::assertSame(2, $store->count());
+
+        $store->write('first', ['user' => 3], 120);
+
+        self::assertSame(['user' => 3], $store->read('first'));
+
+        $store->destroy('first');
+
+        self::assertNull($store->read('first'));
+        self::assertSame(['user' => 2], $store->read('second'));
+    }
+
+    #[Test]
+    public function itExpiresSessionsByTtl(): void
+    {
+        $now = 1000;
+        $store = new InMemorySessionStore($this->clock($now));
+        $store->write('id', ['value' => 'data'], 60);
+
+        $now = 1059;
+
+        self::assertSame(['value' => 'data'], $store->read('id'));
+
+        $now = 1060;
+
+        self::assertNull($store->read('id'));
+        self::assertSame(0, $store->count());
+    }
+
+    #[Test]
+    public function itCollectsExpiredAndOldSessions(): void
+    {
+        $now = 1000;
+        $store = new InMemorySessionStore($this->clock($now));
+        $store->write('short', ['a' => 1], 10);
+        $store->write('long', ['a' => 2], 1000);
+
+        $now = 1010;
+
+        self::assertSame(1, $store->gc(500));
+        self::assertNull($store->read('short'));
+        self::assertSame(['a' => 2], $store->read('long'));
+        self::assertSame(1, $store->gc(0));
+        self::assertNull($store->read('long'));
+    }
+
+    #[Test]
+    public function itClearsAllSessions(): void
+    {
+        $store = new InMemorySessionStore($this->clock($now));
+        $now = 1000;
+        $store->write('one', ['a' => 1], 60);
+        $store->write('two', ['a' => 2], 60);
+
+        $store->clear();
+
+        self::assertSame(0, $store->count());
+        self::assertNull($store->read('one'));
+    }
+
+    #[Test]
+    public function itValidatesArguments(): void
+    {
+        $store = new InMemorySessionStore($this->clock($now));
+        $now = 1000;
+
+        try {
+            $store->write('', [], 60);
+            self::fail('Expected empty id exception');
+        } catch (InvalidArgumentException) {
+            self::addToAssertionCount(1);
+        }
+
+        try {
+            $store->write('id', [], 0);
+            self::fail('Expected ttl exception');
+        } catch (InvalidArgumentException) {
+            self::addToAssertionCount(1);
+        }
+
+        try {
+            $store->gc(-1);
+            self::fail('Expected gc exception');
+        } catch (InvalidArgumentException) {
+            self::addToAssertionCount(1);
+        }
+    }
+
+    private function clock(mixed &$now): \Closure
+    {
+        return static function () use (&$now): int {
+            return (int) $now;
+        };
+    }
+}

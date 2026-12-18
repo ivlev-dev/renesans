@@ -1,0 +1,264 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Renesans\Session;
+
+use DateTimeImmutable;
+use DateTimeZone;
+use Psr\Http\Message\ServerRequestInterface;
+use Renesans\Cookie\Cookie;
+use Renesans\Cookie\CookieParser;
+
+final class SessionManager
+{
+    private const string HEX_DIGITS = '0123456789abcdef';
+
+    /**
+     * @var \Closure(): int
+     */
+    private readonly \Closure $clock;
+
+    private readonly CookieParser $cookieParser;
+
+    private ?int $cachedTimestamp = null;
+
+    private ?DateTimeImmutable $cachedDateTime = null;
+
+    private static ?DateTimeZone $utc = null;
+
+    public function __construct(
+        private readonly SessionStoreInterface $store,
+        private readonly SessionOptions $options = new SessionOptions(),
+        ?\Closure $clock = null,
+    ) {
+        $this->clock = $clock ?? static fn (): int => time();
+        $this->cookieParser = new CookieParser();
+    }
+
+    public function start(ServerRequestInterface $request): Session
+    {
+        $now = $this->now();
+        $cookies = $this->cookieParser->fromRequest($request);
+        $raw = $cookies[$this->options->cookieName] ?? null;
+
+        if ($raw === null || $raw === '') {
+            return $this->createSession($now);
+        }
+
+        $id = $raw;
+
+        if ($this->options->signer !== null) {
+            $verified = $this->options->signer->verify($raw, $now);
+
+            if ($verified === null) {
+                return $this->createSession($now);
+            }
+
+            $id = $verified;
+        }
+
+        if (!$this->isValidId($id)) {
+            return $this->createSession($now);
+        }
+
+        $payload = $this->store->read($id);
+
+        if ($payload === null) {
+            return $this->createSession($now);
+        }
+
+        try {
+            $session = Session::fromStorage($id, $payload, $this->clock, $this->options->idBytes);
+        } catch (InvalidSessionException) {
+            $this->store->destroy($id);
+
+            return $this->createSession($now);
+        }
+
+        $idleExpired = $now - $session->getLastActivityAt() >= $this->options->idleTimeout;
+        $absoluteExpired = $now - $session->getCreatedAt() >= $this->options->absoluteTimeout;
+
+        if ($idleExpired || $absoluteExpired) {
+            $this->store->destroy($id);
+
+            return $this->createSession($now);
+        }
+
+        return $session;
+    }
+
+    public function save(Session $session): ?Cookie
+    {
+        $now = $this->now();
+        $pendingIds = $session->pendingDestroyIds();
+
+        if ($session->isDestroyed()) {
+            $ids = $pendingIds;
+
+            if (!in_array($session->id(), $ids, true)) {
+                $ids[] = $session->id();
+            }
+
+            foreach ($ids as $id) {
+                $this->store->destroy($id);
+            }
+
+            $session->markPersisted($now);
+
+            return $this->buildDeletionCookie();
+        }
+
+        if ($pendingIds !== []) {
+            foreach ($pendingIds as $id) {
+                $this->store->destroy($id);
+            }
+        }
+
+        $absoluteRemaining = $session->getCreatedAt() + $this->options->absoluteTimeout - $now;
+
+        if ($absoluteRemaining <= 0) {
+            $this->store->destroy($session->id());
+            $session->destroy();
+            $session->markPersisted($now);
+
+            return $this->buildDeletionCookie();
+        }
+
+        $needsCookie = $session->requiresCookie();
+        $session->ageFlash();
+        $session->touch($now);
+        $ttl = max(1, min($this->options->idleTimeout, $absoluteRemaining));
+        $this->store->write($session->id(), $session->toStorage(), $ttl);
+        $session->markPersisted($now);
+
+        if (!$needsCookie) {
+            return null;
+        }
+
+        return $this->buildSessionCookie($session->id(), $now);
+    }
+
+    public function invalidate(Session $session): ?Cookie
+    {
+        $session->invalidate();
+
+        return $this->save($session);
+    }
+
+    public function destroy(Session $session): ?Cookie
+    {
+        $session->destroy();
+
+        return $this->save($session);
+    }
+
+    public function gc(bool $force = false): int
+    {
+        if (!$force) {
+            $probability = $this->options->gcProbability;
+
+            if ($probability <= 0) {
+                return 0;
+            }
+
+            if ($probability < 100 && random_int(1, 100) > $probability) {
+                return 0;
+            }
+        }
+
+        return $this->store->gc($this->options->absoluteTimeout);
+    }
+
+    public function getOptions(): SessionOptions
+    {
+        return $this->options;
+    }
+
+    public function getStore(): SessionStoreInterface
+    {
+        return $this->store;
+    }
+
+    public function now(): int
+    {
+        return ($this->clock)();
+    }
+
+    private function createSession(int $now): Session
+    {
+        $id = bin2hex(random_bytes($this->options->idBytes > 0 ? $this->options->idBytes : 1));
+
+        return new Session(
+            $id,
+            [],
+            $now,
+            $now,
+            [],
+            null,
+            true,
+            $this->clock,
+            $this->options->idBytes,
+        );
+    }
+
+    private function isValidId(string $id): bool
+    {
+        return strlen($id) === $this->options->idBytes * 2
+            && strspn($id, self::HEX_DIGITS) === strlen($id);
+    }
+
+    private function buildSessionCookie(string $id, int $now): Cookie
+    {
+        $lifetime = $this->options->cookieLifetime;
+        $maxAge = $lifetime > 0 ? $lifetime : null;
+        $expiresAt = $lifetime > 0 ? $this->utcTimestamp($now + $lifetime) : null;
+        $value = $id;
+
+        if ($this->options->signer !== null) {
+            $value = $this->options->signer->sign($id, $lifetime, $now);
+        }
+
+        return new Cookie(
+            $this->options->cookieName,
+            $value,
+            $expiresAt,
+            $maxAge,
+            $this->options->path,
+            $this->options->domain,
+            $this->options->secure,
+            $this->options->httpOnly,
+            $this->options->sameSite,
+            $this->options->partitioned,
+        );
+    }
+
+    private function buildDeletionCookie(): Cookie
+    {
+        return new Cookie(
+            $this->options->cookieName,
+            '',
+            $this->utcTimestamp(0),
+            0,
+            $this->options->path,
+            $this->options->domain,
+            $this->options->secure,
+            $this->options->httpOnly,
+            $this->options->sameSite,
+            $this->options->partitioned,
+        );
+    }
+
+    private function utcTimestamp(int $timestamp): DateTimeImmutable
+    {
+        if ($this->cachedTimestamp === $timestamp && $this->cachedDateTime !== null) {
+            return clone $this->cachedDateTime;
+        }
+
+        $date = (new DateTimeImmutable('@' . $timestamp))->setTimezone(self::$utc ??= new DateTimeZone('UTC'));
+        $this->cachedTimestamp = $timestamp;
+        $this->cachedDateTime = $date;
+
+        return $date;
+    }
+}

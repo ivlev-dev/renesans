@@ -1,0 +1,22 @@
+{
+    "name": "renesans/redis",
+    "description": "Renesans coroutine-aware RESP3 Redis client with connection pooling",
+    "type": "library",
+    "license": "proprietary",
+    "version": "0.1.0",
+    "require": {
+        "php": "^8.6",
+        "renesans/coroutine": "^0.1.0",
+        "renesans/event-loop": "^0.1.0"
+    },
+    "autoload": {
+        "psr-4": {
+            "Renesans\\Redis\\": "src/"
+        }
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "Renesans\\Redis\\Tests\\": "tests/"
+        }
+    }
+}

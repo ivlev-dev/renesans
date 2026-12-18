@@ -1,0 +1,23 @@
+{
+    "name": "renesans/events",
+    "description": "Renesans event dispatcher with listeners, subscribers and async listeners",
+    "type": "library",
+    "license": "proprietary",
+    "version": "0.1.0",
+    "require": {
+        "php": "^8.6",
+        "psr/log": "^3.0",
+        "renesans/coroutine": "^0.1.0",
+        "renesans/event-loop": "^0.1.0"
+    },
+    "autoload": {
+        "psr-4": {
+            "Renesans\\Events\\": "src/"
+        }
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "Renesans\\Events\\Tests\\": "tests/"
+        }
+    }
+}

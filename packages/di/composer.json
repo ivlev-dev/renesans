@@ -1,0 +1,24 @@
+{
+    "name": "renesans/di",
+    "description": "Renesans coroutine-aware dependency injection container",
+    "type": "library",
+    "license": "proprietary",
+    "version": "0.1.0",
+    "require": {
+        "php": "^8.6",
+        "psr/container": "^2.0",
+        "renesans/coroutine": "^0.1.0",
+        "renesans/event-loop": "^0.1.0",
+        "renesans/reflection": "^0.1.0"
+    },
+    "autoload": {
+        "psr-4": {
+            "Renesans\\DI\\": "src/"
+        }
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "Renesans\\DI\\Tests\\": "tests/"
+        }
+    }
+}

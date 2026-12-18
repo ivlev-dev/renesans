@@ -1,0 +1,141 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Renesans\Auth;
+
+use Closure;
+
+final class EmailVerificationManager
+{
+    /**
+     * @var \Closure(): int
+     */
+    private readonly \Closure $clock;
+
+    /**
+     * @var (Closure(UserInterface): void)|null
+     */
+    private readonly ?Closure $onVerified;
+
+    public function __construct(
+        private readonly EmailVerificationStoreInterface $store,
+        private readonly UserProviderInterface $provider,
+        private readonly EmailVerificationOptions $options = new EmailVerificationOptions(),
+        ?\Closure $clock = null,
+        ?callable $onVerified = null,
+    ) {
+        $this->clock = $clock ?? static fn (): int => time();
+        $this->onVerified = $onVerified === null ? null : Closure::fromCallable($onVerified);
+    }
+
+    public function request(string $userId): EmailVerificationResult
+    {
+        if ($userId === '' || str_contains($userId, "\0")) {
+            throw new EmailVerificationException('User id must be a non-empty string without null bytes.');
+        }
+
+        if ($this->provider->retrieveById($userId) === null) {
+            throw new EmailVerificationException('User not found.');
+        }
+
+        $now = $this->now();
+        $plainToken = self::base64UrlEncode($this->randomBytes($this->options->tokenBytes));
+        $token = new EmailVerificationToken(
+            $userId,
+            hash('sha256', $plainToken),
+            $now + $this->options->ttl,
+            $now,
+        );
+
+        $this->store->save($token);
+
+        return new EmailVerificationResult($plainToken, $token);
+    }
+
+    public function validateToken(string $plainToken): ?string
+    {
+        if ($plainToken === '') {
+            return null;
+        }
+
+        $tokenHash = hash('sha256', $plainToken);
+        $token = $this->store->findByTokenHash($tokenHash);
+
+        if ($token === null) {
+            return null;
+        }
+
+        if ($token->isExpired($this->now())) {
+            $this->store->deleteByTokenHash($tokenHash);
+
+            return null;
+        }
+
+        return $token->userId;
+    }
+
+    public function verify(string $plainToken): ?UserInterface
+    {
+        if ($plainToken === '') {
+            return null;
+        }
+
+        $now = $this->now();
+        $token = $this->store->consume(hash('sha256', $plainToken), $now);
+
+        if ($token === null) {
+            return null;
+        }
+
+        $user = $this->provider->retrieveById($token->userId);
+
+        if ($user === null) {
+            return null;
+        }
+
+        if ($this->onVerified !== null) {
+            ($this->onVerified)($user);
+        }
+
+        return $user;
+    }
+
+    public function revokeForUser(string $userId): void
+    {
+        if ($userId === '') {
+            return;
+        }
+
+        $this->store->deleteForUser($userId);
+    }
+
+    public function gc(int $now): int
+    {
+        return $this->store->gc($now);
+    }
+
+    public function options(): EmailVerificationOptions
+    {
+        return $this->options;
+    }
+
+    public function now(): int
+    {
+        return ($this->clock)();
+    }
+
+    private function randomBytes(int $length): string
+    {
+        if ($length < 1) {
+            throw new EmailVerificationException('Email verification token bytes length must be positive.');
+        }
+
+        return random_bytes($length);
+    }
+
+    private static function base64UrlEncode(string $value): string
+    {
+        return rtrim(strtr(base64_encode($value), '+/', '-_'), '=');
+    }
+}

@@ -1,0 +1,26 @@
+name: renesans-bench
+
+services:
+  bench:
+    build:
+      context: ..
+      dockerfile: benchmarks/docker/Dockerfile
+      args:
+        INSTALL_OPENSWOOLE: ${INSTALL_OPENSWOOLE:-1}
+    image: renesans/benchmarks:8.6
+    working_dir: /app/benchmarks
+    volumes:
+      - ..:/app
+    command: ["sleep", "infinity"]
+    tty: true
+    stdin_open: true
+    networks:
+      - bench
+      - renesans
+
+networks:
+  bench:
+    driver: bridge
+  renesans:
+    external: true
+    name: renesans_renesans

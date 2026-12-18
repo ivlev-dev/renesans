@@ -1,0 +1,12 @@
+#!/usr/bin/env php
+<?php
+
+declare(strict_types=1);
+
+use Renesans\Console\ConsoleKernel;
+
+$app = require dirname(__DIR__) . '/bootstrap.php';
+$kernel = new ConsoleKernel($app);
+$argv = $_SERVER['argv'] ?? [];
+
+exit($kernel->run(is_array($argv) ? array_values(array_map('strval', $argv)) : []));

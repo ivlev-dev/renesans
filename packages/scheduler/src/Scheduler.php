@@ -1,0 +1,467 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Renesans\Scheduler;
+
+use Psr\Log\LoggerInterface;
+use Renesans\Coroutine\Coroutine;
+use Renesans\Coroutine\Future;
+use Renesans\EventLoop\EventLoop;
+use Renesans\EventLoop\Loop;
+use Renesans\EventLoop\SignalWatcher;
+use Renesans\EventLoop\Timer;
+use Renesans\Scheduler\Exception\InvalidSchedulerException;
+
+final class Scheduler
+{
+    /** @var array<string, ScheduledTask> */
+    private array $tasks = [];
+
+    private readonly SchedulerStoreInterface $store;
+
+    private readonly ?LoggerInterface $logger;
+
+    private readonly ?\Closure $clock;
+
+    private readonly string $timezone;
+
+    private ?Timer $daemonTimer = null;
+
+    private bool $daemonRunning = false;
+
+    private bool $stopRequested = false;
+
+    private bool $tickRunning = false;
+
+    public function __construct(
+        ?SchedulerStoreInterface $store = null,
+        ?EventLoop $loop = null,
+        ?LoggerInterface $logger = null,
+        ?callable $clock = null,
+        string $timezone = 'UTC',
+    ) {
+        $this->store = $store ?? new InMemorySchedulerStore($clock);
+        $this->loop = $loop ?? Loop::get();
+        $this->logger = $logger;
+        $this->clock = $clock === null ? null : \Closure::fromCallable($clock);
+        $this->timezone = self::validateTimezone($timezone);
+    }
+
+    private readonly EventLoop $loop;
+
+    public function add(
+        string $name,
+        CronExpression|string $expression,
+        callable|JobInterface $callback,
+        ?string $timezone = null,
+        bool $withoutOverlapping = false,
+        int $lockTtlSeconds = 300,
+    ): ScheduledTask {
+        if (isset($this->tasks[$name])) {
+            throw new InvalidSchedulerException("Task '{$name}' is already registered");
+        }
+
+        if ($timezone !== null) {
+            self::validateTimezone($timezone);
+        }
+
+        $taskTimezone = $timezone ?? $this->timezone;
+        $cron = $expression instanceof CronExpression
+            ? $expression
+            : new CronExpression($expression, $taskTimezone);
+        $task = new ScheduledTask(
+            $name,
+            $cron,
+            $callback,
+            $timezone,
+            $withoutOverlapping,
+            $lockTtlSeconds,
+        );
+
+        $this->tasks[$name] = $task;
+
+        return $task;
+    }
+
+    public function schedule(
+        string $name,
+        CronExpression|string $expression,
+        callable|JobInterface $callback,
+        ?string $timezone = null,
+        bool $withoutOverlapping = false,
+        int $lockTtlSeconds = 300,
+    ): ScheduledTask {
+        return $this->add(
+            $name,
+            $expression,
+            $callback,
+            $timezone,
+            $withoutOverlapping,
+            $lockTtlSeconds,
+        );
+    }
+
+    public function everyMinute(
+        string $name,
+        callable|JobInterface $callback,
+        ?string $timezone = null,
+        bool $withoutOverlapping = false,
+        int $lockTtlSeconds = 300,
+    ): ScheduledTask {
+        return $this->add($name, '* * * * *', $callback, $timezone, $withoutOverlapping, $lockTtlSeconds);
+    }
+
+    public function everyFiveMinutes(
+        string $name,
+        callable|JobInterface $callback,
+        ?string $timezone = null,
+        bool $withoutOverlapping = false,
+        int $lockTtlSeconds = 300,
+    ): ScheduledTask {
+        return $this->add($name, '*/5 * * * *', $callback, $timezone, $withoutOverlapping, $lockTtlSeconds);
+    }
+
+    public function hourly(
+        string $name,
+        callable|JobInterface $callback,
+        ?string $timezone = null,
+        bool $withoutOverlapping = false,
+        int $lockTtlSeconds = 300,
+    ): ScheduledTask {
+        return $this->add($name, '0 * * * *', $callback, $timezone, $withoutOverlapping, $lockTtlSeconds);
+    }
+
+    public function daily(
+        string $name,
+        callable|JobInterface $callback,
+        int $hour = 0,
+        int $minute = 0,
+        ?string $timezone = null,
+        bool $withoutOverlapping = false,
+        int $lockTtlSeconds = 300,
+    ): ScheduledTask {
+        if ($hour < 0 || $hour > 23) {
+            throw new InvalidSchedulerException('Hour must be between 0 and 23');
+        }
+
+        if ($minute < 0 || $minute > 59) {
+            throw new InvalidSchedulerException('Minute must be between 0 and 59');
+        }
+
+        return $this->add(
+            $name,
+            \sprintf('%d %d * * *', $minute, $hour),
+            $callback,
+            $timezone,
+            $withoutOverlapping,
+            $lockTtlSeconds,
+        );
+    }
+
+    /**
+     * @return array<string, ScheduledTask>
+     */
+    public function tasks(): array
+    {
+        return $this->tasks;
+    }
+
+    public function getTask(string $name): ?ScheduledTask
+    {
+        return $this->tasks[$name] ?? null;
+    }
+
+    public function hasTask(string $name): bool
+    {
+        return isset($this->tasks[$name]);
+    }
+
+    public function removeTask(string $name): void
+    {
+        unset($this->tasks[$name]);
+    }
+
+    public function store(): SchedulerStoreInterface
+    {
+        return $this->store;
+    }
+
+    /**
+     * @return list<TaskResult>
+     */
+    public function runDue(?int $now = null): array
+    {
+        $timestamp = $now ?? $this->now();
+        $results = [];
+
+        $store = $this->store;
+        $logger = $this->logger;
+
+        foreach ($this->tasks as $task) {
+            $expression = $task->expression;
+
+            if (!$expression->matches($timestamp, $task->timezone === $expression->timezone() ? null : $task->timezone)) {
+                continue;
+            }
+
+            try {
+                if (!$store->claimRun($task->name, $timestamp)) {
+                    $results[] = new TaskResult(
+                        $task->name,
+                        TaskStatus::Skipped,
+                        $timestamp,
+                        0.0,
+                    );
+                    continue;
+                }
+            } catch (\Throwable $error) {
+                $logger?->error('Scheduled task run claim failed', [
+                    'task' => $task->name,
+                    'exception' => $error,
+                ]);
+                $results[] = new TaskResult(
+                    $task->name,
+                    TaskStatus::Failed,
+                    $timestamp,
+                    0.0,
+                    $error,
+                );
+                continue;
+            }
+
+            $owner = '';
+            $locked = false;
+
+            if ($task->withoutOverlapping) {
+                $owner = \bin2hex(\random_bytes(16));
+
+                try {
+                    if (!$store->acquireLock($task->name, $owner, $task->lockTtlSeconds)) {
+                        $results[] = new TaskResult(
+                            $task->name,
+                            TaskStatus::Locked,
+                            $timestamp,
+                            0.0,
+                        );
+                        continue;
+                    }
+
+                    $locked = true;
+                } catch (\Throwable $error) {
+                    $logger?->error('Scheduled task lock acquisition failed', [
+                        'task' => $task->name,
+                        'exception' => $error,
+                    ]);
+                    $results[] = new TaskResult(
+                        $task->name,
+                        TaskStatus::Failed,
+                        $timestamp,
+                        0.0,
+                        $error,
+                    );
+                    continue;
+                }
+            }
+
+            $start = \hrtime(true);
+
+            try {
+                $this->invoke($task);
+                $duration = (\hrtime(true) - $start) / 1_000_000_000;
+                $results[] = new TaskResult(
+                    $task->name,
+                    TaskStatus::Success,
+                    $timestamp,
+                    $duration,
+                );
+            } catch (\Throwable $error) {
+                $duration = (\hrtime(true) - $start) / 1_000_000_000;
+                $logger?->error('Scheduled task failed', [
+                    'task' => $task->name,
+                    'exception' => $error,
+                ]);
+                $results[] = new TaskResult(
+                    $task->name,
+                    TaskStatus::Failed,
+                    $timestamp,
+                    $duration,
+                    $error,
+                );
+            } finally {
+                if ($locked) {
+                    try {
+                        $store->releaseLock($task->name, $owner);
+                    } catch (\Throwable $error) {
+                        $logger?->error('Scheduled task lock release failed', [
+                            'task' => $task->name,
+                            'exception' => $error,
+                        ]);
+                    }
+                }
+            }
+        }
+
+        return $results;
+    }
+
+    public function daemon(?SchedulerOptions $options = null): void
+    {
+        $this->runLoop($options);
+    }
+
+    public function runLoop(?SchedulerOptions $options = null): void
+    {
+        if ($this->daemonRunning) {
+            throw new InvalidSchedulerException('Scheduler daemon is already running');
+        }
+
+        $options ??= new SchedulerOptions();
+        $this->daemonRunning = true;
+        $this->stopRequested = false;
+        $loop = $this->loop;
+        $iterations = 0;
+
+        $tick = function () use (&$iterations, $options): void {
+            if ($this->stopRequested || $this->tickRunning) {
+                return;
+            }
+
+            $this->tickRunning = true;
+            $iterations++;
+            $currentIteration = $iterations;
+
+            try {
+                $coroutine = Coroutine::createOnImmediate($this->loop, function () use ($options, $currentIteration): void {
+                    try {
+                        $this->runDue();
+                    } catch (\Throwable $error) {
+                        $this->logger?->error('Scheduler tick failed', ['exception' => $error]);
+                    } finally {
+                        $this->tickRunning = false;
+
+                        if ($options->maxIterations !== null && $currentIteration >= $options->maxIterations) {
+                            $this->stop();
+                        }
+                    }
+                });
+
+                if (!$coroutine->isTerminated()) {
+                    $coroutine->getFuture()->catch(function (\Throwable $error): void {
+                        $this->tickRunning = false;
+                        $this->logger?->error('Scheduler tick failed', ['exception' => $error]);
+                    });
+                }
+            } catch (\Throwable $error) {
+                $this->tickRunning = false;
+                $this->logger?->error('Scheduler tick failed', ['exception' => $error]);
+            }
+        };
+
+        if ($options->runImmediately) {
+            $loop->queue($tick);
+        }
+
+        $timer = $loop->repeat($options->tickIntervalSeconds, $tick);
+        $this->daemonTimer = $timer;
+        $runtimeTimer = null;
+
+        if ($options->maxRuntimeSeconds !== null) {
+            $runtimeTimer = $loop->delay($options->maxRuntimeSeconds, function (): void {
+                $this->stop();
+            });
+        }
+
+        $signalWatcher = null;
+
+        if (\function_exists('pcntl_signal') && \defined('SIGINT') && \defined('SIGTERM')) {
+            try {
+                $signalWatcher = $loop->onSignal([\SIGINT, \SIGTERM], function (): void {
+                    $this->stop();
+                });
+            } catch (\Throwable) {
+                $signalWatcher = null;
+            }
+        }
+
+        try {
+            $loop->run();
+        } finally {
+            $timer->cancel();
+
+            if ($runtimeTimer !== null) {
+                $runtimeTimer->cancel();
+            }
+
+            if ($signalWatcher instanceof SignalWatcher) {
+                $signalWatcher->cancel();
+            }
+
+            $this->daemonTimer = null;
+            $this->tickRunning = false;
+            $this->daemonRunning = false;
+            $this->stopRequested = false;
+        }
+    }
+
+    public function stop(): void
+    {
+        $this->stopRequested = true;
+
+        if ($this->daemonTimer !== null) {
+            $this->daemonTimer->cancel();
+            $this->daemonTimer = null;
+        }
+
+        if ($this->loop->isRunning()) {
+            $this->loop->stop();
+        }
+    }
+
+    public function isRunning(): bool
+    {
+        return $this->daemonRunning;
+    }
+
+    private function invoke(ScheduledTask $task): mixed
+    {
+        $handler = $task->handler;
+        $result = $handler instanceof JobInterface ? $handler->handle() : $handler();
+
+        if ($result instanceof Future) {
+            return $result->await();
+        }
+
+        return $result;
+    }
+
+    private function now(): int
+    {
+        if ($this->clock === null) {
+            return \time();
+        }
+
+        $value = ($this->clock)();
+
+        if (!\is_int($value)) {
+            throw new InvalidSchedulerException('Scheduler clock must return an integer timestamp');
+        }
+
+        return $value;
+    }
+
+    private static function validateTimezone(string $timezone): string
+    {
+        if (\trim($timezone) === '') {
+            throw new InvalidSchedulerException('Timezone must not be empty');
+        }
+
+        try {
+            new \DateTimeZone($timezone);
+        } catch (\Throwable $error) {
+            throw new InvalidSchedulerException("Invalid timezone '{$timezone}'", 0, $error);
+        }
+
+        return $timezone;
+    }
+}

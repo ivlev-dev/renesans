@@ -1,0 +1,24 @@
+{
+    "name": "renesans/webauthn",
+    "description": "Renesans WebAuthn/FIDO2 passkeys server ceremonies, CBOR and COSE verification",
+    "type": "library",
+    "license": "proprietary",
+    "version": "0.1.0",
+    "require": {
+        "php": "^8.6",
+        "ext-openssl": "*",
+        "ext-sodium": "*",
+        "psr/http-message": "^2.0",
+        "renesans/redis": "^0.1.0"
+    },
+    "autoload": {
+        "psr-4": {
+            "Renesans\\WebAuthn\\": "src/"
+        }
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "Renesans\\WebAuthn\\Tests\\": "tests/"
+        }
+    }
+}

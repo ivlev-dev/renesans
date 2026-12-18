@@ -1,0 +1,373 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Renesans\Qdrant;
+
+use JsonException;
+use Renesans\Http\Client\Exception\NetworkException;
+use Renesans\Http\Client\HttpClient;
+use Renesans\Http\Client\HttpClientOptions;
+use Renesans\Http\Message\Request;
+use Renesans\Qdrant\Exception\ConnectionException;
+use Renesans\Qdrant\Exception\QdrantException;
+
+final class QdrantClient
+{
+    private readonly string $baseUrl;
+
+    private readonly HttpClient $http;
+
+    private readonly bool $ownsHttp;
+
+    /** @var array<string, string> */
+    private readonly array $headers;
+
+    /** @var array<string, string> */
+    private readonly array $jsonHeaders;
+
+    public function __construct(
+        string $baseUrl = 'http://qdrant:6333',
+        private readonly ?string $apiKey = null,
+        ?HttpClient $http = null,
+        ?HttpClientOptions $options = null,
+    ) {
+        $this->baseUrl = rtrim($baseUrl, '/');
+        $this->ownsHttp = $http === null;
+        $this->http = $http ?? new HttpClient($options ?? new HttpClientOptions());
+        $headers = [];
+
+        if ($this->apiKey !== null && $this->apiKey !== '') {
+            $headers['api-key'] = $this->apiKey;
+        }
+
+        $this->headers = $headers;
+        $headers['Content-Type'] = 'application/json';
+        $this->jsonHeaders = $headers;
+    }
+
+    public function close(): void
+    {
+        if ($this->ownsHttp) {
+            $this->http->close();
+        }
+    }
+
+    /**
+     * @return list<array<string, mixed>>
+     */
+    public function listCollections(): array
+    {
+        $response = $this->request('GET', '/collections');
+        $result = $this->result($response);
+        $collections = $result['collections'] ?? null;
+
+        if (!is_array($collections)) {
+            throw new QdrantException('Unexpected Qdrant response: missing collections list');
+        }
+
+        return array_values($collections);
+    }
+
+    public function collectionExists(string $name): bool
+    {
+        try {
+            $this->request('GET', '/collections/' . rawurlencode($name));
+
+            return true;
+        } catch (QdrantException $error) {
+            if ($error->getStatusCode() === 404) {
+                return false;
+            }
+
+            throw $error;
+        }
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    public function getCollection(string $name): array
+    {
+        return $this->result($this->request('GET', '/collections/' . rawurlencode($name)));
+    }
+
+    /**
+     * @param array<string, mixed> $options
+     */
+    public function createCollection(
+        string $name,
+        int $vectorSize,
+        string $distance = 'Cosine',
+        array $options = [],
+    ): bool {
+        if ($vectorSize < 1) {
+            throw new QdrantException('Vector size must be positive');
+        }
+
+        $vectors = $options['vectors'] ?? [
+            'size' => $vectorSize,
+            'distance' => $distance,
+        ];
+
+        $body = ['vectors' => $vectors];
+        unset($options['vectors']);
+        $body = array_merge($body, $options);
+
+        $response = $this->request('PUT', '/collections/' . rawurlencode($name), $body);
+
+        return ($response['result'] ?? null) === true;
+    }
+
+    public function deleteCollection(string $name): bool
+    {
+        $response = $this->request('DELETE', '/collections/' . rawurlencode($name));
+
+        return ($response['result'] ?? null) === true;
+    }
+
+    /**
+     * @param array<int|string, mixed> $points
+     * @return array<string, mixed>
+     */
+    public function upsert(string $collection, array $points, bool $wait = true): array
+    {
+        if (isset($points['points']) && is_array($points['points'])) {
+            $prepared = array_is_list($points['points']) ? $points['points'] : array_values($points['points']);
+        } else {
+            $prepared = [];
+
+            foreach ($points as $point) {
+                if (!is_array($point)) {
+                    throw new QdrantException('Each point must be an array');
+                }
+
+                if (array_key_exists('payload', $point) && $point['payload'] === null) {
+                    unset($point['payload']);
+                }
+
+                $prepared[] = $point;
+            }
+        }
+
+        $response = $this->request(
+            'PUT',
+            '/collections/' . rawurlencode($collection) . '/points?wait=' . ($wait ? 'true' : 'false'),
+            ['points' => $prepared],
+        );
+
+        return $this->result($response);
+    }
+
+    /**
+     * @param list<int|string> $ids
+     * @param array<string, mixed> $options
+     * @return array<string, mixed>
+     */
+    public function retrieve(string $collection, array $ids, array $options = []): array
+    {
+        $body = [
+            'ids' => $ids,
+            'with_payload' => $options['with_payload'] ?? true,
+            'with_vector' => $options['with_vector'] ?? true,
+        ];
+
+        unset($options['with_payload'], $options['with_vector']);
+        $body = array_merge($body, $options);
+
+        $response = $this->request(
+            'POST',
+            '/collections/' . rawurlencode($collection) . '/points',
+            $body,
+        );
+
+        return $this->result($response);
+    }
+
+    /**
+     * @param list<int|string> $ids
+     * @return array<string, mixed>
+     */
+    public function deletePoints(string $collection, array $ids, bool $wait = true): array
+    {
+        $response = $this->request(
+            'POST',
+            '/collections/' . rawurlencode($collection) . '/points/delete?wait=' . ($wait ? 'true' : 'false'),
+            ['points' => $ids],
+        );
+
+        return $this->result($response);
+    }
+
+    /**
+     * @param list<float> $vector
+     * @param array<string, mixed> $filter
+     * @param array<string, mixed> $options
+     * @return list<array<string, mixed>>
+     */
+    public function search(
+        string $collection,
+        array $vector,
+        int $limit = 10,
+        array $filter = [],
+        array $options = [],
+    ): array {
+        if ($limit < 1) {
+            throw new QdrantException('Search limit must be positive');
+        }
+
+        $body = [
+            'vector' => $vector,
+            'limit' => $limit,
+            'with_payload' => $options['with_payload'] ?? true,
+            'with_vector' => $options['with_vector'] ?? false,
+        ];
+
+        if ($filter !== []) {
+            $body['filter'] = $filter;
+        }
+
+        unset($options['with_payload'], $options['with_vector']);
+        $body = array_merge($body, $options);
+
+        $response = $this->request(
+            'POST',
+            '/collections/' . rawurlencode($collection) . '/points/search',
+            $body,
+        );
+
+        $result = $this->result($response);
+
+        return array_values($result);
+    }
+
+    /**
+     * @param array<string, mixed> $options
+     * @return array<string, mixed>
+     */
+    public function scroll(string $collection, array $options = []): array
+    {
+        $response = $this->request(
+            'POST',
+            '/collections/' . rawurlencode($collection) . '/points/scroll',
+            $options,
+        );
+
+        return $this->result($response);
+    }
+
+    /**
+     * @param array<string, mixed> $payload
+     * @param list<int|string> $ids
+     * @return array<string, mixed>
+     */
+    public function setPayload(string $collection, array $payload, array $ids, bool $wait = true): array
+    {
+        $response = $this->request(
+            'POST',
+            '/collections/' . rawurlencode($collection) . '/points/payload?wait=' . ($wait ? 'true' : 'false'),
+            [
+                'payload' => $payload,
+                'points' => $ids,
+            ],
+        );
+
+        return $this->result($response);
+    }
+
+    /**
+     * @param list<string> $keys
+     * @param list<int|string> $ids
+     * @return array<string, mixed>
+     */
+    public function deletePayload(string $collection, array $keys, array $ids, bool $wait = true): array
+    {
+        $response = $this->request(
+            'POST',
+            '/collections/' . rawurlencode($collection) . '/points/payload/delete?wait=' . ($wait ? 'true' : 'false'),
+            [
+                'keys' => $keys,
+                'points' => $ids,
+            ],
+        );
+
+        return $this->result($response);
+    }
+
+    /**
+     * @param array<string, mixed>|null $body
+     * @return array<string, mixed>
+     */
+    private function request(string $method, string $path, ?array $body = null): array
+    {
+        $url = $this->baseUrl . $path;
+        $payload = null;
+
+        if ($body !== null) {
+            try {
+                $payload = json_encode($body, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+            } catch (JsonException $error) {
+                throw new QdrantException('Failed to encode Qdrant request body: ' . $error->getMessage(), previous: $error);
+            }
+        }
+
+        $request = new Request($method, $url, $body === null ? $this->headers : $this->jsonHeaders, $payload);
+
+        try {
+            $response = $this->http->sendRequest($request);
+        } catch (NetworkException $error) {
+            throw new ConnectionException('Qdrant connection failed: ' . $error->getMessage(), previous: $error);
+        }
+
+        $status = $response->getStatusCode();
+        $rawBody = (string) $response->getBody();
+
+        if ($status < 200 || $status >= 300) {
+            $message = sprintf(
+                'Qdrant request %s %s failed with status %d: %s',
+                $method,
+                $path,
+                $status,
+                $rawBody,
+            );
+
+            throw new QdrantException($message, $status, $rawBody);
+        }
+
+        if ($status === 204 || strspn($rawBody, " \t\r\n\0\x0B") === strlen($rawBody)) {
+            return [];
+        }
+
+        try {
+            $decoded = json_decode($rawBody, true, 512, JSON_THROW_ON_ERROR);
+        } catch (JsonException $error) {
+            throw new QdrantException(
+                'Failed to decode Qdrant response: ' . $error->getMessage(),
+                $status,
+                $rawBody,
+                $error,
+            );
+        }
+
+        if (!is_array($decoded)) {
+            throw new QdrantException('Unexpected Qdrant response: expected JSON object or array', $status, $rawBody);
+        }
+
+        return $decoded;
+    }
+
+    /**
+     * @param array<string, mixed> $response
+     * @return array<string, mixed>
+     */
+    private function result(array $response): array
+    {
+        $result = $response['result'] ?? null;
+
+        if (!is_array($result)) {
+            throw new QdrantException('Unexpected Qdrant response: missing result');
+        }
+
+        return $result;
+    }
+}

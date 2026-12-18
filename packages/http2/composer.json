@@ -1,0 +1,20 @@
+{
+    "name": "renesans/http2",
+    "description": "Renesans HTTP/2 wire codec: frames and HPACK",
+    "type": "library",
+    "license": "proprietary",
+    "version": "0.1.0",
+    "require": {
+        "php": "^8.6"
+    },
+    "autoload": {
+        "psr-4": {
+            "Renesans\\Http2\\": "src/"
+        }
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "Renesans\\Http2\\Tests\\": "tests/"
+        }
+    }
+}

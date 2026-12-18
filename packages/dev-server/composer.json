@@ -1,0 +1,23 @@
+{
+    "name": "renesans/dev-server",
+    "description": "Renesans development server supervisor with inotify file watching and automatic restart",
+    "type": "library",
+    "license": "proprietary",
+    "version": "0.1.0",
+    "require": {
+        "php": "^8.6",
+        "ext-inotify": "*",
+        "ext-pcntl": "*",
+        "ext-posix": "*"
+    },
+    "autoload": {
+        "psr-4": {
+            "Renesans\\DevServer\\": "src/"
+        }
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "Renesans\\DevServer\\Tests\\": "tests/"
+        }
+    }
+}

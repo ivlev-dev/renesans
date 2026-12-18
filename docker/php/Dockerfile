@@ -1,0 +1,49 @@
+FROM php:8.6-cli
+
+ARG USER_ID=1000
+ARG GROUP_ID=1000
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        autoconf \
+        automake \
+        bash \
+        build-essential \
+        git \
+        libfreetype6-dev \
+        libicu-dev \
+        libjpeg62-turbo-dev \
+        libmagickwand-dev \
+        libonig-dev \
+        libpng-dev \
+        libtool \
+        libwebp-dev \
+        libzip-dev \
+        m4 \
+        pkg-config \
+        procps \
+        unzip \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN docker-php-ext-configure gd --with-freetype --with-jpeg --with-webp \
+    && docker-php-ext-install -j"$(nproc)" zip intl exif gd mbstring pcntl
+
+COPY --from=composer:2 /usr/bin/composer /usr/bin/composer
+COPY --from=ghcr.io/php/pie:bin /pie /usr/bin/pie
+
+RUN pie install --no-cache arnaud-lb/inotify \
+    && pie install --no-cache "imagick/imagick:dev-master#6e058f221ce6e51173608b99da6e47e45b621934"
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends libbrotli-dev libzstd-dev \
+    && rm -rf /var/lib/apt/lists/* \
+    && pie install --no-cache kjdev/zstd \
+    && pie install --no-cache kjdev/brotli
+
+COPY docker/php/php.ini /usr/local/etc/php/conf.d/99-renesans.ini
+
+RUN groupadd --gid "$GROUP_ID" app 2>/dev/null || true \
+    && useradd --uid "$USER_ID" --gid "$GROUP_ID" --create-home --shell /bin/bash app 2>/dev/null || true
+
+WORKDIR /app
+
+USER app

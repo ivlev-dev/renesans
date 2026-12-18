@@ -1,0 +1,439 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Renesans\Http\Client\Tests;
+
+require_once __DIR__ . '/HttpClientTestCase.php';
+
+use PHPUnit\Framework\Attributes\Test;
+use Renesans\Http\Client\Exception\HttpClientException;
+use Renesans\Http\Client\Exception\NetworkException;
+use Renesans\Http\Client\Exception\TimeoutException;
+use Renesans\Http\Client\HttpClientOptions;
+use Renesans\Http\Message\Request;
+use Renesans\Server\Connection;
+use function Renesans\Coroutine\delay;
+
+final class RawHttpTest extends HttpClientTestCase
+{
+    #[Test]
+    public function decodesChunkedResponseWithTrailersAndReusesConnection(): void
+    {
+        $connections = 0;
+        $server = $this->startRawServer(function (Connection $connection) use (&$connections): void {
+            $connections++;
+
+            while (($request = $this->readServerRequest($connection)) !== null) {
+                if ($request['target'] === '/one') {
+                    $connection->write(
+                        "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nX-Test: a\r\n\r\n"
+                        . "5\r\nhello\r\n6\r\n world\r\n0\r\nX-Trailer: ignored\r\n\r\n",
+                        2.0,
+                    );
+                } elseif ($request['target'] === '/two') {
+                    $connection->write(
+                        "HTTP/1.1 200 OK\r\nContent-Length: 6\r\n\r\nsecond",
+                        2.0,
+                    );
+                }
+            }
+        });
+
+        $client = $this->createClient();
+        $base = $this->serverUrl($server);
+
+        $first = $client->sendRequest(new Request('GET', $base . '/one'));
+        self::assertSame(200, $first->getStatusCode());
+        self::assertSame('hello world', (string) $first->getBody());
+        self::assertSame('a', $first->getHeaderLine('X-Test'));
+        self::assertFalse($first->hasHeader('X-Trailer'));
+
+        $second = $client->sendRequest(new Request('GET', $base . '/two'));
+        self::assertSame('second', (string) $second->getBody());
+        self::assertSame(1, $connections);
+    }
+
+    #[Test]
+    public function readsChunkedResponseSplitAcrossPacketsWithTrailersAndReusesConnection(): void
+    {
+        $connections = 0;
+        $server = $this->startRawServer(function (Connection $connection) use (&$connections): void {
+            $connections++;
+
+            while (($request = $this->readServerRequest($connection)) !== null) {
+                if ($request['target'] !== '/split') {
+                    $connection->write(
+                        "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok",
+                        2.0,
+                    );
+
+                    continue;
+                }
+
+                $connection->write(
+                    "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nContent-Type: text/plain\r\n\r\n",
+                    2.0,
+                );
+                $connection->write("5", 2.0);
+                delay(0.005);
+                $connection->write("\r", 2.0);
+                delay(0.005);
+                $connection->write("\nhell", 2.0);
+                delay(0.005);
+                $connection->write("o\r\n", 2.0);
+                delay(0.005);
+                $connection->write("0\r\nX-Trailer: t\r\n\r\n", 2.0);
+            }
+        });
+
+        $client = $this->createClient(new HttpClientOptions(responseBufferThreshold: 0));
+        $base = $this->serverUrl($server);
+
+        $first = $client->sendRequest(new Request('GET', $base . '/split'));
+        self::assertSame(200, $first->getStatusCode());
+        self::assertSame('hello', (string) $first->getBody());
+        self::assertSame('text/plain', $first->getHeaderLine('Content-Type'));
+
+        $second = $client->sendRequest(new Request('GET', $base . '/next'));
+        self::assertSame('ok', (string) $second->getBody());
+        self::assertSame(1, $connections);
+    }
+
+    #[Test]
+    public function readsCloseDelimitedResponse(): void
+    {
+        $server = $this->startRawServer(function (Connection $connection): void {
+            $request = $this->readServerRequest($connection);
+
+            if ($request === null) {
+                return;
+            }
+
+            $connection->write(
+                "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n\r\nclose-body",
+                2.0,
+            );
+        });
+
+        $client = $this->createClient();
+        $response = $client->sendRequest(new Request('GET', $this->serverUrl($server) . '/'));
+
+        self::assertSame(200, $response->getStatusCode());
+        self::assertSame('1.1', $response->getProtocolVersion());
+        self::assertSame('close-body', (string) $response->getBody());
+    }
+
+    #[Test]
+    public function skipsInformationalResponsesBeforeFinalResponse(): void
+    {
+        $server = $this->startRawServer(function (Connection $connection): void {
+            $request = $this->readServerRequest($connection);
+
+            if ($request === null) {
+                return;
+            }
+
+            $connection->write(
+                "HTTP/1.1 100 Continue\r\n\r\n"
+                . "HTTP/1.1 103 Early Hints\r\nLink: </style.css>; rel=preload\r\n\r\n"
+                . "HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\ndone",
+                2.0,
+            );
+        });
+
+        $client = $this->createClient();
+        $response = $client->sendRequest(new Request('GET', $this->serverUrl($server) . '/'));
+
+        self::assertSame(200, $response->getStatusCode());
+        self::assertSame('done', (string) $response->getBody());
+        self::assertFalse($response->hasHeader('Link'));
+    }
+
+    #[Test]
+    public function decompressesGzipAndDeflateAndRejectsBrokenEncoding(): void
+    {
+        $gzipPlain = 'Hello gzip world';
+        $gzip = gzencode($gzipPlain);
+        $zlibPlain = 'Hello zlib world';
+        $zlib = gzcompress($zlibPlain);
+        $rawPlain = 'Raw deflate world';
+        $raw = gzdeflate($rawPlain);
+
+        $server = $this->startRawServer(function (Connection $connection) use (
+            $gzip,
+            $zlib,
+            $raw,
+        ): void {
+            while (($request = $this->readServerRequest($connection)) !== null) {
+                if ($request['target'] === '/gzip') {
+                    $connection->write(
+                        "HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\nContent-Length: "
+                        . strlen($gzip) . "\r\n\r\n" . $gzip,
+                        2.0,
+                    );
+                } elseif ($request['target'] === '/zlib') {
+                    $connection->write(
+                        "HTTP/1.1 200 OK\r\nContent-Encoding: deflate\r\nContent-Length: "
+                        . strlen($zlib) . "\r\n\r\n" . $zlib,
+                        2.0,
+                    );
+                } elseif ($request['target'] === '/raw') {
+                    $connection->write(
+                        "HTTP/1.1 200 OK\r\nContent-Encoding: deflate\r\nContent-Length: "
+                        . strlen($raw) . "\r\n\r\n" . $raw,
+                        2.0,
+                    );
+                } elseif ($request['target'] === '/broken') {
+                    $connection->write(
+                        "HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\nContent-Length: 4\r\n\r\nnope",
+                        2.0,
+                    );
+                }
+            }
+        });
+
+        $client = $this->createClient();
+        $base = $this->serverUrl($server);
+
+        $gzipResponse = $client->sendRequest(new Request('GET', $base . '/gzip'));
+        self::assertSame($gzipPlain, (string) $gzipResponse->getBody());
+        self::assertFalse($gzipResponse->hasHeader('Content-Encoding'));
+        self::assertSame((string) strlen($gzipPlain), $gzipResponse->getHeaderLine('Content-Length'));
+
+        $zlibResponse = $client->sendRequest(new Request('GET', $base . '/zlib'));
+        self::assertSame($zlibPlain, (string) $zlibResponse->getBody());
+        self::assertFalse($zlibResponse->hasHeader('Content-Encoding'));
+        self::assertSame((string) strlen($zlibPlain), $zlibResponse->getHeaderLine('Content-Length'));
+
+        $rawResponse = $client->sendRequest(new Request('GET', $base . '/raw'));
+        self::assertSame($rawPlain, (string) $rawResponse->getBody());
+
+        $this->expectException(HttpClientException::class);
+        $client->sendRequest(new Request('GET', $base . '/broken'));
+    }
+
+    #[Test]
+    public function decompressionCanBeDisabled(): void
+    {
+        $plain = 'compressed';
+        $gzip = gzencode($plain);
+        $server = $this->startRawServer(function (Connection $connection) use ($gzip): void {
+            $request = $this->readServerRequest($connection);
+
+            if ($request === null) {
+                return;
+            }
+
+            $connection->write(
+                "HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\nContent-Length: "
+                . strlen($gzip) . "\r\n\r\n" . $gzip,
+                2.0,
+            );
+        });
+
+        $client = $this->createClient(new HttpClientOptions(decompress: false));
+        $response = $client->sendRequest(new Request('GET', $this->serverUrl($server) . '/'));
+
+        self::assertSame('gzip', $response->getHeaderLine('Content-Encoding'));
+        self::assertSame($gzip, (string) $response->getBody());
+        self::assertFalse($response->hasHeader('Accept-Encoding'));
+    }
+
+    #[Test]
+    public function exceedingMaxHeaderBytesThrowsHttpClientException(): void
+    {
+        $server = $this->startRawServer(function (Connection $connection): void {
+            $request = $this->readServerRequest($connection);
+
+            if ($request === null) {
+                return;
+            }
+
+            $connection->write(
+                "HTTP/1.1 200 OK\r\nX-Long: " . str_repeat('a', 100) . "\r\nContent-Length: 0\r\n\r\n",
+                2.0,
+            );
+        });
+
+        $client = $this->createClient(new HttpClientOptions(maxHeaderBytes: 32));
+
+        $this->expectException(HttpClientException::class);
+        $client->sendRequest(new Request('GET', $this->serverUrl($server) . '/'));
+    }
+
+    #[Test]
+    public function exceedingMaxResponseBytesThrowsHttpClientException(): void
+    {
+        $server = $this->startRawServer(function (Connection $connection): void {
+            $request = $this->readServerRequest($connection);
+
+            if ($request === null) {
+                return;
+            }
+
+            if ($request['target'] === '/cl') {
+                $connection->write(
+                    "HTTP/1.1 200 OK\r\nContent-Length: 11\r\n\r\n01234567890",
+                    2.0,
+                );
+            } else {
+                $connection->write(
+                    "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n"
+                    . "5\r\n12345\r\n6\r\n123456\r\n0\r\n\r\n",
+                    2.0,
+                );
+            }
+        });
+
+        $client = $this->createClient(new HttpClientOptions(maxResponseBytes: 10));
+        $base = $this->serverUrl($server);
+
+        try {
+            $client->sendRequest(new Request('GET', $base . '/cl'));
+            self::fail('Expected HttpClientException');
+        } catch (HttpClientException) {
+        }
+
+        $this->expectException(HttpClientException::class);
+        $client->sendRequest(new Request('GET', $base . '/chunked'));
+    }
+
+    #[Test]
+    public function malformedStatusLineAndHeadersThrowHttpClientException(): void
+    {
+        $server = $this->startRawServer(function (Connection $connection): void {
+            $request = $this->readServerRequest($connection);
+
+            if ($request === null) {
+                return;
+            }
+
+            if ($request['target'] === '/status') {
+                $connection->write(
+                    "HTTX/1.1 200 OK\r\nContent-Length: 0\r\n\r\n",
+                    2.0,
+                );
+            } else {
+                $connection->write(
+                    "HTTP/1.1 200 OK\r\nBadHeader\r\nContent-Length: 0\r\n\r\n",
+                    2.0,
+                );
+            }
+        });
+
+        $client = $this->createClient();
+        $base = $this->serverUrl($server);
+
+        try {
+            $client->sendRequest(new Request('GET', $base . '/status'));
+            self::fail('Expected HttpClientException');
+        } catch (HttpClientException) {
+        }
+
+        $this->expectException(HttpClientException::class);
+        $client->sendRequest(new Request('GET', $base . '/header'));
+    }
+
+    #[Test]
+    public function prematureConnectionCloseDuringBodyThrowsNetworkException(): void
+    {
+        $server = $this->startRawServer(function (Connection $connection): void {
+            $request = $this->readServerRequest($connection);
+
+            if ($request === null) {
+                return;
+            }
+
+            if ($request['target'] === '/body') {
+                $connection->write(
+                    "HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\nabc",
+                    2.0,
+                );
+            } else {
+                $connection->write(
+                    "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nab",
+                    2.0,
+                );
+            }
+        });
+
+        $client = $this->createClient();
+        $base = $this->serverUrl($server);
+
+        try {
+            $client->sendRequest(new Request('GET', $base . '/body'));
+            self::fail('Expected NetworkException');
+        } catch (NetworkException $error) {
+            self::assertNotInstanceOf(TimeoutException::class, $error);
+        }
+
+        $this->expectException(NetworkException::class);
+        $client->sendRequest(new Request('GET', $base . '/chunked'));
+    }
+
+    #[Test]
+    public function staleKeepAliveConnectionIsRetriedForIdempotentRequest(): void
+    {
+        $connections = 0;
+        $server = $this->startRawServer(function (Connection $connection) use (&$connections): void {
+            $connections++;
+            $request = $this->readServerRequest($connection);
+
+            if ($request === null) {
+                return;
+            }
+
+            $body = 'conn-' . $connections;
+            $connection->write(
+                "HTTP/1.1 200 OK\r\nContent-Length: " . strlen($body) . "\r\n\r\n" . $body,
+                2.0,
+            );
+        });
+
+        $client = $this->createClient();
+        $base = $this->serverUrl($server);
+
+        $first = $client->sendRequest(new Request('GET', $base . '/first'));
+        self::assertSame('conn-1', (string) $first->getBody());
+
+        $second = $client->sendRequest(new Request('GET', $base . '/second'));
+        self::assertSame('conn-2', (string) $second->getBody());
+        self::assertSame(2, $connections);
+    }
+
+    #[Test]
+    public function staleKeepAliveConnectionIsNotRetriedForNonIdempotentRequest(): void
+    {
+        $connections = 0;
+        $server = $this->startRawServer(function (Connection $connection) use (&$connections): void {
+            $connections++;
+            $request = $this->readServerRequest($connection);
+
+            if ($request === null) {
+                return;
+            }
+
+            $body = 'conn-' . $connections;
+            $connection->write(
+                "HTTP/1.1 200 OK\r\nContent-Length: " . strlen($body) . "\r\n\r\n" . $body,
+                2.0,
+            );
+        });
+
+        $client = $this->createClient();
+        $base = $this->serverUrl($server);
+
+        $first = $client->sendRequest(new Request('POST', $base . '/first', [], 'x'));
+        self::assertSame('conn-1', (string) $first->getBody());
+
+        try {
+            $client->sendRequest(new Request('POST', $base . '/second', [], 'y'));
+            self::fail('Expected NetworkException');
+        } catch (NetworkException $error) {
+            self::assertNotInstanceOf(TimeoutException::class, $error);
+        }
+
+        self::assertSame(1, $connections);
+    }
+}

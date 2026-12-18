@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<entities>
+  <entity name="Renesans\Orm\Tests\Fixtures\XmlUser" table="xml_users">
+    <id name="id" type="int" column="id" generated="true" />
+    <field name="name" type="string" column="name" length="100" nullable="false" unique="false" />
+    <field name="bio" type="text" nullable="true" />
+    <version name="version" type="int" column="version" />
+    <one-to-one field="profile" target-entity="Renesans\Orm\Tests\Fixtures\XmlProfile" mapped-by="user" orphan-removal="false" fetch="lazy" />
+    <one-to-many field="posts" target-entity="Renesans\Orm\Tests\Fixtures\XmlPost" mapped-by="author" orphan-removal="true" order-by="id ASC, title DESC" cascade="persist,remove" fetch="lazy" />
+    <many-to-many field="tags" target-entity="Renesans\Orm\Tests\Fixtures\XmlTag" join-table="xml_user_tags" join-column="xml_user_id" inverse-join-column="xml_tag_id" cascade="persist,remove" fetch="lazy" />
+  </entity>
+  <entity name="Renesans\Orm\Tests\Fixtures\XmlProfile" table="xml_profiles">
+    <id name="id" type="int" column="id" generated="true" />
+    <field name="bio" type="string" length="255" />
+    <one-to-one field="user" target-entity="Renesans\Orm\Tests\Fixtures\XmlUser" column="user_id" inversed-by="profile" orphan-removal="false" fetch="lazy" />
+  </entity>
+  <entity name="Renesans\Orm\Tests\Fixtures\XmlPost" table="xml_posts">
+    <id name="id" type="int" column="id" generated="true" />
+    <field name="title" type="string" length="200" />
+    <field name="body" type="text" nullable="true" />
+    <field name="views" type="int" default="5" />
+    <version name="version" type="int" column="version" />
+    <many-to-one field="author" target-entity="Renesans\Orm\Tests\Fixtures\XmlUser" column="author_id" inversed-by="posts" nullable="true" cascade="persist" fetch="lazy" />
+    <one-to-many field="comments" target-entity="Renesans\Orm\Tests\Fixtures\XmlComment" mapped-by="post" orphan-removal="true" order-by="id ASC" cascade="persist" fetch="eager" />
+  </entity>
+  <entity name="Renesans\Orm\Tests\Fixtures\XmlComment" table="xml_comments">
+    <id name="id" type="int" column="id" generated="true" />
+    <field name="body" type="string" length="255" />
+    <many-to-one field="post" target-entity="Renesans\Orm\Tests\Fixtures\XmlPost" column="post_id" inversed-by="comments" nullable="true" fetch="lazy" />
+  </entity>
+  <entity name="Renesans\Orm\Tests\Fixtures\XmlTag" table="xml_tags">
+    <id name="id" type="int" column="id" generated="true" />
+    <field name="label" type="string" length="50" />
+    <many-to-many field="users" target-entity="Renesans\Orm\Tests\Fixtures\XmlUser" mapped-by="tags" fetch="lazy" />
+  </entity>
+</entities>

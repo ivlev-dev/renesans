@@ -1,0 +1,26 @@
+{
+    "name": "renesans/migrations",
+    "description": "Database migrations, ORM schema diff and console commands for the Renesans framework",
+    "type": "library",
+    "license": "proprietary",
+    "version": "0.1.0",
+    "require": {
+        "php": "^8.6",
+        "renesans/application": "^0.1.0",
+        "renesans/config": "^0.1.0",
+        "renesans/console": "^0.1.0",
+        "renesans/database": "^0.1.0",
+        "renesans/di": "^0.1.0",
+        "renesans/orm": "^0.1.0"
+    },
+    "autoload": {
+        "psr-4": {
+            "Renesans\\Migrations\\": "src/"
+        }
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "Renesans\\Migrations\\Tests\\": "tests/"
+        }
+    }
+}

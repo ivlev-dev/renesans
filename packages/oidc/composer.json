@@ -1,0 +1,29 @@
+{
+    "name": "renesans/oidc",
+    "description": "Renesans OpenID Connect relying party and provider on top of OAuth2 and JWT",
+    "type": "library",
+    "license": "proprietary",
+    "version": "0.1.0",
+    "require": {
+        "php": "^8.6",
+        "psr/http-client": "^1.0",
+        "psr/http-message": "^2.0",
+        "psr/http-server-handler": "^1.0",
+        "psr/http-server-middleware": "^1.0",
+        "renesans/http-message": "^0.1.0",
+        "renesans/jwt": "^0.1.0",
+        "renesans/oauth2-client": "^0.1.0",
+        "renesans/oauth2-server": "^0.1.0",
+        "renesans/redis": "^0.1.0"
+    },
+    "autoload": {
+        "psr-4": {
+            "Renesans\\Oidc\\": "src/"
+        }
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "Renesans\\Oidc\\Tests\\": "tests/"
+        }
+    }
+}

@@ -1,0 +1,465 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Renesans\Session\Tests;
+
+use DateTimeZone;
+use PHPUnit\Framework\Attributes\Test;
+use PHPUnit\Framework\TestCase;
+use Renesans\Cookie\Cookie;
+use Renesans\Cookie\CookieParser;
+use Renesans\Cookie\CookieSigner;
+use Renesans\Cookie\SameSite;
+use Renesans\Http\Message\ServerRequest;
+use Renesans\Session\InMemorySessionStore;
+use Renesans\Session\SessionManager;
+use Renesans\Session\SessionOptions;
+use Renesans\Session\SessionStoreInterface;
+
+final class SessionManagerTest extends TestCase
+{
+    #[Test]
+    public function itCreatesSavesAndLoadsSessions(): void
+    {
+        $now = 1000;
+        $store = new InMemorySessionStore($this->clock($now));
+        $manager = new SessionManager($store, new SessionOptions(), $this->clock($now));
+        $request = $this->request();
+
+        $session = $manager->start($request);
+
+        self::assertTrue($session->isNew());
+        self::assertMatchesRegularExpression('/^[0-9a-f]{64}$/', $session->id());
+        self::assertSame(1000, $session->getCreatedAt());
+        self::assertSame(1000, $session->getLastActivityAt());
+        self::assertSame(0, $store->count());
+
+        $session->set('user', 42);
+        $cookie = $manager->save($session);
+
+        self::assertInstanceOf(Cookie::class, $cookie);
+        self::assertSame('renesans_session', $cookie->name);
+        self::assertSame($session->id(), $cookie->value);
+        self::assertNull($cookie->expiresAt);
+        self::assertNull($cookie->maxAge);
+        self::assertSame('/', $cookie->path);
+        self::assertNull($cookie->domain);
+        self::assertTrue($cookie->secure);
+        self::assertTrue($cookie->httpOnly);
+        self::assertSame(SameSite::Lax, $cookie->sameSite);
+        self::assertFalse($cookie->partitioned);
+        self::assertFalse($session->isNew());
+        self::assertFalse($session->isDirty());
+        self::assertFalse($session->requiresCookie());
+        self::assertNull($manager->save($session));
+        self::assertSame(1, $store->count());
+
+        $now = 1100;
+        $loaded = $manager->start($this->request([$cookie->name => $cookie->value]));
+
+        self::assertFalse($loaded->isNew());
+        self::assertSame($cookie->value, $loaded->id());
+        self::assertSame(42, $loaded->get('user'));
+        self::assertSame(1000, $loaded->getCreatedAt());
+        self::assertSame(1000, $loaded->getLastActivityAt());
+        self::assertNull($manager->save($loaded));
+        self::assertSame(1100, $loaded->getLastActivityAt());
+        self::assertSame(1100, $store->read($cookie->value)['lastActivityAt']);
+    }
+
+    #[Test]
+    public function itLoadsSessionFromCookieHeader(): void
+    {
+        $now = 1000;
+        $store = new InMemorySessionStore($this->clock($now));
+        $manager = new SessionManager($store, new SessionOptions(), $this->clock($now));
+        $session = $manager->start($this->request());
+        $session->set('key', 'value');
+        $cookie = $manager->save($session);
+        self::assertNotNull($cookie);
+
+        $request = $this->request()->withHeader('Cookie', 'other=1; ' . $cookie->name . '=' . rawurlencode($cookie->value));
+        $loaded = $manager->start($request);
+
+        self::assertSame($cookie->value, $loaded->id());
+        self::assertSame('value', $loaded->get('key'));
+    }
+
+    #[Test]
+    public function itBuildsCookieWithCustomFlagsAndSigner(): void
+    {
+        $now = 1000;
+        $signer = new CookieSigner('secret-key');
+        $options = new SessionOptions(
+            cookieName: 'sid',
+            cookieLifetime: 3600,
+            secure: true,
+            httpOnly: false,
+            sameSite: SameSite::Strict,
+            path: '/app',
+            domain: 'example.com',
+            partitioned: true,
+            signer: $signer,
+            idBytes: 16,
+        );
+        $manager = new SessionManager(new InMemorySessionStore($this->clock($now)), $options, $this->clock($now));
+
+        $session = $manager->start($this->request());
+        $cookie = $manager->save($session);
+
+        self::assertNotNull($cookie);
+        self::assertSame('sid', $cookie->name);
+        self::assertNotSame($session->id(), $cookie->value);
+        self::assertSame($session->id(), $signer->verify($cookie->value, 1000));
+        self::assertSame(3600, $cookie->maxAge);
+        self::assertSame(4600, $cookie->expiresAt?->getTimestamp());
+        self::assertSame('UTC', $cookie->expiresAt?->getTimezone()->getName());
+        self::assertSame('/app', $cookie->path);
+        self::assertSame('example.com', $cookie->domain);
+        self::assertTrue($cookie->secure);
+        self::assertFalse($cookie->httpOnly);
+        self::assertSame(SameSite::Strict, $cookie->sameSite);
+        self::assertTrue($cookie->partitioned);
+        self::assertSame(32, strlen($session->id()));
+
+        $parsed = (new CookieParser())->parseSetCookieHeader(
+            (new \Renesans\Cookie\CookieFormatter())->build($cookie),
+        );
+        self::assertNotNull($parsed);
+        self::assertSame($cookie->value, $parsed->value);
+
+        $loaded = $manager->start($this->request(['sid' => $cookie->value]));
+        self::assertSame($session->id(), $loaded->id());
+
+        $tampered = substr($cookie->value, 0, -1) . ($cookie->value[strlen($cookie->value) - 1] === 'A' ? 'B' : 'A');
+        self::assertNotSame($session->id(), $manager->start($this->request(['sid' => $tampered]))->id());
+
+        $now = 4600;
+        self::assertNotSame($session->id(), $manager->start($this->request(['sid' => $cookie->value]))->id());
+    }
+
+    #[Test]
+    public function itIgnoresMalformedAndTamperedCookies(): void
+    {
+        $now = 1000;
+        $store = new InMemorySessionStore($this->clock($now));
+        $manager = new SessionManager($store, new SessionOptions(), $this->clock($now));
+        $values = [
+            'garbage',
+            str_repeat('a', 63),
+            str_repeat('a', 65),
+            strtoupper(str_repeat('a', 64)),
+            '../' . str_repeat('a', 62),
+            str_repeat('a', 64) . 'x',
+            "bad\0value",
+        ];
+
+        foreach ($values as $value) {
+            $session = $manager->start($this->request(['renesans_session' => $value]));
+
+            self::assertTrue($session->isNew());
+            self::assertMatchesRegularExpression('/^[0-9a-f]{64}$/', $session->id());
+            self::assertNotSame($value, $session->id());
+        }
+    }
+
+    #[Test]
+    public function itReplacesCorruptedStoreDataWithNewSession(): void
+    {
+        $now = 1000;
+        $store = new InMemorySessionStore($this->clock($now));
+        $manager = new SessionManager($store, new SessionOptions(), $this->clock($now));
+        $id = str_repeat('a', 64);
+
+        $store->write($id, ['createdAt' => 1000, 'lastActivityAt' => 1000, 'data' => ['bad' => new \stdClass()], 'flash' => []], 60);
+
+        $session = $manager->start($this->request(['renesans_session' => $id]));
+
+        self::assertTrue($session->isNew());
+        self::assertNotSame($id, $session->id());
+        self::assertNull($store->read($id));
+
+        $store->write($id, ['bogus' => true], 60);
+
+        $session = $manager->start($this->request(['renesans_session' => $id]));
+
+        self::assertTrue($session->isNew());
+        self::assertNotSame($id, $session->id());
+        self::assertNull($store->read($id));
+    }
+
+    #[Test]
+    public function itExpiresSessionsByIdleTimeout(): void
+    {
+        $now = 1000;
+        $store = new InMemorySessionStore($this->clock($now));
+        $options = new SessionOptions(idleTimeout: 1800, absoluteTimeout: 86400);
+        $manager = new SessionManager($store, $options, $this->clock($now));
+        $session = $manager->start($this->request());
+        $session->set('user', 7);
+        $cookie = $manager->save($session);
+        self::assertNotNull($cookie);
+        $id = $session->id();
+
+        $now = 2799;
+        $loaded = $manager->start($this->request(['renesans_session' => $id]));
+        self::assertSame($id, $loaded->id());
+        self::assertSame(7, $loaded->get('user'));
+        $manager->save($loaded);
+
+        $now = 4598;
+        $loaded = $manager->start($this->request(['renesans_session' => $id]));
+        self::assertSame($id, $loaded->id());
+        $manager->save($loaded);
+
+        $now = 6398;
+        $expired = $manager->start($this->request(['renesans_session' => $id]));
+
+        self::assertNotSame($id, $expired->id());
+        self::assertTrue($expired->isNew());
+        self::assertSame([], $expired->all());
+        self::assertNull($store->read($id));
+    }
+
+    #[Test]
+    public function itExpiresSessionsByAbsoluteTimeout(): void
+    {
+        $now = 1000;
+        $store = new InMemorySessionStore($this->clock($now));
+        $options = new SessionOptions(idleTimeout: 4000, absoluteTimeout: 5000);
+        $manager = new SessionManager($store, $options, $this->clock($now));
+        $session = $manager->start($this->request());
+        $session->set('user', 7);
+        $manager->save($session);
+        $id = $session->id();
+
+        $now = 4000;
+        $loaded = $manager->start($this->request(['renesans_session' => $id]));
+        self::assertSame($id, $loaded->id());
+        $manager->save($loaded);
+
+        $now = 5500;
+        $loaded = $manager->start($this->request(['renesans_session' => $id]));
+        self::assertSame($id, $loaded->id());
+        $manager->save($loaded);
+
+        $now = 6000;
+        $expired = $manager->start($this->request(['renesans_session' => $id]));
+
+        self::assertNotSame($id, $expired->id());
+        self::assertTrue($expired->isNew());
+        self::assertNull($store->read($id));
+    }
+
+    #[Test]
+    public function itRegeneratesSessionIdAndDestroysOldSession(): void
+    {
+        $now = 1000;
+        $store = new InMemorySessionStore($this->clock($now));
+        $manager = new SessionManager($store, new SessionOptions(), $this->clock($now));
+        $session = $manager->start($this->request());
+        $session->set('user', 7);
+        $manager->save($session);
+        $oldId = $session->id();
+
+        $loaded = $manager->start($this->request(['renesans_session' => $oldId]));
+        $loaded->regenerate();
+        $cookie = $manager->save($loaded);
+
+        self::assertNotNull($cookie);
+        self::assertNotSame($oldId, $loaded->id());
+        self::assertSame($loaded->id(), $cookie->value);
+        self::assertNull($store->read($oldId));
+        self::assertSame(7, $store->read($loaded->id())['data']['user']);
+        self::assertTrue($manager->start($this->request(['renesans_session' => $oldId]))->isNew());
+    }
+
+    #[Test]
+    public function itKeepsOldSessionWhenRegenerateDestroyOldIsFalse(): void
+    {
+        $now = 1000;
+        $store = new InMemorySessionStore($this->clock($now));
+        $manager = new SessionManager($store, new SessionOptions(), $this->clock($now));
+        $session = $manager->start($this->request());
+        $session->set('user', 7);
+        $manager->save($session);
+        $oldId = $session->id();
+
+        $loaded = $manager->start($this->request(['renesans_session' => $oldId]));
+        $loaded->regenerate(false);
+        $cookie = $manager->save($loaded);
+
+        self::assertNotNull($cookie);
+        self::assertNotSame($oldId, $loaded->id());
+        self::assertNotNull($store->read($oldId));
+        self::assertSame(7, $manager->start($this->request(['renesans_session' => $oldId]))->get('user'));
+        self::assertSame(7, $manager->start($this->request(['renesans_session' => $loaded->id()]))->get('user'));
+    }
+
+    #[Test]
+    public function itInvalidatesAndDestroysSessions(): void
+    {
+        $now = 1000;
+        $store = new InMemorySessionStore($this->clock($now));
+        $manager = new SessionManager($store, new SessionOptions(), $this->clock($now));
+        $session = $manager->start($this->request());
+        $session->set('user', 7);
+        $session->csrfToken();
+        $manager->save($session);
+        $oldId = $session->id();
+
+        $loaded = $manager->start($this->request(['renesans_session' => $oldId]));
+        $cookie = $manager->invalidate($loaded);
+
+        self::assertNotNull($cookie);
+        self::assertNotSame($oldId, $loaded->id());
+        self::assertSame($loaded->id(), $cookie->value);
+        self::assertNull($store->read($oldId));
+        self::assertSame([], $store->read($loaded->id())['data']);
+        self::assertNull($store->read($loaded->id())['csrfToken']);
+        self::assertFalse($loaded->isDestroyed());
+
+        $destroyCookie = $manager->destroy($loaded);
+
+        self::assertNotNull($destroyCookie);
+        self::assertSame('', $destroyCookie->value);
+        self::assertSame(0, $destroyCookie->maxAge);
+        self::assertSame(0, $destroyCookie->expiresAt?->getTimestamp());
+        self::assertSame('1970-01-01 00:00:00', $destroyCookie->expiresAt?->setTimezone(new DateTimeZone('UTC'))->format('Y-m-d H:i:s'));
+        self::assertTrue($destroyCookie->secure);
+        self::assertTrue($destroyCookie->httpOnly);
+        self::assertSame('/', $destroyCookie->path);
+        self::assertTrue($loaded->isDestroyed());
+        self::assertNull($store->read($loaded->id()));
+        self::assertNotNull($manager->destroy($loaded));
+    }
+
+    #[Test]
+    public function itPassesBoundedTtlToStore(): void
+    {
+        $now = 1000;
+        $store = new RecordingStore();
+        $options = new SessionOptions(idleTimeout: 86400, absoluteTimeout: 86400);
+        $manager = new SessionManager($store, $options, $this->clock($now));
+        $session = $manager->start($this->request());
+        $manager->save($session);
+
+        self::assertSame([86400], $store->ttls);
+
+        $now = 86000;
+        $loaded = $manager->start($this->request(['renesans_session' => $session->id()]));
+        $manager->save($loaded);
+
+        self::assertSame([86400, 1400], $store->ttls);
+    }
+
+    #[Test]
+    public function itCollectsGarbageWithProbabilityOrExplicitly(): void
+    {
+        $now = 1000;
+        $store = new InMemorySessionStore($this->clock($now));
+        $store->write('expired', ['a' => 1], 10);
+        $now = 1010;
+        $options = new SessionOptions(gcProbability: 0);
+        $manager = new SessionManager($store, $options, $this->clock($now));
+
+        self::assertSame(0, $manager->gc());
+        self::assertSame(1, $manager->gc(true));
+        self::assertNull($store->read('expired'));
+
+        $store->write('expired-two', ['a' => 2], 10);
+        $now = 1021;
+        $always = new SessionManager($store, new SessionOptions(gcProbability: 100), $this->clock($now));
+
+        self::assertSame(1, $always->gc());
+        self::assertSame($options, $manager->getOptions());
+        self::assertSame($store, $manager->getStore());
+    }
+
+    #[Test]
+    public function itDoesNotExtendCookieWhenSessionAlreadyHasOne(): void
+    {
+        $now = 1000;
+        $store = new InMemorySessionStore($this->clock($now));
+        $options = new SessionOptions(cookieLifetime: 3600);
+        $manager = new SessionManager($store, $options, $this->clock($now));
+        $session = $manager->start($this->request());
+        $cookie = $manager->save($session);
+        self::assertNotNull($cookie);
+
+        $now = 2000;
+        $loaded = $manager->start($this->request(['renesans_session' => $cookie->value]));
+        $loaded->set('data', 'changed');
+
+        self::assertNull($manager->save($loaded));
+        self::assertSame('changed', $manager->start($this->request(['renesans_session' => $cookie->value]))->get('data'));
+    }
+
+    #[Test]
+    public function itRefreshesCookieExpirationForDifferentTimestamps(): void
+    {
+        $now = 1000;
+        $store = new InMemorySessionStore($this->clock($now));
+        $options = new SessionOptions(secure: false, cookieLifetime: 60);
+        $manager = new SessionManager($store, $options, $this->clock($now));
+
+        $first = $manager->save($manager->start($this->request()));
+        self::assertNotNull($first);
+        self::assertSame(1060, $first->expiresAt?->getTimestamp());
+
+        $now = 2000;
+        $second = $manager->save($manager->start($this->request()));
+        self::assertNotNull($second);
+        self::assertSame(2060, $second->expiresAt?->getTimestamp());
+        self::assertNotSame($first->expiresAt, $second->expiresAt);
+    }
+
+    private function request(array $cookies = []): ServerRequest
+    {
+        $request = new ServerRequest('GET', 'https://example.com/');
+
+        return $cookies === [] ? $request : $request->withCookieParams($cookies);
+    }
+
+    private function clock(mixed &$now): \Closure
+    {
+        return static function () use (&$now): int {
+            return (int) $now;
+        };
+    }
+}
+
+final class RecordingStore implements SessionStoreInterface
+{
+    /**
+     * @var array<string, array<string, mixed>>
+     */
+    private array $sessions = [];
+
+    /**
+     * @var list<int>
+     */
+    public array $ttls = [];
+
+    public function read(string $id): ?array
+    {
+        return $this->sessions[$id] ?? null;
+    }
+
+    public function write(string $id, array $data, int $ttlSeconds): void
+    {
+        $this->sessions[$id] = $data;
+        $this->ttls[] = $ttlSeconds;
+    }
+
+    public function destroy(string $id): void
+    {
+        unset($this->sessions[$id]);
+    }
+
+    public function gc(int $maxLifetimeSeconds): int
+    {
+        return 0;
+    }
+}

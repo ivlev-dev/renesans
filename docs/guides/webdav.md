@@ -1,0 +1,113 @@
+# WebDAV
+
+Пакет: [`renesans/webdav`](../../packages/webdav/README.md). Реализует WebDAV Class 2 (RFC 4918) как
+PSR-15 `RequestHandlerInterface`; файловое хранилище, dead properties и блокировки подключаются
+через контракты.
+
+## Подключение
+
+```php
+<?php
+
+declare(strict_types=1);
+
+use Psr\Http\Message\StreamInterface;
+use Renesans\Http\Message\Stream;
+use Renesans\Http\Router;
+use Renesans\WebDav\DavBackendInterface;
+use Renesans\WebDav\DavResource;
+use Renesans\WebDav\DavServer;
+use Renesans\WebDav\DavServerOptions;
+use Renesans\WebDav\Exceptions\NotFoundException;
+use Renesans\WebDav\InMemoryLockStore;
+use Renesans\WebDav\InMemoryPropertyStore;
+
+final class MyStorage implements DavBackendInterface
+{
+    public function stat(string $path): ?DavResource
+    {
+        return null;
+    }
+
+    public function list(string $path): array
+    {
+        return [];
+    }
+
+    public function read(string $path): StreamInterface
+    {
+        throw new NotFoundException();
+    }
+
+    public function write(string $path, StreamInterface $content): void
+    {
+    }
+
+    public function createCollection(string $path): void
+    {
+    }
+
+    public function delete(string $path): void
+    {
+    }
+
+    public function copy(string $source, string $destination, bool $deep = true): void
+    {
+    }
+
+    public function move(string $source, string $destination): void
+    {
+    }
+}
+
+$server = new DavServer(
+    new MyStorage(),
+    new InMemoryPropertyStore(),
+    new InMemoryLockStore(),
+    new DavServerOptions(
+        basePath: '/dav',
+        allowInfinitePropfind: false,
+        createLockNullResources: true,
+        defaultLockTimeout: 3600,
+        maxLockTimeout: 86400,
+    ),
+);
+
+$router = new Router();
+$router->any('/dav', $server);
+$router->any('/dav/{path:.*}', $server);
+```
+
+`DavServer` можно повесить на префикс как middleware/обработчик: запросы, путь которых начинается с
+`basePath`, обслуживаются WebDAV-методами.
+
+## Методы и бэкенд
+
+Поддерживаются `OPTIONS`, `PROPFIND` (`Depth: 0/1/infinity`), `PROPPATCH`, `MKCOL`, `GET`/`HEAD`
+(ETag, Last-Modified, условные запросы), `PUT`, `DELETE`, `COPY`, `MOVE`, `LOCK`/`UNLOCK`.
+Заголовки: `Depth`, `Overwrite`, `Destination`, `Lock-Token`, `Timeout`, `If`. Ответы `PROPFIND` и
+`PROPPATCH` — `207 Multi-Status`.
+
+`DavBackendInterface` работает с нормализованными абсолютными путями (`/docs/report.txt`) и
+PSR-7 `StreamInterface`; ошибки бэкенда — наследники `DavException`: `NotFoundException` (404),
+`ConflictException` (409), `AccessDeniedException` (403), `PreconditionFailedException` (412),
+`LockedException` (423) и др. Бэкенд может выбираться на каждый запрос:
+
+```php
+$server = new DavServer(
+    static fn ($request): DavBackendInterface => $request->getAttribute('tenant')->storage,
+);
+```
+
+## Свойства, блокировки и ограничения
+
+- Dead properties — `PropertyStoreInterface` (`get`, `set`, `remove`), `DavProperty` с `PropertyName`
+  и `xmlValue`; live-свойства вычисляются сервером, менять `DAV:`-свойства через `PROPPATCH` нельзя (403).
+- Блокировки — `LockStoreInterface`, `Lock`, `LockManager`; `LOCK` на несуществующем пути создаёт
+  пустой ресурс (lock-null), если `createLockNullResources: true`.
+- По умолчанию свойства и блокировки лежат в памяти процесса; для нескольких воркеров/перезапусков
+  реализуйте свои `PropertyStoreInterface` и `LockStoreInterface`.
+- `GET`/`HEAD` для коллекций возвращает `405`; Range-запросы и аутентификация не входят в пакет —
+  добавьте auth/middleware до `DavServer`.
+
+См. также [`packages/webdav/README.md`](../../packages/webdav/README.md).

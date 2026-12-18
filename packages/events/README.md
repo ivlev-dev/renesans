@@ -1,0 +1,195 @@
+# renesans/events
+
+Диспетчер событий в стиле PSR-14: слушатели с приоритетами, wildcard-события, подписчики, остановка распространения, строковые слушатели через резолвер и асинхронная доставка через корутины.
+
+Пространство имён: `Renesans\Events`.
+
+## Установка
+
+```bash
+composer require renesans/events
+```
+
+Требования: PHP 8.6, `psr/log`, `renesans/coroutine`, `renesans/event-loop`.
+
+## Быстрый старт
+
+```php
+<?php
+
+declare(strict_types=1);
+
+use Renesans\Events\EventDispatcher;
+use Renesans\Events\NamedEvent;
+
+$dispatcher = new EventDispatcher();
+
+$dispatcher->listen('user.created', static function (NamedEvent $event): void {
+    $userId = $event->get('id');
+});
+
+$dispatcher->listen('user.*', static function (NamedEvent $event): void {
+    // сработает для user.created, user.deleted и т.д.
+}, priority: 5);
+
+$dispatcher->dispatch(new NamedEvent('user.created', ['id' => 42]));
+```
+
+События также могут быть обычными объектами:
+
+```php
+final class OrderPaid
+{
+    public function __construct(public readonly int $orderId)
+    {
+    }
+}
+
+$dispatcher->listen(OrderPaid::class, static function (OrderPaid $event): void {
+    // ...
+});
+
+$dispatcher->dispatch(new OrderPaid(7));
+```
+
+## API
+
+### `EventDispatcherInterface`
+
+- `listen(string $event, callable|string $listener, int $priority = 0): void` — регистрирует слушателя. Чем выше приоритет, тем раньше вызов; при равном приоритете сохраняется порядок регистрации.
+- `listenOnce(string $event, callable|string $listener, int $priority = 0): void` — одноразовый слушатель; удаляется перед первым вызовом, в том числе если бросает исключение.
+- `subscribe(EventSubscriberInterface $subscriber): void` — регистрирует подписчика.
+- `removeListener(string $event, callable|string $listener): void` — удаляет все регистрации указанного слушателя для события.
+- `forget(string $event, callable|string|null $listener = null): void` — удаляет слушателя или всех слушателей события (включая wildcard-ключ, если передан он).
+- `getListeners(string $event): list<callable>` — возвращает разрешённых слушателей в порядке вызова.
+- `hasListeners(string $event): bool` — проверяет наличие слушателей с учётом wildcard.
+- `dispatch(object $event): object` — синхронно вызывает слушателей и возвращает тот же объект события (слушатели могут мутировать его).
+- `dispatchAsync(object $event): Future<object>` — запускает доставку в корутине и возвращает `Renesans\Coroutine\Future<object>`; если слушатель вернул `Future`, он дожидается его перед следующим слушателем.
+
+`EventDispatcher` также реализует `ListenerProviderInterface`:
+
+- `getListenersForEvent(object $event): iterable<callable>`
+- `hasListeners(string $event): bool`
+
+### Имена событий и наследование
+
+Имя события определяется так:
+
+- для `NamedEvent` и событий, реализующих `EventInterface::name()`, учитывается возвращаемое имя;
+- для всех событий учитывается класс, родительские классы и реализованные интерфейсы (`EventInterface`, `StoppableEventInterface`, пользовательские интерфейсы).
+
+Слушатель на интерфейс или родительский класс сработает для наследника. Имя события должно быть непустым, иначе выбрасывается `InvalidEventException`.
+
+Wildcard-паттерны:
+
+- `*` — любое событие;
+- паттерн, оканчивающийся на `*` (например `user.*` или `App\Events\*`), — префиксное совпадение с любым из имён события.
+
+### `NamedEvent`
+
+```php
+use Renesans\Events\NamedEvent;
+
+$event = new NamedEvent('order.shipped', ['order' => 7]);
+
+$event->name();                 // 'order.shipped'
+$event->payload();              // ['order' => 7]
+$event->get('order');           // 7
+$event->get('missing', 'none'); // 'none'
+$event->has('order');           // true
+```
+
+`NamedEvent` реализует `EventInterface` и `StoppableEventInterface`.
+
+### Остановка распространения
+
+`StoppableEventInterface`:
+
+```php
+public function isPropagationStopped(): bool;
+public function stopPropagation(): void;
+```
+
+Перед вызовом каждого следующего слушателя диспетчер проверяет `isPropagationStopped()`; после остановки оставшиеся слушатели не вызываются. Исключения слушателей не перехватываются и прерывают доставку — ошибки не проглатываются.
+
+### Подписчики
+
+`EventSubscriberInterface::getSubscribedEvents()` возвращает карту `событие => слушатель`. Поддерживаются форматы:
+
+```php
+use Renesans\Events\EventSubscriberInterface;
+
+final class UserSubscriber implements EventSubscriberInterface
+{
+    public static function getSubscribedEvents(): array
+    {
+        return [
+            'user.created' => static function (): void {
+                // приоритет 0
+            },
+            'user.deleted' => [
+                static function (): void {
+                    // приоритет 10
+                },
+                10,
+            ],
+            'user.*' => [
+                [static function (): void {
+                    // приоритет 0
+                }, 0],
+                [static function (): void {
+                    // приоритет 20
+                }, 20],
+            ],
+        ];
+    }
+}
+
+$dispatcher->subscribe(new UserSubscriber());
+```
+
+Форматы: `callable|string`, `[callable|string, priority]`, список `callable|string` и/или `[callable|string, priority]`. Некорректные значения дают `InvalidListenerException`.
+
+### Строковые слушатели и резолвер
+
+`CallableResolver` (реализация `CallableResolverInterface`) по умолчанию поддерживает:
+
+- строку-функцию (`'strlen'`) и статические callable;
+- `ClassName::method` — статический метод или метод экземпляра с конструктором без обязательных аргументов;
+- `ClassName` — класс с `__invoke` и конструктором без обязательных аргументов.
+
+Для интеграции с контейнером передайте свой резолвер:
+
+```php
+$dispatcher = new EventDispatcher($containerResolver);
+$dispatcher->listen('user.created', 'app.listener.user_created');
+```
+
+Некорректный слушатель даёт `InvalidListenerException`.
+
+### Синхронный и асинхронный диспатч
+
+- `dispatch()` синхронный: возврат `Future` из слушателя игнорируется, исключения и остановка распространения работают как обычно.
+- `dispatchAsync()` выполняет слушателей внутри корутины: если слушатель возвращает `Future`, диспетчер дожидается его (`await`) перед вызовом следующего; слушатель также может сам использовать `delay()`/`await()` внутри корутины. Отклонённый `Future` или исключение отклоняют итоговый `Future`, оставшиеся слушатели не вызываются.
+
+```php
+use function Renesans\Coroutine\async;
+use function Renesans\Coroutine\await;
+use function Renesans\Coroutine\delay;
+
+$dispatcher->listen('report.ready', static function (NamedEvent $event): \Renesans\Coroutine\Future {
+    return async(static function () use ($event): void {
+        delay(0.1);
+        // ...
+    });
+});
+
+await($dispatcher->dispatchAsync(new NamedEvent('report.ready')));
+```
+
+## Тесты
+
+```bash
+docker compose exec -T php ./vendor/bin/phpunit --testsuite Events
+docker compose exec -T php ./vendor/bin/phpstan analyse --memory-limit=1G packages/events
+```

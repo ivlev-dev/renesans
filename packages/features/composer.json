@@ -1,0 +1,21 @@
+{
+    "name": "renesans/features",
+    "description": "Renesans feature flags with pluggable stores, context and gradual rollout",
+    "type": "library",
+    "license": "proprietary",
+    "version": "0.1.0",
+    "require": {
+        "php": "^8.6",
+        "psr/log": "^3.0"
+    },
+    "autoload": {
+        "psr-4": {
+            "Renesans\\Features\\": "src/"
+        }
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "Renesans\\Features\\Tests\\": "tests/"
+        }
+    }
+}

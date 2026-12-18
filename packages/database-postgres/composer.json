@@ -1,0 +1,23 @@
+{
+    "name": "renesans/database-postgres",
+    "description": "Renesans coroutine-aware PostgreSQL wire protocol v3 driver",
+    "type": "library",
+    "license": "proprietary",
+    "version": "0.1.0",
+    "require": {
+        "php": "^8.6",
+        "renesans/coroutine": "^0.1.0",
+        "renesans/database": "^0.1.0",
+        "renesans/event-loop": "^0.1.0"
+    },
+    "autoload": {
+        "psr-4": {
+            "Renesans\\Database\\Postgres\\": "src/"
+        }
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "Renesans\\Database\\Postgres\\Tests\\": "tests/"
+        }
+    }
+}

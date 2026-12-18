@@ -1,0 +1,177 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Renesans\MongoDb\Odm\Tests;
+
+use PHPUnit\Framework\Attributes\Test;
+use Renesans\MongoDb\Bson\ObjectId;
+use Renesans\MongoDb\Odm\Tests\Fixtures\ObjectIdUser;
+use Renesans\MongoDb\Odm\Tests\Fixtures\User;
+
+final class DocumentManagerIntegrationTest extends MongoIntegrationTestCase
+{
+    #[Test]
+    public function itInsertsAndFindsDocumentWithIdentityMap(): void
+    {
+        $this->runInLoop(function (): void {
+            $user = new User();
+            $user->name = 'Alice';
+            $user->age = 30;
+            $user->email = 'alice@example.com';
+
+            self::assertFalse($this->manager->contains($user));
+            $this->manager->persist($user);
+            $this->manager->flush();
+
+            self::assertTrue($this->manager->contains($user));
+            self::assertMatchesRegularExpression('/^[0-9a-f]{24}$/', $user->id);
+
+            $found = $this->manager->find(User::class, $user->id);
+            self::assertSame($user, $found);
+            self::assertSame('Alice', $found->name);
+            self::assertSame(30, $found->age);
+            self::assertSame('alice@example.com', $found->email);
+
+            $raw = $this->client
+                ->selectDatabase($this->databaseName)
+                ->collection('User')
+                ->findOne(['_id' => $user->id]);
+
+            self::assertNotNull($raw);
+            self::assertSame('Alice', $raw['name']);
+            self::assertSame(30, $raw['age_years']);
+            self::assertSame('alice@example.com', $raw['email']);
+        });
+    }
+
+    #[Test]
+    public function itGeneratesAndFindsObjectIdDocument(): void
+    {
+        $this->runInLoop(function (): void {
+            $user = new ObjectIdUser();
+            $user->name = 'Bob';
+
+            $this->manager->persist($user);
+            $this->manager->flush();
+
+            self::assertInstanceOf(ObjectId::class, $user->id);
+
+            $found = $this->manager->find(ObjectIdUser::class, $user->id);
+            self::assertSame($user, $found);
+
+            $this->manager->clear();
+            self::assertFalse($this->manager->contains($user));
+
+            $loadedById = $this->manager->find(ObjectIdUser::class, $user->id);
+            self::assertNotNull($loadedById);
+            self::assertNotSame($user, $loadedById);
+            self::assertSame($user->id->toHex(), $loadedById->id->toHex());
+            self::assertSame('Bob', $loadedById->name);
+
+            $this->manager->clear();
+            $loadedByHex = $this->manager->find(ObjectIdUser::class, $user->id->toHex());
+            self::assertNotNull($loadedByHex);
+            self::assertSame($user->id->toHex(), $loadedByHex->id->toHex());
+        });
+    }
+
+    #[Test]
+    public function itUpdatesOnlyChangedFieldsAndFlushesOnlyChanges(): void
+    {
+        $this->runInLoop(function (): void {
+            $user = new User();
+            $user->name = 'Alice';
+            $user->age = 30;
+            $user->email = 'alice@example.com';
+            $this->manager->persist($user);
+            $this->manager->flush();
+            $id = $user->id;
+
+            $this->manager->clear();
+            $loaded = $this->manager->find(User::class, $id);
+            self::assertNotNull($loaded);
+
+            $collection = $this->client->selectDatabase($this->databaseName)->collection('User');
+            $collection->updateOne(['_id' => $id], ['$set' => ['age_years' => 99]]);
+
+            $this->manager->flush();
+
+            $raw = $collection->findOne(['_id' => $id]);
+            self::assertNotNull($raw);
+            self::assertSame(99, $raw['age_years']);
+
+            $loaded->name = 'Alicia';
+            $this->manager->flush();
+
+            $raw = $collection->findOne(['_id' => $id]);
+            self::assertNotNull($raw);
+            self::assertSame('Alicia', $raw['name']);
+            self::assertSame(99, $raw['age_years']);
+            self::assertSame('alice@example.com', $raw['email']);
+
+            $loaded->age = 31;
+            $this->manager->flush();
+
+            $raw = $collection->findOne(['_id' => $id]);
+            self::assertNotNull($raw);
+            self::assertSame(31, $raw['age_years']);
+
+            $this->manager->flush();
+
+            $rawAgain = $collection->findOne(['_id' => $id]);
+            self::assertSame($raw, $rawAgain);
+        });
+    }
+
+    #[Test]
+    public function itRemovesDocumentsAndClearsIdentityMap(): void
+    {
+        $this->runInLoop(function (): void {
+            $first = new User();
+            $first->name = 'First';
+            $second = new User();
+            $second->name = 'Second';
+
+            $this->manager->persist($first);
+            $this->manager->persist($second);
+            $this->manager->flush();
+
+            $this->manager->remove($first);
+            self::assertFalse($this->manager->contains($first));
+            $this->manager->flush();
+
+            self::assertNull($this->manager->find(User::class, $first->id));
+
+            $remaining = $this->manager->find(User::class, $second->id);
+            self::assertSame($second, $remaining);
+            self::assertCount(1, $this->manager->findAll(User::class));
+
+            $this->manager->clear();
+            self::assertFalse($this->manager->contains($second));
+
+            $reloaded = $this->manager->find(User::class, $second->id);
+            self::assertNotNull($reloaded);
+            self::assertNotSame($second, $reloaded);
+            self::assertSame('Second', $reloaded->name);
+        });
+    }
+
+    #[Test]
+    public function itCancelsRemovalWhenPersistedAgain(): void
+    {
+        $this->runInLoop(function (): void {
+            $user = new User();
+            $user->name = 'Keep';
+            $this->manager->persist($user);
+            $this->manager->flush();
+            $id = $user->id;
+
+            $this->manager->remove($user);
+            $this->manager->persist($user);
+            $this->manager->flush();
+
+            self::assertSame($user, $this->manager->find(User::class, $id));
+        });
+    }
+}

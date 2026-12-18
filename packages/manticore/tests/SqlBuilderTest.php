@@ -1,0 +1,143 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Renesans\Manticore\Tests;
+
+use PHPUnit\Framework\Attributes\Test;
+use PHPUnit\Framework\TestCase;
+use Renesans\Manticore\Exception\ManticoreException;
+use Renesans\Manticore\Internal\SqlBuilder;
+use Renesans\Manticore\ManticoreClient;
+
+final class SqlBuilderTest extends TestCase
+{
+    #[Test]
+    public function buildsCreateTableWithAssociativeColumnsAndOptions(): void
+    {
+        $sql = SqlBuilder::createTable(
+            'products',
+            ['title' => 'text', 'price' => 'float', 'created_at' => 'timestamp'],
+            [
+                'morphology' => 'stem_en',
+                'min_word_len' => 2,
+                'stored' => true,
+                'ignored' => false,
+            ],
+        );
+
+        $this->assertSame(
+            "CREATE TABLE products (title text, price float, created_at timestamp)"
+                . " morphology='stem_en' min_word_len='2' stored",
+            $sql,
+        );
+    }
+
+    #[Test]
+    public function buildsCreateTableWithListColumnsAndOptions(): void
+    {
+        $sql = SqlBuilder::createTable(
+            'articles',
+            ['title text', 'price float', 'category string attribute'],
+            ["morphology='stem_en'", "min_word_len='2'"],
+        );
+
+        $this->assertSame(
+            'CREATE TABLE articles (title text, price float, category string attribute)'
+                . " morphology='stem_en' min_word_len='2'",
+            $sql,
+        );
+    }
+
+    #[Test]
+    public function buildsDropTableStatement(): void
+    {
+        $this->assertSame('DROP TABLE IF EXISTS products', SqlBuilder::dropTable('products'));
+    }
+
+    #[Test]
+    public function escapesStringValues(): void
+    {
+        $this->assertSame("O\\'Reilly", SqlBuilder::escapeString("O'Reilly"));
+
+        $sql = SqlBuilder::createTable('docs', ['title' => 'text'], ['charset_table' => "a'b"]);
+        $this->assertSame(
+            "CREATE TABLE docs (title text) charset_table='a\\'b'",
+            $sql,
+        );
+    }
+
+    #[Test]
+    public function rejectsInvalidIdentifiersAndDefinitions(): void
+    {
+        $invalidCalls = [
+            static fn (): string => SqlBuilder::createTable('1table', ['title' => 'text']),
+            static fn (): string => SqlBuilder::createTable('bad-name', ['title' => 'text']),
+            static fn (): string => SqlBuilder::createTable('t; DROP TABLE x', ['title' => 'text']),
+            static fn (): string => SqlBuilder::createTable('valid', []),
+            static fn (): string => SqlBuilder::createTable('valid', ['bad-name' => 'text']),
+            static fn (): string => SqlBuilder::createTable('valid', ['title' => 'text; DROP']),
+            static fn (): string => SqlBuilder::createTable('valid', ['title' => '']),
+            static fn (): string => SqlBuilder::createTable('valid', ['title']),
+            static fn (): string => SqlBuilder::createTable('valid', ['title text'], ['bad-option' => 'x']),
+            static fn (): string => SqlBuilder::createTable(
+                'valid',
+                ['title text'],
+                ['morphology; DROP TABLE x'],
+            ),
+            static fn (): string => SqlBuilder::createTable(
+                'valid',
+                ['title text'],
+                ['option' => new \stdClass()],
+            ),
+            static fn (): string => SqlBuilder::dropTable('bad name'),
+        ];
+
+        foreach ($invalidCalls as $call) {
+            try {
+                $call();
+                $this->fail('Expected ManticoreException');
+            } catch (ManticoreException $exception) {
+                $this->assertNotSame('', $exception->getMessage());
+            }
+        }
+    }
+
+    #[Test]
+    public function clientValidatesIdentifiersBeforeSendingRequest(): void
+    {
+        $client = new ManticoreClient('http://127.0.0.1:1');
+
+        try {
+            try {
+                $client->createTable('bad-name', ['title' => 'text']);
+                $this->fail('Expected ManticoreException for invalid table identifier');
+            } catch (ManticoreException $exception) {
+                $this->assertStringContainsString('Invalid table identifier', $exception->getMessage());
+            }
+
+            try {
+                $client->createTable('valid_name', ['bad-column' => 'text']);
+                $this->fail('Expected ManticoreException for invalid column identifier');
+            } catch (ManticoreException $exception) {
+                $this->assertStringContainsString('Invalid column identifier', $exception->getMessage());
+            }
+
+            try {
+                $client->dropTable('bad name');
+                $this->fail('Expected ManticoreException for invalid table identifier');
+            } catch (ManticoreException $exception) {
+                $this->assertStringContainsString('Invalid table identifier', $exception->getMessage());
+            }
+        } finally {
+            $client->close();
+        }
+    }
+
+    #[Test]
+    public function rejectsInvalidBaseUrl(): void
+    {
+        $this->expectException(\InvalidArgumentException::class);
+        new ManticoreClient('ftp://manticore:9308');
+    }
+}

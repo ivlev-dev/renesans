@@ -1,0 +1,28 @@
+{
+    "name": "renesans/security",
+    "description": "Renesans security headers, trusted proxy handling, CSP and parser fuzz/conformance helpers",
+    "type": "library",
+    "license": "proprietary",
+    "version": "0.1.0",
+    "require": {
+        "php": "^8.6",
+        "psr/http-message": "^2.0",
+        "psr/http-server-handler": "^1.0",
+        "psr/http-server-middleware": "^1.0",
+        "renesans/cookie": "^0.1.0",
+        "renesans/http-message": "^0.1.0",
+        "renesans/jwt": "^0.1.0",
+        "renesans/rate-limit": "^0.1.0",
+        "renesans/webauthn": "^0.1.0"
+    },
+    "autoload": {
+        "psr-4": {
+            "Renesans\\Security\\": "src/"
+        }
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "Renesans\\Security\\Tests\\": "tests/"
+        }
+    }
+}

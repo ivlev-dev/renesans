@@ -1,0 +1,294 @@
+# HTTP-сервер, роутер, middleware, статика, сжатие и кэш
+
+Пакет: [`renesans/http`](../../packages/http/README.md). Транспорт — [`renesans/server`](../../packages/server/README.md),
+сообщения — [`renesans/http-message`](../../packages/http-message/README.md), HTTP/2 — [`renesans/http2`](../../packages/http2/README.md).
+Клиент описан в [`renesans/http-client`](../../packages/http-client/README.md) и ниже в разделе «HTTP-клиент».
+
+## Минимальный сервер
+
+```php
+<?php
+
+declare(strict_types=1);
+
+use Psr\Http\Message\ResponseInterface;
+use Psr\Http\Message\ServerRequestInterface;
+use Renesans\EventLoop\Loop;
+use Renesans\Http\HttpServer;
+use Renesans\Http\Message\Response;
+use Renesans\Http\Router;
+use function Renesans\Coroutine\async;
+use function Renesans\Coroutine\delay;
+
+$server = new HttpServer('127.0.0.1:8080');
+
+$router = new Router();
+$router->get('/health', static fn (): ResponseInterface => new Response(
+    200,
+    ['Content-Type' => 'application/json'],
+    '{"status":"ok"}',
+));
+$router->get('/users/{id:\d+}', static function (ServerRequestInterface $request): ResponseInterface {
+    return new Response(200, ['Content-Type' => 'application/json'], json_encode([
+        'id' => $request->getAttribute('id'),
+    ], JSON_THROW_ON_ERROR));
+});
+
+$server->setHandler($router);
+$server->start();
+
+async(static function () use ($server): void {
+    delay(30.0);
+    $server->stop(1.0);
+});
+
+Loop::run();
+Loop::reset();
+```
+
+`Router` поддерживает `get/post/put/patch/delete/options/head/any`, параметры `{name}` и
+`{name:regex}`, атрибуты `id`, `_route_params`, `_route`, ответ `405` с `Allow` и fallback на `GET`
+для `HEAD`.
+
+## Middleware (PSR-15)
+
+```php
+<?php
+
+declare(strict_types=1);
+
+use Psr\Http\Message\ResponseInterface;
+use Psr\Http\Message\ServerRequestInterface;
+use Psr\Http\Server\RequestHandlerInterface;
+use Renesans\Http\HttpServer;
+
+$server->use(static function (
+    ServerRequestInterface $request,
+    RequestHandlerInterface $next,
+): ResponseInterface {
+    $started = microtime(true);
+    $response = $next->handle($request->withAttribute('started', $started));
+
+    return $response->withHeader('X-Response-Time', sprintf('%.3fms', (microtime(true) - $started) * 1000));
+});
+
+$server->setErrorHandler(static function (Throwable $error, ?ServerRequestInterface $request): ResponseInterface {
+    return new \Renesans\Http\Message\Response(
+        500,
+        ['Content-Type' => 'application/json'],
+        json_encode(['error' => $error->getMessage()], JSON_THROW_ON_ERROR),
+    );
+});
+```
+
+Порядок вызова: внешний middleware — зарегистрированный первым. Middleware и handler могут
+возвращать `Future<ResponseInterface>` и использовать корутины.
+
+## Статика и precompressed-сайдкары
+
+```php
+<?php
+
+declare(strict_types=1);
+
+use Renesans\Http\StaticFileHandler;
+use Renesans\Http\StaticFileHandlerOptions;
+
+$static = new StaticFileHandler(
+    __DIR__ . '/public',
+    $router,
+    'index.html',
+    new StaticFileHandlerOptions(
+        maxAge: 31536000,
+        immutable: true,
+        staleWhileRevalidate: 60,
+        servePrecompressed: true,
+    ),
+);
+
+$server->setHandler($static);
+```
+
+`StaticFileHandler` обслуживает `GET`/`HEAD`, отдаёт `ETag`, `Last-Modified`, `Range`, условные
+запросы `304`, защищается от path traversal и автоматически выбирает файлы `.br`, `.zst`, `.gz`,
+если они не старше исходного файла.
+
+## Сжатие ответов
+
+```php
+<?php
+
+declare(strict_types=1);
+
+use Renesans\Http\Compression\CompressionOptions;
+use Renesans\Http\HttpServer;
+use Renesans\Http\HttpServerOptions;
+
+$server = new HttpServer(
+    '127.0.0.1:8080',
+    options: new HttpServerOptions(
+        compression: new CompressionOptions(
+            algorithms: ['br', 'zstd', 'gzip'],
+            minSize: 1024,
+            addVary: true,
+            weakEtag: true,
+        ),
+    ),
+);
+```
+
+Сжатие включено по умолчанию (`zstd`, `br`, `gzip`, `deflate`), согласуется по `Accept-Encoding` с
+`q`-значениями, не трогает `HEAD`/`1xx`/`204`/`205`/`206`/`304`, ответы с `Content-Encoding`,
+`Content-Range`, `no-transform` и маленькие тела. Отключение: `new CompressionOptions(enabled: false)`.
+
+## In-memory кэш ответов
+
+```php
+<?php
+
+declare(strict_types=1);
+
+use Psr\Http\Message\ResponseInterface;
+use Psr\Http\Message\ServerRequestInterface;
+use Renesans\Http\Cache\ResponseCacheMiddleware;
+use Renesans\Http\Cache\ResponseCacheOptions;
+use Renesans\Http\Message\Response;
+
+$cache = new ResponseCacheMiddleware(new ResponseCacheOptions(
+    defaultTtl: 30,
+    maxEntries: 500,
+    maxBodyBytes: 512 * 1024,
+    bypassWithAuthorization: true,
+    bypassWithCookie: true,
+));
+
+$server->use($cache);
+
+$server->setHandler(static function (ServerRequestInterface $request): ResponseInterface {
+    return new Response(
+        200,
+        ['Content-Type' => 'application/json', 'Cache-Control' => 'public, max-age=30'],
+        json_encode(['path' => $request->getUri()->getPath()], JSON_THROW_ON_ERROR),
+    );
+});
+
+$stats = $cache->getStats();
+$cache->invalidate('/health');
+```
+
+`ResponseCacheMiddleware` ставится первым (внешним слоем), понимает `Vary`, `Cache-Control`, TTL,
+добавляет `X-Cache: HIT/MISS/BYPASS` и хранит несжатые тела (сжатие происходит позже, в сериализаторе).
+
+## Потоковые ответы и Server Push
+
+```php
+<?php
+
+declare(strict_types=1);
+
+use Psr\Http\Message\ResponseInterface;
+use Psr\Http\Message\ServerRequestInterface;
+use Renesans\Http\Message\Response;
+use Renesans\Http\PushRequest;
+use Renesans\Http\StreamingBody;
+use function Renesans\Coroutine\delay;
+
+$server->setHandler(static function (): ResponseInterface {
+    $body = new StreamingBody(static function (): Generator {
+        for ($i = 1; $i <= 3; $i++) {
+            yield "chunk {$i}\n";
+            delay(0.1);
+        }
+    });
+
+    return new Response(200, ['Content-Type' => 'text/plain'], $body);
+});
+
+$server->setPushHandler(static function (ServerRequestInterface $request): iterable {
+    if ($request->getUri()->getPath() !== '/index') {
+        return [];
+    }
+
+    return [
+        new PushRequest('/style.css?v=1', 'GET', ['X-Push' => 'yes']),
+        new PushRequest('/script.js'),
+    ];
+});
+```
+
+## TLS, ALPN и HTTP/2
+
+```php
+<?php
+
+declare(strict_types=1);
+
+use Renesans\Http\HttpServer;
+use Renesans\Http\HttpServerOptions;
+use Renesans\Http\Message\Response;
+use Renesans\Server\ServerOptions;
+use Renesans\Server\TlsOptions;
+
+$server = new HttpServer(
+    '127.0.0.1:8443',
+    new ServerOptions(
+        tls: new TlsOptions(
+            localCert: __DIR__ . '/cert.pem',
+            localKey: __DIR__ . '/key.pem',
+            alpnProtocols: ['h2', 'http/1.1'],
+        ),
+    ),
+    options: new HttpServerOptions(http2Enabled: true),
+);
+
+$server->setHandler(static fn (): Response => new Response(200, ['Content-Type' => 'text/plain'], 'Hello'));
+$server->reloadTlsCertificates();
+```
+
+HTTP/2 работает через ALPN `h2` поверх TLS, h2c prior knowledge и `Upgrade: h2c`. Поддерживаются
+мультиплексирование, flow control, `SETTINGS`/`PING`/`GOAWAY`/`RST_STREAM`, server push через
+`setPushHandler()` и те же middleware/router/streaming, что и в HTTP/1.1.
+
+## Лимиты и таймауты
+
+`HttpServerOptions`: `maxRequestLineBytes` (8192), `maxHeaderBytes` (65536), `maxHeaderCount` (100),
+`maxBodyBytes` (16 MiB), `keepAliveTimeout` (0.0), `readChunkSize` (8192), `includeDateHeader` (true),
+`http2Enabled` (true), `http2MaxConcurrentStreams` (100), `http2MaxFrameSize` (16384),
+`http2InitialWindowSize` (65535), `compression` (`new CompressionOptions()`). Неверные значения
+отклоняются `InvalidArgumentException`.
+
+## HTTP-клиент
+
+```php
+<?php
+
+declare(strict_types=1);
+
+use Renesans\Http\Client\HttpClient;
+use Renesans\Http\Client\HttpClientOptions;
+use Renesans\Http\Message\Request;
+
+$client = new HttpClient(new HttpClientOptions(
+    connectTimeout: 2.0,
+    requestTimeout: 10.0,
+    http2: true,
+    h2cUpgrade: true,
+    verifyPeer: true,
+    verifyPeerName: true,
+));
+
+$response = $client->sendRequest(new Request(
+    'POST',
+    'http://127.0.0.1:8080/data',
+    ['Content-Type' => 'application/json'],
+    '{"name":"demo"}',
+));
+
+echo $response->getStatusCode() . ' HTTP/' . $response->getProtocolVersion() . "\n";
+echo (string) $response->getBody() . "\n";
+$client->close();
+```
+
+Клиент поддерживает пул keep-alive, редиректы, gzip/deflate/br/zstd, h2c, ALPN `h2`, server push
+(`http2Push` + `setPushHandler()`), потоковые запросы/ответы и PSR-18-исключения. Вне корутины он
+сам прокручивает event loop. Подробности — в [`packages/http-client/README.md`](../../packages/http-client/README.md).

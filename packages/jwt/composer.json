@@ -1,0 +1,22 @@
+{
+    "name": "renesans/jwt",
+    "description": "Renesans JWT/JWS encode, decode, key sets and claims validation",
+    "type": "library",
+    "license": "proprietary",
+    "version": "0.1.0",
+    "require": {
+        "php": "^8.6",
+        "ext-openssl": "*",
+        "ext-sodium": "*"
+    },
+    "autoload": {
+        "psr-4": {
+            "Renesans\\Jwt\\": "src/"
+        }
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "Renesans\\Jwt\\Tests\\": "tests/"
+        }
+    }
+}

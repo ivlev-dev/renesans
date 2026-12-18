@@ -1,0 +1,25 @@
+{
+    "name": "renesans/rate-limit",
+    "description": "Renesans rate limiting algorithms, Redis/in-memory stores and PSR-15 middleware",
+    "type": "library",
+    "license": "proprietary",
+    "version": "0.1.0",
+    "require": {
+        "php": "^8.6",
+        "psr/http-message": "^2.0",
+        "psr/http-server-handler": "^1.0",
+        "psr/http-server-middleware": "^1.0",
+        "renesans/http-message": "^0.1.0",
+        "renesans/redis": "^0.1.0"
+    },
+    "autoload": {
+        "psr-4": {
+            "Renesans\\RateLimit\\": "src/"
+        }
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "Renesans\\RateLimit\\Tests\\": "tests/"
+        }
+    }
+}

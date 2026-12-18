@@ -1,0 +1,182 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Renesans\Auth;
+
+use Closure;
+
+final class Gate
+{
+    /**
+     * @var array<string, Closure>
+     */
+    private array $abilities = [];
+
+    /**
+     * @var array<string, object>
+     */
+    private array $policies = [];
+
+    public function define(string $ability, callable $callback): self
+    {
+        if ($ability === '') {
+            throw new \InvalidArgumentException('Ability name must not be empty.');
+        }
+
+        $this->abilities[$ability] = Closure::fromCallable($callback);
+
+        return $this;
+    }
+
+    public function policy(string $modelClass, object|callable $policy): self
+    {
+        $normalized = self::normalizeClass($modelClass);
+
+        if ($normalized === '') {
+            throw new \InvalidArgumentException('Policy model class must not be empty.');
+        }
+
+        if (is_object($policy)) {
+            $this->policies[$normalized] = $policy;
+        } else {
+            $this->policies[$normalized] = Closure::fromCallable($policy);
+        }
+
+        return $this;
+    }
+
+    public function allows(?UserInterface $user, string $ability, mixed ...$arguments): bool
+    {
+        return $this->allowsWithPermissions($user, null, $ability, ...$arguments);
+    }
+
+    /**
+     * @param list<string>|null $apiTokenPermissions
+     */
+    public function allowsWithPermissions(?UserInterface $user, ?array $apiTokenPermissions, string $ability, mixed ...$arguments): bool
+    {
+        if ($user === null) {
+            return false;
+        }
+
+        if ($ability === '') {
+            return false;
+        }
+
+        if (!$this->tokenPermissionsAllow($apiTokenPermissions, $ability)) {
+            return false;
+        }
+
+        foreach ($user->getPermissions() as $permission) {
+            if ($permission === $ability || $permission === '*') {
+                return true;
+            }
+        }
+
+        $abilityCallback = $this->abilities[$ability] ?? null;
+
+        if ($abilityCallback !== null) {
+            return (bool) $abilityCallback($user, ...$arguments);
+        }
+
+        $model = $arguments[0] ?? null;
+
+        if (!is_object($model)) {
+            return false;
+        }
+
+        $policy = $this->findPolicy($model);
+
+        if ($policy === null) {
+            return false;
+        }
+
+        if ($policy instanceof Closure) {
+            return (bool) $policy($user, $ability, ...$arguments);
+        }
+
+        $method = [$policy, $ability];
+
+        if (is_callable($method)) {
+            return (bool) $policy->{$ability}($user, ...$arguments);
+        }
+
+        if (is_callable($policy)) {
+            return (bool) Closure::fromCallable($policy)($user, $ability, ...$arguments);
+        }
+
+        return false;
+    }
+
+    public function denies(?UserInterface $user, string $ability, mixed ...$arguments): bool
+    {
+        return !$this->allows($user, $ability, ...$arguments);
+    }
+
+    public function authorize(?UserInterface $user, string $ability, mixed ...$arguments): void
+    {
+        if (!$this->allows($user, $ability, ...$arguments)) {
+            throw new AuthorizationException($ability, $user);
+        }
+    }
+
+    /**
+     * @param list<string>|null $apiTokenPermissions
+     */
+    public function authorizeWithPermissions(?UserInterface $user, ?array $apiTokenPermissions, string $ability, mixed ...$arguments): void
+    {
+        if (!$this->allowsWithPermissions($user, $apiTokenPermissions, $ability, ...$arguments)) {
+            throw new AuthorizationException($ability, $user);
+        }
+    }
+
+    /**
+     * @param list<string>|null $apiTokenPermissions
+     */
+    private function tokenPermissionsAllow(?array $apiTokenPermissions, string $ability): bool
+    {
+        if ($apiTokenPermissions === null || $apiTokenPermissions === []) {
+            return true;
+        }
+
+        if (in_array('*', $apiTokenPermissions, true)) {
+            return true;
+        }
+
+        return in_array($ability, $apiTokenPermissions, true);
+    }
+
+    private function findPolicy(object $model): ?object
+    {
+        $class = $model::class;
+        $normalized = self::normalizeClass($class);
+
+        if (isset($this->policies[$normalized])) {
+            return $this->policies[$normalized];
+        }
+
+        foreach (class_parents($model) as $parent) {
+            $normalized = self::normalizeClass($parent);
+
+            if (isset($this->policies[$normalized])) {
+                return $this->policies[$normalized];
+            }
+        }
+
+        foreach (class_implements($model) as $interface) {
+            $normalized = self::normalizeClass($interface);
+
+            if (isset($this->policies[$normalized])) {
+                return $this->policies[$normalized];
+            }
+        }
+
+        return null;
+    }
+
+    private static function normalizeClass(string $class): string
+    {
+        return ltrim(trim($class), '\\');
+    }
+}

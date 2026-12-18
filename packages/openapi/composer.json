@@ -1,0 +1,26 @@
+{
+    "name": "renesans/openapi",
+    "description": "Renesans OpenAPI 3.1 schema generation from routes and typed request/response DTOs",
+    "type": "library",
+    "license": "proprietary",
+    "version": "0.1.0",
+    "require": {
+        "php": "^8.6",
+        "psr/http-message": "^2.0",
+        "renesans/http": "^0.1.0",
+        "renesans/http-message": "^0.1.0",
+        "renesans/reflection": "^0.1.0",
+        "renesans/serializer": "^0.1.0",
+        "renesans/validation": "^0.1.0"
+    },
+    "autoload": {
+        "psr-4": {
+            "Renesans\\OpenApi\\": "src/"
+        }
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "Renesans\\OpenApi\\Tests\\": "tests/"
+        }
+    }
+}

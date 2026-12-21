@@ -368,7 +368,7 @@ final class RedisStore implements BatchStoreInterface
         $redisKey = $this->prefix . hash('sha256', $key);
 
         if (count($this->redisKeys) >= self::MAX_CACHED_KEYS) {
-            array_shift($this->redisKeys);
+            unset($this->redisKeys[array_key_first($this->redisKeys)]);
         }
 
         return $this->redisKeys[$key] = $redisKey;
@@ -376,15 +376,13 @@ final class RedisStore implements BatchStoreInterface
 
     private function globPattern(): string
     {
-        $escaped = '';
-
-        foreach (str_split($this->prefix) as $character) {
-            if (in_array($character, ['*', '?', '[', ']', '\\'], true)) {
-                $escaped .= '\\';
-            }
-
-            $escaped .= $character;
-        }
+        $escaped = strtr($this->prefix, [
+            '\\' => '\\\\',
+            '*' => '\\*',
+            '?' => '\\?',
+            '[' => '\\[',
+            ']' => '\\]',
+        ]);
 
         return $escaped . '*';
     }

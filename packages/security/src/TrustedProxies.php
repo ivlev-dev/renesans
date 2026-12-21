@@ -118,7 +118,10 @@ final class TrustedProxies
 
     private function remember(string $ip, bool $trusted): bool
     {
-        if (strlen($ip) <= 64 && count($this->cache) < self::CACHE_LIMIT) {
+        if (strlen($ip) <= 64) {
+            if (count($this->cache) >= self::CACHE_LIMIT) {
+                unset($this->cache[array_key_first($this->cache)]);
+            }
             $this->cache[$ip] = $trusted;
         }
 

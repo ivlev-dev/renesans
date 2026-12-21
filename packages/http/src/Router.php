@@ -73,6 +73,13 @@ final class Router implements RequestHandlerInterface
 
     private bool $throwHttpExceptions = false;
 
+    /**
+     * Compiled per-route pipeline cache keyed by route order.
+     *
+     * @var array<int, RequestHandlerInterface>
+     */
+    private array $routePipelines = [];
+
     public function __construct(
         RequestHandlerInterface|callable|null $notFoundHandler = null,
         ?ControllerResolver $controllerResolver = null,
@@ -531,22 +538,8 @@ final class Router implements RequestHandlerInterface
                     return $handler->handle($request);
                 }
 
-                $action = new CallableHandler(function (ServerRequestInterface $current) use ($route): ResponseInterface {
-                    $result = $this->invokeRoute($route, $current);
-
-                    return $this->resolveRouteResult($result, $current);
-                });
-
-                $pipeline = $action;
-
-                for ($index = \count($route['middleware']) - 1; $index >= 0; $index--) {
-                    $middleware = $route['middleware'][$index];
-                    $normalized = $middleware instanceof MiddlewareInterface
-                        ? $middleware
-                        : new CallableMiddleware($middleware);
-
-                    $pipeline = new MiddlewareHandler($normalized, $pipeline);
-                }
+                $pipeline = $this->routePipelines[$route['order']]
+                    ??= $this->buildRoutePipeline($route);
 
                 return $pipeline->handle($request);
             } catch (Throwable $error) {
@@ -589,6 +582,31 @@ final class Router implements RequestHandlerInterface
         }
 
         return $this->handleCustomResponse($this->notFoundHandler, $request, 404);
+    }
+
+    /**
+     * @param array{method: string, path: string, handler: callable|array<array-key, mixed>|RequestHandlerInterface, regex: string, params: list<string>, order: int, name: string|null, namePrefix: string, middleware: list<MiddlewareInterface|callable>} $route
+     */
+    private function buildRoutePipeline(array $route): RequestHandlerInterface
+    {
+        $action = new CallableHandler(function (ServerRequestInterface $current) use ($route): ResponseInterface {
+            $result = $this->invokeRoute($route, $current);
+
+            return $this->resolveRouteResult($result, $current);
+        });
+
+        $pipeline = $action;
+
+        for ($index = \count($route['middleware']) - 1; $index >= 0; $index--) {
+            $middleware = $route['middleware'][$index];
+            $normalized = $middleware instanceof MiddlewareInterface
+                ? $middleware
+                : new CallableMiddleware($middleware);
+
+            $pipeline = new MiddlewareHandler($normalized, $pipeline);
+        }
+
+        return $pipeline;
     }
 
     /**

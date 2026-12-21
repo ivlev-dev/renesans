@@ -20,9 +20,9 @@ final class ConnectionPool implements ConnectionInterface
     private readonly PoolOptions $poolOptions;
 
     /**
-     * @var list<array{connection: ConnectionInterface, lastUsed: float, createdAt: float}>
+     * @var \SplDoublyLinkedList<array{connection: ConnectionInterface, lastUsed: float, createdAt: float}>
      */
-    private array $idle = [];
+    private \SplDoublyLinkedList $idle;
 
     /**
      * @var array<int, array{connection: ConnectionInterface, depth: int}>
@@ -65,6 +65,7 @@ final class ConnectionPool implements ConnectionInterface
         $this->poolOptions = $poolOptions ?? new PoolOptions();
         $this->loop = $loop ?? (Coroutine::getCurrent()?->getLoop() ?? Loop::get());
         $this->lastInsertIds = new \WeakMap();
+        $this->idle = new \SplDoublyLinkedList();
     }
 
     public function query(string $sql, array $params = []): Result
@@ -236,7 +237,7 @@ final class ConnectionPool implements ConnectionInterface
         $this->lastConnection = null;
         $this->lastInsertIds = new \WeakMap();
         $idle = $this->idle;
-        $this->idle = [];
+        $this->idle = new \SplDoublyLinkedList();
 
         foreach ($idle as $entry) {
             $this->closeConnection($entry['connection']);
@@ -265,7 +266,7 @@ final class ConnectionPool implements ConnectionInterface
     {
         return [
             'created' => $this->created,
-            'idle' => count($this->idle),
+            'idle' => $this->idle->count(),
             'active' => $this->active,
             'waiting' => count($this->waiters),
             'closed' => $this->closed,
@@ -348,14 +349,14 @@ final class ConnectionPool implements ConnectionInterface
 
     private function takeIdle(): ?ConnectionInterface
     {
-        if ($this->idle === []) {
+        if ($this->idle->isEmpty()) {
             return null;
         }
 
         $now = self::now();
 
-        while ($this->idle !== []) {
-            $entry = array_pop($this->idle);
+        while (!$this->idle->isEmpty()) {
+            $entry = $this->idle->pop();
             $connection = $entry['connection'];
 
             if ($connection->isClosed() || $this->isExpired($entry, $now)) {
@@ -482,18 +483,18 @@ final class ConnectionPool implements ConnectionInterface
             return;
         }
 
-        if (count($this->idle) >= $this->poolOptions->maxIdle) {
-            $evicted = array_shift($this->idle);
+        if ($this->idle->count() >= $this->poolOptions->maxIdle) {
+            $evicted = $this->idle->shift();
             $this->closeConnection($evicted['connection']);
         }
 
         $now = self::now();
         $createdAt = $this->connectionCreatedAt[spl_object_id($connection)] ?? $now;
-        $this->idle[] = [
+        $this->idle->push([
             'connection' => $connection,
             'lastUsed' => $now,
             'createdAt' => $createdAt,
-        ];
+        ]);
     }
 
     private function closeConnection(ConnectionInterface $connection): void

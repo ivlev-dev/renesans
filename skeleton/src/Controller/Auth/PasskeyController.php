@@ -86,14 +86,11 @@ final class PasskeyController extends ApiController
             }
 
             $user = $this->users->findByEmail($email);
-
-            if (!$user instanceof User) {
-                return $this->error('user_not_found', 404, 'User not found.');
-            }
-
-            $userId = $user->getAuthIdentifier();
+            $userId = $user instanceof User ? $user->getAuthIdentifier() : null;
         }
 
+        // Unknown emails get the same discoverable authentication options as an
+        // omitted email, so the endpoint does not reveal account existence.
         $options = $this->passkeys->beginAuthentication($userId);
 
         return $this->json($options->toArray());

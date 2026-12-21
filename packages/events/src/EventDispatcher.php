@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Renesans\Events;
 
+use Psr\EventDispatcher\StoppableEventInterface as PsrStoppableEventInterface;
 use Renesans\Coroutine\Coroutine;
 use Renesans\Coroutine\Deferred;
 use Renesans\Coroutine\Future;
@@ -162,7 +163,7 @@ final class EventDispatcher implements EventDispatcherInterface, ListenerProvide
     public function dispatch(object $event): object
     {
         $registrations = $this->resolveRegistrations($this->resolveEventInfo($event));
-        $stoppable = $event instanceof StoppableEventInterface;
+        $stoppable = $event instanceof PsrStoppableEventInterface;
 
         foreach ($registrations as $registration) {
             if (!$registration->active) {
@@ -222,7 +223,7 @@ final class EventDispatcher implements EventDispatcherInterface, ListenerProvide
         try {
             if ($registrations === null) {
                 $registrations = $this->resolveRegistrations($this->resolveEventInfo($event));
-                $stoppable = $event instanceof StoppableEventInterface;
+                $stoppable = $event instanceof PsrStoppableEventInterface;
             }
 
             $count = \count($registrations);
@@ -265,7 +266,7 @@ final class EventDispatcher implements EventDispatcherInterface, ListenerProvide
                                 return;
                             }
 
-                            if ($deferredStoppable && $event instanceof StoppableEventInterface && $event->isPropagationStopped()) {
+                            if ($deferredStoppable && $event instanceof PsrStoppableEventInterface && $event->isPropagationStopped()) {
                                 if (!$deferred->isSettled()) {
                                     $deferred->resolve($event);
                                 }
@@ -289,7 +290,7 @@ final class EventDispatcher implements EventDispatcherInterface, ListenerProvide
                     }
                 }
 
-                if ($stoppable && $event instanceof StoppableEventInterface && $event->isPropagationStopped()) {
+                if ($stoppable && $event instanceof PsrStoppableEventInterface && $event->isPropagationStopped()) {
                     if (!$deferred->isSettled()) {
                         $deferred->resolve($event);
                     }
@@ -557,7 +558,7 @@ final class EventDispatcher implements EventDispatcherInterface, ListenerProvide
 
         \usort(
             $list,
-            static fn(ListenerRegistration $a, ListenerRegistration $b): int => $b->priority <=> $a->priority
+            static fn (ListenerRegistration $a, ListenerRegistration $b): int => $b->priority <=> $a->priority
                 ?: $a->id <=> $b->id,
         );
 

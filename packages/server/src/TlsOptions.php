@@ -17,6 +17,12 @@ final class TlsOptions
 
     public readonly bool $verifyPeer;
 
+    public readonly bool $allowSelfSigned;
+
+    public readonly bool $verifyPeerName;
+
+    public readonly string $minimumTlsVersion;
+
     public readonly ?string $ciphers;
 
     public readonly float $handshakeTimeout;
@@ -32,6 +38,9 @@ final class TlsOptions
         bool $verifyPeer = false,
         ?string $ciphers = null,
         float $handshakeTimeout = 5.0,
+        bool $allowSelfSigned = false,
+        bool $verifyPeerName = true,
+        string $minimumTlsVersion = '1.2',
     ) {
         $this->localCert = self::requireNonEmptyString($localCert, 'Local certificate');
         $this->localKey = $localKey === null ? null : self::requireNonEmptyString($localKey, 'Local key');
@@ -39,11 +48,34 @@ final class TlsOptions
         $this->ciphers = $ciphers === null ? null : self::requireNonEmptyString($ciphers, 'Ciphers');
         $this->alpnProtocols = self::validateAlpnProtocols($alpnProtocols);
         $this->verifyPeer = $verifyPeer;
+        $this->allowSelfSigned = $allowSelfSigned;
+        $this->verifyPeerName = $verifyPeerName;
+        $this->minimumTlsVersion = self::normalizeMinimumTlsVersion($minimumTlsVersion);
         $this->handshakeTimeout = $handshakeTimeout;
 
         if (!\is_finite($this->handshakeTimeout) || $this->handshakeTimeout < 0.0) {
             throw new \InvalidArgumentException('Handshake timeout must be a finite non-negative number');
         }
+    }
+
+    public function cryptoMethod(): int
+    {
+        if ($this->minimumTlsVersion === '1.3') {
+            return \STREAM_CRYPTO_METHOD_TLSv1_3_SERVER;
+        }
+
+        return \STREAM_CRYPTO_METHOD_TLSv1_2_SERVER | \STREAM_CRYPTO_METHOD_TLSv1_3_SERVER;
+    }
+
+    private static function normalizeMinimumTlsVersion(string $version): string
+    {
+        $normalized = \strtolower(\trim($version));
+
+        if ($normalized !== '1.2' && $normalized !== '1.3') {
+            throw new \InvalidArgumentException('Minimum TLS version must be 1.2 or 1.3');
+        }
+
+        return $normalized;
     }
 
     private static function requireNonEmptyString(string $value, string $name): string

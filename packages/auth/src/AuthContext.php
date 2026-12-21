@@ -71,13 +71,7 @@ final readonly class AuthContext
             return false;
         }
 
-        foreach ($this->user->getRoles() as $userRole) {
-            if ($userRole === $role) {
-                return true;
-            }
-        }
-
-        return false;
+        return $this->gate->allowsRole($this->user, $role);
     }
 
     public function hasPermission(string $permission): bool
@@ -90,13 +84,7 @@ final readonly class AuthContext
             return false;
         }
 
-        foreach ($this->user->getPermissions() as $userPermission) {
-            if ($userPermission === $permission || $userPermission === '*') {
-                return true;
-            }
-        }
-
-        return false;
+        return $this->gate->allowsPermission($this->user, $permission);
     }
 
     public function can(string $ability, mixed ...$arguments): bool
@@ -114,10 +102,18 @@ final readonly class AuthContext
         $this->gate->authorizeWithPermissions($this->user, $this->apiTokenPermissions, $ability, ...$arguments);
     }
 
+    /**
+     * An API token with an empty permission list is denied every ability.
+     * Only a null permission list (non-token authentication) means unrestricted.
+     */
     private function tokenPermissionsAllow(string $ability): bool
     {
-        if ($this->apiTokenPermissions === null || $this->apiTokenPermissions === []) {
+        if ($this->apiTokenPermissions === null) {
             return true;
+        }
+
+        if ($this->apiTokenPermissions === []) {
+            return false;
         }
 
         if (in_array('*', $this->apiTokenPermissions, true)) {

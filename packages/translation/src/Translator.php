@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Renesans\Translation;
 
 use Stringable;
+use WeakMap;
 
 final class Translator
 {
@@ -17,6 +18,16 @@ final class Translator
      */
     private array $templates = [];
 
+    /**
+     * Per-coroutine locale overrides. WeakMap keys release automatically with coroutine objects.
+     *
+     * @var WeakMap<object, string>|null
+     */
+    private ?WeakMap $coroutineLocales = null;
+
+    /** @var list<string> */
+    private array $localeScopeStack = [];
+
     public function __construct(
         private readonly CatalogInterface $catalog,
         string $locale = 'en',
@@ -28,13 +39,113 @@ final class Translator
 
     public function getLocale(): string
     {
+        $coroutine = self::currentCoroutine();
+
+        if ($coroutine !== null) {
+            if ($this->coroutineLocales !== null && isset($this->coroutineLocales[$coroutine])) {
+                return $this->coroutineLocales[$coroutine];
+            }
+
+            return $this->locale;
+        }
+
+        if ($this->localeScopeStack !== []) {
+            return $this->localeScopeStack[array_key_last($this->localeScopeStack)];
+        }
+
+        return $this->locale;
+    }
+
+    /**
+     * Returns the globally configured base locale, ignoring request/coroutine scopes.
+     */
+    public function getBaseLocale(): string
+    {
         return $this->locale;
     }
 
     public function setLocale(string $locale): void
     {
         CatalogHelper::assertLocale($locale);
+
+        $coroutine = self::currentCoroutine();
+        if ($coroutine !== null) {
+            if ($this->coroutineLocales !== null && isset($this->coroutineLocales[$coroutine])) {
+                $this->coroutineLocales[$coroutine] = $locale;
+
+                return;
+            }
+        } elseif ($this->localeScopeStack !== []) {
+            array_pop($this->localeScopeStack);
+            $this->localeScopeStack[] = $locale;
+
+            return;
+        }
+
         $this->locale = $locale;
+    }
+
+    /**
+     * Returns an independent copy with a different base locale.
+     */
+    public function withLocale(string $locale): self
+    {
+        CatalogHelper::assertLocale($locale);
+
+        $clone = clone $this;
+        $clone->locale = $locale;
+        $clone->coroutineLocales = null;
+        $clone->localeScopeStack = [];
+
+        return $clone;
+    }
+
+    /**
+     * Runs a callback with an isolated locale override for the current request/coroutine.
+     *
+     * Inside a coroutine the override is keyed by the current Coroutine object (when
+     * renesans/coroutine is installed); otherwise a scoped stack is used. The previous
+     * locale is always restored, including when the callback throws.
+     *
+     * @template T
+     * @param callable(): T $callback
+     * @return T
+     */
+    public function runWithLocale(string $locale, callable $callback): mixed
+    {
+        CatalogHelper::assertLocale($locale);
+
+        $coroutine = self::currentCoroutine();
+        if ($coroutine !== null) {
+            $this->coroutineLocales ??= new WeakMap();
+
+            if (isset($this->coroutineLocales[$coroutine])) {
+                $previous = $this->coroutineLocales[$coroutine];
+                $this->coroutineLocales[$coroutine] = $locale;
+
+                try {
+                    return $callback();
+                } finally {
+                    $this->coroutineLocales[$coroutine] = $previous;
+                }
+            }
+
+            $this->coroutineLocales[$coroutine] = $locale;
+
+            try {
+                return $callback();
+            } finally {
+                unset($this->coroutineLocales[$coroutine]);
+            }
+        }
+
+        $this->localeScopeStack[] = $locale;
+
+        try {
+            return $callback();
+        } finally {
+            array_pop($this->localeScopeStack);
+        }
     }
 
     public function getFallbackLocale(): ?string
@@ -90,7 +201,7 @@ final class Translator
             return $key;
         }
 
-        $effectiveLocale = $locale ?? $this->locale;
+        $effectiveLocale = $locale ?? $this->getLocale();
         $selected = ChoiceSelector::select($raw, $number, $effectiveLocale);
         $replace['count'] = $number;
 
@@ -111,7 +222,7 @@ final class Translator
 
     private function resolve(string $key, ?string $locale): ?string
     {
-        $locale ??= $this->locale;
+        $locale ??= $this->getLocale();
         $value = $this->catalog->get($locale, $key);
         if ($value !== null) {
             return $value;
@@ -122,6 +233,17 @@ final class Translator
         }
 
         return null;
+    }
+
+    private static function currentCoroutine(): ?object
+    {
+        if (!class_exists(\Renesans\Coroutine\Coroutine::class)) {
+            return null;
+        }
+
+        $coroutine = \Renesans\Coroutine\Coroutine::getCurrent();
+
+        return is_object($coroutine) ? $coroutine : null;
     }
 
     /**

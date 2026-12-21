@@ -23,6 +23,8 @@ final class ScriptedTransport implements Transport
 
     public bool $detectConcurrentWrite = false;
 
+    public ?\Throwable $writeError = null;
+
     private bool $writing = false;
 
     /** @var list<string> */
@@ -65,6 +67,10 @@ final class ScriptedTransport implements Transport
         try {
             if ($this->writeDelay > 0.0) {
                 delay($this->writeDelay);
+            }
+
+            if ($this->writeError !== null) {
+                throw $this->writeError;
             }
 
             $this->written[] = $data;

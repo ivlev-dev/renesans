@@ -15,6 +15,7 @@
 | `make composer ARGS="install"` | Composer внутри контейнера `php` |
 | `make test [ARGS=...]` | PHPUnit (`--testsuite=DI`, `--filter=...`) |
 | `make analyse [ARGS=...]` | PHPStan level 8 (`packages/orm/src`) |
+| `make deps-check` | Проверка зависимостей пакетов (`scripts/check-package-dependencies.php`) |
 | `make bench-build` | Собрать benchmark-образ |
 | `make bench-deps` | `composer install` в benchmark-контейнере |
 | `make bench-up` / `make bench-down` | Запустить / остановить benchmark-контейнер |
@@ -40,17 +41,44 @@ php bin/console help migrate
 
 | Команда | Опции | Назначение |
 |---------|-------|------------|
-| `migrate` | `--dry-run`, `--limit=N` | Применить ожидающие миграции (каждая — новая партия) |
+| `migrate` | `--dry-run`, `--limit=N`, `--force` | Применить ожидающие миграции (каждая — новая партия) |
 | `migrate:rollback` | `--steps=N`, `--dry-run` | Откатить последнюю партию или N последних миграций |
 | `migrate:status` | — | Статусы `pending`/`applied`/`missing` |
+| `migrate:install` | — | Создать журнал миграций без применения |
+| `migrate:fresh` | `--force` | Очистить все таблицы/представления и выполнить миграции заново |
+| `migrate:reset` | `--force` | Откатить все применённые миграции |
+| `migrate:refresh` | `--force` | `reset` + `migrate` |
 | `migrate:diff` | `--name=...`, `--dry-run`, `--drop-extra-columns` | Сгенерировать миграцию по diff ORM-схемы и БД |
 | `make:migration <name>` | `--path=DIR` | Создать файл миграции `YmdHis_<snake_name>.php` |
+| `db:seed`, `migrate:seed` | `--class=...`, `--force` | Запустить сиды (`SeederRunner`, зависимости/циклы) |
+| `make:seeder <Name>` | `--path=DIR`, `--force` | Создать класс сида |
 | `orm:schema:create` | `--sql` | Создать схему по метаданным ORM |
 | `orm:schema:drop` | `--sql` | Удалить схему по метаданным ORM |
 | `make:entity <ClassName>` | `--table=`, `--path=`, `--force` | Создать класс сущности |
+| `about` | — | PHP/SAPI/ОС, окружение, версия Renesans, пакеты, провайдеры, расширения, статус config-кэша (без секретов) |
+| `route:list` | `--method=`, `--path=`, `--name=` | Таблица маршрутов Router (метод, путь, имя, handler) |
+| `config:cache`, `config:clear` | `--path=DIR` | Скомпилировать/удалить кэш конфигурации (`ConfigCache`) |
+| `make:controller <Name>` | `--namespace=`, `--path=`, `--force`, `--dry-run` | Сгенерировать контроллер |
+| `make:provider <Name>` | те же опции | Сгенерировать ServiceProvider |
+| `make:middleware <Name>` | те же опции | Сгенерировать PSR-15 middleware |
+| `make:test <Name>` | те же опции | Сгенерировать PHPUnit-тест |
+| `make:request <Name>` | те же опции | Сгенерировать DTO/запрос |
+| `make:command <Name>` | те же опции | Сгенерировать консольную команду |
+| `queue:work` | `--connection=`, `--queue=`, `--once`, `--stop-when-empty`, `--max-jobs=`, `--max-time=`, `--max-memory=`, `--sleep=` | Воркер очереди с graceful `SIGTERM`/`SIGINT` (добавляется `QueueServiceProvider`) |
+| `queue:failed` | `--connection=`, `--queue=`, `--limit=` | Список failed/dead-letter задач очереди |
+| `queue:retry <id\|all>` | `--connection=`, `--queue=` | Повторить failed-задачу по id или все |
+| `queue:flush` | `--connection=`, `--queue=` | Очистить failed-хранилище очереди |
+| `schedule:run` | — | Однократный запуск due-задач (`Scheduler::runDue()`), код `1` при ошибке задачи |
+| `schedule:work` | `--max-iterations=`, `--max-runtime=`, `--no-immediate` | Демон планировщика: сон до следующей due-минуты, graceful shutdown по сигналам |
+| `schedule:list` | — | Зарегистрированные задачи и их следующие запуски |
 | `serve` (skeleton) | `--no-watch`, `--prod`, `--watch=DIR`, `--address=HOST:PORT` | HTTP-сервер; по умолчанию dev-режим с inotify |
 | `app:hello [name]` (skeleton) | — | Пример пользовательской команды |
 | `list`, `help` | — | Встроенные команды консоли |
+
+`queue:*` и `schedule:*` регистрируются автоматически при подключении
+`QueueServiceProvider` / `SchedulerServiceProvider` (добавляются в `console.commands` без дублей).
+Подробности, конфигурация и systemd/supervisor — в
+[`docs/guides/queue-scheduler.md`](../guides/queue-scheduler.md).
 
 Примеры:
 
@@ -69,8 +97,14 @@ make test
 make test ARGS="--testsuite=Http"
 make test ARGS="--filter=itAutowiresNestedDependencies"
 make analyse
+make deps-check
 docker compose exec -T php ./vendor/bin/phpunit -c skeleton/phpunit.xml
 ```
+
+`make deps-check` (или `composer deps:check`) сверяет ссылки `Renesans\...` в `packages/*/src`
+с `require` манифестов, проверяет `ext-*` для критичных расширений, ищет циклы в графе
+`require` и не пропускает новые зависимости на `renesans/application`/`renesans/console`.
+Тот же скрипт выполняется в CI job `composer-validate`.
 
 ## Бенчмарки и пороги
 
@@ -85,6 +119,5 @@ php benchmarks/bin/check-thresholds.php --json
 ```
 
 Полный синтаксис чекера — в [`benchmarks/THRESHOLDS.md`](../../benchmarks/THRESHOLDS.md).
-В CI `.github/workflows/ci.yml` job `thresholds-check` выполняет проверку по сохранённым отчётам
-`benchmarks/results/*-latest.json`, а job `benchmarks` (workflow_dispatch/push в `main`) — quick-
-прогоны и проверку свежих порогов.
+В CI `.github/workflows/ci.yml` job `thresholds-check` выполняет quick-прогоны всех групп
+бенчмарков и проверяет свежие отчёты `benchmarks/results/*-latest.json` через `check-thresholds.php`.

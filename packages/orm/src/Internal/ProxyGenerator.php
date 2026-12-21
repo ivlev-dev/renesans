@@ -117,6 +117,7 @@ final class ProxyGenerator
         $code .= "    private mixed \$renesansProxyId = null;\n\n";
         $code .= "    public function renesansProxyGetId(): mixed\n    {\n        return \$this->renesansProxyId;\n    }\n\n";
         $code .= "    public function renesansProxySetManager(\\Renesans\\Orm\\EntityManager \$manager, mixed \$id): void\n    {\n        \$this->renesansProxyManager = \$manager;\n        \$this->renesansProxyId = \$id;\n    }\n\n";
+        $code .= "    public function renesansProxyMarkInitialized(): void\n    {\n        \$this->renesansProxyInitialized = true;\n    }\n\n";
         $code .= "    private function renesansProxyInitialize(): void\n    {\n";
         $code .= "        if (\$this->renesansProxyInitialized) {\n            return;\n        }\n\n";
         $code .= "        \$this->renesansProxyInitialized = true;\n";

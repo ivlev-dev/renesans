@@ -24,6 +24,24 @@ require dirname(__DIR__, 3) . '/vendor/autoload.php';
 
 ini_set('display_errors', 'stderr');
 
+function benchmarkEnv(string $name, string $default): string
+{
+    $value = getenv($name);
+
+    return is_string($value) && $value !== '' ? $value : $default;
+}
+
+function benchmarkRequiredEnv(string $name): string
+{
+    $value = getenv($name);
+
+    if (!is_string($value) || $value === '') {
+        throw new RuntimeException($name . ' is not configured; set it in .env (openssl rand -hex 32)');
+    }
+
+    return $value;
+}
+
 final class BenchmarkEmitter
 {
     private array $emitted = [];
@@ -525,49 +543,59 @@ emitCompilerBenchmarks($compilerEmitter, $quick);
 
 $postgresEmitter = new BenchmarkEmitter('database-postgres', driverBenchmarkNames('postgres'));
 $tableSuffix = bin2hex(random_bytes(6));
-configureDriverConnection(
-    'postgres',
-    $postgresEmitter,
-    $quick,
-    new PostgresDriver(),
-    new ConnectionOptions(
-        'pgsql',
+
+try {
+    configureDriverConnection(
         'postgres',
-        5432,
-        'renesans',
-        'renesans',
-        'renesans',
-        [
-            'connect_timeout' => 2.0,
-            'request_timeout' => 3.0,
-            'application_name' => 'renesans-database-bench',
-        ],
-    ),
-    'renesans_bench_pg_' . $tableSuffix,
-    'CREATE TABLE renesans_bench_pg_' . $tableSuffix . ' (id INTEGER PRIMARY KEY, payload VARCHAR(128) NOT NULL)',
-);
+        $postgresEmitter,
+        $quick,
+        new PostgresDriver(),
+        new ConnectionOptions(
+            'pgsql',
+            benchmarkEnv('POSTGRES_HOST', 'postgres'),
+            (int) benchmarkEnv('POSTGRES_PORT', '5432'),
+            benchmarkEnv('POSTGRES_DB', 'renesans'),
+            benchmarkEnv('POSTGRES_USER', 'renesans'),
+            benchmarkRequiredEnv('POSTGRES_PASSWORD'),
+            [
+                'connect_timeout' => 2.0,
+                'request_timeout' => 3.0,
+                'application_name' => 'renesans-database-bench',
+            ],
+        ),
+        'renesans_bench_pg_' . $tableSuffix,
+        'CREATE TABLE renesans_bench_pg_' . $tableSuffix . ' (id INTEGER PRIMARY KEY, payload VARCHAR(128) NOT NULL)',
+    );
+} catch (Throwable $error) {
+    $postgresEmitter->skipRemaining('service unavailable: ' . $error->getMessage());
+}
 
 $mysqlEmitter = new BenchmarkEmitter('database-mysql', driverBenchmarkNames('mysql'));
-configureDriverConnection(
-    'mysql',
-    $mysqlEmitter,
-    $quick,
-    new MysqlDriver(),
-    new ConnectionOptions(
+
+try {
+    configureDriverConnection(
         'mysql',
-        'mysql',
-        3306,
-        'renesans',
-        'renesans',
-        'renesans',
-        [
-            'connect_timeout' => 2.0,
-            'request_timeout' => 3.0,
-        ],
-    ),
-    'renesans_bench_my_' . $tableSuffix,
-    'CREATE TABLE renesans_bench_my_' . $tableSuffix . ' (id BIGINT PRIMARY KEY, payload VARCHAR(128) NOT NULL) ENGINE=InnoDB',
-);
+        $mysqlEmitter,
+        $quick,
+        new MysqlDriver(),
+        new ConnectionOptions(
+            'mysql',
+            benchmarkEnv('MYSQL_HOST', 'mysql'),
+            (int) benchmarkEnv('MYSQL_PORT', '3306'),
+            benchmarkEnv('MYSQL_DATABASE', 'renesans'),
+            benchmarkEnv('MYSQL_USER', 'renesans'),
+            benchmarkRequiredEnv('MYSQL_PASSWORD'),
+            [
+                'connect_timeout' => 2.0,
+                'request_timeout' => 3.0,
+            ],
+        ),
+        'renesans_bench_my_' . $tableSuffix,
+        'CREATE TABLE renesans_bench_my_' . $tableSuffix . ' (id BIGINT PRIMARY KEY, payload VARCHAR(128) NOT NULL) ENGINE=InnoDB',
+    );
+} catch (Throwable $error) {
+    $mysqlEmitter->skipRemaining('service unavailable: ' . $error->getMessage());
+}
 
 $sqliteFile = sys_get_temp_dir() . '/renesans-bench-sqlite-' . bin2hex(random_bytes(8)) . '.sqlite';
 $sqliteEmitter = new BenchmarkEmitter('database-sqlite', driverBenchmarkNames('sqlite'));

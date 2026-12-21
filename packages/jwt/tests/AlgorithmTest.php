@@ -18,12 +18,14 @@ use Renesans\Jwt\Tests\Support\KeyFixtures;
 
 final class AlgorithmTest extends TestCase
 {
+    private const SECRET = '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
+
     #[Test]
     public function exposesAllSupportedAlgorithms(): void
     {
         self::assertSame(
             ['HS256', 'HS384', 'HS512', 'RS256', 'RS384', 'RS512', 'ES256', 'ES384', 'ES512', 'EdDSA'],
-            array_map(static fn(Algorithm $algorithm): string => $algorithm->value, Algorithm::cases()),
+            array_map(static fn (Algorithm $algorithm): string => $algorithm->value, Algorithm::cases()),
         );
     }
 
@@ -85,7 +87,7 @@ final class AlgorithmTest extends TestCase
     #[Test]
     public function hmacKeySupportsOnlyHmacAndPinnedAlgorithm(): void
     {
-        $key = new HmacKey('secret', 'hmac-1');
+        $key = new HmacKey(self::SECRET, 'hmac-1');
         self::assertSame('hmac-1', $key->kid());
         self::assertNull($key->algorithm());
         self::assertSame('oct', $key->keyType());
@@ -93,10 +95,62 @@ final class AlgorithmTest extends TestCase
         self::assertTrue($key->supportsAlgorithm(Algorithm::HS512));
         self::assertFalse($key->supportsAlgorithm(Algorithm::RS256));
 
-        $pinned = new HmacKey('secret', 'hmac-2', Algorithm::HS256);
+        $pinned = new HmacKey(self::SECRET, 'hmac-2', Algorithm::HS256);
         self::assertSame(Algorithm::HS256, $pinned->algorithm());
         self::assertTrue($pinned->supportsAlgorithm(Algorithm::HS256));
         self::assertFalse($pinned->supportsAlgorithm(Algorithm::HS384));
+    }
+
+    #[Test]
+    public function rejectsWeakHmacSecretsPerAlgorithm(): void
+    {
+        $secret32 = \str_repeat('a', 32);
+        $secret48 = \str_repeat('b', 48);
+        $secret64 = \str_repeat('c', 64);
+
+        foreach ([
+            [$secret32, null],
+            [\str_repeat('x', 31), null],
+            [\str_repeat('x', 31), Algorithm::HS256],
+            [\str_repeat('x', 32), Algorithm::HS256],
+            [\str_repeat('x', 47), Algorithm::HS384],
+            [\str_repeat('x', 48), Algorithm::HS384],
+            [\str_repeat('x', 63), Algorithm::HS512],
+            [\str_repeat('x', 64), Algorithm::HS512],
+        ] as [$secret, $algorithm]) {
+            $valid = $algorithm === null
+                ? \strlen($secret) >= 32
+                : \strlen($secret) >= match ($algorithm) {
+                    Algorithm::HS256 => 32,
+                    Algorithm::HS384 => 48,
+                    Algorithm::HS512 => 64,
+                    default => 0,
+                };
+
+            try {
+                new HmacKey($secret, null, $algorithm);
+
+                if (!$valid) {
+                    self::fail('Expected weak HMAC secret rejection');
+                }
+
+                self::addToAssertionCount(1);
+            } catch (JwtException) {
+                if ($valid) {
+                    self::fail('Expected valid HMAC secret acceptance');
+                }
+
+                self::addToAssertionCount(1);
+            }
+        }
+
+        $short = new HmacKey($secret32);
+        self::assertTrue($short->supportsAlgorithm(Algorithm::HS256));
+        self::assertFalse($short->supportsAlgorithm(Algorithm::HS384));
+        self::assertFalse($short->supportsAlgorithm(Algorithm::HS512));
+
+        self::assertTrue((new HmacKey($secret48))->supportsAlgorithm(Algorithm::HS384));
+        self::assertTrue((new HmacKey($secret64))->supportsAlgorithm(Algorithm::HS512));
     }
 
     #[Test]
@@ -128,7 +182,7 @@ final class AlgorithmTest extends TestCase
     public function rejectsAlgorithmIncompatibleWithKeyType(): void
     {
         try {
-            new HmacKey('secret', null, Algorithm::RS256);
+            new HmacKey(self::SECRET, null, Algorithm::RS256);
             self::fail('Expected unsupported algorithm');
         } catch (UnsupportedAlgorithmException) {
             self::addToAssertionCount(1);

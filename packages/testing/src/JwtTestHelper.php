@@ -17,7 +17,7 @@ final class JwtTestHelper
 
     public function __construct(
         ?TestClock $clock = null,
-        private readonly string $secret = 'renesans-test-jwt-secret',
+        private readonly string $secret = 'renesans-test-jwt-secret-0123456789abcdef0123456789abcdef0123456789abcdef',
     ) {
         if (trim($this->secret) === '') {
             throw new InvalidArgumentException('JWT test secret must not be empty');

@@ -10,7 +10,7 @@ use Renesans\Queue\Exception\QueueDriverException;
 use Renesans\Redis\Exception\CommandException;
 use Renesans\Redis\RedisClient;
 
-final class RedisQueueDriver implements QueueDriverInterface
+final class RedisQueueDriver implements QueueDriverInterface, FailedJobRetryInterface
 {
     private const string PUSH_SCRIPT = <<<'LUA'
 local jobKey = KEYS[1]
@@ -216,6 +216,21 @@ LUA;
     private const string SIZE_SCRIPT = 'return redis.call("LLEN", KEYS[1]) + redis.call("ZCARD", KEYS[2]) + redis.call("ZCARD", KEYS[3])';
 
     private const string PURGE_FAILED_SCRIPT = 'local count = redis.call("LLEN", KEYS[1]) redis.call("DEL", KEYS[1]) return count';
+
+    private const string RETRY_FAILED_SCRIPT = <<<'LUA'
+local removed = redis.call('LREM', KEYS[1], 1, ARGV[1])
+if removed ~= 1 then
+  return 0
+end
+local ttl = tonumber(ARGV[4])
+if ttl > 0 then
+  redis.call('SET', KEYS[2], ARGV[2], 'EX', ttl)
+else
+  redis.call('SET', KEYS[2], ARGV[2])
+end
+redis.call('RPUSH', KEYS[3], ARGV[3])
+return 1
+LUA;
 
     private readonly QueueOptions $options;
 
@@ -444,6 +459,50 @@ LUA;
         $key = $this->failedKey($queue);
 
         return (int) $this->evalScript(self::PURGE_FAILED_SCRIPT, [$key], []);
+    }
+
+    public function retryFailed(string $queue, ?string $id = null): int
+    {
+        if ($id !== null && trim($id) === '') {
+            throw new InvalidArgumentException('Failed job id must not be empty');
+        }
+
+        $failedKey = $this->failedKey($queue);
+        $rawItems = $this->client->lrange($failedKey, 0, -1);
+        $retried = 0;
+
+        foreach ($rawItems as $raw) {
+            $failedJob = $this->decodeFailedJob($raw);
+
+            if ($id !== null && $failedJob->id !== $id) {
+                continue;
+            }
+
+            $targetQueue = $this->options->originalQueue($failedJob->queue);
+            $now = $failedJob->failedAt > 0 ? $failedJob->failedAt : time();
+            $message = new QueueMessage(
+                id: $failedJob->id,
+                queue: $targetQueue,
+                jobClass: $failedJob->jobClass,
+                payload: $failedJob->payload,
+                attempts: 0,
+                maxAttempts: $failedJob->maxAttempts,
+                availableAt: $now,
+                createdAt: $failedJob->createdAt > 0 ? $failedJob->createdAt : $now,
+            );
+            $readyKey = $this->keysFor($targetQueue)[0];
+            $result = (int) $this->evalScript(
+                self::RETRY_FAILED_SCRIPT,
+                [$failedKey, $this->jobPrefix . $message->id, $readyKey],
+                [$raw, $this->serializer->encode($message), $message->id, $this->ttl()],
+            );
+
+            if ($result === 1) {
+                $retried++;
+            }
+        }
+
+        return $retried;
     }
 
     public function prefix(): string

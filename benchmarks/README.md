@@ -28,6 +28,13 @@ docker compose -f benchmarks/docker-compose.yml run --rm bench php bin/run-all.p
 docker compose -f benchmarks/docker-compose.yml run --rm bench php bin/run-all.php --quick
 ```
 
+Сервисы БД и Redis в корневом `docker-compose.yml` требуют пароли из `.env`
+(`POSTGRES_PASSWORD`, `MYSQL_PASSWORD`, `MONGO_PASSWORD`, `REDIS_PASSWORD`; см. `installation.md`).
+Бенчмарки читают эти же переменные из окружения контейнера `bench`, поэтому контейнер должен
+получать их из того же `.env` (например, через `env_file: ../.env` или проброс `environment` в
+`benchmarks/docker-compose.yml`); без них подключение к защищённым сервисам не пройдёт
+аутентификацию и соответствующие группы будут пропущены.
+
 Опции `run-all.php` (полный список — `php bin/run-all.php --help`):
 
 ```bash
@@ -200,10 +207,12 @@ docker compose -f benchmarks/docker-compose.yml run --rm bench php bin/check-thr
 `MISSING` (разрешённые отсутствующие/пропущенные записи), `FAIL`; код возврата `0` при отсутствии
 `FAIL`, иначе `1`.
 
-В `.github/workflows/ci.yml` job `thresholds-check` проверяет синтаксис чекера и сохранённые
-`benchmarks/results/*-latest.json` на каждый push/PR, а job `benchmarks` (workflow_dispatch или push
-в `main`) поднимает сервисы, выполняет quick-прогоны всех групп бенчмарков и затем
-`check-thresholds.php --quick`.
+В `.github/workflows/ci.yml` job `thresholds-check` на каждый push/PR (и `workflow_dispatch`)
+поднимает основной стек и benchmark-образ, выполняет quick-прогоны всех групп бенчмарков
+(`run-http2.php`, `run-http-features.php`, `run-http-client.php`, `run-servers.php`, `run-all.php`,
+`run-packages.php`) и затем `check-thresholds.php --quick` по свежим отчётам. Отчёты
+`benchmarks/results/*-latest.json` в git не хранятся и загружаются артефактом `benchmark-reports`;
+при падении любого прогона job падает.
 
 ## Как обеспечена сопоставимость
 
@@ -219,7 +228,7 @@ docker compose -f benchmarks/docker-compose.yml run --rm bench php bin/check-thr
 
 ## Методология и честные оговорки
 
-- Все рантаймы работают на одном и том же PHP 8.6 (CLI, ZTS-сборка официального образа) в одном контейнере, opcache CLI включён, tracing JIT включён (128M) для всех рантаймов.
+- Все рантаймы работают на одном и том же PHP 8.6 (CLI NTS, официальный образ `php:8.6-cli`) в одном контейнере, opcache CLI включён, tracing JIT включён (128M) для всех рантаймов.
 - OpenSwoole — нативное C-расширение, Workerman — PHP-фреймворк поверх Revolt-цикла, Revolt — PHP event loop; это разные по природе реализации, и цифры отражают именно их.
 - `timer` целиком — это `время регистрации и диспатча + ~100 мс ожидания самой длинной задержки`. При `--timer-ops=2000` этот пол почти не даёт различий; для сравнения throughput используйте значения от 100 000 таймеров (дефолт) — при 2 000 операций разница рантаймов в основном показывает этот пол, а не скорость цикла.
 - Замеры `timer` для OpenSwoole ограничены миллисекундной гранулярностью API: `0.001 с` и `1 мс` номинально равны, но дрейф внутри миллисекунды у PHP-циклов больше.

@@ -217,3 +217,59 @@ $sql = $queueSchema->toSql('sqlite');
 [`packages/migrations/README.md`](../../packages/migrations/README.md),
 [`packages/queue/README.md`](../../packages/queue/README.md) и
 [`packages/auth-storage/README.md`](../../packages/auth-storage/README.md).
+
+## Миграции fresh/reset/refresh, сиды и фабрики
+
+- `Migrator`: `fresh()` (очистка схемы + все миграции заново), `reset()` (откат всех
+  применённых миграций), `refresh()` (`reset` + `migrate`), `install()`, `wipe()`/`SchemaWiper`
+  для SQLite/PostgreSQL/MySQL. Команды: `migrate:fresh`, `migrate:reset`, `migrate:refresh`,
+  `migrate:install`; разрушительные операции в production требуют `--force`.
+- **Сиды:** `SeederInterface`, базовый `Seeder` (`dependencies()`, `call()`, `log()`),
+  `DatabaseSeeder`, `SeederRegistry`, `SeederRunner` (топологический порядок зависимостей,
+  обнаружение циклов, логи `Seeding:`/`Seeded:`, повторный запуск пропускается). Команды:
+  `db:seed [--class=...] [--force]`, `migrate:seed`, `make:seeder <Name> [--path=] [--force]`.
+  Конфиг `seeders.classes`/`seeders.path` читает `MigrationServiceProvider`.
+- **Фабрики (`renesans/testing`):** `Factory<T>` — `make(array $attrs = [])`, `create()`,
+  `count($n)`, `times($n)`, `state(array|callable)`, `sequence()`, `makeMany/createMany`;
+  автозаполнение `#[Column]` по метаданным ORM (включая embedded и generated id), связи
+  (объекты/фабрики/замыкания), `Fake` (seedable xorshift32: `int/float/bool/string/name/email/
+  date/dateTime/uuid/word/sentence/text/randomElement/choice/pick`), `FactoryRegistry`.
+
+```php
+$user = UserFactory::new($em)->create(['email' => 'alice@example.com']);
+$posts = PostFactory::new($em)->count(5)->state(['published' => true])->create();
+```
+
+## ORM: производительность и зрелость
+
+- **N+1 устранён батч-загрузкой:** lazy `OneToMany`/`ManyToMany` догружаются одним
+  `WHERE fk IN (...)` для всех уже гидратированных владельцев того же типа; lazy to-one прокси —
+  одним `WHERE id IN (...)`; eager-коллекции и inverse `OneToOne` — на этапе батча гидрации
+  (`findBy()` по N родителям делает константное число запросов).
+- **Запись:** multi-row INSERT для сущностей с явными id, одинаковым набором колонок, без
+  зависимостей внутри пачки и persist-слушателей; для generated id/связей — построчный путь с
+  корректным `RETURNING`/`lastInsertId`.
+- **`#[Embedded]`:** value-object поля разворачиваются в колонки с префиксом (`prefix`, включая
+  вложенные embedded и `prefix: ''`), nullable embedded, DDL, гидрация, частичный UPDATE и
+  criteria по dotted-путям (`['home.geo.lat' => ...]`). Ограничение: внутри embedded нельзя
+  `primary/generated/Version`/связи; XML-embedded не поддерживается.
+- **QueryBuilder:** `whereCriteria()`/`andWhereCriteria()`/`orWhereCriteria()` с операторами
+  (`=`, `!=`, `>`, `>=`, `<`, `<=`, `IN`, `NOT IN`, `LIKE`, `IS NULL`, `BETWEEN`), `withDeleted()`/
+  `onlyDeleted()`, `set()` + `update()`/`delete()` (DML; identity map не обновляется — вызывайте
+  `EntityManager::clear()`/evict). Аргументы `update()`/`delete()` возвращают число затронутых строк.
+- **Пагинация:** `Paginator` (`getItems()/items()`, `getTotal()`, `getPage()/getPerPage()/
+  getLastPage()`, `getOffset()`, `hasNextPage()/hasPreviousPage()`, `getNextPage()/getPreviousPage()`,
+  `isEmpty()`, URL-хелперы, `toArray()`, `JsonSerializable`, `IteratorAggregate`);
+  `EntityManager::paginate($class, $criteria, $page, $perPage, $orderBy, $options)` и
+  `EntityRepository::paginate(...)` (count + LIMIT/OFFSET, опции `withDeleted`/`onlyDeleted`/
+  `maxPerPage`/`path`/`query`/`pageParameter`).
+- **Репозитории:** `EntityRepositoryInterface`, `EntityRepository`, `ServiceEntityRepository`;
+  `EntityManager::getRepository()` поддерживает кастомный класс через метаданные; методы
+  `find`, `findAll`, `findBy`, `findOneBy`, `count`, `save`, `remove`, `paginate`, `getEntityManager`,
+  `getClassName`, `getMetadata`.
+- **Soft delete:** `SoftDeletableInterface` (`getDeletedAt/setDeletedAt/isDeleted`) +
+  `SoftDeletableTrait`; `EntityManager::remove()` при реализации интерфейса обнуляет/ставит дату
+  удаления, `restore()` восстанавливает; `Query`/`QueryBuilder` поддерживают `withDeleted()`/
+  `onlyDeleted()`.
+- **Ограничения:** составные FK в связях, XML-embedded, second-level cache, потоковая
+  гидратация отсутствуют; `#[Embedded]`-критерии по вложенным полям работают в `findBy`/`QueryBuilder`.

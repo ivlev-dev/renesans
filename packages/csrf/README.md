@@ -179,6 +179,48 @@ $newToken = CsrfMiddleware::rotate($request);
 | `failureStatusCode` | `403` | статус ответа по умолчанию (400–599) |
 | `failureMessage` | `Invalid CSRF token` | текст ответа по умолчанию |
 
+## Сервис-провайдер
+
+[`CsrfServiceProvider`](src/CsrfServiceProvider.php) регистрирует `CsrfOptions`, `CsrfTokenManager` и `CsrfMiddleware` из секции `csrf`. Отсутствие секции даёт `CsrfOptions::default()`. Провайдер ленив и не переопределяет сервисы, уже зарегистрированные в контейнере; объекты `csrf.options`, `csrf.manager`, `csrf.middleware` также имеют приоритет над конфигом.
+
+```php
+<?php
+
+declare(strict_types=1);
+
+use Psr\Http\Message\ResponseInterface;
+use Psr\Http\Message\ServerRequestInterface;
+use Renesans\Application\Application;
+use Renesans\Config\Config;
+use Renesans\Config\Env;
+use Renesans\Csrf\CsrfMiddleware;
+use Renesans\Csrf\CsrfServiceProvider;
+use Renesans\Http\Message\Response;
+
+$app = new Application(__DIR__, new Config([
+    'csrf' => [
+        'header_name' => 'X-CSRF-Token',
+        'field_name' => '_token',
+        'protected_methods' => ['POST', 'PUT', 'PATCH', 'DELETE'],
+        'except_paths' => ['/webhook', '/api/*'],
+        // 'skip_when' => static fn (ServerRequestInterface $request): bool => ...,
+        'accept_json_token' => false,
+        'failure_status_code' => 403,
+        'failure_message' => 'Invalid CSRF token',
+        // 'failure_handler' => callable|id сервиса, возвращающий ResponseInterface
+    ],
+]), new Env());
+
+$app->register(new CsrfServiceProvider());
+$app->boot();
+
+$middleware = $app->get(CsrfMiddleware::class);
+```
+
+- Ключи `csrf.*` соответствуют параметрам `CsrfOptions`: `header_name`, `field_name`, `protected_methods`, `except_paths`, `skip_when` (callable или id зарегистрированного callable-сервиса), `accept_json_token`, `failure_status_code`, `failure_message`.
+- `csrf.failure_handler` — callable `(ServerRequestInterface, ?string $providedToken, string $reason): ResponseInterface` или id зарегистрированного callable-сервиса. Валидация значений выполняется при первом `get()`; ошибки конфигурации — `CsrfException`.
+- Регистрируются `CsrfOptions::class`, `CsrfTokenManager::class`, `CsrfMiddleware::class` (синглтоны). Для провайдера требуются `renesans/application`, `renesans/config` и `renesans/di`.
+
 ## Исключения
 
 - `CsrfException extends RuntimeException` — базовое исключение пакета.

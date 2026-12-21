@@ -21,6 +21,9 @@ final class TlsOptionsTest extends TestCase
         $this->assertNull($options->passphrase);
         $this->assertSame([], $options->alpnProtocols);
         $this->assertFalse($options->verifyPeer);
+        $this->assertFalse($options->allowSelfSigned);
+        $this->assertTrue($options->verifyPeerName);
+        $this->assertSame('1.2', $options->minimumTlsVersion);
         $this->assertNull($options->ciphers);
         $this->assertSame(5.0, $options->handshakeTimeout);
     }
@@ -36,14 +39,47 @@ final class TlsOptionsTest extends TestCase
             verifyPeer: true,
             ciphers: 'HIGH:!aNULL',
             handshakeTimeout: 1.25,
+            allowSelfSigned: true,
+            verifyPeerName: false,
+            minimumTlsVersion: '1.3',
         );
 
         $this->assertSame('/path/key.pem', $options->localKey);
         $this->assertSame('secret', $options->passphrase);
         $this->assertSame(['h2', 'http/1.1'], $options->alpnProtocols);
         $this->assertTrue($options->verifyPeer);
+        $this->assertTrue($options->allowSelfSigned);
+        $this->assertFalse($options->verifyPeerName);
+        $this->assertSame('1.3', $options->minimumTlsVersion);
         $this->assertSame('HIGH:!aNULL', $options->ciphers);
         $this->assertSame(1.25, $options->handshakeTimeout);
+    }
+
+    #[Test]
+    public function cryptoMethodEnforcesMinimumTls12ByDefaultAndSupportsTls13Only(): void
+    {
+        $default = (new TlsOptions('/path/cert.pem'))->cryptoMethod();
+        $this->assertSame(0, $default & \STREAM_CRYPTO_METHOD_TLSv1_0_SERVER);
+        $this->assertSame(0, $default & \STREAM_CRYPTO_METHOD_TLSv1_1_SERVER);
+        $this->assertNotSame(0, $default & \STREAM_CRYPTO_METHOD_TLSv1_2_SERVER);
+        $this->assertNotSame(0, $default & \STREAM_CRYPTO_METHOD_TLSv1_3_SERVER);
+
+        $tls13 = (new TlsOptions('/path/cert.pem', minimumTlsVersion: '1.3'))->cryptoMethod();
+        $this->assertSame(0, $tls13 & \STREAM_CRYPTO_METHOD_TLSv1_2_SERVER);
+        $this->assertNotSame(0, $tls13 & \STREAM_CRYPTO_METHOD_TLSv1_3_SERVER);
+    }
+
+    #[Test]
+    public function unsupportedMinimumTlsVersionsAreRejected(): void
+    {
+        foreach (['1.0', '1.1', 'TLSv1.0', ''] as $version) {
+            try {
+                new TlsOptions('/path/cert.pem', minimumTlsVersion: $version);
+                $this->fail('Expected InvalidArgumentException');
+            } catch (\InvalidArgumentException) {
+                $this->addToAssertionCount(1);
+            }
+        }
     }
 
     #[Test]

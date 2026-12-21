@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace Renesans\Events;
 
-interface StoppableEventInterface
+use Psr\EventDispatcher\StoppableEventInterface as PsrStoppableEventInterface;
+
+interface StoppableEventInterface extends PsrStoppableEventInterface
 {
     public function isPropagationStopped(): bool;
 

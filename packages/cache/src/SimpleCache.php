@@ -8,16 +8,21 @@ use DateInterval;
 use DateTimeImmutable;
 use Psr\SimpleCache\CacheInterface;
 use Renesans\Cache\Exception\InvalidArgumentException;
+use Renesans\Cache\Internal\StoreBatchOperations;
+use Renesans\Cache\Store\CacheEntry;
 use Renesans\Cache\Store\StoreInterface;
 
 final class SimpleCache implements CacheInterface
 {
     private const RESERVED_CHARACTERS = '{}()/\\@:';
 
+    private readonly StoreBatchOperations $batch;
+
     public function __construct(
         private readonly StoreInterface $store,
         private readonly string $namespace = '',
     ) {
+        $this->batch = new StoreBatchOperations($store);
     }
 
     public function get(mixed $key, mixed $default = null): mixed
@@ -68,24 +73,37 @@ final class SimpleCache implements CacheInterface
             $validated[] = $this->validateKey($key);
         }
 
+        $storeKeys = [];
+
+        foreach ($validated as $key) {
+            $storeKeys[$this->storeKey($key)] = true;
+        }
+
+        $entries = $this->batch->getMany(array_keys($storeKeys));
+        $now = microtime(true);
         $values = [];
+        $expired = [];
 
         foreach ($validated as $key) {
             $storeKey = $this->storeKey($key);
-            $entry = $this->store->get($storeKey);
+            $entry = $entries[$storeKey] ?? null;
 
             if ($entry === null) {
                 $values[$key] = $default;
                 continue;
             }
 
-            if ($entry->expiresAt !== null && $entry->expiresAt <= microtime(true)) {
-                $this->store->delete($storeKey);
+            if ($entry->expiresAt !== null && $entry->expiresAt <= $now) {
+                $expired[$storeKey] = true;
                 $values[$key] = $default;
                 continue;
             }
 
             $values[$key] = $entry->value;
+        }
+
+        if ($expired !== []) {
+            $this->batch->deleteMany(array_keys($expired));
         }
 
         return $values;
@@ -96,17 +114,38 @@ final class SimpleCache implements CacheInterface
      */
     public function setMultiple(iterable $values, mixed $ttl = null): bool
     {
-        $entries = [];
+        $validated = [];
 
         foreach ($values as $key => $value) {
-            $validated = $this->validateKey($key);
-            $entries[] = [$validated, $value];
+            $validated[] = [$this->validateKey($key), $value];
         }
 
         $expiresAt = $this->resolveExpiration($ttl);
+        /** @var array<string, CacheEntry> $entries */
+        $entries = [];
+        /** @var array<string, true> $deletes */
+        $deletes = [];
+        $expired = $expiresAt !== null && $expiresAt <= microtime(true);
 
-        foreach ($entries as [$key, $value]) {
-            $this->write($this->storeKey($key), $value, $expiresAt);
+        foreach ($validated as [$key, $value]) {
+            $storeKey = $this->storeKey($key);
+
+            if ($expired) {
+                unset($entries[$storeKey]);
+                $deletes[$storeKey] = true;
+                continue;
+            }
+
+            unset($deletes[$storeKey]);
+            $entries[$storeKey] = new CacheEntry($value, $expiresAt);
+        }
+
+        if ($deletes !== []) {
+            $this->batch->deleteMany(array_keys($deletes));
+        }
+
+        if ($entries !== []) {
+            $this->batch->setMany($entries);
         }
 
         return true;
@@ -114,21 +153,13 @@ final class SimpleCache implements CacheInterface
 
     public function deleteMultiple(iterable $keys): bool
     {
-        $validated = [];
+        $storeKeys = [];
 
         foreach ($keys as $key) {
-            $validated[] = $this->validateKey($key);
+            $storeKeys[] = $this->storeKey($this->validateKey($key));
         }
 
-        $success = true;
-
-        foreach ($validated as $key) {
-            if (!$this->store->delete($this->storeKey($key))) {
-                $success = false;
-            }
-        }
-
-        return $success;
+        return $this->batch->deleteMany($storeKeys);
     }
 
     public function has(mixed $key): bool

@@ -8,7 +8,6 @@ use Attribute;
 use Countable;
 use InvalidArgumentException;
 use Renesans\Validation\ConstraintInterface;
-use Renesans\Validation\Internal\MessageFormatter;
 use Renesans\Validation\ValidationContext;
 
 #[Attribute(Attribute::TARGET_PROPERTY | Attribute::IS_REPEATABLE)]
@@ -39,11 +38,17 @@ final readonly class Count implements ConstraintInterface
         }
 
         if (!is_array($value) && !$value instanceof Countable) {
-            $message = MessageFormatter::format($this->message ?? 'This value must be countable.', [
-                'value' => $value,
-                'min' => $this->min,
-                'max' => $this->max,
-            ]);
+            $message = $context->message(
+                'count',
+                $this->message,
+                'This value must be countable.',
+                [
+                    'value' => $value,
+                    'min' => $this->min,
+                    'max' => $this->max,
+                ],
+                $path,
+            );
             $context->addViolation($path, $message, 'count', $value, self::class);
 
             return;
@@ -61,12 +66,18 @@ final readonly class Count implements ConstraintInterface
             default => 'This value must contain at least {{min}} items.',
         };
 
-        $message = MessageFormatter::format($this->message ?? $default, [
-            'value' => $value,
-            'min' => $this->min,
-            'max' => $this->max,
-            'count' => $count,
-        ]);
+        $message = $context->message(
+            'count',
+            $this->message,
+            $default,
+            [
+                'value' => $value,
+                'min' => $this->min,
+                'max' => $this->max,
+                'count' => $count,
+            ],
+            $path,
+        );
         $context->addViolation($path, $message, 'count', $value, self::class);
     }
 }

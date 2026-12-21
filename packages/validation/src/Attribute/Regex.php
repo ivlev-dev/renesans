@@ -7,7 +7,6 @@ namespace Renesans\Validation\Attribute;
 use Attribute;
 use InvalidArgumentException;
 use Renesans\Validation\ConstraintInterface;
-use Renesans\Validation\Internal\MessageFormatter;
 use Renesans\Validation\ValidationContext;
 
 #[Attribute(Attribute::TARGET_PROPERTY | Attribute::IS_REPEATABLE)]
@@ -32,10 +31,16 @@ final readonly class Regex implements ConstraintInterface
             return;
         }
 
-        $message = MessageFormatter::format($this->message ?? 'This value does not match the required pattern.', [
-            'value' => $value,
-            'pattern' => $this->pattern,
-        ]);
+        $message = $context->message(
+            'regex',
+            $this->message,
+            'This value does not match the required pattern.',
+            [
+                'value' => $value,
+                'pattern' => $this->pattern,
+            ],
+            $path,
+        );
         $context->addViolation($path, $message, 'regex', $value, self::class);
     }
 }

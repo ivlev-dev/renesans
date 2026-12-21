@@ -2,8 +2,7 @@
     "name": "renesans/translation",
     "description": "Renesans i18n translator with catalogs, pluralization, fallback and locale formatting",
     "type": "library",
-    "license": "proprietary",
-    "version": "0.1.0",
+    "license": "MIT",
     "require": {
         "php": "^8.6"
     },
@@ -16,5 +15,8 @@
         "psr-4": {
             "Renesans\\Translation\\Tests\\": "tests/"
         }
+    },
+    "suggest": {
+        "renesans/coroutine": "Опциональное определение текущей корутины в Translator (проверяется через class_exists)"
     }
 }

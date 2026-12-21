@@ -5,6 +5,11 @@ declare(strict_types=1);
 namespace Renesans\Application;
 
 use Psr\Container\ContainerInterface;
+use Psr\EventDispatcher\EventDispatcherInterface;
+use Renesans\Application\Events\ApplicationBooted;
+use Renesans\Application\Events\ApplicationBooting;
+use Renesans\Application\Events\ApplicationShutdown;
+use Renesans\Application\Events\ApplicationShuttingDown;
 use Renesans\Application\Exception\ApplicationException;
 use Renesans\Config\Config;
 use Renesans\Config\Env;
@@ -244,11 +249,14 @@ final class Application implements ContainerInterface
             $provider->register($this);
         }
 
+        $this->dispatchEvent(new ApplicationBooting($this));
+
         foreach ($this->providers as $provider) {
             $provider->boot($this);
         }
 
         $this->booted = true;
+        $this->dispatchEvent(new ApplicationBooted($this));
     }
 
     public function isBooted(): bool
@@ -273,7 +281,16 @@ final class Application implements ContainerInterface
         }
 
         $this->shutdown = true;
+        $dispatcher = $this->resolveEventDispatcher();
         $errors = [];
+
+        if ($dispatcher !== null) {
+            try {
+                $dispatcher->dispatch(new ApplicationShuttingDown($this));
+            } catch (Throwable $error) {
+                $errors[] = $error;
+            }
+        }
 
         for ($i = count($this->shutdownCallbacks) - 1; $i >= 0; $i--) {
             try {
@@ -289,8 +306,52 @@ final class Application implements ContainerInterface
             $errors[] = $error;
         }
 
+        if ($dispatcher !== null) {
+            try {
+                $dispatcher->dispatch(new ApplicationShutdown($this));
+            } catch (Throwable $error) {
+                $errors[] = $error;
+            }
+        }
+
         if ($errors !== []) {
             throw $errors[0];
         }
+    }
+
+    private function dispatchEvent(object $event): void
+    {
+        $dispatcher = $this->resolveEventDispatcher();
+
+        if ($dispatcher !== null) {
+            $dispatcher->dispatch($event);
+        }
+    }
+
+    private function resolveEventDispatcher(): ?EventDispatcherInterface
+    {
+        $candidates = [
+            EventDispatcherInterface::class,
+            'Renesans\\Events\\EventDispatcherInterface',
+            'Renesans\\Events\\EventDispatcher',
+        ];
+
+        foreach ($candidates as $id) {
+            if (!$this->container->isRegistered($id)) {
+                continue;
+            }
+
+            $dispatcher = $this->get($id);
+
+            if (!$dispatcher instanceof EventDispatcherInterface) {
+                throw new ApplicationException(
+                    'Container service ' . $id . ' must implement ' . EventDispatcherInterface::class,
+                );
+            }
+
+            return $dispatcher;
+        }
+
+        return null;
     }
 }

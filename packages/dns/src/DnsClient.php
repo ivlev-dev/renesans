@@ -6,13 +6,18 @@ namespace Renesans\Dns;
 
 use Renesans\Coroutine\CancellationSource;
 use Renesans\Coroutine\Coroutine;
+use Renesans\Coroutine\Deferred;
 use Renesans\Coroutine\Exception\TimeoutException;
 use Renesans\Dns\Exception\FormatException;
 use Renesans\Dns\Exception\TransportException;
 use Renesans\EventLoop\EventLoop;
 use Renesans\EventLoop\Loop;
+use Renesans\EventLoop\StreamWatcher;
+use Renesans\EventLoop\Timer;
+use function Renesans\Coroutine\await;
 use function Renesans\Coroutine\awaitReadable;
 use function Renesans\Coroutine\awaitWritable;
+use function Renesans\Coroutine\timeout as withTimeout;
 
 final class DnsClient
 {
@@ -21,6 +26,23 @@ final class DnsClient
     private readonly EventLoop $loop;
 
     private readonly string $peer;
+
+    /** @var array<string, array{message: Message, expiresAt: int}> */
+    private array $cache = [];
+
+    /** @var array<string, Deferred<Message>> */
+    private array $inFlight = [];
+
+    /** @var array<int, true> */
+    private array $inUseIds = [];
+
+    /** @var array<int, array{deferred: Deferred<Message>, timer: Timer}> */
+    private array $udpPending = [];
+
+    /** @var resource|null */
+    private mixed $udpSocket = null;
+
+    private ?StreamWatcher $udpWatcher = null;
 
     public function __construct(
         string $nameserver,
@@ -42,13 +64,70 @@ final class DnsClient
         return $this->peer;
     }
 
-    public function query(string $name, RecordType|int $type = RecordType::A, ?int $id = null): Message
+    public function clearCache(): void
     {
+        $this->cache = [];
+    }
+
+    public function getCacheSize(): int
+    {
+        $now = \hrtime(true);
+
+        foreach ($this->cache as $key => $entry) {
+            if ($entry['expiresAt'] <= $now) {
+                unset($this->cache[$key]);
+            }
+        }
+
+        return \count($this->cache);
+    }
+
+    public function close(): void
+    {
+        $this->stopUdpWatcher();
+
+        foreach ($this->udpPending as $id => $entry) {
+            unset($this->udpPending[$id]);
+            $entry['timer']->cancel();
+
+            if (!$entry['deferred']->isSettled()) {
+                $entry['deferred']->reject(new TransportException('DNS client is closed'));
+            }
+        }
+
+        foreach ($this->inFlight as $key => $deferred) {
+            unset($this->inFlight[$key]);
+
+            if (!$deferred->isSettled()) {
+                $deferred->reject(new TransportException('DNS client is closed'));
+            }
+        }
+
+        if (\is_resource($this->udpSocket)) {
+            \fclose($this->udpSocket);
+        }
+
+        $this->udpSocket = null;
+        $this->inUseIds = [];
+        $this->cache = [];
+    }
+
+    public function __destruct()
+    {
+        $this->close();
+    }
+
+    public function query(
+        string $name,
+        RecordType|int $type = RecordType::A,
+        ?int $id = null,
+        ?int $deadline = null,
+    ): Message {
         if (Coroutine::getCurrent() === null) {
             throw new \LogicException('DNS query must be executed inside a coroutine');
         }
 
-        $message = Message::query($name, $type, true, $id);
+        $message = Message::query($name, $type, true, $id ?? $this->allocateId());
 
         if ($this->options->useEdns && $this->options->udpPayloadSize > 512) {
             $message->additionals[] = new ResourceRecord(
@@ -60,20 +139,121 @@ final class DnsClient
             );
         }
 
+        $question = $message->questions[0];
+        $cacheKey = \strtolower($question->name->getName()) . '|' . $question->type;
+
+        if ($this->options->cacheEnabled && $this->options->cacheMaxEntries > 0) {
+            $cached = $this->lookupCache($cacheKey);
+
+            if ($cached !== null) {
+                return self::copyWithId($cached, $message->id);
+            }
+        }
+
+        $deferred = null;
+
+        if ($this->options->coalesceInFlight) {
+            $pending = $this->inFlight[$cacheKey] ?? null;
+
+            if ($pending !== null) {
+                if ($deadline === null) {
+                    $response = await($pending->getFuture());
+                } else {
+                    $remaining = ($deadline - \hrtime(true)) / 1_000_000_000;
+
+                    if ($remaining <= 0.0) {
+                        throw new TransportException(
+                            'DNS query failed: DNS query timed out',
+                            0,
+                            new TimeoutException('DNS query timed out'),
+                        );
+                    }
+
+                    try {
+                        $response = await(withTimeout(
+                            $pending->getFuture(),
+                            $remaining,
+                            'DNS query timed out',
+                        ));
+                    } catch (TimeoutException $error) {
+                        throw new TransportException('DNS query failed: DNS query timed out', 0, $error);
+                    }
+                }
+
+                return self::copyWithId($response, $message->id);
+            }
+
+            $deferred = new Deferred($this->loop);
+            $this->inFlight[$cacheKey] = $deferred;
+        }
+
+        $sharedSocket = !isset($this->inUseIds[$message->id]);
+
+        if ($sharedSocket) {
+            $this->inUseIds[$message->id] = true;
+        }
+
+        try {
+            $response = $this->executeQuery($message, $sharedSocket, $deadline);
+
+            if ($this->options->cacheEnabled && $this->options->cacheMaxEntries > 0) {
+                $this->storeInCache($cacheKey, $response);
+            }
+
+            if ($deferred !== null) {
+                $deferred->resolve($response);
+            }
+
+            return $response;
+        } catch (\Throwable $error) {
+            if ($deferred !== null && !$deferred->isSettled()) {
+                $deferred->reject($error);
+            }
+
+            throw $error;
+        } finally {
+            if ($sharedSocket) {
+                unset($this->inUseIds[$message->id]);
+            }
+
+            if ($deferred !== null && ($this->inFlight[$cacheKey] ?? null) === $deferred) {
+                unset($this->inFlight[$cacheKey]);
+            }
+        }
+    }
+
+    private function executeQuery(Message $message, bool $useSharedSocket, ?int $deadline): Message
+    {
         $packet = DnsCodec::encode($message);
         $attempts = $this->options->retries + 1;
         $lastError = null;
 
         for ($attempt = 0; $attempt < $attempts; $attempt++) {
             try {
-                $response = $this->exchangeUdp($packet, $message->id, $this->options->timeout);
+                $timeout = $this->attemptTimeout($deadline);
+            } catch (TimeoutException $error) {
+                $lastError = $error;
+                break;
+            }
+
+            try {
+                $response = $useSharedSocket
+                    ? $this->exchangeUdpShared($packet, $message->id, $timeout)
+                    : $this->exchangeUdp($packet, $message->id, $timeout);
             } catch (TimeoutException|TransportException $error) {
                 $lastError = $error;
                 continue;
             }
 
             if ($response->tc && $this->options->tcpFallbackOnTruncated) {
-                return $this->exchangeTcp($packet, $this->options->timeout);
+                try {
+                    $timeout = $this->attemptTimeout($deadline);
+                } catch (TimeoutException $error) {
+                    $lastError = $error;
+                    break;
+                }
+
+                return $this->exchangeTcp($packet, $timeout);
             }
 
             return $response;
@@ -84,6 +264,155 @@ final class DnsClient
             0,
             $lastError,
         );
+    }
+
+    private function attemptTimeout(?int $deadline): float
+    {
+        $timeout = $this->options->timeout;
+
+        if ($deadline === null) {
+            return $timeout;
+        }
+
+        $remaining = ($deadline - \hrtime(true)) / 1_000_000_000;
+
+        if ($remaining <= 0.0) {
+            throw new TimeoutException('DNS query timed out');
+        }
+
+        return \min($timeout, $remaining);
+    }
+
+    private function allocateId(): int
+    {
+        for ($attempt = 0; $attempt < 1024; $attempt++) {
+            $candidate = \random_int(0, 65535);
+
+            if (!isset($this->inUseIds[$candidate])) {
+                return $candidate;
+            }
+        }
+
+        for ($candidate = 0; $candidate <= 65535; $candidate++) {
+            if (!isset($this->inUseIds[$candidate])) {
+                return $candidate;
+            }
+        }
+
+        throw new TransportException('No free DNS query IDs are available');
+    }
+
+    private static function copyWithId(Message $message, int $id): Message
+    {
+        $copy = clone $message;
+        $copy->id = $id;
+
+        return $copy;
+    }
+
+    private function lookupCache(string $key): ?Message
+    {
+        $entry = $this->cache[$key] ?? null;
+
+        if ($entry === null) {
+            return null;
+        }
+
+        if ($entry['expiresAt'] <= \hrtime(true)) {
+            unset($this->cache[$key]);
+
+            return null;
+        }
+
+        unset($this->cache[$key]);
+        $this->cache[$key] = $entry;
+
+        return $entry['message'];
+    }
+
+    private function storeInCache(string $key, Message $response): void
+    {
+        $ttl = $this->computeCacheTtl($response);
+
+        if ($ttl <= 0.0) {
+            return;
+        }
+
+        $ttl = \min($ttl, $this->options->cacheMaxTtl);
+        $now = \hrtime(true);
+        $expiresAt = $now + (int) ($ttl * 1_000_000_000);
+        unset($this->cache[$key]);
+
+        if (\count($this->cache) >= $this->options->cacheMaxEntries) {
+            $this->evictCache($now);
+        }
+
+        $this->cache[$key] = ['message' => $response, 'expiresAt' => $expiresAt];
+    }
+
+    private function computeCacheTtl(Message $response): float
+    {
+        if ($response->rcode === Rcode::NXDOMAIN->value) {
+            return $this->negativeTtl($response);
+        }
+
+        if ($response->rcode !== Rcode::NOERROR->value) {
+            return 0.0;
+        }
+
+        $minTtl = null;
+
+        foreach ($response->answers as $record) {
+            if ($record->type === RecordType::OPT->value) {
+                continue;
+            }
+
+            $minTtl = $minTtl === null ? $record->ttl : \min($minTtl, $record->ttl);
+        }
+
+        if ($minTtl !== null) {
+            return (float) $minTtl;
+        }
+
+        return $this->negativeTtl($response);
+    }
+
+    private function negativeTtl(Message $response): float
+    {
+        foreach ($response->authorities as $record) {
+            if ($record->type === RecordType::SOA->value && $record->data instanceof SoaRecord) {
+                return (float) \min($record->ttl, $record->data->minimum);
+            }
+        }
+
+        return $this->options->negativeCacheTtl;
+    }
+
+    private function evictCache(int $now): void
+    {
+        foreach ($this->cache as $key => $entry) {
+            if ($entry['expiresAt'] <= $now) {
+                unset($this->cache[$key]);
+            }
+        }
+
+        while (\count($this->cache) >= $this->options->cacheMaxEntries) {
+            $oldestKey = null;
+            $oldestExpiry = null;
+
+            foreach ($this->cache as $key => $entry) {
+                if ($oldestExpiry === null || $entry['expiresAt'] < $oldestExpiry) {
+                    $oldestKey = $key;
+                    $oldestExpiry = $entry['expiresAt'];
+                }
+            }
+
+            if ($oldestKey === null) {
+                break;
+            }
+
+            unset($this->cache[$oldestKey]);
+        }
     }
 
     /**
@@ -104,6 +433,129 @@ final class DnsClient
         }
 
         return $addresses;
+    }
+
+    private function exchangeUdpShared(string $packet, int $id, float $timeout): Message
+    {
+        $socket = $this->ensureUdpSocket();
+        /** @var Deferred<Message> $deferred */
+        $deferred = new Deferred($this->loop);
+        $timer = $this->loop->delay($timeout, function () use ($id, $deferred): void {
+            $entry = $this->udpPending[$id] ?? null;
+
+            if ($entry === null || $entry['deferred'] !== $deferred) {
+                return;
+            }
+
+            unset($this->udpPending[$id]);
+
+            if ($this->udpPending === []) {
+                $this->stopUdpWatcher();
+            }
+
+            if (!$deferred->isSettled()) {
+                $deferred->reject(new TimeoutException('DNS UDP response timed out'));
+            }
+        });
+
+        $this->udpPending[$id] = ['deferred' => $deferred, 'timer' => $timer];
+
+        if ($this->udpWatcher === null) {
+            $this->udpWatcher = $this->loop->onReadable($socket, $this->handleUdpReadable(...));
+        }
+
+        try {
+            $written = @\fwrite($socket, $packet);
+
+            if ($written === false || $written !== \strlen($packet)) {
+                throw new TransportException('Failed to send UDP DNS query');
+            }
+
+            return await($deferred->getFuture());
+        } finally {
+            if (\array_key_exists($id, $this->udpPending)) {
+                $entry = $this->udpPending[$id];
+
+                if ($entry['deferred'] === $deferred) {
+                    unset($this->udpPending[$id]);
+                    $entry['timer']->cancel();
+
+                    if ($this->udpPending === []) {
+                        $this->stopUdpWatcher();
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * @return resource
+     */
+    private function ensureUdpSocket(): mixed
+    {
+        if (\is_resource($this->udpSocket)) {
+            return $this->udpSocket;
+        }
+
+        $errno = 0;
+        $errstr = '';
+        $socket = @\stream_socket_client('udp://' . $this->peer, $errno, $errstr);
+
+        if (!\is_resource($socket)) {
+            throw new TransportException(\sprintf('Unable to open UDP socket: %s', $errstr));
+        }
+
+        \stream_set_blocking($socket, false);
+        $this->udpSocket = $socket;
+
+        return $socket;
+    }
+
+    private function handleUdpReadable(mixed $stream, StreamWatcher $watcher): void
+    {
+        while (true) {
+            $raw = @\stream_socket_recvfrom($stream, 65535);
+
+            if (!\is_string($raw) || $raw === '') {
+                return;
+            }
+
+            try {
+                $response = DnsCodec::decode($raw);
+            } catch (\Throwable) {
+                continue;
+            }
+
+            if (!$response->qr) {
+                continue;
+            }
+
+            $id = $response->id;
+            $entry = $this->udpPending[$id] ?? null;
+
+            if ($entry === null) {
+                continue;
+            }
+
+            unset($this->udpPending[$id]);
+            $entry['timer']->cancel();
+
+            if ($this->udpPending === []) {
+                $this->stopUdpWatcher();
+            }
+
+            if (!$entry['deferred']->isSettled()) {
+                $entry['deferred']->resolve($response);
+            }
+        }
+    }
+
+    private function stopUdpWatcher(): void
+    {
+        if ($this->udpWatcher !== null) {
+            $this->udpWatcher->cancel();
+            $this->udpWatcher = null;
+        }
     }
 
     private function exchangeUdp(string $packet, int $id, float $timeout): Message

@@ -38,7 +38,7 @@ final class MetadataAndOptionsTest extends TestCase
         self::assertSame(600, $options->authorizationCodeTtl);
         self::assertTrue($options->enableRefreshRotation);
         self::assertNull($options->allowedScopes);
-        self::assertTrue($options->allowPlainPkce);
+        self::assertFalse($options->allowPlainPkce);
         self::assertFalse($options->usesJwtAccessTokens());
         self::assertNull($options->jwtManager);
         self::assertNull($options->jwtAlgorithm);

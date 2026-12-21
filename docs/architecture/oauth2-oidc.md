@@ -49,8 +49,9 @@ sequenceDiagram
 
 - `AuthorizationEndpoint` не редиректит на незарегистрированный/неточный `redirect_uri`
   (возвращает JSON 400), после валидации ошибки уходят redirect'ом с `error`/`state`;
-- для public-клиентов PKCE обязателен; `plain` отключается `allowPlainPkce: false`; неудачная
-  проверка verifier не сжигает код;
+- для public-клиентов PKCE обязателен; по умолчанию разрешён только `S256`, а `plain` запрещён
+  (`allowPlainPkce: false`, включается только явной опцией); `code_challenge_method` требуется
+  указывать явно; неудачная проверка verifier не сжигает код;
 - коды одноразовые (`consume`), с TTL `authorizationCodeTtl`;
 - в хранилище только SHA-256 хеши кодов/токенов и `secretHash` клиентов;
 - ответы с токенами/ошибками имеют `Cache-Control: no-store`, `Pragma: no-cache`.

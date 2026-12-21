@@ -13,6 +13,7 @@ use Renesans\Auth\InMemoryUserProvider;
 use Renesans\Auth\JwtGuard;
 use Renesans\Auth\Tests\Support\AuthTestSupport;
 use Renesans\Http\Message\ServerRequest;
+use Renesans\Jwt\Exception\InvalidClaimException;
 
 final class JwtGuardTest extends TestCase
 {
@@ -50,15 +51,28 @@ final class JwtGuardTest extends TestCase
         $guard = new JwtGuard(new InMemoryUserProvider(), $this->jwtManager($this->clock($now)), clock: $this->clock($now));
         $user = new GenericUser('u-1');
 
+        $guardClock = $this->clock($now);
+        $withoutExpiration = $this->jwtManager($guardClock, requireExpiration: false);
+
         $token = $guard->issueToken($user, 0, ['jti' => 'custom-jti']);
-        $jwt = $this->jwtManager($this->clock($now))->validate($token);
+        $jwt = $withoutExpiration->validate($token);
 
         self::assertSame('custom-jti', $jwt->getClaim('jti'));
         self::assertNull($jwt->getClaim('exp'));
         self::assertSame(2000, $jwt->getClaim('iat'));
 
         $tokenNull = $guard->issueToken($user, null);
-        self::assertNull($this->jwtManager($this->clock($now))->validate($tokenNull)->getClaim('exp'));
+        self::assertNull($withoutExpiration->validate($tokenNull)->getClaim('exp'));
+
+        $defaultValidator = $this->jwtManager($guardClock);
+        foreach ([$token, $tokenNull] as $tokenWithoutExp) {
+            try {
+                $defaultValidator->validate($tokenWithoutExp);
+                self::fail('Expected InvalidClaimException for token without exp');
+            } catch (InvalidClaimException) {
+                self::addToAssertionCount(1);
+            }
+        }
     }
 
     #[Test]

@@ -9,6 +9,8 @@ services:
         INSTALL_OPENSWOOLE: ${INSTALL_OPENSWOOLE:-1}
     image: renesans/benchmarks:8.6
     working_dir: /app/benchmarks
+    env_file:
+      - ../.env
     volumes:
       - ..:/app
     command: ["sleep", "infinity"]

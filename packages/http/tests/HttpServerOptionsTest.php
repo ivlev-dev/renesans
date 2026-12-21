@@ -20,9 +20,12 @@ final class HttpServerOptionsTest extends TestCase
         $this->assertSame(65536, $options->maxHeaderBytes);
         $this->assertSame(100, $options->maxHeaderCount);
         $this->assertSame(16777216, $options->maxBodyBytes);
-        $this->assertSame(0.0, $options->keepAliveTimeout);
+        $this->assertSame(30.0, $options->keepAliveTimeout);
         $this->assertSame(8192, $options->readChunkSize);
         $this->assertTrue($options->includeDateHeader);
+        $this->assertSame(10.0, $options->requestHeaderTimeout);
+        $this->assertSame(30.0, $options->requestBodyTimeout);
+        $this->assertSame(8, $options->maxLeadingEmptyLines);
     }
 
     #[Test]
@@ -37,6 +40,11 @@ final class HttpServerOptionsTest extends TestCase
             static fn () => new HttpServerOptions(keepAliveTimeout: \INF),
             static fn () => new HttpServerOptions(keepAliveTimeout: \NAN),
             static fn () => new HttpServerOptions(readChunkSize: 0),
+            static fn () => new HttpServerOptions(requestHeaderTimeout: -0.1),
+            static fn () => new HttpServerOptions(requestHeaderTimeout: \INF),
+            static fn () => new HttpServerOptions(requestBodyTimeout: -0.1),
+            static fn () => new HttpServerOptions(requestBodyTimeout: \NAN),
+            static fn () => new HttpServerOptions(maxLeadingEmptyLines: -1),
         ];
 
         foreach ($cases as $case) {

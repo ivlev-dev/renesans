@@ -4,6 +4,10 @@ declare(strict_types=1);
 
 namespace Renesans\Features;
 
+use Closure;
+use Renesans\Features\Audit\CallableFeatureAuditLog;
+use Renesans\Features\Audit\FeatureAuditEvent;
+use Renesans\Features\Audit\FeatureAuditLogInterface;
 use Stringable;
 
 final class FeatureManager
@@ -26,18 +30,40 @@ final class FeatureManager
      */
     private array $flagCache = [];
 
+    private readonly ?FeatureAuditLogInterface $audit;
+
+    /**
+     * @var Closure(): int
+     */
+    private readonly Closure $clock;
+
     public function __construct(
         private readonly FeatureStoreInterface $store,
         private readonly bool $defaultEnabled = false,
+        FeatureAuditLogInterface|callable|null $audit = null,
+        ?Closure $clock = null,
     ) {
+        if ($audit === null) {
+            $this->audit = null;
+        } elseif ($audit instanceof FeatureAuditLogInterface) {
+            $this->audit = $audit;
+        } else {
+            $this->audit = new CallableFeatureAuditLog($audit);
+        }
+
+        $this->clock = $clock ?? static fn (): int => time();
     }
 
     /**
      * @param array<string, FeatureFlag> $flags
      */
-    public static function inMemory(array $flags = [], bool $defaultEnabled = false): self
-    {
-        return new self(new InMemoryFeatureStore($flags), $defaultEnabled);
+    public static function inMemory(
+        array $flags = [],
+        bool $defaultEnabled = false,
+        FeatureAuditLogInterface|callable|null $audit = null,
+        ?Closure $clock = null,
+    ): self {
+        return new self(new InMemoryFeatureStore($flags), $defaultEnabled, $audit, $clock);
     }
 
     /**
@@ -87,14 +113,20 @@ final class FeatureManager
         return $default;
     }
 
-    public function define(FeatureFlag $flag): void
+    public function define(FeatureFlag $flag, ?string $actor = null): void
     {
+        $existed = $this->store->get($flag->name) !== null;
         $this->store->set($flag);
+        $this->recordAudit(
+            $existed ? FeatureAuditEvent::ACTION_UPDATED : FeatureAuditEvent::ACTION_CREATED,
+            $flag,
+            $actor,
+        );
     }
 
-    public function set(FeatureFlag $flag): void
+    public function set(FeatureFlag $flag, ?string $actor = null): void
     {
-        $this->store->set($flag);
+        $this->define($flag, $actor);
     }
 
     public function get(string $name): ?FeatureFlag
@@ -107,9 +139,14 @@ final class FeatureManager
         return $this->store->get($name) !== null;
     }
 
-    public function forget(string $name): void
+    public function forget(string $name, ?string $actor = null): void
     {
+        $existing = $this->store->get($name);
         $this->store->delete($name);
+
+        if ($existing !== null) {
+            $this->recordAudit(FeatureAuditEvent::ACTION_DELETED, $existing, $actor);
+        }
     }
 
     /**
@@ -134,6 +171,29 @@ final class FeatureManager
     public function store(): FeatureStoreInterface
     {
         return $this->store;
+    }
+
+    private function recordAudit(string $action, FeatureFlag $flag, ?string $actor): void
+    {
+        if ($this->audit === null) {
+            return;
+        }
+
+        $normalizedActor = $actor === null ? 'system' : trim($actor);
+
+        $this->audit->record(new FeatureAuditEvent(
+            timestamp: ($this->clock)(),
+            action: $action,
+            flag: $flag->name,
+            actor: $normalizedActor === '' ? 'system' : $normalizedActor,
+            details: [
+                'enabled' => $flag->enabled,
+                'rolloutPercentage' => $flag->rolloutPercentage,
+                'variants' => count($flag->variants),
+                'allowList' => count($flag->allowList),
+                'denyList' => count($flag->denyList),
+            ],
+        ));
     }
 
     /**

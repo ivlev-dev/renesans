@@ -6,6 +6,7 @@ namespace Renesans\Orm\Metadata;
 
 use ReflectionAttribute;
 use ReflectionClass;
+use ReflectionNamedType;
 use ReflectionProperty;
 use Renesans\Orm\Attribute\Column;
 use Renesans\Orm\Attribute\Embedded;
@@ -14,7 +15,9 @@ use Renesans\Orm\Attribute\ManyToMany;
 use Renesans\Orm\Attribute\ManyToOne;
 use Renesans\Orm\Attribute\OneToMany;
 use Renesans\Orm\Attribute\OneToOne;
+use Renesans\Orm\Attribute\SoftDelete;
 use Renesans\Orm\Attribute\Version;
+use Renesans\Orm\EntityRepositoryInterface;
 use Renesans\Orm\Exception\MappingException;
 use Renesans\Orm\Internal\AssociationUtils;
 use Renesans\Orm\Metadata\Xml\XmlMappingLoader;
@@ -107,11 +110,31 @@ final class MetadataFactory
             throw new MappingException("Entity '{$reflection->getName()}' has an empty table name");
         }
 
+        $repositoryClass = $entityAttribute->repositoryClass !== null
+            ? ltrim(trim($entityAttribute->repositoryClass), '\\')
+            : null;
+
+        if ($repositoryClass !== null) {
+            if (!class_exists($repositoryClass)) {
+                throw new MappingException(
+                    "Entity '{$reflection->getName()}' references unknown repository class '{$repositoryClass}'",
+                );
+            }
+
+            if (!is_subclass_of($repositoryClass, EntityRepositoryInterface::class)) {
+                throw new MappingException(
+                    "Repository class '{$repositoryClass}' for entity '{$reflection->getName()}' must implement "
+                    . EntityRepositoryInterface::class,
+                );
+            }
+        }
+
         $properties = [];
         $associations = [];
         $idProperties = [];
         $versionProperty = null;
         $generatedProperties = [];
+        $softDeleteProperty = null;
 
         foreach ($this->collectProperties($reflection->getName()) as $propertyName => $propertyReflection) {
             if ($propertyReflection->isStatic()) {
@@ -122,6 +145,7 @@ final class MetadataFactory
             $columnAttribute = $this->findAttribute($propertyAttributes, Column::class);
             $versionAttribute = $this->findAttribute($propertyAttributes, Version::class);
             $embeddedAttribute = $this->findAttribute($propertyAttributes, Embedded::class);
+            $softDeleteAttribute = $this->findAttribute($propertyAttributes, SoftDelete::class);
             $associationAttributes = $this->findAssociationAttributes($propertyAttributes);
 
             if ($associationAttributes !== []) {
@@ -137,9 +161,21 @@ final class MetadataFactory
                     );
                 }
 
+                if ($embeddedAttribute !== null) {
+                    throw new MappingException(
+                        "Property '{$reflection->getName()}::{$propertyName}' cannot be both an embedded and an association",
+                    );
+                }
+
                 if ($versionAttribute !== null) {
                     throw new MappingException(
                         "Version property '{$reflection->getName()}::{$propertyName}' cannot be an association",
+                    );
+                }
+
+                if ($softDeleteAttribute !== null) {
+                    throw new MappingException(
+                        "Soft-delete property '{$reflection->getName()}::{$propertyName}' cannot be an association",
                     );
                 }
 
@@ -153,14 +189,56 @@ final class MetadataFactory
                 continue;
             }
 
-            if ($columnAttribute === null) {
-                if ($embeddedAttribute !== null) {
-                    continue;
+            if ($embeddedAttribute !== null) {
+                if ($columnAttribute !== null) {
+                    throw new MappingException(
+                        "Property '{$reflection->getName()}::{$propertyName}' cannot be both a column and an embedded",
+                    );
                 }
 
                 if ($versionAttribute !== null) {
                     throw new MappingException(
+                        "Version property '{$reflection->getName()}::{$propertyName}' cannot be an embedded",
+                    );
+                }
+
+                if ($softDeleteAttribute !== null) {
+                    throw new MappingException(
+                        "Soft-delete property '{$reflection->getName()}::{$propertyName}' cannot be an embedded",
+                    );
+                }
+
+                $embedded = $this->instantiateAttribute($embeddedAttribute, "{$reflection->getName()}::{$propertyName}");
+
+                if (!$embedded instanceof Embedded) {
+                    throw new MappingException(
+                        "Property '{$reflection->getName()}::{$propertyName}' has an invalid #[Embedded] attribute",
+                    );
+                }
+
+                $prefix = $embedded->prefix ?? self::toSnake($propertyName);
+                $this->mapEmbeddedProperty(
+                    $reflection->getName(),
+                    $propertyName,
+                    $propertyReflection,
+                    $prefix,
+                    $properties,
+                    false,
+                );
+
+                continue;
+            }
+
+            if ($columnAttribute === null) {
+                if ($versionAttribute !== null) {
+                    throw new MappingException(
                         "Version property '{$reflection->getName()}::{$propertyName}' must also have a #[Column] attribute",
+                    );
+                }
+
+                if ($softDeleteAttribute !== null) {
+                    throw new MappingException(
+                        "Soft-delete property '{$reflection->getName()}::{$propertyName}' must also have a #[Column] attribute",
                     );
                 }
 
@@ -189,6 +267,40 @@ final class MetadataFactory
                 }
 
                 $versionProperty = $propertyName;
+            }
+
+            if ($softDeleteAttribute !== null) {
+                if ($versionAttribute !== null) {
+                    throw new MappingException(
+                        "Soft-delete property '{$reflection->getName()}::{$propertyName}' cannot also be a version",
+                    );
+                }
+
+                if (!in_array($column->type, ['datetime', 'date'], true)) {
+                    throw new MappingException(
+                        "Soft-delete property '{$reflection->getName()}::{$propertyName}' must have a datetime or date column type",
+                    );
+                }
+
+                if (!$column->nullable) {
+                    throw new MappingException(
+                        "Soft-delete property '{$reflection->getName()}::{$propertyName}' must be nullable",
+                    );
+                }
+
+                if ($column->primary || $column->generated) {
+                    throw new MappingException(
+                        "Soft-delete property '{$reflection->getName()}::{$propertyName}' cannot be primary or generated",
+                    );
+                }
+
+                if ($softDeleteProperty !== null) {
+                    throw new MappingException(
+                        "Entity '{$reflection->getName()}' declares multiple soft-delete properties",
+                    );
+                }
+
+                $softDeleteProperty = $propertyName;
             }
 
             $columnName = $column->name ?? self::toSnake($propertyName);
@@ -232,6 +344,8 @@ final class MetadataFactory
             $idProperties,
             $versionProperty,
             $generatedProperties,
+            $repositoryClass,
+            $softDeleteProperty,
         );
 
         $this->metadata[$key] = $metadata;
@@ -241,6 +355,185 @@ final class MetadataFactory
         }
 
         return $metadata;
+    }
+
+    /**
+     * @param array<string, PropertyMetadata> $properties
+     */
+    private function mapEmbeddedProperty(
+        string $ownerClass,
+        string $propertyPath,
+        ReflectionProperty $property,
+        string $prefix,
+        array &$properties,
+        bool $parentNullable,
+    ): void {
+        $type = $property->getType();
+
+        if (!$type instanceof ReflectionNamedType || $type->isBuiltin()) {
+            throw new MappingException(
+                "Embedded property '{$ownerClass}::{$propertyPath}' must have a class type",
+            );
+        }
+
+        $embeddedClass = ltrim($type->getName(), '\\');
+
+        if ($embeddedClass === 'self' || $embeddedClass === 'static') {
+            $embeddedClass = $property->getDeclaringClass()->getName();
+        }
+
+        $reflection = $this->reflectClass($embeddedClass);
+
+        if (!$reflection->isInstantiable()) {
+            throw new MappingException(
+                "Embedded property '{$ownerClass}::{$propertyPath}' type '{$embeddedClass}' is not instantiable",
+            );
+        }
+
+        if ($this->isMappedEntity($reflection)) {
+            throw new MappingException(
+                "Embedded property '{$ownerClass}::{$propertyPath}' type '{$embeddedClass}' must not be an entity",
+            );
+        }
+
+        $typeAllowsNull = $property->getType() === null || $property->getType()->allowsNull();
+        $this->mapEmbeddedClass(
+            $ownerClass,
+            $propertyPath,
+            $reflection,
+            trim($prefix),
+            $properties,
+            $parentNullable || $typeAllowsNull,
+        );
+    }
+
+    /**
+     * @param ReflectionClass<object> $embeddedReflection
+     * @param array<string, PropertyMetadata> $properties
+     */
+    private function mapEmbeddedClass(
+        string $ownerClass,
+        string $propertyPath,
+        ReflectionClass $embeddedReflection,
+        string $prefix,
+        array &$properties,
+        bool $forceNullable,
+    ): void {
+        $embeddedClass = $embeddedReflection->getName();
+        $mappedFields = 0;
+
+        foreach ($this->collectProperties($embeddedClass) as $nestedName => $nestedProperty) {
+            if ($nestedProperty->isStatic()) {
+                continue;
+            }
+
+            $attributes = $nestedProperty->getAttributes();
+            $columnAttribute = $this->findAttribute($attributes, Column::class);
+            $embeddedAttribute = $this->findAttribute($attributes, Embedded::class);
+            $versionAttribute = $this->findAttribute($attributes, Version::class);
+            $associationAttributes = $this->findAssociationAttributes($attributes);
+
+            if ($associationAttributes !== []) {
+                throw new MappingException(
+                    "Embedded property '{$ownerClass}::{$propertyPath}.{$nestedName}' cannot be an association",
+                );
+            }
+
+            if ($versionAttribute !== null) {
+                throw new MappingException(
+                    "Embedded property '{$ownerClass}::{$propertyPath}.{$nestedName}' cannot be a version",
+                );
+            }
+
+            if ($columnAttribute !== null && $embeddedAttribute !== null) {
+                throw new MappingException(
+                    "Embedded property '{$ownerClass}::{$propertyPath}.{$nestedName}' cannot be both a column and an embedded",
+                );
+            }
+
+            if ($embeddedAttribute !== null) {
+                $embedded = $this->instantiateAttribute(
+                    $embeddedAttribute,
+                    "{$ownerClass}::{$propertyPath}.{$nestedName}",
+                );
+
+                if (!$embedded instanceof Embedded) {
+                    throw new MappingException(
+                        "Embedded property '{$ownerClass}::{$propertyPath}.{$nestedName}' has an invalid #[Embedded] attribute",
+                    );
+                }
+
+                $nestedPrefix = trim($embedded->prefix ?? self::toSnake($nestedName));
+                $combinedPrefix = $prefix === ''
+                    ? $nestedPrefix
+                    : ($nestedPrefix === '' ? $prefix : $prefix . '_' . $nestedPrefix);
+                $this->mapEmbeddedProperty(
+                    $ownerClass,
+                    $propertyPath . '.' . $nestedName,
+                    $nestedProperty,
+                    $combinedPrefix,
+                    $properties,
+                    $forceNullable,
+                );
+                $mappedFields++;
+
+                continue;
+            }
+
+            if ($columnAttribute === null) {
+                continue;
+            }
+
+            $column = $this->instantiateAttribute(
+                $columnAttribute,
+                "{$ownerClass}::{$propertyPath}.{$nestedName}",
+            );
+
+            if (!$column instanceof Column) {
+                throw new MappingException(
+                    "Embedded property '{$ownerClass}::{$propertyPath}.{$nestedName}' has an invalid #[Column] attribute",
+                );
+            }
+
+            if ($column->primary || $column->generated) {
+                throw new MappingException(
+                    "Embedded property '{$ownerClass}::{$propertyPath}.{$nestedName}' cannot be a primary or generated column",
+                );
+            }
+
+            $nestedColumnName = $column->name ?? self::toSnake($nestedName);
+            $columnName = $prefix === '' ? $nestedColumnName : $prefix . '_' . $nestedColumnName;
+
+            if (trim($columnName) === '') {
+                throw new MappingException(
+                    "Embedded property '{$ownerClass}::{$propertyPath}.{$nestedName}' has an empty column name",
+                );
+            }
+
+            $propertyName = $propertyPath . '.' . $nestedName;
+            $properties[$propertyName] = new PropertyMetadata(
+                propertyName: $propertyName,
+                columnName: $columnName,
+                type: $column->type,
+                primary: false,
+                generated: false,
+                nullable: $column->nullable || $forceNullable,
+                length: $column->length,
+                precision: $column->precision,
+                scale: $column->scale,
+                default: $column->default,
+                isVersion: false,
+                unique: $column->unique,
+                declaringClass: $nestedProperty->getDeclaringClass()->getName(),
+            );
+            $mappedFields++;
+        }
+
+        if ($mappedFields === 0) {
+            throw new MappingException(
+                "Embedded property '{$ownerClass}::{$propertyPath}' has no mapped columns",
+            );
+        }
     }
 
     /**
@@ -541,6 +834,8 @@ final class MetadataFactory
         array $idProperties,
         ?string $versionProperty,
         array $generatedProperties,
+        ?string $repositoryClass = null,
+        ?string $softDeleteProperty = null,
     ): ClassMetadata {
         if ($idProperties === []) {
             throw new MappingException("Entity '{$className}' must define at least one #[Column(primary: true)] identifier");
@@ -595,6 +890,8 @@ final class MetadataFactory
             associations: $associations,
             idProperties: $idProperties,
             versionProperty: $versionProperty,
+            repositoryClass: $repositoryClass,
+            softDeleteProperty: $softDeleteProperty,
         );
     }
 

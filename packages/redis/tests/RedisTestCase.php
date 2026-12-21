@@ -18,6 +18,10 @@ use function Renesans\Coroutine\async;
 
 abstract class RedisTestCase extends TestCase
 {
+    private static ?bool $redisAvailable = null;
+
+    protected bool $requiresRedis = true;
+
     protected EventLoop $loop;
 
     protected string $keyPrefix = '';
@@ -33,6 +37,10 @@ abstract class RedisTestCase extends TestCase
 
     protected function setUp(): void
     {
+        if ($this->requiresRedis && !self::isRedisAvailable()) {
+            $this->markTestSkipped('Redis server is not available');
+        }
+
         $this->loop = new EventLoop();
         Loop::set($this->loop);
         $this->keyPrefix = 'renesans:redis:test:' . bin2hex(random_bytes(6)) . ':';
@@ -40,6 +48,10 @@ abstract class RedisTestCase extends TestCase
 
     protected function tearDown(): void
     {
+        if (!isset($this->loop)) {
+            return;
+        }
+
         foreach ($this->clients as $client) {
             try {
                 $client->close();
@@ -67,7 +79,7 @@ abstract class RedisTestCase extends TestCase
 
         $this->connections = [];
 
-        if ($this->keyPrefix !== '') {
+        if ($this->requiresRedis && $this->keyPrefix !== '') {
             try {
                 $this->runInCoroutine(function (): void {
                     $client = new RedisClient($this->redisOptions());
@@ -88,6 +100,29 @@ abstract class RedisTestCase extends TestCase
 
         $this->drainLoop();
         Loop::reset();
+    }
+
+    protected static function isRedisAvailable(): bool
+    {
+        if (self::$redisAvailable !== null) {
+            return self::$redisAvailable;
+        }
+
+        $host = getenv('REDIS_HOST') ?: 'redis';
+        $port = (int) (getenv('REDIS_PORT') ?: 6379);
+        $address = sprintf('tcp://%s:%d', str_contains($host, ':') ? '[' . $host . ']' : $host, $port);
+        $stream = @stream_socket_client($address, $errno, $errstr, 0.25);
+
+        if ($stream === false) {
+            self::$redisAvailable = false;
+
+            return false;
+        }
+
+        @fclose($stream);
+        self::$redisAvailable = true;
+
+        return true;
     }
 
     /**

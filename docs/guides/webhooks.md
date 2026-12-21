@@ -1,0 +1,267 @@
+# Webhooks: подписи, SSRF-политика, ретраи и DLQ
+
+Пакет: [`renesans/webhooks`](../../packages/webhooks/README.md). Пространство имён
+`Renesans\Webhooks`. Исходящие доставки основаны на PSR-18 (`renesans/http-client`),
+интеграции с `renesans/application`, `renesans/events` и `renesans/queue` опциональны.
+
+## Быстрый старт
+
+```php
+<?php
+
+declare(strict_types=1);
+
+use Renesans\Http\Client\HttpClient;
+use Renesans\Http\Client\HttpClientOptions;
+use Renesans\Webhooks\InMemoryWebhookDeliveryStore;
+use Renesans\Webhooks\InMemoryWebhookStore;
+use Renesans\Webhooks\SafeWebhookUrlPolicy;
+use Renesans\Webhooks\WebhookDeliveryPolicy;
+use Renesans\Webhooks\WebhookDispatcher;
+use Renesans\Webhooks\WebhookEndpoint;
+use Renesans\Webhooks\WebhookSecret;
+
+$store = new InMemoryWebhookStore();
+$store->save(new WebhookEndpoint(
+    id: 'billing',
+    url: 'https://billing.example.com/webhooks/renesans',
+    secret: WebhookSecret::generate(),
+    events: ['order.*', 'invoice.paid'],
+    headers: ['X-Environment' => 'production'],
+));
+
+$dispatcher = new WebhookDispatcher(
+    store: $store,
+    deliveryStore: new InMemoryWebhookDeliveryStore(),
+    httpClient: new HttpClient(new HttpClientOptions(
+        connectTimeout: 3.0,
+        requestTimeout: 10.0,
+        followRedirects: false,
+        maxRedirects: 0,
+        maxResponseBytes: 65536,
+    )),
+    policy: new WebhookDeliveryPolicy(maxAttempts: 4, baseDelaySeconds: 5, maxDelaySeconds: 3600),
+    urlPolicy: new SafeWebhookUrlPolicy(),
+);
+
+$results = $dispatcher->dispatch('order.paid', ['order_id' => 42]);
+```
+
+Payload: `{"id":"<webhook-id>","event":"order.paid","created_at":1700000000,"data":{...}}`.
+Заголовки: `Content-Type: application/json`, `User-Agent`, `X-Webhook-Id`,
+`X-Webhook-Timestamp`, `X-Webhook-Signature: v1=<hex>`, `X-Webhook-Event` и пользовательские
+заголовки endpoint'а.
+
+## Модель, валидация и хранилища
+
+- `WebhookEndpoint` — immutable (`withEnabled()`, `withSecret()`, `withEvents()`, `withHeaders()`,
+  `withUrl()`, `withDescription()`): `id`, `url` (только `http`/`https`, без userinfo/fragment,
+  нормализация scheme/host/порта), `WebhookSecret` (≥32 байта, `generate()` на `random_bytes`),
+  wildcard-паттерны `events` (`user.*`, `*.paid`, `*`, `App\Events\*`), `enabled`, `headers`,
+  `description`, timestamps.
+- Запрещены заголовки `Host`, `Content-Type`, `Content-Length`, `Connection`,
+  `Transfer-Encoding`, `Upgrade`, `Expect`, `TE`, `Trailer`, `Keep-Alive`, `Proxy-*`,
+  `X-Webhook-*`; CR/LF/NUL в значениях отклоняются.
+- `WebhookEventMatcher` валидирует имена/паттерны и сопоставляет `*` с любой
+  последовательностью (без `**`, пустых сегментов и пробелов).
+- `WebhookStoreInterface` (`save`, `find`, `delete`, `list`, `listByEvent`):
+  `InMemoryWebhookStore` и `JsonFileWebhookStore` (атомарная запись temp → `chmod 0600` →
+  rename под lock-файлом, каталог `0700`).
+- `WebhookDeliveryStoreInterface` (DLQ): идемпотентный upsert по `delivery_id` (`save`),
+  `find`, `listFailed`, `listDue`, `deleteFailed`, `count`; реализации
+  `InMemoryWebhookDeliveryStore` и `JsonFileWebhookDeliveryStore`.
+
+Секреты в JSON-файлах не шифруются (только права `0600`) — для production используйте
+отдельное хранилище/шифрование или свой адаптер.
+
+## SSRF-политика
+
+`SafeWebhookUrlPolicy` по умолчанию блокирует loopback/private/reserved/link-local/metadata
+IPv4 и IPv6 (`127/8`, `10/8`, `172.16/12`, `192.168/16`, `169.254.169.254`, `100.64/10`,
+`::1`, `fc00::/7`, `fe80::/10`, `::ffff:127.0.0.1`, `2001:db8::/32` и др.), имена
+`localhost`, `*.localhost`, `*.local`, `metadata.google.internal`, а для доменов резолвит A/AAAA
+и блокирует URL при любом приватном/служебном адресе или ошибке DNS.
+
+```php
+use Renesans\Webhooks\SafeWebhookUrlPolicy;
+
+$policy = new SafeWebhookUrlPolicy(
+    allowPrivate: false,                         // true — только local dev/tests
+    allowedHosts: ['hooks.example.com', '*.events.example.com'],
+    resolveDns: true,
+    // dnsResolver: fn (string $host): array => [...], // для тестов/кастомного DNS
+);
+$policy->isAllowed('https://hooks.example.com/hook'); // true
+$policy->isAllowed('http://169.254.169.254/latest/meta-data'); // false
+```
+
+`allowed_hosts` действует даже при `allow_private=true`. DNS-проверка — только проверка перед
+запросом, не pinning IP: возможен DNS rebinding, поэтому дополнительно ограничивайте egress на
+сетевом уровне. Редиректы не преследуются: клиент должен иметь `followRedirects: false`,
+`maxRedirects: 0`, а любой `3xx` считается ошибкой доставки. Провайдер создаёт такой клиент сам.
+
+## Подпись и проверка входящих
+
+`WebhookSigner` подписывает `"{timestamp}.{raw_body}"` через HMAC-SHA256:
+
+```php
+use Renesans\Webhooks\WebhookConsumerVerifier;
+use Renesans\Webhooks\WebhookSigner;
+
+$signer = new WebhookSigner();
+$headers = $signer->headers($secret, $webhookId, $rawBody, $timestamp);
+// ['X-Webhook-Id' => ..., 'X-Webhook-Timestamp' => ..., 'X-Webhook-Signature' => 'v1=...']
+
+// Ротация секретов: принимаем старый и новый
+$signature = $signer->signature([$newSecret, $oldSecret], $webhookId, $rawBody, $timestamp);
+
+$verifier = new WebhookConsumerVerifier([$newSecret, $oldSecret], tolerance: 300);
+$verifier->verify($rawBody, $headers);      // bool
+$verifier->verifyOrFail($rawBody, $headers); // InvalidWebhookSignatureException
+```
+
+`verify()` использует `hash_equals`, проверяет числовой timestamp и окно
+`abs(now - ts) <= tolerance` (по умолчанию 300 секунд), поддерживает несколько `v1=` сигнатур
+через пробел. `WebhookConsumerVerifier` ищет заголовки регистронезависимо (включая PSR-7
+списки значений) и отклоняет отсутствующие/дублирующиеся заголовки.
+
+## Доставка, повторы, DLQ и очередь
+
+`WebhookDispatcher::dispatch($event, $data, $options)` синхронно доставляет всем включённым
+подпискам. Опции: `webhookId`, `deliveryId`, `maxAttempts` (1–20).
+
+- `2xx` — успех; запись DLQ удаляется.
+- `408`, `429`, `5xx`, сетевые ошибки/таймауты — retryable; backoff
+  `min(maxDelay, base * multiplier^(attempt-1))` с симметричным jitter ±`jitterRatio`.
+- прочие `4xx`, `3xx`, заблокированный URL — постоянная ошибка без повторов.
+- `410 Gone` — постоянная ошибка + автоотключение endpoint'а (`disableEndpointOnGone`).
+
+Каждая неудачная попытка пишется в `WebhookDeliveryStoreInterface` (payload, attempts,
+`nextAttemptAt`, `lastError`, `lastStatusCode`, snippet, `terminal`). После исчерпания попыток
+запись остаётся в DLQ (`terminal=true`). `retryFailed(now?, limit?)` делает по одной попытке для
+due-записей (вызывайте из cron/scheduler), `listFailed()`, `deleteFailed()` — просмотр/очистка.
+
+```php
+$results = $dispatcher->retryFailed(limit: 50);
+foreach ($results as $result) {
+    if (!$result->isSuccess()) {
+        // $result->attempts, $result->statusCode, $result->nextAttemptAt, ...
+    }
+}
+```
+
+Очередь подключается через собственный порт `WebhookQueueInterface` (без зависимости на
+`renesans/queue`):
+
+```php
+use Renesans\Webhooks\InMemoryWebhookQueue;
+use Renesans\Webhooks\WebhookDeliveryJob;
+use Renesans\Webhooks\WebhookDeliveryJobHandler;
+
+$queue = new InMemoryWebhookQueue();
+$jobs = $dispatcher->enqueue($queue, 'order.paid', ['order_id' => 42]); // только постановка job
+$job = $queue->pop();
+$result = (new WebhookDeliveryJobHandler($dispatcher))($job->toArray());
+
+// Для renesans/queue:
+// $registry->register(WebhookDeliveryJob::HANDLER, $handler);
+```
+
+`deliverJob()` продолжает счётчик попыток и не отправляет повторно job с `terminal`-записью.
+Тело ответа читается не более `min(maxResponseBytes, responseSnippetBytes)` байт.
+
+## События
+
+`WebhookEventBridge` не зависит от `renesans/events`:
+
+```php
+use Renesans\Webhooks\WebhookEventBridge;
+
+$bridge = new WebhookEventBridge($dispatcher);
+$bridge($event); // event с name() и payload() (например, NamedEvent) или публичные свойства
+
+$bridge = new WebhookEventBridge($dispatcher, static fn (object $e): array => [
+    'order.paid',
+    ['order_id' => $e->orderId],
+]);
+```
+
+## ServiceProvider и конфиг
+
+```php
+// config/webhooks.php
+return [
+    'store' => ['driver' => 'json_file', 'path' => 'var/webhooks/endpoints.json'],
+    'delivery_store' => ['driver' => 'json_file', 'path' => 'var/webhooks/deliveries.json'],
+    'endpoints' => [
+        [
+            'id' => 'billing',
+            'url' => 'https://billing.example.com/webhooks/renesans',
+            'secret' => getenv('WEBHOOK_BILLING_SECRET'),
+            'events' => ['order.*', 'invoice.paid'],
+            'enabled' => true,
+            'headers' => ['X-Environment' => 'production'],
+            'description' => 'Billing service',
+        ],
+    ],
+    'http_client' => null, // PSR-18 ClientInterface | id сервиса | null (свой HttpClient)
+    'http' => ['connect_timeout' => 5.0, 'request_timeout' => 10.0],
+    'policy' => [
+        'allow_private' => false,
+        'resolve_dns' => true,
+        'allowed_hosts' => [],
+        // 'dns_resolver' => callable | id сервиса
+    ],
+    'retry' => [
+        'max_attempts' => 4,
+        'base_delay_seconds' => 5,
+        'max_delay_seconds' => 3600,
+        'multiplier' => 2.0,
+        'jitter_ratio' => 0.2,
+    ],
+    'delivery' => [
+        'timeout_seconds' => 10.0,
+        'max_response_bytes' => 65536,
+        'response_snippet_bytes' => 512,
+        'disable_endpoint_on_gone' => true,
+        'user_agent' => 'Renesans Webhooks/0.1',
+    ],
+    // 'clock' => callable | id сервиса, 'sleeper' => callable(int): void | id сервиса
+];
+```
+
+```php
+// config/app.php
+return [
+    'providers' => [
+        \Renesans\Webhooks\WebhooksServiceProvider::class,
+    ],
+];
+```
+
+Провайдер регистрирует `WebhookSigner`, `WebhookDeliveryPolicy`, `WebhookStoreInterface`,
+`WebhookDeliveryStoreInterface`, `WebhookUrlPolicyInterface`, `WebhookDispatcher`,
+`WebhookEventBridge`, `WebhookDeliveryJobHandler`. Уже зарегистрированные в контейнере сервисы
+(включая `Psr\Http\Client\ClientInterface`/`HttpClient::class`) не перезаписываются.
+`endpoints` добавляются при `boot()` только если endpoint с таким `id` ещё отсутствует;
+относительные `path` считаются от `Application::basePath()`. Свой `HttpClient` создаётся с
+запретом редиректов, `maxResponseBytes` из политики и закрывается при `Application::shutdown()`.
+Ошибки конфигурации — `Renesans\Webhooks\Exception\WebhookException`.
+
+## Ограничения
+
+- Ретраи синхронные (`dispatch`/`deliverJob` с `usleep`, либо одна попытка на `retryFailed`);
+  фонового воркера и автоочистки DLQ нет.
+- Нет шифрования секретов/payload в JSON-хранилищах (только `0600`).
+- DNS-проверка SSRF не устраняет rebinding; нужен сетевой egress-контроль или свой клиент с
+  фиксацией IP.
+- Внешний PSR-18 клиент должен сам запрещать редиректы и задавать таймауты.
+- JSON-хранилища подходят для умеренных объёмов; для нагрузки реализуйте интерфейсы поверх
+  БД/Redis.
+
+## Тесты
+
+```bash
+docker compose exec -T php ./vendor/bin/phpunit --testsuite Webhooks
+docker compose exec -T php ./vendor/bin/phpstan analyse --memory-limit=1G packages/webhooks
+```

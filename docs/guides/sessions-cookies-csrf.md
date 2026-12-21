@@ -97,7 +97,10 @@ if ($session instanceof Session) {
 Хранилища: `InMemorySessionStore`, `FileSessionStore` (атомарная запись, права `0600`),
 `RedisSessionStore` (требует корутину). `SessionManager` проверяет idle/absolute таймауты, подпись
 cookie (`SessionOptions::signer`), ротирует ID, удаляет старые записи и вызывает `gc()` только
-явно (`$manager->gc()` или `gc(true)`).
+явно (`$manager->gc()` или `gc(true)`). Если handler бросил исключение (в том числе когда
+`HttpServer` преобразовал его в `500`/error-ответ), сессия не сохраняется и session-cookie не
+выставляется; остальные middleware (security headers, cookies, request-id, tracing) применяются к
+error-ответу.
 
 ## CSRF
 

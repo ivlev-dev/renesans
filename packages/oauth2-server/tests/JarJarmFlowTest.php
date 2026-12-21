@@ -209,7 +209,7 @@ final class JarJarmFlowTest extends OAuthTestCase
         }
 
         $hmac = new JwtManager(
-            new HmacKey('secret', 'client-key'),
+            new HmacKey('hmac-request-object-secret-0123456789abcdef', 'client-key'),
             new JwtOptions(algorithm: Algorithm::HS256, typ: 'oauth-authz-req+jwt', clock: $this->clock()),
         )->issue([
             'iss' => 'web-app',

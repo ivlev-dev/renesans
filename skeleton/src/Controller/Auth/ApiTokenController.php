@@ -8,6 +8,7 @@ use App\Controller\ApiController;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
 use Renesans\Auth\ApiTokenManager;
+use Renesans\Auth\AuthContext;
 use Renesans\Http\Message\Response;
 
 final class ApiTokenController extends ApiController
@@ -21,7 +22,7 @@ final class ApiTokenController extends ApiController
 
     public function index(ServerRequestInterface $request): ResponseInterface
     {
-        $context = $this->requireAbility($request, 'api-tokens.manage');
+        $context = $this->requireInteractiveContext($request);
 
         if ($context instanceof ResponseInterface) {
             return $context;
@@ -38,7 +39,7 @@ final class ApiTokenController extends ApiController
 
     public function store(ServerRequestInterface $request): ResponseInterface
     {
-        $context = $this->requireAbility($request, 'api-tokens.manage');
+        $context = $this->requireInteractiveContext($request);
 
         if ($context instanceof ResponseInterface) {
             return $context;
@@ -73,6 +74,7 @@ final class ApiTokenController extends ApiController
             } else {
                 $userPermissions = $context->user()?->getPermissions() ?? [];
                 $allowsAll = in_array('*', $userPermissions, true);
+                $tokenPermissions = $context->isApiToken() ? ($context->apiTokenPermissions() ?? []) : null;
                 $seen = [];
 
                 foreach ($rawPermissions as $permission) {
@@ -85,6 +87,14 @@ final class ApiTokenController extends ApiController
 
                     if (!$allowsAll && !in_array($permission, $userPermissions, true)) {
                         $errors['permissions'][] = sprintf('Permission "%s" is not allowed for this user.', $permission);
+                        continue;
+                    }
+
+                    if ($tokenPermissions !== null
+                        && !in_array('*', $tokenPermissions, true)
+                        && !in_array($permission, $tokenPermissions, true)
+                    ) {
+                        $errors['permissions'][] = sprintf('Permission "%s" is not allowed for the current API token.', $permission);
                         continue;
                     }
 
@@ -127,7 +137,7 @@ final class ApiTokenController extends ApiController
 
     public function destroy(ServerRequestInterface $request): ResponseInterface
     {
-        $context = $this->requireAbility($request, 'api-tokens.manage');
+        $context = $this->requireInteractiveContext($request);
 
         if ($context instanceof ResponseInterface) {
             return $context;
@@ -160,5 +170,20 @@ final class ApiTokenController extends ApiController
         }
 
         return new Response(204);
+    }
+
+    private function requireInteractiveContext(ServerRequestInterface $request): AuthContext|ResponseInterface
+    {
+        $context = $this->requireAbility($request, 'api-tokens.manage');
+
+        if ($context instanceof ResponseInterface) {
+            return $context;
+        }
+
+        if ($context->isApiToken() || $context->guard() !== 'session' || $context->viaRemember()) {
+            return $this->error('session_required', 403, 'Managing API tokens requires an interactive session.');
+        }
+
+        return $context;
     }
 }

@@ -53,6 +53,16 @@ final class Http2Connection
 
     private const string PENDING_PUSH = 'push';
 
+    private const int MAX_CONTINUATION_FRAMES = 32;
+
+    private const int MAX_CONCURRENT_PUSH_STREAMS = 16;
+
+    private const int MAX_PUSH_BODY_BYTES = 1048576;
+
+    private const int MAX_TOTAL_PUSH_BUFFER_BYTES = 4194304;
+
+    private const int FRAME_HEADER_SIZE = 9;
+
     private readonly HpackEncoder $encoder;
 
     private readonly HpackDecoder $decoder;
@@ -80,8 +90,7 @@ final class Http2Connection
     /** @var array<int, Http2Stream> */
     private array $streams = [];
 
-    /** @var array<int, true> */
-    private array $promisedStreamIds = [];
+    private int $pushBufferedBytes = 0;
 
     /** @var (\Closure(RequestInterface, ResponseInterface): void)|null */
     private readonly ?\Closure $pushHandler;
@@ -105,9 +114,21 @@ final class Http2Connection
 
     private ?int $pendingPromisedStreamId = null;
 
+    private int $pendingContinuationCount = 0;
+
     private int $lastUsedAt;
 
-    private string $frameBuffer = '';
+    private string $frameHeaderBuffer = '';
+
+    private int $framePayloadLength = -1;
+
+    private int $frameType = 0;
+
+    private int $frameFlags = 0;
+
+    private int $frameStreamId = 0;
+
+    private string $framePayload = '';
 
     private bool $initialSettingsReceived = false;
 
@@ -276,64 +297,125 @@ final class Http2Connection
 
     private function processIncomingData(string $data, ?int $deadline): void
     {
-        if ($this->frameBuffer === '') {
-            $this->frameBuffer = $data;
-        } else {
-            $this->frameBuffer .= $data;
-        }
-
-        $buffer = $this->frameBuffer;
-        $total = strlen($buffer);
-        $pos = 0;
+        $total = \strlen($data);
+        $offset = 0;
         $maxFrameSize = self::LOCAL_MAX_FRAME_SIZE;
 
-        while ($total - $pos >= 9) {
-            $length = (ord($buffer[$pos]) << 16)
-                | (ord($buffer[$pos + 1]) << 8)
-                | ord($buffer[$pos + 2]);
+        while ($offset < $total && !$this->closed) {
+            if ($this->framePayloadLength < 0) {
+                if ($this->frameHeaderBuffer === '' && $total - $offset >= self::FRAME_HEADER_SIZE) {
+                    $header = \substr($data, $offset, self::FRAME_HEADER_SIZE);
+                    $offset += self::FRAME_HEADER_SIZE;
+                } else {
+                    $need = self::FRAME_HEADER_SIZE - \strlen($this->frameHeaderBuffer);
+                    $take = \min($need, $total - $offset);
+                    $this->frameHeaderBuffer .= \substr($data, $offset, $take);
+                    $offset += $take;
 
-            if ($length > $maxFrameSize) {
-                throw new ProtocolException(
-                    sprintf('Frame payload length %d exceeds max frame size %d', $length, $maxFrameSize),
-                );
-            }
+                    if (\strlen($this->frameHeaderBuffer) < self::FRAME_HEADER_SIZE) {
+                        break;
+                    }
 
-            $end = $pos + 9 + $length;
-
-            if ($end > $total) {
-                break;
-            }
-
-            $type = ord($buffer[$pos + 3]);
-            $flags = ord($buffer[$pos + 4]);
-            $streamId = ((ord($buffer[$pos + 5]) << 24)
-                | (ord($buffer[$pos + 6]) << 16)
-                | (ord($buffer[$pos + 7]) << 8)
-                | ord($buffer[$pos + 8])) & 0x7fffffff;
-            $payload = $length === 0 ? '' : substr($buffer, $pos + 9, $length);
-            $pos = $end;
-
-            if (!$this->initialSettingsReceived) {
-                if ($type !== FrameType::SETTINGS->value || ($flags & Flags::ACK) !== 0) {
-                    throw new ProtocolException('Expected HTTP/2 SETTINGS from server');
+                    $header = $this->frameHeaderBuffer;
+                    $this->frameHeaderBuffer = '';
                 }
 
-                $this->initialSettingsReceived = true;
-                $this->handleSettings(new Frame($type, $flags, $streamId, $payload), $deadline);
+                $length = (\ord($header[0]) << 16)
+                    | (\ord($header[1]) << 8)
+                    | \ord($header[2]);
+
+                if ($length > $maxFrameSize) {
+                    throw new ProtocolException(
+                        \sprintf('Frame payload length %d exceeds max frame size %d', $length, $maxFrameSize),
+                    );
+                }
+
+                $type = \ord($header[3]);
+                $flags = \ord($header[4]);
+                $streamId = ((\ord($header[5]) << 24)
+                    | (\ord($header[6]) << 16)
+                    | (\ord($header[7]) << 8)
+                    | \ord($header[8])) & 0x7fffffff;
+
+                if ($length === 0) {
+                    $this->dispatchIncomingFrame($type, $flags, $streamId, '', $deadline);
+
+                    continue;
+                }
+
+                $this->frameType = $type;
+                $this->frameFlags = $flags;
+                $this->frameStreamId = $streamId;
+                $this->framePayloadLength = $length;
+                $this->framePayload = '';
 
                 continue;
             }
 
-            $this->dispatchFrame($type, $flags, $streamId, $payload, $deadline);
+            $need = $this->framePayloadLength - \strlen($this->framePayload);
+            $take = \min($need, $total - $offset);
 
-            if ($this->closed) {
-                return;
+            if ($take === $this->framePayloadLength && $this->framePayload === '') {
+                $payload = \substr($data, $offset, $take);
+            } else {
+                $this->framePayload .= \substr($data, $offset, $take);
+                $offset += $take;
+
+                if (\strlen($this->framePayload) < $this->framePayloadLength) {
+                    break;
+                }
+
+                $payload = $this->framePayload;
             }
+
+            if ($take === $this->framePayloadLength && $this->framePayload === '') {
+                $offset += $take;
+            }
+
+            $type = $this->frameType;
+            $flags = $this->frameFlags;
+            $streamId = $this->frameStreamId;
+            $this->framePayloadLength = -1;
+            $this->framePayload = '';
+            $this->dispatchIncomingFrame($type, $flags, $streamId, $payload, $deadline);
+        }
+    }
+
+    private function dispatchIncomingFrame(int $type, int $flags, int $streamId, string $payload, ?int $deadline): void
+    {
+        if ($this->closed) {
+            return;
         }
 
-        if ($pos > 0) {
-            $this->frameBuffer = $pos === $total ? '' : substr($buffer, $pos);
+        if (!$this->initialSettingsReceived) {
+            if ($type !== FrameType::SETTINGS->value || ($flags & Flags::ACK) !== 0) {
+                throw new ProtocolException('Expected HTTP/2 SETTINGS from server');
+            }
+
+            $this->initialSettingsReceived = true;
+            $this->handleSettings(new Frame($type, $flags, $streamId, $payload), $deadline);
+
+            return;
         }
+
+        $this->dispatchFrame($type, $flags, $streamId, $payload, $deadline);
+    }
+
+    private function hasPartialFrame(): bool
+    {
+        return $this->frameHeaderBuffer !== ''
+            || $this->framePayloadLength >= 0
+            || $this->framePayload !== '';
+    }
+
+    private function resetFrameParserState(): void
+    {
+        $this->frameHeaderBuffer = '';
+        $this->framePayloadLength = -1;
+        $this->frameType = 0;
+        $this->frameFlags = 0;
+        $this->frameStreamId = 0;
+        $this->framePayload = '';
     }
 
     private function dispatchFrame(int $type, int $flags, int $streamId, string $payload, ?int $deadline): void
@@ -825,7 +907,7 @@ final class Http2Connection
                 $chunk = $this->connection->readSomeBytes(65536, null, true);
 
                 if ($chunk === '') {
-                    if ($this->frameBuffer !== '') {
+                    if ($this->hasPartialFrame()) {
                         throw new TransportException('Connection closed in the middle of an HTTP/2 frame');
                     }
 
@@ -1132,7 +1214,7 @@ final class Http2Connection
             throw new ProtocolException('Invalid HTTP/2 PUSH_PROMISE promised stream ID');
         }
 
-        if (isset($this->streams[$promisedId]) || isset($this->promisedStreamIds[$promisedId])) {
+        if (isset($this->streams[$promisedId])) {
             throw new ProtocolException('Conflicting HTTP/2 PUSH_PROMISE promised stream ID');
         }
 
@@ -1153,6 +1235,7 @@ final class Http2Connection
         $this->pendingHeaderEndStream = false;
         $this->pendingHeaderType = self::PENDING_PUSH;
         $this->pendingPromisedStreamId = $promisedId;
+        $this->pendingContinuationCount = 0;
     }
 
     private function finishPushPromise(int $parentStreamId, int $promisedId, string $block): void
@@ -1171,7 +1254,7 @@ final class Http2Connection
             throw new ProtocolException('Invalid HTTP/2 PUSH_PROMISE promised stream ID');
         }
 
-        if (isset($this->streams[$promisedId]) || isset($this->promisedStreamIds[$promisedId])) {
+        if (isset($this->streams[$promisedId])) {
             throw new ProtocolException('Conflicting HTTP/2 PUSH_PROMISE promised stream ID');
         }
 
@@ -1203,6 +1286,24 @@ final class Http2Connection
             }
         }
 
+        $activePushes = 0;
+
+        foreach ($this->streams as $activeStream) {
+            if ($activeStream->isPush) {
+                $activePushes++;
+            }
+        }
+
+        if (
+            $activePushes >= self::MAX_CONCURRENT_PUSH_STREAMS
+            || $this->pushBufferedBytes >= self::MAX_TOTAL_PUSH_BUFFER_BYTES
+        ) {
+            $this->lastPromisedStreamId = $promisedId;
+            $this->writeFrame(RstStream::encode($promisedId, ErrorCode::REFUSED_STREAM), null);
+
+            return;
+        }
+
         $uri = $parsed['scheme'] . '://' . $parsed['authority'] . $parsed['path'];
         $request = new Request($parsed['method'], $uri, $parsed['headers'], null, '2.0');
         $stream = new Http2Stream($promisedId, $parsed['method'], new Deferred($this->loop));
@@ -1213,7 +1314,6 @@ final class Http2Connection
         $stream->dataCreditedOnReceive = true;
         $stream->pushRequest = $request;
         $this->streams[$promisedId] = $stream;
-        $this->promisedStreamIds[$promisedId] = true;
         $this->lastPromisedStreamId = $promisedId;
         $this->lastUsedAt = hrtime(true);
     }
@@ -1224,11 +1324,7 @@ final class Http2Connection
             throw new ProtocolException('HTTP/2 HEADERS frame must have a non-zero stream ID');
         }
 
-        if (
-            ($streamId % 2) === 0
-            && !isset($this->streams[$streamId])
-            && !isset($this->promisedStreamIds[$streamId])
-        ) {
+        if (($streamId % 2) === 0 && !isset($this->streams[$streamId])) {
             throw new ProtocolException('HTTP/2 HEADERS frame received for an unpromised stream');
         }
 
@@ -1270,10 +1366,17 @@ final class Http2Connection
         $this->pendingHeaderEndStream = ($flags & Flags::END_STREAM) !== 0;
         $this->pendingHeaderType = self::PENDING_HEADERS;
         $this->pendingPromisedStreamId = null;
+        $this->pendingContinuationCount = 0;
     }
 
     private function handleContinuation(int $flags, string $payload): void
     {
+        $this->pendingContinuationCount++;
+
+        if ($this->pendingContinuationCount > self::MAX_CONTINUATION_FRAMES) {
+            throw new ProtocolException('Too many HTTP/2 CONTINUATION frames');
+        }
+
         $isPush = $this->pendingHeaderType === self::PENDING_PUSH;
 
         if (strlen($this->pendingHeaderBlock) + strlen($payload) > $this->options->maxHeaderBytes) {
@@ -1298,6 +1401,7 @@ final class Http2Connection
         $this->pendingHeaderEndStream = false;
         $this->pendingHeaderType = null;
         $this->pendingPromisedStreamId = null;
+        $this->pendingContinuationCount = 0;
 
         if ($type === self::PENDING_PUSH) {
             $this->finishPushPromise($streamId, $promisedId, $block);
@@ -1415,11 +1519,7 @@ final class Http2Connection
             throw new ProtocolException('HTTP/2 DATA frame must have a non-zero stream ID');
         }
 
-        if (
-            ($streamId % 2) === 0
-            && !isset($this->streams[$streamId])
-            && !isset($this->promisedStreamIds[$streamId])
-        ) {
+        if (($streamId % 2) === 0 && !isset($this->streams[$streamId])) {
             throw new ProtocolException('HTTP/2 DATA frame received for an unpromised stream');
         }
 
@@ -1490,13 +1590,20 @@ final class Http2Connection
 
         if ($stream->isPush) {
             if (!$stream->noBody && $dataLength > 0) {
-                if ($stream->bodyReceived + $dataLength > $this->options->maxResponseBytes) {
+                $newPushBytes = $stream->bodyReceived + $dataLength;
+
+                if (
+                    $newPushBytes > $this->options->maxResponseBytes
+                    || $newPushBytes > self::MAX_PUSH_BODY_BYTES
+                    || $this->pushBufferedBytes + $dataLength > self::MAX_TOTAL_PUSH_BUFFER_BYTES
+                ) {
                     $this->connectionPendingUpdate += $flowLength;
-                    $this->flushConnectionPending(false);
-                    $this->creditStreamWindow($stream, $flowLength);
+                    $message = $newPushBytes > $this->options->maxResponseBytes
+                        ? 'Response body size limit exceeded'
+                        : 'HTTP/2 push buffer limit exceeded';
                     $this->failStream(
                         $stream,
-                        new ProtocolException('Response body size limit exceeded'),
+                        new ProtocolException($message),
                         ErrorCode::CANCEL,
                     );
 
@@ -1505,6 +1612,7 @@ final class Http2Connection
 
                 $stream->bodyBuffer .= $data;
                 $stream->bodyReceived += $dataLength;
+                $this->pushBufferedBytes += $dataLength;
             }
 
             $this->connectionPendingUpdate += $flowLength;
@@ -1767,6 +1875,8 @@ final class Http2Connection
             }
         }
 
+        $this->releasePushBuffer($stream);
+
         if ($active) {
             try {
                 $this->flushConnectionPending(true);
@@ -1809,10 +1919,26 @@ final class Http2Connection
             return;
         }
 
+        $this->releasePushBuffer($stream);
         unset($this->streams[$stream->id]);
         $stream->closed = true;
         $this->notifySlotWaiters();
         $this->maybeFinishGoAway();
+    }
+
+    private function releasePushBuffer(Http2Stream $stream): void
+    {
+        if (!$stream->isPush) {
+            return;
+        }
+
+        $buffered = \strlen($stream->bodyBuffer);
+
+        if ($buffered > 0) {
+            $this->pushBufferedBytes = \max(0, $this->pushBufferedBytes - $buffered);
+            $stream->bodyBuffer = '';
+            $stream->bodyOffset = 0;
+        }
     }
 
     private function maybeFinishGoAway(): void
@@ -1884,7 +2010,9 @@ final class Http2Connection
         $this->pendingHeaderEndStream = false;
         $this->pendingHeaderType = null;
         $this->pendingPromisedStreamId = null;
-        $this->frameBuffer = '';
+        $this->pendingContinuationCount = 0;
+        $this->resetFrameParserState();
+        $this->pushBufferedBytes = 0;
 
         foreach ($streams as $stream) {
             $stream->closed = true;

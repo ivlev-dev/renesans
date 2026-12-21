@@ -1,6 +1,7 @@
 # Установка и запуск окружения
 
-Renesans — монорепозиторий Composer-пакетов `renesans/*` для PHP 8.6. Разработка и запуск
+Renesans — монорепозиторий Composer-пакетов `renesans/*` для PHP 8.6 (лицензия MIT, API-only:
+без шаблонизатора; деплой только через собственный runtime `renesans/runtime`). Разработка и запуск
 выполняются в Docker-контейнере `renesans/php:8.6`, поэтому PHP 8.6 на хосте не обязателен.
 
 ## Требования
@@ -10,19 +11,44 @@ Renesans — монорепозиторий Composer-пакетов `renesans/*`
 - порты наружу не публикуются: сервисы доступны внутри сети `renesans` по именам `postgres`,
   `mysql`, `mongo`, `redis`, `qdrant`, `manticore`.
 
+## Секреты и окружение
+
+Корневой `.env.example` не содержит рабочих паролей: значения `POSTGRES_PASSWORD`,
+`MYSQL_PASSWORD`, `MYSQL_ROOT_PASSWORD`, `MONGO_PASSWORD`, `REDIS_PASSWORD` обязательны и
+проверяются в `docker-compose.yml` через `${VAR:?}` — без них `docker compose` завершится с явной
+ошибкой. `.env` добавлен в `.gitignore`, его нельзя коммитить и переиспользовать в production.
+Для локального окружения сгенерируйте отдельные случайные секреты для каждого сервиса:
+
+```bash
+cp .env.example .env
+for key in POSTGRES_PASSWORD MYSQL_PASSWORD MYSQL_ROOT_PASSWORD MONGO_PASSWORD REDIS_PASSWORD; do
+  sed -i.bak "s|^${key}=.*|${key}=$(openssl rand -hex 32)|" .env && rm -f .env.bak
+done
+```
+
+Redis в `docker-compose.yml` запускается с `--requirepass`, healthcheck использует `REDISCLI_AUTH`;
+пароль и адреса БД/Redis передаются в контейнер `php` переменными `POSTGRES_*`, `MYSQL_*`,
+`MONGO_*`, `REDIS_*`, поэтому тесты и бенчмарки подключаются к защищённым сервисам без
+дополнительной настройки. Порты наружу не публикуются, а `php` стартует после перехода
+`postgres`, `mysql`, `mongo`, `redis`, `qdrant` и `manticore` в `healthy` (`depends_on`).
+Проверить итоговую конфигурацию без запуска можно командой `docker compose config -q`.
+
 ## Первый запуск
 
 ```bash
 cp .env.example .env
+for key in POSTGRES_PASSWORD MYSQL_PASSWORD MYSQL_ROOT_PASSWORD MONGO_PASSWORD REDIS_PASSWORD; do
+  sed -i.bak "s|^${key}=.*|${key}=$(openssl rand -hex 32)|" .env && rm -f .env.bak
+done
 make up
 make ps
 make composer ARGS="install"
 ```
 
-`make up` собирает образ `renesans/php:8.6` (PHP 8.6 CLI ZTS, расширения `curl`, `zip`, `intl`,
-`exif`, `gd`, `mbstring`, `pcntl`, `posix`, `openssl`, `inotify`, `imagick`, `zstd`, `brotli`,
-Composer 2 и PIE) и поднимает сервисы: `php`, `postgres`, `mysql`, `mongo`, `redis`, `qdrant`,
-`manticore`.
+`make up` собирает образ `renesans/php:8.6` (PHP 8.6 CLI NTS на базе `php:8.6-cli`, расширения
+`curl`, `zip`, `intl`, `exif`, `gd`, `mbstring`, `pcntl`, `posix`, `openssl`, `inotify`, `imagick`,
+`zstd`, `brotli` и `pcov` для coverage, Composer 2 и PIE) и поднимает сервисы: `php`, `postgres`,
+`mysql`, `mongo`, `redis`, `qdrant` (`v1.20.4`), `manticore` (`32.1.3`).
 
 Полезные команды:
 
@@ -30,7 +56,10 @@ Composer 2 и PIE) и поднимает сервисы: `php`, `postgres`, `mys
 make php                                  # bash в контейнере php (/app)
 make logs SERVICE=php                     # логи одного сервиса
 make test                                 # PHPUnit
+make test-skeleton                        # PHPUnit для skeleton
 make analyse                              # PHPStan level 8
+make lint                                 # php -l по всем PHP-файлам
+make cs                                   # проверка стиля (PHP-CS-Fixer)
 make down                                 # остановить контейнеры (volumes сохраняются)
 ```
 
@@ -74,7 +103,8 @@ curl -i -H 'X-Request-Id: demo-1' http://127.0.0.1:8080/health
 
 ## Подключение пакетов вручную
 
-Все пакеты имеют версию `0.1.0` и namespace `Renesans\<Package>`. Минимальный пример на
+Текущая версия всех пакетов — `0.1.0` (см. [`CHANGELOG.md`](../../CHANGELOG.md)); в манифестах
+пакетов поле `version` не дублируется. Namespace — `Renesans\<Package>`. Минимальный пример на
 `Application` + `HttpKernel`:
 
 ```php

@@ -8,6 +8,9 @@ final class HttpResponse
 {
     public const RAW = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: keep-alive\r\n\r\nOK";
 
+    /**
+     * @param list<string> $argv
+     */
     public static function port(array $argv): int
     {
         foreach (array_slice($argv, 1) as $arg) {

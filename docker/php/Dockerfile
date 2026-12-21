@@ -39,6 +39,10 @@ RUN apt-get update \
     && pie install --no-cache kjdev/zstd \
     && pie install --no-cache kjdev/brotli
 
+# PCOV (форк с поддержкой PHP 8.6) для покрытия кода в CI; по умолчанию выключен.
+RUN pie install --no-cache "vitaliyboyko/pcov:2.1.4" \
+    && printf 'pcov.enabled=0\n' > /usr/local/etc/php/conf.d/99-pcov.ini
+
 COPY docker/php/php.ini /usr/local/etc/php/conf.d/99-renesans.ini
 
 RUN groupadd --gid "$GROUP_ID" app 2>/dev/null || true \

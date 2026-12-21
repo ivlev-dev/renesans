@@ -15,6 +15,7 @@ use Renesans\WebSocket\Internal\Frame;
 use Renesans\WebSocket\Internal\FrameCodec;
 use Renesans\WebSocket\Internal\FrameParser;
 use Renesans\WebSocket\Internal\Transport;
+use Renesans\WebSocket\Internal\Utf8Validator;
 
 final class WebSocketConnection
 {
@@ -31,6 +32,8 @@ final class WebSocketConnection
     /** @var list<Frame> */
     private array $pendingFrames = [];
 
+    private int $pendingIndex = 0;
+
     private bool $closed = false;
 
     private bool $closeSent = false;
@@ -40,6 +43,8 @@ final class WebSocketConnection
     private ?Opcode $fragmentOpcode = null;
 
     private string $fragmentPayload = '';
+
+    private ?Utf8Validator $textValidator = null;
 
     /**
      * @internal
@@ -78,61 +83,35 @@ final class WebSocketConnection
             : (int) (\hrtime(true) + (int) ($timeout * 1_000_000_000));
 
         while (true) {
-            $frame = null;
+            $frame = $this->dequeueFrame();
 
-            if ($this->pendingFrames !== []) {
-                $frame = \array_shift($this->pendingFrames);
-            } else {
+            if ($frame === null) {
                 if (!$this->initialConsumed) {
                     $this->initialConsumed = true;
                     $chunk = $this->initialBuffer;
                     $this->initialBuffer = '';
 
                     if ($chunk !== '') {
-                        $frames = $this->parseChunk($chunk);
-
-                        if ($frames !== []) {
-                            $frame = $frames[0];
-
-                            if (\count($frames) > 1) {
-                                $this->pendingFrames = \array_slice($frames, 1);
-                            }
-                        }
+                        $this->enqueueFrames($this->parseChunk($chunk));
+                        continue;
                     }
                 }
 
-                if ($frame === null) {
-                    if ($this->pendingFrames !== []) {
-                        $frame = \array_shift($this->pendingFrames);
-                    } else {
-                        $remaining = self::remaining($deadline);
+                $remaining = self::remaining($deadline);
 
-                        if ($remaining !== null && $remaining <= 0.0) {
-                            throw new TimeoutException('Receive timed out');
-                        }
-
-                        $chunk = $this->transport->read($remaining);
-
-                        if ($chunk === '') {
-                            $this->markClosed();
-
-                            return null;
-                        }
-
-                        $frames = $this->parseChunk($chunk);
-
-                        if ($frames !== []) {
-                            $frame = $frames[0];
-
-                            if (\count($frames) > 1) {
-                                $this->pendingFrames = \array_slice($frames, 1);
-                            }
-                        }
-                    }
+                if ($remaining !== null && $remaining <= 0.0) {
+                    throw new TimeoutException('Receive timed out');
                 }
-            }
 
-            if ($frame === null) {
+                $chunk = $this->transport->read($remaining);
+
+                if ($chunk === '') {
+                    $this->markClosed();
+
+                    return null;
+                }
+
+                $this->enqueueFrames($this->parseChunk($chunk));
                 continue;
             }
 
@@ -273,11 +252,21 @@ final class WebSocketConnection
                 }
 
                 if ($frame->fin) {
-                    return $this->finishMessage($frame->opcode, $frame->payload);
+                    return $this->finishMessage($frame->opcode, $frame->payload, false);
                 }
 
                 $this->fragmentOpcode = $frame->opcode;
                 $this->fragmentPayload = $frame->payload;
+
+                if ($frame->opcode === Opcode::Text) {
+                    $validator = new Utf8Validator();
+
+                    if (!$validator->feed($frame->payload, false)) {
+                        $this->failProtocol(new ProtocolException('Text message payload is not valid UTF-8', 1007));
+                    }
+
+                    $this->textValidator = $validator;
+                }
 
                 return null;
 
@@ -298,6 +287,10 @@ final class WebSocketConnection
                     ));
                 }
 
+                if ($this->textValidator !== null && !$this->textValidator->feed($frame->payload, $frame->fin)) {
+                    $this->failProtocol(new ProtocolException('Text message payload is not valid UTF-8', 1007));
+                }
+
                 $this->fragmentPayload .= $frame->payload;
 
                 if ($frame->fin) {
@@ -305,8 +298,9 @@ final class WebSocketConnection
                     $payload = $this->fragmentPayload;
                     $this->fragmentOpcode = null;
                     $this->fragmentPayload = '';
+                    $this->textValidator = null;
 
-                    return $this->finishMessage($opcode, $payload);
+                    return $this->finishMessage($opcode, $payload, true);
                 }
 
                 return null;
@@ -318,9 +312,9 @@ final class WebSocketConnection
         return $this->closed || $this->closeSent || $this->transport->isClosed();
     }
 
-    private function finishMessage(Opcode $opcode, string $payload): Message
+    private function finishMessage(Opcode $opcode, string $payload, bool $validated): Message
     {
-        if ($opcode === Opcode::Text && !self::isValidUtf8($payload)) {
+        if (!$validated && $opcode === Opcode::Text && !self::isValidUtf8($payload)) {
             $this->failProtocol(new ProtocolException('Text message payload is not valid UTF-8', 1007));
         }
 
@@ -375,6 +369,53 @@ final class WebSocketConnection
             return $this->parser->push($chunk);
         } catch (ProtocolException $error) {
             $this->failProtocol($error);
+        }
+    }
+
+    private function dequeueFrame(): ?Frame
+    {
+        if ($this->pendingIndex < \count($this->pendingFrames)) {
+            $frame = $this->pendingFrames[$this->pendingIndex++];
+
+            if ($this->pendingIndex >= \count($this->pendingFrames)) {
+                $this->pendingFrames = [];
+                $this->pendingIndex = 0;
+            }
+
+            return $frame;
+        }
+
+        $this->pendingFrames = [];
+        $this->pendingIndex = 0;
+
+        return null;
+    }
+
+    /**
+     * @param list<Frame> $frames
+     */
+    private function enqueueFrames(array $frames): void
+    {
+        if ($frames === []) {
+            return;
+        }
+
+        $count = \count($this->pendingFrames);
+
+        if ($this->pendingIndex >= $count) {
+            $this->pendingFrames = $frames;
+            $this->pendingIndex = 0;
+
+            return;
+        }
+
+        if ($this->pendingIndex > 64 && $this->pendingIndex * 2 >= $count) {
+            $this->pendingFrames = \array_slice($this->pendingFrames, $this->pendingIndex);
+            $this->pendingIndex = 0;
+        }
+
+        foreach ($frames as $frame) {
+            $this->pendingFrames[] = $frame;
         }
     }
 
@@ -447,8 +488,10 @@ final class WebSocketConnection
     {
         $this->closed = true;
         $this->pendingFrames = [];
+        $this->pendingIndex = 0;
         $this->fragmentOpcode = null;
         $this->fragmentPayload = '';
+        $this->textValidator = null;
         $this->initialConsumed = true;
         $this->initialBuffer = '';
         $this->transport->close();
@@ -490,10 +533,6 @@ final class WebSocketConnection
 
     private static function isValidUtf8(string $data): bool
     {
-        if (\function_exists('mb_check_encoding')) {
-            return \mb_check_encoding($data, 'UTF-8');
-        }
-
-        return \preg_match('//u', $data) === 1;
+        return Utf8Validator::isValid($data);
     }
 }

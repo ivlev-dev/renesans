@@ -11,6 +11,7 @@ use Renesans\EventLoop\EventLoop;
 use Renesans\EventLoop\Loop;
 use Renesans\EventLoop\SignalWatcher;
 use Renesans\EventLoop\Timer;
+use Renesans\Scheduler\Exception\InvalidCronExpressionException;
 use Renesans\Scheduler\Exception\InvalidSchedulerException;
 
 final class Scheduler
@@ -340,8 +341,10 @@ final class Scheduler
                     } finally {
                         $this->tickRunning = false;
 
-                        if ($options->maxIterations !== null && $currentIteration >= $options->maxIterations) {
-                            $this->stop();
+                        if ($this->stopRequested
+                            || ($options->maxIterations !== null && $currentIteration >= $options->maxIterations)
+                        ) {
+                            $this->stopLoop();
                         }
                     }
                 });
@@ -413,6 +416,18 @@ final class Scheduler
             $this->daemonTimer = null;
         }
 
+        if (!$this->tickRunning) {
+            $this->stopLoop();
+        }
+    }
+
+    private function stopLoop(): void
+    {
+        if ($this->daemonTimer !== null) {
+            $this->daemonTimer->cancel();
+            $this->daemonTimer = null;
+        }
+
         if ($this->loop->isRunning()) {
             $this->loop->stop();
         }
@@ -421,6 +436,200 @@ final class Scheduler
     public function isRunning(): bool
     {
         return $this->daemonRunning;
+    }
+
+    /**
+     * Next run timestamp for a single task strictly after $now (or the scheduler clock).
+     *
+     * @throws InvalidCronExpressionException When the expression has no upcoming run.
+     */
+    public function nextRunForTask(ScheduledTask $task, ?int $now = null): int
+    {
+        $timestamp = $now ?? $this->now();
+        $timezone = $task->timezone === $task->expression->timezone() ? null : $task->timezone;
+
+        return $task->expression->nextRunTimestampAfter($timestamp, $timezone);
+    }
+
+    /**
+     * Earliest next run timestamp across all tasks, or null when there are no tasks
+     * with an upcoming run.
+     */
+    public function nextRunAt(?int $now = null): ?int
+    {
+        $timestamp = $now ?? $this->now();
+        $next = null;
+
+        foreach ($this->tasks as $task) {
+            try {
+                $candidate = $this->nextRunForTask($task, $timestamp);
+            } catch (InvalidCronExpressionException) {
+                continue;
+            }
+
+            if ($next === null || $candidate < $next) {
+                $next = $candidate;
+            }
+        }
+
+        return $next;
+    }
+
+    /**
+     * Daemon mode that sleeps until the next due minute instead of polling at a fixed interval.
+     * Handles SIGINT/SIGTERM and finishes the current tick before stopping gracefully.
+     */
+    public function work(?SchedulerOptions $options = null): void
+    {
+        if ($this->daemonRunning) {
+            throw new InvalidSchedulerException('Scheduler daemon is already running');
+        }
+
+        $options ??= new SchedulerOptions();
+
+        if ($this->tasks === []) {
+            return;
+        }
+
+        $loop = $this->loop;
+        $iterations = 0;
+        $timer = null;
+        $runtimeTimer = null;
+        $signalWatcher = null;
+        $scheduleNext = null;
+
+        $this->daemonRunning = true;
+        $this->stopRequested = false;
+        $this->tickRunning = false;
+        $this->daemonTimer = null;
+
+        $runTick = function (\Closure $afterTick) use (&$iterations, $options): void {
+            if ($this->stopRequested || $this->tickRunning) {
+                return;
+            }
+
+            $this->tickRunning = true;
+            $iteration = ++$iterations;
+
+            try {
+                $coroutine = Coroutine::createOnImmediate(
+                    $this->loop,
+                    function () use ($options, $iteration, $afterTick): void {
+                        try {
+                            $this->runDue();
+                        } catch (\Throwable $error) {
+                            $this->logger?->error('Scheduler tick failed', ['exception' => $error]);
+                        } finally {
+                            $this->tickRunning = false;
+
+                            if (
+                                $this->stopRequested
+                                || ($options->maxIterations !== null && $iteration >= $options->maxIterations)
+                            ) {
+                                $this->stopLoop();
+                            } else {
+                                $afterTick();
+                            }
+                        }
+                    },
+                );
+
+                if (!$coroutine->isTerminated()) {
+                    $coroutine->getFuture()->catch(function (\Throwable $error): void {
+                        $this->tickRunning = false;
+                        $this->daemonTimer = null;
+                        $this->logger?->error('Scheduler tick failed', ['exception' => $error]);
+                    });
+                }
+            } catch (\Throwable $error) {
+                $this->tickRunning = false;
+                $this->logger?->error('Scheduler tick failed', ['exception' => $error]);
+            }
+        };
+
+        $scheduleNext = static function (): void {
+        };
+        $scheduleNext = function () use (&$scheduleNext, &$timer, $loop, $runTick): void {
+            if ($this->stopRequested) {
+                $this->stopLoop();
+
+                return;
+            }
+
+            $now = $this->now();
+            $next = $this->nextRunAt($now);
+
+            if ($next === null) {
+                $this->stopRequested = true;
+                $this->stopLoop();
+
+                return;
+            }
+
+            $delaySeconds = max(0.0, (float) ($next - $now));
+            $timer = $loop->delay($delaySeconds, function () use (&$timer, $runTick, $scheduleNext): void {
+                $timer = null;
+                $this->daemonTimer = null;
+
+                if ($this->stopRequested) {
+                    return;
+                }
+
+                $runTick($scheduleNext);
+            });
+            $this->daemonTimer = $timer;
+        };
+
+        try {
+            if ($options->runImmediately) {
+                $loop->queue(function () use ($runTick, $scheduleNext): void {
+                    $runTick($scheduleNext);
+                });
+            } else {
+                $scheduleNext();
+            }
+
+            if ($options->maxRuntimeSeconds !== null) {
+                $runtimeTimer = $loop->delay($options->maxRuntimeSeconds, function (): void {
+                    $this->stop();
+                });
+            }
+
+            if (function_exists('pcntl_signal') && defined('SIGINT') && defined('SIGTERM')) {
+                try {
+                    $signalWatcher = $loop->onSignal([SIGINT, SIGTERM], function (): void {
+                        $this->stop();
+                    });
+                } catch (\Throwable) {
+                    $signalWatcher = null;
+                }
+            }
+
+            if (!$this->stopRequested) {
+                $loop->run();
+            }
+        } finally {
+            if ($timer !== null) {
+                $timer->cancel();
+            }
+
+            if ($this->daemonTimer !== null) {
+                $this->daemonTimer->cancel();
+            }
+
+            if ($runtimeTimer !== null) {
+                $runtimeTimer->cancel();
+            }
+
+            if ($signalWatcher instanceof SignalWatcher) {
+                $signalWatcher->cancel();
+            }
+
+            $this->daemonTimer = null;
+            $this->tickRunning = false;
+            $this->daemonRunning = false;
+            $this->stopRequested = false;
+        }
     }
 
     private function invoke(ScheduledTask $task): mixed

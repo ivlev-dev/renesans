@@ -351,6 +351,20 @@ final class MysqlConnectionIntegrationTest extends MysqlIntegrationTestCase
     }
 
     #[Test]
+    public function reusesPreparedStatementAcrossRepeatedQueries(): void
+    {
+        $this->runInCoroutine(function (): void {
+            $connection = $this->connect();
+
+            for ($value = 1; $value <= 3; $value++) {
+                $result = $connection->query('SELECT ? AS value, ? AS label', [$value, 'item']);
+                self::assertSame($value, (int) $result->rows()[0]['value']);
+                self::assertSame('item', $result->rows()[0]['label']);
+            }
+        });
+    }
+
+    #[Test]
     public function enforcesRequestTimeout(): void
     {
         $this->runInCoroutine(function (): void {

@@ -154,8 +154,9 @@ final class ClassMetadata
 
     /**
      * @param array<string, mixed> $data
+     * @param array<array-key, mixed> $allowedClasses
      */
-    public static function fromArray(array $data): self
+    public static function fromArray(array $data, array $allowedClasses = []): self
     {
         $name = $data['name'] ?? null;
         if (!is_string($name) || $name === '') {
@@ -190,7 +191,7 @@ final class ClassMetadata
             if (!is_array($data['constructor'])) {
                 throw new MetadataException('Invalid ClassMetadata constructor');
             }
-            $constructor = MethodMetadata::fromArray($data['constructor']);
+            $constructor = MethodMetadata::fromArray($data['constructor'], $allowedClasses);
         }
 
         $methods = [];
@@ -202,7 +203,7 @@ final class ClassMetadata
             if (!is_string($key) || !is_array($methodData)) {
                 throw new MetadataException('Invalid ClassMetadata method');
             }
-            $methods[$key] = MethodMetadata::fromArray($methodData);
+            $methods[$key] = MethodMetadata::fromArray($methodData, $allowedClasses);
         }
 
         $properties = [];
@@ -214,7 +215,7 @@ final class ClassMetadata
             if (!is_string($key) || !is_array($propertyData)) {
                 throw new MetadataException('Invalid ClassMetadata property');
             }
-            $properties[$key] = PropertyMetadata::fromArray($propertyData);
+            $properties[$key] = PropertyMetadata::fromArray($propertyData, $allowedClasses);
         }
 
         $attributes = [];
@@ -226,7 +227,7 @@ final class ClassMetadata
             if (!is_array($attributeData)) {
                 throw new MetadataException('Invalid ClassMetadata attribute');
             }
-            $attributes[] = AttributeMetadata::fromArray($attributeData);
+            $attributes[] = AttributeMetadata::fromArray($attributeData, $allowedClasses);
         }
 
         return new self(

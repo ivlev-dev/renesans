@@ -19,6 +19,7 @@ final readonly class JwtValidationOptions
         public string|array|null $audience = null,
         public ?array $requiredClaims = null,
         public ?bool $validateIat = null,
+        public ?bool $requireExpiration = null,
     ) {
         if ($this->leeway !== null && $this->leeway < 0) {
             throw new InvalidArgumentException('Leeway must not be negative');

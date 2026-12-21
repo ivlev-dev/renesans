@@ -8,7 +8,7 @@ use Renesans\Events\Exception\InvalidEventException;
 
 final class NamedEvent implements EventInterface, StoppableEventInterface
 {
-    private bool $propagationStopped = false;
+    use StoppableEventTrait;
 
     /** @var array<string, mixed> */
     private readonly array $payload;
@@ -48,15 +48,5 @@ final class NamedEvent implements EventInterface, StoppableEventInterface
     public function has(string $key): bool
     {
         return \array_key_exists($key, $this->payload);
-    }
-
-    public function isPropagationStopped(): bool
-    {
-        return $this->propagationStopped;
-    }
-
-    public function stopPropagation(): void
-    {
-        $this->propagationStopped = true;
     }
 }

@@ -45,10 +45,20 @@ final class Uri implements UriInterface
     /**
      * @internal
      */
-    public static function fromTrustedHttpRequest(string $authority, string $path, string $query): self
-    {
+    public static function fromTrustedHttpRequest(
+        string $authority,
+        string $path,
+        string $query,
+        string $scheme = 'http',
+    ): self {
+        $scheme = \strtolower($scheme);
+
+        if ($scheme !== 'http' && $scheme !== 'https') {
+            throw new InvalidArgumentException('Unsupported HTTP scheme: ' . $scheme);
+        }
+
         $uri = new self();
-        $uri->scheme = 'http';
+        $uri->scheme = $scheme;
 
         if ($authority !== '' && $authority[0] !== '[' && \strpos($authority, '@') === false) {
             $colon = \strpos($authority, ':');

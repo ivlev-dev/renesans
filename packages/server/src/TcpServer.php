@@ -363,9 +363,10 @@ final class TcpServer
             return;
         }
 
+        $method = $this->tlsCryptoMethod();
         $this->pendingHandshakes[$id] = new TlsHandshake($stream, $peerName, $localName);
 
-        $result = @\stream_socket_enable_crypto($stream, true, \STREAM_CRYPTO_METHOD_TLS_SERVER);
+        $result = @\stream_socket_enable_crypto($stream, true, $method);
 
         if ($result === true) {
             $this->completeTlsHandshake($id);
@@ -410,7 +411,7 @@ final class TcpServer
             return;
         }
 
-        $result = @\stream_socket_enable_crypto($stream, true, \STREAM_CRYPTO_METHOD_TLS_SERVER);
+        $result = @\stream_socket_enable_crypto($stream, true, $this->tlsCryptoMethod());
 
         if ($result === true) {
             $this->completeTlsHandshake($id);
@@ -529,8 +530,8 @@ final class TcpServer
             'local_cert' => $tls->localCert,
             'local_pk' => $tls->localKey ?? $tls->localCert,
             'verify_peer' => $tls->verifyPeer,
-            'allow_self_signed' => true,
-            'verify_peer_name' => false,
+            'allow_self_signed' => $tls->allowSelfSigned,
+            'verify_peer_name' => $tls->verifyPeer && $tls->verifyPeerName,
         ];
 
         if ($tls->passphrase !== null) {
@@ -546,6 +547,11 @@ final class TcpServer
         }
 
         return $sslOptions;
+    }
+
+    private function tlsCryptoMethod(): int
+    {
+        return $this->tls !== null ? $this->tls->cryptoMethod() : \STREAM_CRYPTO_METHOD_TLS_SERVER;
     }
 
     private function validateTlsFiles(TlsOptions $tls): void

@@ -17,7 +17,7 @@ final class ResponseCacheMiddleware implements MiddlewareInterface
 {
     private readonly ResponseCacheOptions $options;
 
-    private readonly MemoryResponseCacheStore $store;
+    private readonly ResponseCacheStoreInterface $store;
 
     private int $hits = 0;
 
@@ -29,7 +29,7 @@ final class ResponseCacheMiddleware implements MiddlewareInterface
 
     public function __construct(
         ?ResponseCacheOptions $options = null,
-        ?MemoryResponseCacheStore $store = null,
+        ?ResponseCacheStoreInterface $store = null,
     ) {
         $this->options = $options ?? new ResponseCacheOptions();
         $this->store = $store ?? new MemoryResponseCacheStore();
@@ -181,8 +181,8 @@ final class ResponseCacheMiddleware implements MiddlewareInterface
             'misses' => $this->misses,
             'bypasses' => $this->bypasses,
             'stores' => $this->stores,
-            'evictions' => $this->store->evictionCount,
-            'expired' => $this->store->expiredCount,
+            'evictions' => $this->store->getEvictionCount(),
+            'expired' => $this->store->getExpiredCount(),
             'entries' => $this->store->count(),
         ];
     }

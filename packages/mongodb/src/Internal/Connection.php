@@ -39,17 +39,25 @@ final class Connection
         \stream_set_blocking($this->stream, false);
     }
 
-    public static function connect(string $host, int $port, float $timeout): self
+    public static function connect(string $host, int $port, float $timeout, ?TlsConfig $tls = null): self
     {
-        $context = \stream_context_create([
+        $contextOptions = [
             'socket' => [
                 'tcp_nodelay' => true,
             ],
-        ]);
+        ];
 
+        if ($tls !== null && $tls->isEnabled()) {
+            $contextOptions['ssl'] = $tls->contextOptions();
+        }
+
+        $context = \stream_context_create($contextOptions);
         $errno = 0;
         $errstr = '';
-        $address = 'tcp://' . $host . ':' . $port;
+        $addressHost = \str_contains($host, ':') && !\str_starts_with($host, '[')
+            ? '[' . $host . ']'
+            : $host;
+        $address = 'tcp://' . $addressHost . ':' . $port;
         $stream = @\stream_socket_client(
             $address,
             $errno,
@@ -73,6 +81,10 @@ final class Connection
 
             if (@\stream_socket_get_name($stream, true) === false) {
                 throw new ConnectionException('Failed to connect to ' . $address);
+            }
+
+            if ($tls !== null && $tls->isEnabled()) {
+                TlsHandshake::enable($stream, $tls, $deadline);
             }
         } catch (\Throwable $error) {
             if (\is_resource($stream)) {

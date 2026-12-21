@@ -365,7 +365,7 @@ final class OAuth2ClientAdvancedFlowsTest extends OAuth2ClientTestCase
             self::addToAssertionCount(1);
         }
 
-        $noneManager = new JwtManager(new \Renesans\Jwt\Key\HmacKey('secret'), new JwtOptions(algorithm: Algorithm::HS256, clock: fn (): int => $now));
+        $noneManager = new JwtManager(new \Renesans\Jwt\Key\HmacKey('jarm-hmac-test-secret-0123456789abcdef'), new JwtOptions(algorithm: Algorithm::HS256, clock: fn (): int => $now));
         $hmacJwt = $noneManager->issue(['iss' => 'https://idp.example.com', 'aud' => 'client-id', 'exp' => $now + 300, 'code' => 'code']);
         try {
             JarmResponse::verify($hmacJwt, $keys, 'https://idp.example.com', 'client-id', $now);

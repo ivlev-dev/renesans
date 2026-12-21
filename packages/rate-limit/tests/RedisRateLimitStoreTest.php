@@ -450,6 +450,47 @@ final class RedisRateLimitStoreTest extends RateLimitRedisTestCase
     }
 
     #[Test]
+    public function redisStoreUsesEvalShaCacheAndFallsBackOnNoScript(): void
+    {
+        $client = $this->createClient();
+        $store = $this->store($client);
+        $rule = new RateLimitRule('evalsha', 3, 60);
+        $script = (new \ReflectionClass(RedisRateLimitStore::class))->getConstant('FIXED_SCRIPT');
+        self::assertIsString($script);
+        $sha = \sha1($script);
+
+        $outcome = $this->runInCoroutine(function () use ($store, $client, $rule, $sha): array {
+            $client->command('SCRIPT', 'FLUSH');
+            $first = $store->attempt($rule, 'evalsha:ip', 120);
+            $loadedAfterFallback = $client->command('SCRIPT', 'EXISTS', $sha);
+            $second = $store->attempt($rule, 'evalsha:ip', 120);
+            $client->command('SCRIPT', 'FLUSH');
+            $flushed = $client->command('SCRIPT', 'EXISTS', $sha);
+            $third = $store->attempt($rule, 'evalsha:ip', 120);
+            $loadedAfterSecondFallback = $client->command('SCRIPT', 'EXISTS', $sha);
+
+            return [
+                'first' => $first,
+                'second' => $second,
+                'third' => $third,
+                'loadedAfterFallback' => \is_array($loadedAfterFallback) ? (int) ($loadedAfterFallback[0] ?? 0) : 0,
+                'flushed' => \is_array($flushed) ? (int) ($flushed[0] ?? 1) : 1,
+                'loadedAfterSecondFallback' => \is_array($loadedAfterSecondFallback) ? (int) ($loadedAfterSecondFallback[0] ?? 0) : 0,
+            ];
+        });
+
+        self::assertTrue($outcome['first']->isAllowed());
+        self::assertSame(1, $outcome['first']->used);
+        self::assertSame(1, $outcome['loadedAfterFallback']);
+        self::assertTrue($outcome['second']->isAllowed());
+        self::assertSame(2, $outcome['second']->used);
+        self::assertSame(0, $outcome['flushed']);
+        self::assertTrue($outcome['third']->isAllowed());
+        self::assertSame(3, $outcome['third']->used);
+        self::assertSame(1, $outcome['loadedAfterSecondFallback']);
+    }
+
+    #[Test]
     public function inMemoryStoreSatisfiesSameInterfaceContractAsRedisStore(): void
     {
         $memory = new InMemoryRateLimitStore();

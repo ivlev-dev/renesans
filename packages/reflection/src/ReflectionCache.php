@@ -35,6 +35,9 @@ final class ReflectionCache
 
     private readonly ?string $cacheDir;
 
+    /** @var array<array-key, mixed> */
+    private readonly array $allowedClasses;
+
     /**
      * Creates a metadata cache.
      *
@@ -44,9 +47,13 @@ final class ReflectionCache
      * (unwritable directory, failed atomic rename, corrupted cache file) never break metadata
      * resolution: the cache silently degrades to in-memory storage, and corrupted entries are
      * rebuilt from reflection. Writes are atomic (temporary file followed by rename).
+     *
+     * @param array<array-key, mixed> $allowedClasses classes allowed for serialized object values
      */
-    public function __construct(?string $cacheDir = null)
+    public function __construct(?string $cacheDir = null, array $allowedClasses = [])
     {
+        $this->allowedClasses = $allowedClasses;
+
         if ($cacheDir === null || $cacheDir === '') {
             $this->cacheDir = null;
 
@@ -372,7 +379,7 @@ final class ReflectionCache
         }
 
         try {
-            return ClassMetadata::fromArray($metadataData);
+            return ClassMetadata::fromArray($metadataData, $this->allowedClasses);
         } catch (Throwable) {
             return null;
         }

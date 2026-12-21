@@ -11,6 +11,7 @@ use Renesans\OAuth2\Server\Device\DeviceAuthorizationService;
 use Renesans\OAuth2\Server\Device\DeviceUserCodeRateLimiterInterface;
 use Renesans\OAuth2\Server\Exception\InvalidRequestException;
 use Renesans\OAuth2\Server\Exception\OAuth2Exception;
+use Renesans\OAuth2\Server\Exception\ServerErrorException;
 use Renesans\OAuth2\Server\ServerOptions;
 use Renesans\OAuth2\Server\Store\DeviceCodeStoreInterface;
 use Renesans\OAuth2\Server\Support\FormParser;
@@ -38,6 +39,15 @@ final class DeviceVerificationEndpoint implements RequestHandlerInterface
             return ResponseFactory::oauthError(new InvalidRequestException('Verification endpoint supports GET and POST'));
         }
 
+        $rateLimiter = $this->rateLimiter;
+
+        if ($rateLimiter === null) {
+            return ResponseFactory::oauthError(new ServerErrorException(
+                'Verification endpoint rate limiter is not configured',
+                500,
+            ));
+        }
+
         try {
             $params = $method === 'GET' ? FormParser::parseQuery($request) : FormParser::parseBody($request);
             $rawUserCode = $params['user_code'] ?? '';
@@ -48,7 +58,7 @@ final class DeviceVerificationEndpoint implements RequestHandlerInterface
 
             $rateKey = $this->rateLimitKey($request);
 
-            if ($this->rateLimiter !== null && !$this->rateLimiter->allow($rateKey)) {
+            if (!$rateLimiter->allow($rateKey)) {
                 return ResponseFactory::json([
                     'error' => 'invalid_request',
                     'error_description' => 'Too many verification attempts',
@@ -58,14 +68,13 @@ final class DeviceVerificationEndpoint implements RequestHandlerInterface
             $authorization = $this->service->findByUserCode($rawUserCode);
 
             if ($authorization === null) {
-                $this->rateLimiter?->recordFailure($rateKey);
+                $rateLimiter->recordFailure($rateKey);
 
                 throw new InvalidRequestException('Invalid or expired user code');
             }
 
             if ($method === 'GET') {
                 return ResponseFactory::json([
-                    'user_code' => $authorization->formattedUserCode(),
                     'client_id' => $authorization->clientId,
                     'scope' => $authorization->scopes->toString(),
                     'status' => $authorization->status(),
@@ -79,6 +88,12 @@ final class DeviceVerificationEndpoint implements RequestHandlerInterface
                 throw new InvalidRequestException('Missing or invalid action');
             }
 
+            $userId = $this->resolveUserId($request);
+
+            if ($userId === '') {
+                throw new InvalidRequestException('User authentication is required', 401);
+            }
+
             if ($action === 'deny') {
                 $denied = $this->service->deny($rawUserCode, $params['error'] ?? 'access_denied');
 
@@ -86,12 +101,6 @@ final class DeviceVerificationEndpoint implements RequestHandlerInterface
                     'status' => $denied->status(),
                     'client_id' => $denied->clientId,
                 ]);
-            }
-
-            $userId = $this->resolveUserId($request, $params);
-
-            if ($userId === '') {
-                throw new InvalidRequestException('Missing userId');
             }
 
             $approved = $this->service->approve($rawUserCode, $userId);
@@ -106,10 +115,7 @@ final class DeviceVerificationEndpoint implements RequestHandlerInterface
         }
     }
 
-    /**
-     * @param array<string, string> $params
-     */
-    private function resolveUserId(ServerRequestInterface $request, array $params): string
+    private function resolveUserId(ServerRequestInterface $request): string
     {
         $attribute = $request->getAttribute('userId');
 
@@ -123,7 +129,7 @@ final class DeviceVerificationEndpoint implements RequestHandlerInterface
             return $fallback;
         }
 
-        return $params['user_id'] ?? '';
+        return '';
     }
 
     private function rateLimitKey(ServerRequestInterface $request): string

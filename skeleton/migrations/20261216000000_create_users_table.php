@@ -2,6 +2,8 @@
 
 declare(strict_types=1);
 
+use App\Database\UsersTableSchema;
+use Renesans\Database\ConnectionInterface;
 use Renesans\Migrations\AbstractMigration;
 
 return new class extends AbstractMigration {
@@ -10,26 +12,27 @@ return new class extends AbstractMigration {
         return 'Create users table';
     }
 
+    public function up(ConnectionInterface $connection): void
+    {
+        foreach ((new UsersTableSchema())->upSql($connection->getDriverName()) as $statement) {
+            $connection->execute($statement);
+        }
+    }
+
+    public function down(ConnectionInterface $connection): void
+    {
+        foreach ((new UsersTableSchema())->downSql($connection->getDriverName()) as $statement) {
+            $connection->execute($statement);
+        }
+    }
+
     public function upSql(): array
     {
-        return [
-            'CREATE TABLE IF NOT EXISTS "users" ('
-            . '"id" INTEGER PRIMARY KEY AUTOINCREMENT, '
-            . '"name" VARCHAR(100) NOT NULL, '
-            . '"email" VARCHAR(150) DEFAULT NULL, '
-            . '"password_hash" VARCHAR(255) DEFAULT NULL, '
-            . '"roles" TEXT NOT NULL DEFAULT \'["user"]\', '
-            . '"permissions" TEXT NOT NULL DEFAULT \'["profile.view","api-tokens.manage"]\', '
-            . '"email_verified_at" TEXT DEFAULT NULL, '
-            . '"created_at" TEXT DEFAULT NULL)',
-            'CREATE UNIQUE INDEX IF NOT EXISTS "users_email_unique" ON "users" ("email")',
-        ];
+        return (new UsersTableSchema())->upSql('sqlite');
     }
 
     public function downSql(): array
     {
-        return [
-            'DROP TABLE IF EXISTS "users"',
-        ];
+        return (new UsersTableSchema())->downSql('sqlite');
     }
 };

@@ -48,7 +48,8 @@ final class RedisCacheBench
         $this->runRespDecode();
 
         $options = self::redisOptions();
-        $available = self::redisAvailable($options);
+        $configError = self::redisConfigError();
+        $available = $configError === null && self::redisAvailable($options);
 
         if ($available) {
             $this->runRedisCommand($options);
@@ -56,8 +57,10 @@ final class RedisCacheBench
             $this->runRedisMulti($options);
             $this->runRedisPoolConcurrent($options);
         } else {
+            $reason = $configError ?? 'Redis is not available on ' . $options->host . ':' . $options->port;
+
             foreach (['redis_command', 'redis_pipeline', 'redis_multi', 'redis_pool_concurrent'] as $name) {
-                $this->skip($name, 'redis', 'Redis is not available on ' . $options->host . ':' . $options->port);
+                $this->skip($name, 'redis', $reason);
             }
         }
 
@@ -67,7 +70,7 @@ final class RedisCacheBench
         $this->runCacheFilePsr6();
         $this->runCacheItemTtl();
         $this->runCacheKeyValidation();
-        $this->runCacheRedisPsr16($options, $available);
+        $this->runCacheRedisPsr16($options, $available, $configError);
     }
 
     private function runRespEncode(): void
@@ -574,10 +577,14 @@ final class RedisCacheBench
         }
     }
 
-    private function runCacheRedisPsr16(RedisOptions $options, bool $available): void
+    private function runCacheRedisPsr16(RedisOptions $options, bool $available, ?string $configError = null): void
     {
         if (!$available) {
-            $this->skip('cache_redis_psr16', 'cache', 'Redis is not available on ' . $options->host . ':' . $options->port);
+            $this->skip(
+                'cache_redis_psr16',
+                'cache',
+                $configError ?? 'Redis is not available on ' . $options->host . ':' . $options->port,
+            );
 
             return;
         }
@@ -726,6 +733,17 @@ final class RedisCacheBench
         }
     }
 
+    private static function redisConfigError(): ?string
+    {
+        $password = getenv('REDIS_PASSWORD');
+
+        if (!is_string($password) || $password === '') {
+            return 'REDIS_PASSWORD is not configured; Redis requires AUTH (set it in .env)';
+        }
+
+        return null;
+    }
+
     private static function redisOptions(): RedisOptions
     {
         $host = getenv('REDIS_HOST');
@@ -737,7 +755,7 @@ final class RedisCacheBench
             host: is_string($host) && $host !== '' ? $host : 'redis',
             port: is_string($port) && $port !== '' ? (int) $port : 6379,
             password: is_string($password) && $password !== '' ? $password : null,
-            database: is_string($database) && $database !== '' ? (int) $database : 14,
+            database: is_string($database) && $database !== '' ? (int) $database : 15,
             connectTimeout: 2.0,
             commandTimeout: 3.0,
             clientName: 'renesans-bench-redis-cache',

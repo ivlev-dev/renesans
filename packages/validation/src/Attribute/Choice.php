@@ -7,7 +7,6 @@ namespace Renesans\Validation\Attribute;
 use Attribute;
 use InvalidArgumentException;
 use Renesans\Validation\ConstraintInterface;
-use Renesans\Validation\Internal\MessageFormatter;
 use Renesans\Validation\ValidationContext;
 
 #[Attribute(Attribute::TARGET_PROPERTY | Attribute::IS_REPEATABLE)]
@@ -36,10 +35,16 @@ final readonly class Choice implements ConstraintInterface
             return;
         }
 
-        $message = MessageFormatter::format($this->message ?? 'This value is not a valid choice.', [
-            'value' => $value,
-            'choices' => MessageFormatter::choices($this->choices),
-        ]);
+        $message = $context->message(
+            'choice',
+            $this->message,
+            'This value is not a valid choice.',
+            [
+                'value' => $value,
+                'choices' => \Renesans\Validation\Internal\MessageFormatter::choices($this->choices),
+            ],
+            $path,
+        );
         $context->addViolation($path, $message, 'choice', $value, self::class);
     }
 }

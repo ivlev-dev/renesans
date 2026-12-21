@@ -6,6 +6,7 @@ namespace Renesans\Orm\Tests\Fixtures;
 
 use DateTimeImmutable;
 use Renesans\Orm\Attribute\Column;
+use Renesans\Orm\Attribute\Embedded;
 use Renesans\Orm\Attribute\Entity;
 use Renesans\Orm\Attribute\ManyToMany;
 use Renesans\Orm\Attribute\ManyToOne;
@@ -364,6 +365,45 @@ class Tag
     }
 }
 
+#[Entity(table: 'delete_nodes')]
+class DeleteNode
+{
+    #[Column(type: 'int', primary: true)]
+    private int $id;
+
+    #[Column(type: 'string', length: 50)]
+    private string $label = '';
+
+    #[ManyToOne(targetEntity: DeleteNode::class, nullable: true)]
+    private ?DeleteNode $parent = null;
+
+    public function __construct(int $id, string $label = '')
+    {
+        $this->id = $id;
+        $this->label = $label;
+    }
+
+    public function getId(): int
+    {
+        return $this->id;
+    }
+
+    public function getLabel(): string
+    {
+        return $this->label;
+    }
+
+    public function getParent(): ?DeleteNode
+    {
+        return $this->parent;
+    }
+
+    public function setParent(?DeleteNode $parent): void
+    {
+        $this->parent = $parent;
+    }
+}
+
 #[Entity(table: 'composite_keys')]
 class CompositeKey
 {
@@ -663,4 +703,126 @@ class GeneratedCompositeEntity
 
     #[Column(type: 'int', primary: true)]
     private int $code = 0;
+}
+
+final class GeoPoint
+{
+    #[Column(type: 'float', nullable: true)]
+    private ?float $lat = null;
+
+    #[Column(type: 'float', nullable: true)]
+    private ?float $lng = null;
+
+    public function __construct(?float $lat = null, ?float $lng = null)
+    {
+        $this->lat = $lat;
+        $this->lng = $lng;
+    }
+
+    public function getLat(): ?float
+    {
+        return $this->lat;
+    }
+
+    public function getLng(): ?float
+    {
+        return $this->lng;
+    }
+}
+
+final class Address
+{
+    #[Column(type: 'string', length: 100)]
+    private string $city = '';
+
+    #[Column(type: 'string', length: 20, name: 'postal', nullable: true)]
+    private ?string $zip = null;
+
+    #[Embedded(prefix: 'geo')]
+    private ?GeoPoint $geo = null;
+
+    public function __construct(string $city = '', ?string $zip = null, ?GeoPoint $geo = null)
+    {
+        $this->city = $city;
+        $this->zip = $zip;
+        $this->geo = $geo;
+    }
+
+    public function getCity(): string
+    {
+        return $this->city;
+    }
+
+    public function setCity(string $city): void
+    {
+        $this->city = $city;
+    }
+
+    public function getZip(): ?string
+    {
+        return $this->zip;
+    }
+
+    public function setZip(?string $zip): void
+    {
+        $this->zip = $zip;
+    }
+
+    public function getGeo(): ?GeoPoint
+    {
+        return $this->geo;
+    }
+
+    public function setGeo(?GeoPoint $geo): void
+    {
+        $this->geo = $geo;
+    }
+}
+
+#[Entity(table: 'contacts')]
+class Contact
+{
+    #[Column(type: 'int', primary: true, generated: true)]
+    private ?int $id = null;
+
+    #[Column(type: 'string', length: 100)]
+    private string $name = '';
+
+    #[Embedded(prefix: 'home')]
+    private ?Address $home = null;
+
+    #[Embedded]
+    private ?Address $work = null;
+
+    public function __construct(string $name = '', ?Address $home = null, ?Address $work = null)
+    {
+        $this->name = $name;
+        $this->home = $home;
+        $this->work = $work;
+    }
+
+    public function getId(): ?int
+    {
+        return $this->id;
+    }
+
+    public function getName(): string
+    {
+        return $this->name;
+    }
+
+    public function setName(string $name): void
+    {
+        $this->name = $name;
+    }
+
+    public function getHome(): ?Address
+    {
+        return $this->home;
+    }
+
+    public function getWork(): ?Address
+    {
+        return $this->work;
+    }
 }

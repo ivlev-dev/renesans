@@ -161,7 +161,9 @@ final class Logger implements LoggerInterface
                 continue;
             }
 
-            $replacements[$placeholder] = $this->stringify($value, $seen);
+            $replacements[$placeholder] = ValueNormalizer::isSensitiveKey($key)
+                ? ValueNormalizer::REDACTED
+                : $this->stringify($value, $seen);
         }
 
         if ($replacements === []) {

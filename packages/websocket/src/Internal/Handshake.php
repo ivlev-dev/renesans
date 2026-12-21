@@ -125,4 +125,107 @@ final class Handshake
 
         return null;
     }
+
+    public static function normalizeOrigin(string $origin): ?string
+    {
+        $origin = \trim($origin);
+
+        if ($origin === '' || $origin === 'null' || \preg_match('/[\x00-\x20\x7F]/', $origin) === 1) {
+            return null;
+        }
+
+        $parts = \parse_url($origin);
+
+        if (!\is_array($parts) || !isset($parts['scheme'], $parts['host'])) {
+            return null;
+        }
+
+        if (\array_key_exists('user', $parts)
+            || \array_key_exists('pass', $parts)
+            || \array_key_exists('query', $parts)
+            || \array_key_exists('fragment', $parts)
+        ) {
+            return null;
+        }
+
+        if (isset($parts['path']) && $parts['path'] !== '' && $parts['path'] !== '/') {
+            return null;
+        }
+
+        $scheme = \strtolower((string) $parts['scheme']);
+        $host = \strtolower((string) $parts['host']);
+
+        if (!\in_array($scheme, ['http', 'https', 'ws', 'wss'], true) || $host === '') {
+            return null;
+        }
+
+        if (\preg_match('/[\x00-\x20\x7F\/]/', $host) === 1) {
+            return null;
+        }
+
+        if (\str_contains($host, ':') && !\str_starts_with($host, '[')) {
+            $host = '[' . $host . ']';
+        }
+
+        $port = isset($parts['port']) ? (int) $parts['port'] : null;
+
+        if ($port !== null) {
+            if ($port < 1) {
+                return null;
+            }
+
+            $defaultPort = ($scheme === 'http' || $scheme === 'ws') ? 80 : 443;
+
+            if ($port === $defaultPort) {
+                $port = null;
+            }
+        }
+
+        return $scheme . '://' . $host . ($port !== null ? ':' . $port : '');
+    }
+
+    public static function originMatchesHost(string $normalizedOrigin, string $hostHeader): bool
+    {
+        $hostHeader = \trim($hostHeader);
+
+        if ($hostHeader === '' || \strcspn($hostHeader, ' \t\r\n\/?#@') !== \strlen($hostHeader)) {
+            return false;
+        }
+
+        $parts = \parse_url('http://' . $hostHeader);
+
+        if (!\is_array($parts) || !isset($parts['host'])) {
+            return false;
+        }
+
+        $originParts = \parse_url($normalizedOrigin);
+
+        if (!\is_array($originParts) || !isset($originParts['scheme'], $originParts['host'])) {
+            return false;
+        }
+
+        $host = \strtolower((string) $parts['host']);
+
+        if (\str_contains($host, ':') && !\str_starts_with($host, '[')) {
+            $host = '[' . $host . ']';
+        }
+
+        if ($host !== \strtolower((string) $originParts['host'])) {
+            return false;
+        }
+
+        $originPort = isset($originParts['port']) ? (int) $originParts['port'] : null;
+        $hostPort = isset($parts['port']) ? (int) $parts['port'] : null;
+
+        if ($hostPort === null) {
+            return $originPort === null;
+        }
+
+        if ($originPort === null) {
+            $scheme = \strtolower((string) $originParts['scheme']);
+            $originPort = ($scheme === 'http' || $scheme === 'ws') ? 80 : 443;
+        }
+
+        return $hostPort === $originPort;
+    }
 }

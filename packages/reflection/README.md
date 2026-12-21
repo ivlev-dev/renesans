@@ -41,7 +41,7 @@ if ($class->hasAttribute(App\Attribute\Marker::class)) {
 }
 ```
 
-Без аргумента `new ReflectionCache()` используется только память.
+Без аргумента `new ReflectionCache()` используется только память. Второй аргумент `new ReflectionCache(?string $cacheDir = null, array $allowedClasses = [])` — явный список классов, объекты которых разрешено восстанавливать из сериализованных значений метаданных (по умолчанию `[]`). Скаляры, массивы и `enum` работают всегда; объекты других классов в значениях по умолчанию и аргументах атрибутов требуют указания класса в `$allowedClasses`, иначе декодирование отклоняется с `MetadataException` без инстанцирования объекта.
 
 ## API
 
@@ -66,6 +66,8 @@ if ($class->hasAttribute(App\Attribute\Marker::class)) {
 
 ## Файловый кэш
 
+- `ClassMetadata::fromArray()`, `MethodMetadata::fromArray()`, `PropertyMetadata::fromArray()`, `ParameterMetadata::fromArray()`, `FunctionMetadata::fromArray()`, `AttributeMetadata::fromArray()` принимают необязательный второй аргумент `array $allowedClasses = []`, который прокидывается в `ValueCodec` для сериализованных объектов.
+- `ReflectionCache::__construct()` принимает `$allowedClasses` и передаёт его в `fromArray()` при чтении файлов кэша; при недопустимом классе запись кэша считается повреждённой и перестраивается из рефлексии.
 - Кэшируется только метаданные классов; методы/свойства/функции при необходимости строятся заново и складываются в память.
 - Файл кэша — PHP-массив (`renesans_reflection_<sha256(key)>.php`), запись атомарная: временный файл + `rename()`.
 - Запись переиспользуется, только если совпадает версия формата, ключ, а также `mtime` и размер исходного файла класса. При изменении исходника кэш перестраивается.

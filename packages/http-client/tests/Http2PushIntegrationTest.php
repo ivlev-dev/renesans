@@ -21,6 +21,7 @@ use Renesans\Http\Message\Response;
 use Renesans\Http\PushRequest;
 use Renesans\Http2\ErrorCode;
 use Renesans\Http2\FrameType;
+use Renesans\Http2\RstStream;
 use Renesans\Http2\WindowUpdate;
 use Renesans\Server\ServerOptions;
 use Renesans\Server\TlsOptions;
@@ -371,6 +372,56 @@ final class Http2PushIntegrationTest extends HttpClientTestCase
 
         $this->expectException(HttpClientException::class);
         $client->sendRequest(new Request('GET', 'http://127.0.0.1:' . $server->getPort() . '/index'));
+    }
+
+    #[Test]
+    public function excessConcurrentPushPromisesAreRefusedWithoutBreakingMainResponse(): void
+    {
+        $refused = [];
+        $server = $this->startHttp2Server(function (Http2TestConnection $h2) use (&$refused): void {
+            $request = $h2->readRequest(2.0);
+
+            if ($request === null) {
+                return;
+            }
+
+            for ($index = 0; $index < 20; $index++) {
+                $h2->sendPushPromise(
+                    $request['streamId'],
+                    2 + $index * 2,
+                    $this->promiseHeaders($request['authority'], '/asset-' . $index),
+                );
+            }
+
+            $h2->sendResponse($request['streamId'], 200, [], 'main-body');
+
+            while (true) {
+                $frame = $h2->readFrame(0.5);
+
+                if ($frame === null) {
+                    break;
+                }
+
+                if ($frame->is(FrameType::RST_STREAM)) {
+                    $refused[] = $frame->streamId;
+                }
+            }
+        });
+
+        $pushes = 0;
+        $client = $this->createClient(new HttpClientOptions(h2c: true, http2Push: true));
+        $client->onPush(static function () use (&$pushes): void {
+            $pushes++;
+        });
+        $response = $client->sendRequest(new Request('GET', 'http://127.0.0.1:' . $server->getPort() . '/index'));
+
+        self::assertSame(200, $response->getStatusCode());
+        self::assertSame('main-body', (string) $response->getBody());
+        $this->waitUntil(static function () use (&$refused): bool {
+            return count($refused) === 4;
+        });
+        self::assertSame([34, 36, 38, 40], $refused);
+        self::assertSame(0, $pushes);
     }
 
     #[Test]

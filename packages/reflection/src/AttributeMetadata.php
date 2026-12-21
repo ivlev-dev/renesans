@@ -49,8 +49,9 @@ final class AttributeMetadata
 
     /**
      * @param array<string, mixed> $data
+     * @param array<array-key, mixed> $allowedClasses
      */
-    public static function fromArray(array $data): self
+    public static function fromArray(array $data, array $allowedClasses = []): self
     {
         $name = $data['name'] ?? null;
         if (!is_string($name) || $name === '') {
@@ -62,7 +63,7 @@ final class AttributeMetadata
             throw new MetadataException('Invalid AttributeMetadata arguments');
         }
 
-        $decoded = ValueCodec::decode($argumentsData);
+        $decoded = ValueCodec::decode($argumentsData, $allowedClasses);
         if (!is_array($decoded)) {
             throw new MetadataException('Invalid AttributeMetadata arguments');
         }

@@ -2,8 +2,7 @@
     "name": "renesans/features",
     "description": "Renesans feature flags with pluggable stores, context and gradual rollout",
     "type": "library",
-    "license": "proprietary",
-    "version": "0.1.0",
+    "license": "MIT",
     "require": {
         "php": "^8.6",
         "psr/log": "^3.0"
@@ -17,5 +16,10 @@
         "psr-4": {
             "Renesans\\Features\\Tests\\": "tests/"
         }
+    },
+    "suggest": {
+        "renesans/application": "FeaturesServiceProvider — опциональная интеграция с Application/ServiceProviderInterface",
+        "renesans/redis": "RedisFeatureStore — хранение флагов в Redis",
+        "renesans/database": "DatabaseFeatureStore — хранение флагов в БД"
     }
 }

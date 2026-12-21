@@ -1,0 +1,166 @@
+# Кэш PSR-6/PSR-16
+
+Пакет: [`renesans/cache`](../../packages/cache/README.md). Пространство имён `Renesans\Cache`.
+Корутино-безопасные хранилища в памяти, на файлах и в Redis, а также сервис-провайдер для
+`Application`. Обзор Redis-клиента — в [Redis](redis.md), краткий общий пример — в
+[Redis и кэш](redis-cache.md).
+
+## Быстрый старт
+
+```php
+<?php
+
+declare(strict_types=1);
+
+use Renesans\Cache\CacheItemPool;
+use Renesans\Cache\SimpleCache;
+use Renesans\Cache\Store\FileStore;
+use Renesans\Cache\Store\MemoryStore;
+use Renesans\Cache\Store\RedisStore;
+
+$fileStore = new FileStore(__DIR__ . '/var/cache', 'app');
+
+$simple = new SimpleCache($fileStore);
+$simple->set('user.1', ['name' => 'Alice'], 60);
+$value = $simple->get('user.1');
+$simple->has('user.1');
+
+$pool = new CacheItemPool(new MemoryStore());
+$item = $pool->getItem('stats');
+if (!$item->isHit()) {
+    $item->set(['visits' => 10])->expiresAfter(300);
+    $pool->save($item);
+}
+
+// композитный ключ/namespace на уровне хранилища
+$scoped = new SimpleCache($fileStore, namespace: 'http');
+```
+
+`SimpleCache` реализует PSR-16 (`get`, `set`, `delete`, `clear`, `has`, `getMultiple`, `setMultiple`,
+`deleteMultiple`). `$ttl` — `int` (секунды), `DateInterval` или `null`; нулевой/отрицательный TTL
+удаляет ключ и возвращает `true`. Ключи PSR-16 непустые, без `{}()/\@:`; ключи PSR-6 — только
+`A-Za-z0-9_.`. Нарушение — `InvalidArgumentException` (реализует PSR-исключения).
+
+`CacheItemPool` реализует PSR-6 (`getItem`, `getItems`, `hasItem`, `clear`, `deleteItem`,
+`deleteItems`, `save`, `saveDeferred`, `commit`). `CacheItem` даёт `getKey()`, `get()`, `isHit()`,
+`set()`, `expiresAt()`, `expiresAfter()`, `getExpiresAt()`, `isExpired()`, статический `hit()`.
+`save()` принимает только `CacheItem` этого пакета. `getOrSet(string $key, callable $factory,
+int|DateInterval|null $ttl = null)` выполняет single-flight: параллельные корутины с одним ключом
+ждут вычисление первой (рекурсивный вызов того же ключа из той же корутины — `LogicException`).
+`TagAwareCacheItemPool` добавляет теги: `saveWithTags($item, ['users'])`, `invalidateTag()`,
+`invalidateTags()`; индексы тегов обновляются read-modify-write (последняя запись побеждает).
+
+## Хранилища
+
+`StoreInterface`: `get(string $key): ?CacheEntry`, `set(string $key, mixed $value, ?float $expiresAt)`,
+`delete()`, `clear()`, `has()`. `BatchStoreInterface` (опциональное расширение) добавляет
+`getMany()`, `setMany()`, `deleteMany()`; сторонние store работают через последовательный fallback.
+`CacheEntry` — readonly `value` и `expiresAt`.
+
+- `MemoryStore` — массив в памяти процесса, ленивое удаление просроченных записей.
+- `FileStore(string $directory, string $namespace = 'renesans', string $extension = '.cache',
+  array $allowedClasses = [])` — каталог создаётся автоматически (новые `0700`), файлы `0600`,
+  имена — SHA-256 namespace + SHA-256 ключа, запись атомарная (temp + `rename`). `clear()` удаляет
+  только файлы своего namespace. Повреждённые файлы удаляются и считаются промахом.
+- `RedisStore(RedisClient $redis, string $prefix = 'renesans:cache:',
+  array $allowedClasses = [])` — ключ `prefix . sha256(key)`, TTL через `SET ... PX` (минимум 1 мс),
+  `clear()` через `SCAN MATCH` + пакетный `DEL`. Требует корутину.
+
+**Безопасность сериализации:** значения сериализуются PHP `serialize()`, но при чтении
+`unserialize()` получает только явный `allowedClasses` (по умолчанию `[]` — разрешены скаляры и
+массивы). Объекты/enum требуют перечисления классов в `allowedClasses`; недопустимый объект при
+записи отклоняется `CacheException`/`RedisStoreException`, при чтении повреждённый элемент
+удаляется и возвращается промах.
+
+## Сервис-провайдер
+
+```php
+use Renesans\Application\Application;
+use Renesans\Cache\CacheServiceProvider;
+use Renesans\Cache\SimpleCache;
+use Renesans\Config\Config;
+use Renesans\Config\Env;
+
+$app = new Application(__DIR__, new Config([
+    'cache' => [
+        'default' => 'files',
+        'prefix' => 'app:',
+        'stores' => [
+            'memory' => ['driver' => 'memory'],
+            'files' => ['driver' => 'file', 'path' => __DIR__ . '/var/cache'],
+            'redis' => [
+                'driver' => 'redis',
+                'connection' => ['host' => 'redis', 'port' => 6379, 'database' => 0],
+            ],
+        ],
+    ],
+]), new Env());
+
+$app->register(new CacheServiceProvider());
+$app->boot();
+
+$cache = $app->get(SimpleCache::class);
+$cache->set('key', 'value', 10);
+```
+
+Провайдер регистрирует `StoreInterface`, `CacheItemPoolInterface`, `CacheInterface`,
+`CacheItemPool`, `SimpleCache` и `cache.store.<name>`. `cache.default` должен существовать в
+`cache.stores`; `cache.prefix` — префикс по умолчанию (переопределяется `namespace` для file и
+`prefix` для redis). Для `redis` можно указать `connection` (массив или имя из `redis.connections`/
+секции `redis.*`), иначе используется зарегистрированный в контейнере `RedisClient` или секция
+`redis`. Созданные провайдером Redis-клиенты закрываются при `Application::shutdown()`.
+Некорректная конфигурация — `CacheException`.
+
+## Когда что использовать
+
+- `MemoryStore` — тесты, короткоживущие вычисления в одном процессе;
+- `FileStore` — один узел/общая ФС, кэш между перезапусками; права и namespace изолируют приложения;
+- `RedisStore` — несколько воркеров/инстансов, общий TTL-кэш; для ответов HTTP-сервера есть также
+  `Renesans\Http\Cache\ResponseCacheMiddleware`/`RedisResponseCacheStore`.
+
+## Ограничения
+
+- Кэш не является очередью/блокировкой: single-flight действует только внутри процесса;
+  для распределённой координации используйте Redis-локи/свой стор.
+- `FileStore`/`RedisStore` не разрешают произвольные классы по умолчанию — перечисляйте
+  `allowedClasses` явно и не кэшируйте непроверенные объекты.
+- `RedisStore::clear()` не агрессивнее `SCAN` + `DEL`, зависит от размера namespace и может быть
+  медленным на больших базах.
+- `FileStore::clear()` удаляет только свой namespace; чужие файлы не трогает.
+- Нет тегов в PSR-6-интерфейсе: теги доступны только через `TagAwareCacheItemPool`, индексы не
+  атомарны при конкурентной записи из нескольких процессов.
+- TTL в `FileStore` проверяется при чтении; фоновой сборки мусора нет (выполняйте очистку
+  каталога/периодический `clear()` по расписанию).
+- `ExpiresAt`/`DateTimeInterface` поддерживаются, но точность TTL в Redis — миллисекунды, в
+  файловом хранилище — секунды/микросекунды PHP.
+
+## Тесты
+
+```bash
+docker compose exec -T php ./vendor/bin/phpunit --testsuite Cache
+docker compose exec -T php ./vendor/bin/phpstan analyse --memory-limit=1G packages/cache
+```
+
+## Батчи, теги, single-flight и безопасность
+
+- **Батчи:** `BatchStoreInterface extends StoreInterface` (`getMany`, `setMany`, `deleteMany`);
+  `MemoryStore`, `FileStore`, `RedisStore` его реализуют (Redis — `MGET` чанками по 256, `MSET`
+  без TTL, pipeline `SET ... PX` при смешанных TTL, `DEL` чанками). `CacheItemPool::getItems()/
+  deleteItems()/commit()` и `SimpleCache::getMultiple/setMultiple/deleteMultiple` используют
+  батчи; для legacy-сторов/`StoreInterface` работает последовательный fallback.
+- **Безопасная сериализация:** `FileStore`/`RedisStore` по умолчанию принимают только скаляры и
+  массивы (`allowedClasses = []`). Объекты/enum разрешаются только явным списком в конструкторе
+  или ключом `allowed_classes` в `CacheServiceProvider`; недопустимые/повреждённые записи не
+  инстанцируются и удаляются. Каталоги `FileStore` создаются `0700`, файлы `0600` (атомарная
+  запись temp+rename).
+- **Теги:** `TagAwareCacheItemPool` — PSR-6 декоратор: `saveWithTags($key, $value, $ttl, $tags)`,
+  `invalidateTag()`, `invalidateTags()`; хранит обратный индекс и очищает связи при
+  пересохранении/удалении. `saveDeferred`/`commit` теги не переносят.
+- **Single-flight:** `CacheItemPool::getOrSet($key, $factory, $ttl = null)` объединяет
+  конкурентные вызовы одного ключа в процессе/воркере (ожидание через корутины), ошибка
+  пробрасывается ожидающим, рекурсивный вызов — `LogicException`. Работает в пределах одного
+  процесса, не межворкерно.
+- **HTTP response cache:** `ResponseCacheMiddleware` принимает `ResponseCacheStoreInterface`.
+  `MemoryResponseCacheStore` — O(1) LRU (двусвязный список + map, `Vary`-бакеты, TTL,
+  `expiredCount`/`evictionCount`), `RedisResponseCacheStore` — общий кеш для нескольких воркеров
+  (`SCAN`, zset-LRU, лимит записей). `packages/http/composer.json` зависит от `renesans/redis`.

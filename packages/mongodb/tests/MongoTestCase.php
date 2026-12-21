@@ -16,6 +16,8 @@ use function Renesans\Coroutine\await;
 
 abstract class MongoTestCase extends TestCase
 {
+    private static ?bool $mongoAvailable = null;
+
     protected EventLoop $loop;
 
     /** @var list<MongoClient> */
@@ -25,6 +27,10 @@ abstract class MongoTestCase extends TestCase
 
     protected function setUp(): void
     {
+        if (!self::isMongoAvailable()) {
+            $this->markTestSkipped('MongoDB server is not available');
+        }
+
         $this->loop = new EventLoop();
         Loop::set($this->loop);
         $this->clients = [];
@@ -36,6 +42,10 @@ abstract class MongoTestCase extends TestCase
 
     protected function tearDown(): void
     {
+        if (!isset($this->loop)) {
+            return;
+        }
+
         $database = $this->database;
 
         foreach ($this->clients as $client) {
@@ -144,5 +154,28 @@ abstract class MongoTestCase extends TestCase
         }
 
         return $value;
+    }
+
+    private static function isMongoAvailable(): bool
+    {
+        if (self::$mongoAvailable !== null) {
+            return self::$mongoAvailable;
+        }
+
+        $host = self::env('MONGO_HOST', 'mongo');
+        $port = (int) self::env('MONGO_PORT', '27017');
+        $address = \sprintf('tcp://%s:%d', \str_contains($host, ':') ? '[' . $host . ']' : $host, $port);
+        $stream = @\stream_socket_client($address, $errno, $errstr, 0.25);
+
+        if ($stream === false) {
+            self::$mongoAvailable = false;
+
+            return false;
+        }
+
+        @\fclose($stream);
+        self::$mongoAvailable = true;
+
+        return true;
     }
 }

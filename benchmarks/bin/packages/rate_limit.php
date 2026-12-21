@@ -342,13 +342,19 @@ $runBench(
 );
 
 $redisHost = getenv('REDIS_HOST') ?: 'redis';
+$redisPassword = getenv('REDIS_PASSWORD');
+$redisSkipReason = !is_string($redisHost) || $redisHost === ''
+    ? 'REDIS_HOST is not configured; RedisRateLimitStore is network-bound'
+    : (!is_string($redisPassword) || $redisPassword === ''
+        ? 'REDIS_PASSWORD is not configured; Redis requires AUTH (set it in .env)'
+        : null);
 
-if (!is_string($redisHost) || $redisHost === '') {
+if ($redisSkipReason !== null) {
     $emit([
         'benchmark' => 'redis_rate_limit_fixed_attempt',
         'package' => 'rate-limit',
         'skipped' => true,
-        'reason' => 'REDIS_HOST is not configured; RedisRateLimitStore is network-bound',
+        'reason' => $redisSkipReason,
         'notes' => 'Run inside benchmarks compose network to measure real Redis round-trips',
     ]);
 } else {
@@ -358,7 +364,7 @@ if (!is_string($redisHost) || $redisHost === '') {
     $client = new RedisClient(new RedisOptions(
         host: $redisHost,
         port: (int) (getenv('REDIS_PORT') ?: 6379),
-        password: (string) (getenv('REDIS_PASSWORD') ?: ''),
+        password: (string) $redisPassword,
         database: (int) (getenv('REDIS_DB') ?: 15),
         clientName: 'renesans-rate-limit-bench',
     ), null, $loop);

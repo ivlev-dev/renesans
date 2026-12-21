@@ -2,10 +2,10 @@
     "name": "renesans/database-postgres",
     "description": "Renesans coroutine-aware PostgreSQL wire protocol v3 driver",
     "type": "library",
-    "license": "proprietary",
-    "version": "0.1.0",
+    "license": "MIT",
     "require": {
         "php": "^8.6",
+        "ext-openssl": "*",
         "renesans/coroutine": "^0.1.0",
         "renesans/database": "^0.1.0",
         "renesans/event-loop": "^0.1.0"

@@ -7,7 +7,9 @@ namespace Renesans\Testing\Tests;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 use Renesans\Jwt\Exception\ExpiredTokenException;
+use Renesans\Jwt\Exception\InvalidClaimException;
 use Renesans\Jwt\Exception\SignatureException;
+use Renesans\Jwt\JwtValidationOptions;
 use Renesans\RateLimit\InMemoryRateLimitStore;
 use Renesans\RateLimit\RateLimitAlgorithm;
 use Renesans\RateLimit\RateLimitRule;
@@ -20,10 +22,11 @@ final class JwtAndRateLimitTest extends TestCase
     public function jwtHelperIssuesAndValidatesTokensWithFixedClock(): void
     {
         $clock = new TestClock(1000);
-        $helper = new JwtTestHelper($clock, 'secret-a');
+        $secret = 'secret-a-0123456789abcdef0123456789abcdef';
+        $helper = new JwtTestHelper($clock, $secret);
 
         self::assertSame($clock, $helper->clock());
-        self::assertSame('secret-a', $helper->secret());
+        self::assertSame($secret, $helper->secret());
 
         $token = $helper->token('u-1', ['role' => 'admin'], 60);
         $jwt = $helper->decode($token);
@@ -58,23 +61,67 @@ final class JwtAndRateLimitTest extends TestCase
         self::assertSame('editor', $issuedJwt->getClaim('role'));
         self::assertSame($clock->now() + 30, $issuedJwt->getExpiration());
 
-        $claims = $helper->issue(['custom' => 'value']);
+        $claims = $helper->issue(['custom' => 'value'], null, 60);
         self::assertSame('value', $helper->decode($claims)->getClaim('custom'));
+
+        $withoutExpiration = $helper->issue(['custom' => 'no-exp']);
+        try {
+            $helper->decode($withoutExpiration);
+            self::fail('Expected InvalidClaimException for missing exp');
+        } catch (InvalidClaimException) {
+            self::addToAssertionCount(1);
+        }
+        self::assertSame(
+            'no-exp',
+            $helper->decode($withoutExpiration, new JwtValidationOptions(requireExpiration: false))->getClaim('custom'),
+        );
+    }
+
+    #[Test]
+    public function jwtHelperDefaultSecretMeetsMinimumLengthAndRequiresExpiration(): void
+    {
+        $clock = new TestClock(1000);
+        $helper = new JwtTestHelper($clock);
+
+        self::assertGreaterThanOrEqual(32, strlen($helper->secret()));
+
+        $token = $helper->token('u-1');
+        self::assertSame('u-1', $helper->decode($token)->getSubject());
+
+        $withoutExpiration = $helper->issue(['sub' => 'u-2']);
+        try {
+            $helper->decode($withoutExpiration);
+            self::fail('Expected InvalidClaimException for missing exp');
+        } catch (InvalidClaimException) {
+            self::addToAssertionCount(1);
+        }
+        self::assertSame(
+            'u-2',
+            $helper->decode($withoutExpiration, new JwtValidationOptions(requireExpiration: false))->getSubject(),
+        );
     }
 
     #[Test]
     public function jwtHelperSupportsCustomOptionsAndRejectsForeignSignatures(): void
     {
         $clock = new TestClock(5000);
-        $helper = new JwtTestHelper($clock, 'first-secret');
+        $firstSecret = 'first-secret-0123456789abcdef0123456789abcdef';
+        $secondSecret = 'second-secret-0123456789abcdef0123456789abcdef';
+        $otherSecret = 'other-secret-0123456789abcdef0123456789abcdef';
+        $helper = new JwtTestHelper($clock, $firstSecret);
         $token = $helper->token('u-1');
 
         $managerWithOptions = $helper->manager(\Renesans\Jwt\JwtOptions::withClock(
             $clock->toClosure(),
             issuer: 'https://issuer.test',
             audience: 'api',
-        ), 'second-secret');
-        $signed = $managerWithOptions->issue(['sub' => 'u-2', 'iss' => 'https://issuer.test', 'aud' => 'api']);
+        ), $secondSecret);
+        $signed = $managerWithOptions->issue([
+            'sub' => 'u-2',
+            'iss' => 'https://issuer.test',
+            'aud' => 'api',
+            'exp' => $clock->now() + 60,
+        ]);
 
         try {
             $helper->manager()->validate($signed);
@@ -87,11 +134,11 @@ final class JwtAndRateLimitTest extends TestCase
             $clock->toClosure(),
             issuer: 'https://issuer.test',
             audience: 'api',
-        ), 'second-secret')->validate($signed);
+        ), $secondSecret)->validate($signed);
         self::assertSame('u-2', $validated->getSubject());
         self::assertSame('u-1', $helper->decode($token)->getSubject());
-        self::assertSame('first-secret', $helper->key()->secret());
-        self::assertSame('other', $helper->key('other')->secret());
+        self::assertSame($firstSecret, $helper->key()->secret());
+        self::assertSame($otherSecret, $helper->key($otherSecret)->secret());
     }
 
     #[Test]

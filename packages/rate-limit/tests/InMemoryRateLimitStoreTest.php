@@ -488,4 +488,134 @@ final class InMemoryRateLimitStoreTest extends TestCase
         $this->expectException(InvalidRateLimitException::class);
         $negativeLimiter->attempt('key', 1, 60);
     }
+
+    #[Test]
+    public function inMemoryStoreEvictsLeastRecentlyUsedKeysWhenLimitReached(): void
+    {
+        $store = new InMemoryRateLimitStore(null, 2);
+        $rule = new RateLimitRule('lru', 1, 60);
+
+        self::assertTrue($store->attempt($rule, 'a', 120)->isAllowed());
+        self::assertTrue($store->attempt($rule, 'b', 120)->isAllowed());
+        self::assertFalse($store->peek($rule, 'a', 120)->isAllowed());
+        self::assertTrue($store->attempt($rule, 'c', 120)->isAllowed());
+
+        self::assertFalse($store->attempt($rule, 'a', 120)->isAllowed());
+        self::assertTrue($store->attempt($rule, 'b', 120)->isAllowed());
+        self::assertFalse($store->attempt($rule, 'a', 120)->isAllowed());
+
+        $lruProperty = new \ReflectionProperty(InMemoryRateLimitStore::class, 'lru');
+        $lru = $lruProperty->getValue($store);
+        self::assertIsArray($lru);
+        self::assertLessThanOrEqual(2, \count($lru));
+    }
+
+    #[Test]
+    public function inMemoryStoreLazilyAndPeriodicallyEvictsExpiredKeys(): void
+    {
+        $store = new InMemoryRateLimitStore(null, 1000);
+        $rule = new RateLimitRule('ttl', 2, 60);
+
+        for ($index = 0; $index < 254; $index++) {
+            self::assertTrue($store->attempt($rule, 'key-' . $index, 120)->isAllowed());
+        }
+
+        $fixedUsedProperty = new \ReflectionProperty(InMemoryRateLimitStore::class, 'fixedUsed');
+        self::assertIsArray($fixedUsedProperty->getValue($store));
+        self::assertCount(254, $fixedUsedProperty->getValue($store));
+
+        $lazy = $store->peek($rule, 'key-0', 200);
+        self::assertTrue($lazy->isAllowed());
+        self::assertSame(2, $lazy->remaining);
+        self::assertCount(253, $fixedUsedProperty->getValue($store));
+
+        $trigger = $store->attempt($rule, 'trigger', 200);
+        self::assertTrue($trigger->isAllowed());
+        self::assertSame(1, $trigger->used);
+
+        $fixedUsed = $fixedUsedProperty->getValue($store);
+        self::assertIsArray($fixedUsed);
+        self::assertArrayHasKey('trigger', $fixedUsed);
+        self::assertCount(1, $fixedUsed);
+    }
+
+    #[Test]
+    public function slidingWindowAggregatesEntriesAndPreservesOutOfOrderSemantics(): void
+    {
+        $store = new InMemoryRateLimitStore();
+        $aggregateRule = new RateLimitRule('agg', 10, 60, RateLimitAlgorithm::SlidingWindow, 2);
+
+        for ($index = 0; $index < 5; $index++) {
+            $allowed = $store->attempt($aggregateRule, 'agg-key', 100);
+            self::assertTrue($allowed->isAllowed());
+            self::assertSame(($index + 1) * 2, $allowed->used);
+            self::assertSame(10 - (($index + 1) * 2), $allowed->remaining);
+            self::assertSame(160, $allowed->resetAt);
+        }
+
+        $denied = $store->attempt($aggregateRule, 'agg-key', 100);
+        self::assertFalse($denied->isAllowed());
+        self::assertSame(10, $denied->used);
+
+        $slidingProperty = new \ReflectionProperty(InMemoryRateLimitStore::class, 'sliding');
+        $sliding = $slidingProperty->getValue($store);
+        self::assertIsArray($sliding);
+        $state = $sliding['agg-key'] ?? null;
+        self::assertIsArray($state);
+        self::assertIsArray($state['entries'] ?? null);
+        self::assertCount(1, $state['entries']);
+
+        $outOfOrder = new RateLimitRule('ordered-cost', 6, 60, RateLimitAlgorithm::SlidingWindow, 2);
+
+        $first = $store->attempt($outOfOrder, 'ordered', 150);
+        self::assertTrue($first->isAllowed());
+        self::assertSame(2, $first->used);
+        self::assertSame(210, $first->resetAt);
+
+        $second = $store->attempt($outOfOrder, 'ordered', 100);
+        self::assertTrue($second->isAllowed());
+        self::assertSame(4, $second->used);
+        self::assertSame(160, $second->resetAt);
+
+        $third = $store->attempt($outOfOrder, 'ordered', 120);
+        self::assertTrue($third->isAllowed());
+        self::assertSame(6, $third->used);
+        self::assertSame(160, $third->resetAt);
+
+        $blocked = $store->attempt($outOfOrder, 'ordered', 120);
+        self::assertFalse($blocked->isAllowed());
+        self::assertSame(40, $blocked->retryAfter);
+
+        $peek = $store->peek($outOfOrder, 'ordered', 170);
+        self::assertTrue($peek->isAllowed());
+        self::assertSame(4, $peek->used);
+        self::assertSame(2, $peek->remaining);
+        self::assertSame(180, $peek->resetAt);
+    }
+
+    #[Test]
+    public function slidingWindowAdvancesHeadPointerInConstantTimeForMonotonicTimestamps(): void
+    {
+        $store = new InMemoryRateLimitStore();
+        $rule = new RateLimitRule('stream', 1000, 1000, RateLimitAlgorithm::SlidingWindow);
+
+        for ($index = 0; $index < 1000; $index++) {
+            $result = $store->attempt($rule, 'stream-key', 1000 + $index);
+            self::assertTrue($result->isAllowed());
+            self::assertSame($index + 1, $result->used);
+        }
+
+        $next = $store->attempt($rule, 'stream-key', 2000);
+        self::assertTrue($next->isAllowed());
+        self::assertSame(1000, $next->used);
+        self::assertSame(0, $next->remaining);
+        self::assertSame(2001, $next->resetAt);
+    }
+
+    #[Test]
+    public function rejectsInvalidMaxKeys(): void
+    {
+        $this->expectException(InvalidRateLimitException::class);
+        new InMemoryRateLimitStore(null, 0);
+    }
 }

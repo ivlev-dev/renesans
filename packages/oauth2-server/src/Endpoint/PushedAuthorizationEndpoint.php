@@ -168,7 +168,11 @@ final class PushedAuthorizationEndpoint implements RequestHandlerInterface
                 throw new InvalidRequestException('Invalid code_challenge');
             }
 
-            $resolvedMethod = $method ?? Pkce::METHOD_PLAIN;
+            if ($method === null) {
+                throw new InvalidRequestException('code_challenge_method is required');
+            }
+
+            $resolvedMethod = $method;
 
             if (!Pkce::isValidMethod($resolvedMethod)) {
                 throw new InvalidRequestException('Unsupported code_challenge_method');

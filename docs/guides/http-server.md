@@ -252,10 +252,13 @@ HTTP/2 работает через ALPN `h2` поверх TLS, h2c prior knowled
 ## Лимиты и таймауты
 
 `HttpServerOptions`: `maxRequestLineBytes` (8192), `maxHeaderBytes` (65536), `maxHeaderCount` (100),
-`maxBodyBytes` (16 MiB), `keepAliveTimeout` (0.0), `readChunkSize` (8192), `includeDateHeader` (true),
+`maxBodyBytes` (16 MiB), `keepAliveTimeout` (30.0), `readChunkSize` (8192), `includeDateHeader` (true),
 `http2Enabled` (true), `http2MaxConcurrentStreams` (100), `http2MaxFrameSize` (16384),
-`http2InitialWindowSize` (65535), `compression` (`new CompressionOptions()`). Неверные значения
-отклоняются `InvalidArgumentException`.
+`http2InitialWindowSize` (65535), `compression` (`new CompressionOptions()`),
+`requestHeaderTimeout` (10.0), `requestBodyTimeout` (30.0), `maxLeadingEmptyLines` (8). Неверные
+значения отклоняются `InvalidArgumentException`. Дополнительно `RequestScopeInterface` задаёт границу
+scope на каждый запрос/HTTP/2-поток (`setRequestScope()`); в `HttpKernel` по умолчанию используется
+`ContainerRequestScope` с `Container::withScope()`.
 
 ## HTTP-клиент
 
@@ -292,3 +295,32 @@ $client->close();
 Клиент поддерживает пул keep-alive, редиректы, gzip/deflate/br/zstd, h2c, ALPN `h2`, server push
 (`http2Push` + `setPushHandler()`), потоковые запросы/ответы и PSR-18-исключения. Вне корутины он
 сам прокручивает event loop. Подробности — в [`packages/http-client/README.md`](../../packages/http-client/README.md).
+
+## Прикладной HTTP API и связанные возможности
+
+- Роутер: группы/префиксы, именованные маршруты и генерация URL, per-route middleware,
+  контроллеры, резолв аргументов/DTO/валидация, content negotiation, Problem Details,
+  CORS, `multipart/form-data`, версионирование/депрекации, upgrade через middleware — в
+  [`http-api.md`](http-api.md).
+- Страницы ошибок dev/production, профайлер запросов/debug toolbar, maintenance mode — в
+  [`dev-tools.md`](dev-tools.md).
+- Runtime-валидация запросов/ответов по OpenAPI 3.1 — в [`openapi.md`](openapi.md).
+- **Таймауты/защита от slowloris:** по умолчанию `readTimeout=15s`, `writeTimeout=30s`,
+  `idleTimeout=60s` (`ServerOptions`), `keepAliveTimeout=30s`, `requestHeaderTimeout=10s`,
+  `requestBodyTimeout=30s`, `maxLeadingEmptyLines=8` (`HttpServerOptions`). Абсолютный deadline
+  распространяется на request line, заголовки, тело, chunked-размеры, trailers и дренаж; при
+  незавершённом теле после ответа keep-alive-соединение закрывается. Явный `0.0` в `Connection`/
+  `ConnectionReader` отключает таймаут, `null` — использует серверный дефолт.
+- **Backpressure HTTP/2:** `WINDOW_UPDATE` отправляется по мере потребления тела приложением
+  (connection/stream watermark, объединение обновлений), `FrameParser` инкрементальный (без
+  повторного сканирования фрагментов), есть frame/header timeouts и лимит CONTINUATION.
+- **Upgrade и middleware:** WebSocket/HTTP Upgrade проходит через глобальные PSR-15 middleware
+  (`use()`), может быть отклонён до `101`; новый контракт — `UpgradeHandlerInterface` +
+  `UpgradeContext::afterUpgrade()`, legacy `onUpgrade(callable)` сохранён.
+- **Request scope и события:** каждый HTTP/1 keep-alive запрос, каждый HTTP/2 stream и
+  upgrade-handshake выполняются в `Container::withScope()`; lifecycle-события
+  `RequestReceived`/`RequestHandled`/`RequestFailed` публикуются для обычных запросов (не для
+  upgrade), ошибки проходят через `ErrorHandlingHandler` внутри pipeline.
+- **Лимиты:** `maxBodyBytes` (16 MiB по умолчанию), `maxHeaderBytes`, `maxHeaderCount`,
+  `maxChunkSize`, `maxConnections`, `http2MaxConcurrentStreams`, `http2MaxFrameSize` и др. в
+  `HttpServerOptions`/`ServerOptions`; полный набор пробрасывается через `HttpKernel`.

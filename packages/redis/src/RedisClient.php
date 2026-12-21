@@ -4,11 +4,17 @@ declare(strict_types=1);
 
 namespace Renesans\Redis;
 
+use Closure;
 use Renesans\EventLoop\EventLoop;
 
 final class RedisClient
 {
     private readonly RedisPool $pool;
+
+    /**
+     * @var (Closure(string, Closure(): mixed): mixed)|null
+     */
+    private ?Closure $commandWrapper = null;
 
     public function __construct(
         RedisOptions|RedisPool $target,
@@ -20,10 +26,23 @@ final class RedisClient
             : new RedisPool($target, $poolOptions, $loop);
     }
 
+    /**
+     * @param (callable(string, callable(): mixed): mixed)|null $wrapper
+     */
+    public function setCommandWrapper(?callable $wrapper): self
+    {
+        $this->commandWrapper = $wrapper === null ? null : Closure::fromCallable($wrapper);
+
+        return $this;
+    }
+
     public function command(string $name, mixed ...$args): mixed
     {
-        return $this->pool->withConnection(
-            static fn(RedisConnection $connection): mixed => $connection->command($name, ...$args),
+        return $this->execute(
+            $name,
+            fn (): mixed => $this->pool->withConnection(
+                static fn (RedisConnection $connection): mixed => $connection->command($name, ...$args),
+            ),
         );
     }
 
@@ -419,9 +438,14 @@ final class RedisClient
      */
     public function pipeline(array $commands): array
     {
-        return $this->pool->withConnection(
-            static fn(RedisConnection $connection): array => $connection->pipeline($commands),
+        $result = $this->execute(
+            'PIPELINE',
+            fn (): array => $this->pool->withConnection(
+                static fn (RedisConnection $connection): array => $connection->pipeline($commands),
+            ),
         );
+
+        return array_values($result);
     }
 
     /**
@@ -430,9 +454,14 @@ final class RedisClient
      */
     public function multi(callable $callback): array
     {
-        return $this->pool->withConnection(
-            static fn(RedisConnection $connection): array => $connection->multi($callback),
+        $result = $this->execute(
+            'MULTI',
+            fn (): array => $this->pool->withConnection(
+                static fn (RedisConnection $connection): array => $connection->multi($callback),
+            ),
         );
+
+        return array_values($result);
     }
 
     /**
@@ -441,14 +470,16 @@ final class RedisClient
      */
     public function subscribe(array $channels, callable $callback): void
     {
-        $connection = $this->pool->acquire();
+        $this->execute('SUBSCRIBE', function () use ($channels, $callback): void {
+            $connection = $this->pool->acquire();
 
-        try {
-            $connection->subscribe($channels, $callback);
-        } finally {
-            $connection->close();
-            $this->pool->release($connection);
-        }
+            try {
+                $connection->subscribe($channels, $callback);
+            } finally {
+                $connection->close();
+                $this->pool->release($connection);
+            }
+        });
     }
 
     public function close(): void
@@ -459,6 +490,25 @@ final class RedisClient
     public function getPool(): RedisPool
     {
         return $this->pool;
+    }
+
+    /**
+     * @template T
+     * @param callable(): T $operation
+     * @return T
+     */
+    private function execute(string $name, callable $operation): mixed
+    {
+        $wrapper = $this->commandWrapper;
+
+        if ($wrapper === null) {
+            return $operation();
+        }
+
+        /** @var T $result */
+        $result = $wrapper($name, Closure::fromCallable($operation));
+
+        return $result;
     }
 
     private function normalizeNullableString(mixed $value): ?string

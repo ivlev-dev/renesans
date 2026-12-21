@@ -6,7 +6,6 @@ namespace Renesans\Validation\Attribute;
 
 use Attribute;
 use Renesans\Validation\ConstraintInterface;
-use Renesans\Validation\Internal\MessageFormatter;
 use Renesans\Validation\ValidationContext;
 
 #[Attribute(Attribute::TARGET_PROPERTY | Attribute::IS_REPEATABLE)]
@@ -28,9 +27,13 @@ final readonly class Uuid implements ConstraintInterface
             return;
         }
 
-        $message = MessageFormatter::format($this->message ?? 'This value is not a valid UUID.', [
-            'value' => $value,
-        ]);
+        $message = $context->message(
+            'uuid',
+            $this->message,
+            'This value is not a valid UUID.',
+            ['value' => $value],
+            $path,
+        );
         $context->addViolation($path, $message, 'uuid', $value, self::class);
     }
 }

@@ -275,20 +275,36 @@ final class Http2ResponseSender
                 }
             }
 
-            $window = \min($this->connectionSendWindow, $stream->sendWindow);
-
-            if ($window <= 0) {
+            if ($this->connectionSendWindow <= 0 || $stream->sendWindow <= 0) {
                 continue;
             }
 
-            $remaining = $length - $offset;
-            $size = \min($remaining, $this->writer->getPeerMaxFrameSize(), $window);
-            $chunk = ($offset === 0 && $size === $length) ? $data : \substr($data, $offset, $size);
-            $offset += $size;
-            $this->connectionSendWindow -= $size;
-            $stream->sendWindow -= $size;
-            $flags = ($last && $offset >= $length) ? Flags::END_STREAM : 0;
-            $this->writer->writeDataFrame($stream->id, $flags, $chunk);
+            $this->writer->lockHeaders();
+
+            try {
+                while ($offset < $length) {
+                    if (!$this->streamWritable($stream)) {
+                        return false;
+                    }
+
+                    $window = \min($this->connectionSendWindow, $stream->sendWindow);
+
+                    if ($window <= 0) {
+                        break;
+                    }
+
+                    $remaining = $length - $offset;
+                    $size = \min($remaining, $this->writer->getPeerMaxFrameSize(), $window);
+                    $chunk = ($offset === 0 && $size === $length) ? $data : \substr($data, $offset, $size);
+                    $offset += $size;
+                    $this->connectionSendWindow -= $size;
+                    $stream->sendWindow -= $size;
+                    $flags = ($last && $offset >= $length) ? Flags::END_STREAM : 0;
+                    $this->writer->writeDataFrameLocked($stream->id, $flags, $chunk);
+                }
+            } finally {
+                $this->writer->unlockHeaders();
+            }
         }
 
         if ($length === 0 && $last) {

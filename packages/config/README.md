@@ -68,9 +68,22 @@ ENV);
 - Интерполяция `$VAR` и `${VAR}` в неэкранированных значениях и двойных кавычках использует только ранее объявленные в этом файле переменные; в одинарных кавычках интерполяции нет. Неизвестные переменные остаются как есть.
 - Дубликаты ключей: побеждает последнее значение. Невалидные строки и ключи — `ConfigException`.
 
+## Кэш конфигурации
+
+[`ConfigCache`](src/ConfigCache.php) компилирует итоговый массив `Config` в один PHP-файл, чтобы не перечитывать и не исполнять `config/*.php` при каждом запуске:
+
+- `ConfigCache::defaultPath(string $basePath): string` — путь по умолчанию `storage/cache/config.php`.
+- `ConfigCache::compile(string $configDirectory, ?Env $env, string $cachePath): array` — загружает каталог и записывает кэш вместе с хэшами исходников.
+- `ConfigCache::store(Config $config, string $cachePath, ?array $sources = null): void` и `ConfigCache::storeCompiled(Config $config, string $cachePath, string $configDirectory): void` — атомарная запись (через временный файл и `rename`).
+- `ConfigCache::load(string $cachePath): Config` — загрузка `Config` из кэша; отсутствие/повреждение формата — `ConfigException`.
+- `ConfigCache::loadIfFresh(string $cachePath, string $configDirectory): ?Config` — загрузка только если набор и содержимое `config/*.php` не изменились; иначе `null`.
+- `ConfigCache::isFresh(string $cachePath, string $configDirectory): bool`, `exists(string $cachePath): bool`, `clear(string $cachePath): bool` — проверка свежести, наличия и удаление кэша.
+
+Замыкания и ресурсы сериализовать нельзя: `store()`/`compile()` бросают `ConfigException` с путём до проблемного ключа (например, `app.factory`). Значения конфигурации фиксируются на момент компиляции, поэтому после изменения `.env` кэш нужно пересобрать (`config:cache`) или очистить (`config:clear`).
+
 ## Интеграция
 
-Используется в [`renesans/application`](../application/README.md), [`renesans/console`](../console/README.md), [`renesans/logger`](../logger/README.md) и [`renesans/cache`](../cache/README.md). В `Application` файл `.env` в `basePath` подмешивается к окружению без перезаписи уже существующих переменных, а каталог `config/` загружается автоматически, если готовая `Config` не передана.
+Используется в [`renesans/application`](../application/README.md), [`renesans/console`](../console/README.md), [`renesans/logger`](../logger/README.md) и [`renesans/cache`](../cache/README.md). В `Application` файл `.env` в `basePath` подмешивается к окружению без перезаписи уже существующих переменных, а каталог `config/` загружается автоматически, если готовая `Config` не передана. Skeleton-загрузчик `skeleton/bootstrap.php` проверяет `storage/cache/config.php` через `ConfigCache::loadIfFresh()` и передаёт готовую `Config` в `Application`, если кэш свеж.
 
 ## Тесты
 

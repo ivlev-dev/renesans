@@ -2,10 +2,10 @@
     "name": "renesans/websocket",
     "description": "Renesans coroutine WebSocket server and client (RFC 6455)",
     "type": "library",
-    "license": "proprietary",
-    "version": "0.1.0",
+    "license": "MIT",
     "require": {
         "php": "^8.6",
+        "ext-openssl": "*",
         "renesans/coroutine": "^0.1.0",
         "renesans/event-loop": "^0.1.0",
         "renesans/http": "^0.1.0",
@@ -21,5 +21,9 @@
         "psr-4": {
             "Renesans\\WebSocket\\Tests\\": "tests/"
         }
+    },
+    "suggest": {
+        "renesans/application": "WebSocketServiceProvider — опциональная интеграция с Application/ServiceProviderInterface",
+        "renesans/redis": "RedisBroadcastBridge для pub/sub между воркерами"
     }
 }

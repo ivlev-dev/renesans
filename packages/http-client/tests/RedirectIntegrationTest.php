@@ -191,6 +191,9 @@ final class RedirectIntegrationTest extends HttpClientTestCase
         $seen = [];
         $server->setHandler(static function (ServerRequestInterface $request) use (&$seen): ResponseInterface {
             if ($request->getUri()->getPath() === '/start') {
+                // Consume the request body so the server keeps this connection alive.
+                (string) $request->getBody();
+
                 return new Response(307, ['Location' => '/target'], '');
             }
 

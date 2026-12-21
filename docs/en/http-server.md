@@ -1,0 +1,203 @@
+# HTTP server, routing and middleware
+
+Renesans ships its own HTTP/1.1 and HTTP/2 server (`renesans/http`) on top of its TCP/TLS transport
+(`renesans/server`) and PSR-7 messages (`renesans/http-message`). There is no PHP-FPM/RoadRunner
+adapter: run the server directly or under [`renesans/runtime`](../../packages/runtime/README.md).
+
+## Minimal server and router
+
+```php
+<?php
+
+declare(strict_types=1);
+
+use Psr\Http\Message\ResponseInterface;
+use Psr\Http\Message\ServerRequestInterface;
+use Renesans\EventLoop\Loop;
+use Renesans\Http\HttpServer;
+use Renesans\Http\Message\Response;
+use Renesans\Http\Router;
+use function Renesans\Coroutine\async;
+use function Renesans\Coroutine\delay;
+
+$server = new HttpServer('127.0.0.1:8080');
+
+$router = new Router();
+$router->get('/health', static fn (): ResponseInterface => new Response(
+    200,
+    ['Content-Type' => 'application/json'],
+    '{"status":"ok"}',
+));
+$router->get('/users/{id:\d+}', static function (ServerRequestInterface $request): ResponseInterface {
+    return new Response(
+        200,
+        ['Content-Type' => 'application/json'],
+        json_encode(['id' => $request->getAttribute('id')], JSON_THROW_ON_ERROR),
+    );
+});
+
+$server->setHandler($router);
+$server->start();
+
+async(static function () use ($server): void {
+    delay(30.0);
+    $server->stop(1.0);
+});
+
+Loop::run();
+Loop::reset();
+```
+
+`Router` supports `get/post/put/patch/delete/options/head/any`, parameters `{name}` and
+`{name:regex}`, request attributes `id`, `_route_params`, `_route`, `405` with `Allow` and `HEAD`
+fallback to `GET`.
+
+## PSR-15 middleware
+
+```php
+use Psr\Http\Message\ResponseInterface;
+use Psr\Http\Message\ServerRequestInterface;
+use Psr\Http\Server\RequestHandlerInterface;
+
+$server->use(static function (
+    ServerRequestInterface $request,
+    RequestHandlerInterface $next,
+): ResponseInterface {
+    $started = microtime(true);
+    $response = $next->handle($request->withAttribute('started', $started));
+
+    return $response->withHeader(
+        'X-Response-Time',
+        sprintf('%.3fms', (microtime(true) - $started) * 1000),
+    );
+});
+
+$server->setErrorHandler(static function (Throwable $error, ?ServerRequestInterface $request): ResponseInterface {
+    return new Renesans\Http\Message\Response(
+        500,
+        ['Content-Type' => 'application/json'],
+        json_encode(['error' => $error->getMessage()], JSON_THROW_ON_ERROR),
+    );
+});
+```
+
+The first registered middleware is the outermost. Middleware and handlers may return a `Future` and
+use coroutines (`async`/`await`/`delay`). The server supports keep-alive, pipelining, chunked and
+streaming bodies, request header/body timeouts, body/header limits, HTTP/2 multiplexing, flow
+control, `SETTINGS`/`PING`/`GOAWAY`, h2c prior knowledge/`Upgrade: h2c`, TLS/ALPN (`h2`,
+`http/1.1`), and server push (`setPushHandler()`). `HttpServerOptions` configures limits
+(`maxRequestLineBytes`, `maxHeaderBytes`, `maxHeaderCount`, `maxBodyBytes`, timeouts,
+`http2Enabled`, `http2MaxConcurrentStreams`, compression, etc.).
+
+## Static files, compression and response cache
+
+```php
+use Renesans\Http\StaticFileHandler;
+use Renesans\Http\StaticFileHandlerOptions;
+use Renesans\Http\Cache\ResponseCacheMiddleware;
+use Renesans\Http\Cache\ResponseCacheOptions;
+use Renesans\Http\Compression\CompressionOptions;
+use Renesans\Http\HttpServerOptions;
+
+$static = new StaticFileHandler(
+    __DIR__ . '/public',
+    $router,
+    'index.html',
+    new StaticFileHandlerOptions(
+        maxAge: 31536000,
+        immutable: true,
+        staleWhileRevalidate: 60,
+        servePrecompressed: true, // .br, .zst, .gz
+    ),
+);
+
+$cache = new ResponseCacheMiddleware(new ResponseCacheOptions(
+    defaultTtl: 30,
+    maxEntries: 500,
+    maxBodyBytes: 512 * 1024,
+    bypassWithAuthorization: true,
+    bypassWithCookie: true,
+));
+
+$server->use($cache); // outermost
+$server->setHandler($static);
+
+// optional separate HttpServer with compression options
+$compressed = new HttpServer(
+    '127.0.0.1:8081',
+    options: new HttpServerOptions(
+        compression: new CompressionOptions(
+            algorithms: ['br', 'zstd', 'gzip'],
+            minSize: 1024,
+            addVary: true,
+            weakEtag: true,
+        ),
+    ),
+);
+```
+
+Compression is enabled by default (`zstd`, `br`, `gzip`, `deflate`) and negotiates `Accept-Encoding`
+with q-values; it skips `HEAD`/`1xx`/`204`/`205`/`206`/`304`, responses with `Content-Encoding`,
+`Content-Range`, `no-transform` and small bodies. `ResponseCacheMiddleware` understands `Vary`,
+`Cache-Control`, adds `X-Cache: HIT/MISS/BYPASS`, and stores uncompressed bodies; for multi-worker
+deployments a `RedisResponseCacheStore` is available.
+
+## TLS, HTTP/2 and HTTP client
+
+```php
+use Renesans\Http\HttpServer;
+use Renesans\Http\HttpServerOptions;
+use Renesans\Server\ServerOptions;
+use Renesans\Server\TlsOptions;
+
+$server = new HttpServer(
+    '127.0.0.1:8443',
+    new ServerOptions(
+        tls: new TlsOptions(
+            localCert: __DIR__ . '/cert.pem',
+            localKey: __DIR__ . '/key.pem',
+            alpnProtocols: ['h2', 'http/1.1'],
+        ),
+    ),
+    options: new HttpServerOptions(http2Enabled: true),
+);
+```
+
+`reloadTlsCertificates()`/`reload()` reload the certificate files without restarting; an invalid
+certificate throws `ServerException` and keeps the old context. The PSR-18 client
+`Renesans\Http\Client\HttpClient` supports HTTP/1.1, HTTPS with ALPN `h2`, h2c, keep-alive pooling,
+redirects, gzip/deflate/br/zstd, streaming requests/responses and server push.
+
+## Skeleton middleware pipeline
+
+The [`skeleton`](../../skeleton/README.md) wires `config/http.php` into `HttpKernel` in this order:
+
+1. `RequestIdMiddleware` — `X-Request-Id` and request attribute `request_id`;
+2. `SecurityHeadersMiddleware` — strict CSP (`CspBuilder::strict()`), `X-Frame-Options: DENY`,
+   `X-Content-Type-Options: nosniff`, `Referrer-Policy`, COOP/CORP, removes `Server`/`X-Powered-By`;
+   `Strict-Transport-Security` only for secure requests (with `trustedProxies`);
+3. `SessionMiddleware` — file sessions in `SESSION_PATH`, cookie `HttpOnly`, `SameSite=Lax`,
+   `Secure` in production;
+4. `RateLimitMiddleware` — per-IP and per-route limits from `config/auth.php`, `429` +
+   `RateLimit-*`/`Retry-After`;
+5. `AuthMiddleware` — resolves session/API token/remember-me into `AuthContext`;
+6. `CsrfMiddleware` — requires `X-CSRF-Token` or form `_token` for `POST`/`PUT`/`PATCH`/`DELETE`;
+7. `Router`.
+
+Health endpoints are `GET /health`, `GET /health/live`, `GET /health/ready` (and
+`GET /auth/csrf` returns a CSRF token for the session cookie).
+
+## Limitations
+
+- No template engine (API-only); responses are PSR-7 objects, JSON or static files.
+- No PHP-FPM/RoadRunner/OpenSwoole adapters for production; use the built-in server/runtime.
+- `ResponseCacheMiddleware` is in-memory per process by default; use `RedisResponseCacheStore` for
+  shared multi-worker cache.
+- HTTP/2 is implemented for TCP/TLS and h2c; server push support depends on clients.
+- `StaticFileHandler` serves files from a fixed root and rejects traversal; it does not generate
+  directory listings.
+- `setErrorHandler()` is the application-level boundary; in `HttpKernel` use middleware
+  (`TracingMiddleware`, `AccessLogMiddleware`, error handling) for production observability.
+
+See also: [Sessions, cookies and CSRF](../guides/sessions-cookies-csrf.md),
+[Security headers](../guides/security.md), [Observability](../guides/observability-logging.md).

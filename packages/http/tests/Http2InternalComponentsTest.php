@@ -6,6 +6,7 @@ namespace Renesans\Http\Tests;
 
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
+use Renesans\Http\Internal\Http2BodyStream;
 use Renesans\Http\Internal\Http2ConnectionError;
 use Renesans\Http\Internal\Http2HeaderBlockAssembler;
 use Renesans\Http\Internal\Http2Stream;
@@ -14,6 +15,7 @@ use Renesans\Http2\ErrorCode;
 use Renesans\Http2\Flags;
 use Renesans\Http2\Frame;
 use Renesans\Http2\FrameType;
+use RuntimeException;
 
 final class Http2InternalComponentsTest extends TestCase
 {
@@ -155,6 +157,90 @@ final class Http2InternalComponentsTest extends TestCase
         $this->assertSame('first-mid-last', $block);
         $this->assertFalse($endStream);
         $this->assertNull($assembler->pendingStreamId());
+    }
+
+    #[Test]
+    public function bodyStreamReportsConsumptionAndDiscardsUnreadOnCloseAndFail(): void
+    {
+        $events = [];
+        $stream = new Http2BodyStream(null, static function (int $bytes) use (&$events): void {
+            $events[] = $bytes;
+        });
+        $stream->push('ab');
+        $stream->push('cd');
+        $stream->finish();
+
+        $this->assertSame(4, $stream->getUnreadBytes());
+        $this->assertSame('ab', $stream->read(3));
+        $this->assertSame([2], $events);
+        $this->assertSame(2, $stream->getUnreadBytes());
+        $this->assertSame('cd', $stream->read(10));
+        $this->assertSame([2, 2], $events);
+        $this->assertSame('', $stream->read(10));
+        $this->assertTrue($stream->eof());
+        $this->assertSame(0, $stream->getUnreadBytes());
+
+        $closedEvents = [];
+        $closed = new Http2BodyStream(null, static function (int $bytes) use (&$closedEvents): void {
+            $closedEvents[] = $bytes;
+        });
+        $closed->push('unread');
+        $closed->close();
+        $this->assertSame([6], $closedEvents);
+        $this->assertSame(0, $closed->getUnreadBytes());
+
+        $failedEvents = [];
+        $failed = new Http2BodyStream(null, static function (int $bytes) use (&$failedEvents): void {
+            $failedEvents[] = $bytes;
+        });
+        $failed->push('buffered');
+        $failed->fail(new RuntimeException('boom'));
+        $this->assertSame([8], $failedEvents);
+        try {
+            $failed->read(1);
+            $this->fail('Expected exception');
+        } catch (RuntimeException $error) {
+            $this->assertSame('boom', $error->getMessage());
+        }
+    }
+
+    #[Test]
+    public function bodyStreamConsumesManySmallChunksWithoutKeepingConsumedEntries(): void
+    {
+        $consumed = 0;
+        $stream = new Http2BodyStream(null, static function (int $bytes) use (&$consumed): void {
+            $consumed += $bytes;
+        });
+        $expected = '';
+
+        for ($index = 0; $index < 300; $index++) {
+            $chunk = \str_repeat(chr(65 + ($index % 26)), 3);
+            $expected .= $chunk;
+            $stream->push($chunk);
+        }
+
+        $stream->finish();
+        $this->assertSame($expected, $stream->getContents());
+        $this->assertSame(\strlen($expected), $consumed);
+        $this->assertSame(0, $stream->getUnreadBytes());
+        $this->assertSame(0, $stream->getMetadata('unread_bytes'));
+        $this->assertTrue($stream->eof());
+    }
+
+    #[Test]
+    public function bodyStreamDrainConsumesAllBufferedData(): void
+    {
+        $consumed = 0;
+        $stream = new Http2BodyStream(null, static function (int $bytes) use (&$consumed): void {
+            $consumed += $bytes;
+        });
+        $stream->push('hello ');
+        $stream->push('world');
+        $stream->finish();
+        $stream->drain();
+        $this->assertSame(11, $consumed);
+        $this->assertSame(0, $stream->getUnreadBytes());
+        $this->assertSame('', $stream->read(4));
     }
 
     #[Test]

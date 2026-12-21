@@ -159,13 +159,80 @@ final class ProviderOptionsAndHandlersTest extends OidcTestCase
         $claims = $provider->getClaims('user-1', ['openid', 'profile']);
         self::assertSame('user-1', $claims['sub']);
         self::assertSame('Alice', $claims['name']);
-        self::assertSame('alice@example.com', $claims['email']);
+        self::assertArrayNotHasKey('email', $claims);
 
-        self::assertSame(['name' => 'Bob', 'sub' => 'user-2'], $provider->getClaims('user-2', ['openid']));
+        $withEmail = $provider->getClaims('user-1', ['openid', 'profile', 'email']);
+        self::assertSame('alice@example.com', $withEmail['email']);
+
+        self::assertSame(['sub' => 'user-2'], $provider->getClaims('user-2', ['openid']));
+        self::assertSame(['name' => 'Bob', 'sub' => 'user-2'], $provider->getClaims('user-2', ['openid', 'profile']));
         self::assertSame(['sub' => 'unknown'], $provider->getClaims('unknown', ['openid']));
+
+        $full = $provider->getClaims('user-1', ['openid', 'profile', 'email', 'phone', 'address']);
+        self::assertSame('user-1', $full['sub']);
+        self::assertSame('Alice', $full['name']);
+        self::assertSame('alice@example.com', $full['email']);
 
         $this->expectException(\InvalidArgumentException::class);
         $provider->addUser('', []);
+    }
+
+    #[Test]
+    public function inMemoryUserInfoProviderFiltersStandardClaimsByScopes(): void
+    {
+        $provider = new InMemoryUserInfoProvider([
+            'user-1' => [
+                'sub' => 'spoofed',
+                'name' => 'Alice',
+                'family_name' => 'Smith',
+                'email' => 'alice@example.com',
+                'email_verified' => true,
+                'phone_number' => '+10000000000',
+                'phone_number_verified' => true,
+                'address' => ['formatted' => '1 Main St'],
+                'custom_role' => 'admin',
+            ],
+        ]);
+
+        self::assertSame(['sub' => 'user-1'], $provider->getClaims('user-1', ['openid']));
+        self::assertSame(
+            ['sub' => 'user-1'],
+            $provider->getClaims('user-1', []),
+        );
+
+        $profile = $provider->getClaims('user-1', ['openid', 'profile']);
+        self::assertSame('user-1', $profile['sub']);
+        self::assertSame('Alice', $profile['name']);
+        self::assertSame('Smith', $profile['family_name']);
+        self::assertArrayNotHasKey('email', $profile);
+        self::assertArrayNotHasKey('email_verified', $profile);
+        self::assertArrayNotHasKey('phone_number', $profile);
+        self::assertArrayNotHasKey('address', $profile);
+        self::assertArrayNotHasKey('custom_role', $profile);
+
+        $email = $provider->getClaims('user-1', ['openid', 'email']);
+        self::assertSame(['sub' => 'user-1', 'email' => 'alice@example.com', 'email_verified' => true], $email);
+        self::assertArrayNotHasKey('name', $email);
+
+        $phone = $provider->getClaims('user-1', ['openid', 'phone']);
+        self::assertSame(
+            ['sub' => 'user-1', 'phone_number' => '+10000000000', 'phone_number_verified' => true],
+            $phone,
+        );
+        self::assertArrayNotHasKey('email', $phone);
+
+        $address = $provider->getClaims('user-1', ['openid', 'address']);
+        self::assertSame(
+            ['sub' => 'user-1', 'address' => ['formatted' => '1 Main St']],
+            $address,
+        );
+
+        $withCustomScope = new InMemoryUserInfoProvider(
+            ['user-1' => ['name' => 'Alice', 'custom_role' => 'admin']],
+            ['roles' => ['custom_role']],
+        );
+        self::assertSame(['custom_role' => 'admin', 'sub' => 'user-1'], $withCustomScope->getClaims('user-1', ['openid', 'roles']));
+        self::assertSame(['sub' => 'user-1'], $withCustomScope->getClaims('user-1', ['openid']));
     }
 
     #[Test]
@@ -301,7 +368,7 @@ final class ProviderOptionsAndHandlersTest extends OidcTestCase
         self::assertSame($jwk['kid'], JwkExporter::export($key)['kid']);
 
         $this->expectException(OidcException::class);
-        JwkExporter::export(new HmacKey('secret', 'hmac-1', Algorithm::HS256));
+        JwkExporter::export(new HmacKey('0123456789abcdef0123456789abcdef', 'hmac-1', Algorithm::HS256));
     }
 
     #[Test]

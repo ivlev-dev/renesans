@@ -7,7 +7,7 @@ ARGS ?=
 
 .DEFAULT_GOAL := help
 
-.PHONY: help up down build php logs ps composer test analyse bench-build bench-up bench-down bench-deps bench bench-quick bench-servers bench-servers-quick bench-http-client bench-http-client-quick bench-http2-client bench-http2-client-quick bench-http2 bench-http2-quick bench-http-features bench-http-features-quick bench-packages bench-packages-quick
+.PHONY: help up down build php logs ps composer test test-skeleton analyse deps-check lint cs cs-fix docs-api bench-build bench-up bench-down bench-deps bench bench-quick bench-servers bench-servers-quick bench-http-client bench-http-client-quick bench-http2-client bench-http2-client-quick bench-http2 bench-http2-quick bench-http-features bench-http-features-quick bench-packages bench-packages-quick
 
 help:
 	@echo "Доступные цели:"
@@ -19,7 +19,13 @@ help:
 	@echo "  ps          Список контейнеров"
 	@echo "  composer    Выполнить composer (ARGS='install')"
 	@echo "  test        Запустить PHPUnit (ARGS='--filter=...')"
+	@echo "  test-skeleton Запустить PHPUnit для skeleton"
 	@echo "  analyse     Запустить PHPStan (ARGS='packages/...')"
+	@echo "  deps-check  Проверить зависимости пакетов (require, расширения, циклы, слои)"
+	@echo "  lint        Проверить синтаксис всех PHP-файлов (php -l)"
+	@echo "  cs          Проверить стиль кода (php-cs-fixer, dry-run)"
+	@echo "  cs-fix      Автоформатировать стиль кода (php-cs-fixer)"
+	@echo "  docs-api    Сгенерировать API reference (docs/reference/api)"
 	@echo "  bench-build Собрать benchmark-образ"
 	@echo "  bench-up    Запустить benchmark-контейнер"
 	@echo "  bench-down  Остановить benchmark-контейнер"
@@ -66,6 +72,25 @@ test:
 
 analyse:
 	$(DC) exec php ./vendor/bin/phpstan analyse --memory-limit=1G $(ARGS)
+
+deps-check:
+	$(DC) exec php php scripts/check-package-dependencies.php
+
+test-skeleton:
+	@$(DC) exec php test -x vendor/bin/phpunit || (echo "PHPUnit не установлен. Выполните: make composer ARGS='install'" && exit 1)
+	$(DC) exec php ./vendor/bin/phpunit -c skeleton/phpunit.xml $(ARGS)
+
+lint:
+	@$(DC) exec php sh -c 'set -e; find src packages skeleton/src skeleton/tests tests benchmarks -type f -name "*.php" -not -path "*/vendor/*" -print0 | xargs -0 -r -n1 -P"$$(nproc)" sh -c '\''php -l "$$1" >/dev/null || php -l "$$1"'\'' _' && echo "Синтаксис PHP OK"
+
+cs:
+	$(DC) exec php ./vendor/bin/php-cs-fixer fix --config=.php-cs-fixer.dist.php --dry-run --diff $(ARGS)
+
+cs-fix:
+	$(DC) exec php ./vendor/bin/php-cs-fixer fix --config=.php-cs-fixer.dist.php $(ARGS)
+
+docs-api:
+	$(DC) exec php php scripts/generate-api-reference.php
 
 bench-build:
 	$(BENCH_DC) build

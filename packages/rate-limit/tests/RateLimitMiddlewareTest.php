@@ -329,7 +329,7 @@ final class RateLimitMiddlewareTest extends TestCase
         $middleware = new RateLimitMiddleware(
             $this->limiter(),
             new RateLimitRule('login', 1, 60),
-            new ClientIpKeyResolver(['10.0.0.1']),
+            new ClientIpKeyResolver(['10.0.0.1', '10.0.0.2']),
         );
         $handler = $this->handler(new Response(200, [], 'ok'));
 

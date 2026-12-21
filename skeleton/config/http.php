@@ -7,6 +7,7 @@ use Renesans\Auth\AuthMiddleware;
 use Renesans\Csrf\CsrfMiddleware;
 use Renesans\Http\Router;
 use Renesans\RateLimit\RateLimitMiddleware;
+use Renesans\Security\SecurityHeadersMiddleware;
 use Renesans\Session\SessionMiddleware;
 
 return [
@@ -14,10 +15,11 @@ return [
     'handler' => Router::class,
     'middleware' => [
         RequestIdMiddleware::class,
+        SecurityHeadersMiddleware::class,
         SessionMiddleware::class,
+        RateLimitMiddleware::class,
         AuthMiddleware::class,
         CsrfMiddleware::class,
-        RateLimitMiddleware::class,
     ],
     'options' => [
         'max_body_bytes' => 1048576,

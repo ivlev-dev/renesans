@@ -2,8 +2,7 @@
     "name": "renesans/password",
     "description": "Renesans password hashing and policy API with Argon2id support",
     "type": "library",
-    "license": "proprietary",
-    "version": "0.1.0",
+    "license": "MIT",
     "require": {
         "php": "^8.6"
     },
@@ -16,5 +15,8 @@
         "psr-4": {
             "Renesans\\Password\\Tests\\": "tests/"
         }
+    },
+    "suggest": {
+        "ext-mbstring": "Unicode-длины паролей; при отсутствии расширения используется strlen (байты)"
     }
 }

@@ -14,7 +14,7 @@ final class HttpServerOptions
         public readonly int $maxHeaderBytes = 65536,
         public readonly int $maxHeaderCount = 100,
         public readonly int $maxBodyBytes = 16777216,
-        public readonly float $keepAliveTimeout = 0.0,
+        public readonly float $keepAliveTimeout = 30.0,
         public readonly int $readChunkSize = 8192,
         public readonly bool $includeDateHeader = true,
         public readonly bool $http2Enabled = true,
@@ -22,6 +22,9 @@ final class HttpServerOptions
         public readonly int $http2MaxFrameSize = 16384,
         public readonly int $http2InitialWindowSize = 65535,
         public readonly CompressionOptions $compression = new CompressionOptions(),
+        public readonly float $requestHeaderTimeout = 10.0,
+        public readonly float $requestBodyTimeout = 30.0,
+        public readonly int $maxLeadingEmptyLines = 8,
     ) {
         if ($this->maxRequestLineBytes < 1) {
             throw new InvalidArgumentException('Max request line bytes must be at least 1');
@@ -41,6 +44,18 @@ final class HttpServerOptions
 
         if (!\is_finite($this->keepAliveTimeout) || $this->keepAliveTimeout < 0.0) {
             throw new InvalidArgumentException('Keep-alive timeout must be a finite non-negative number');
+        }
+
+        if (!\is_finite($this->requestHeaderTimeout) || $this->requestHeaderTimeout < 0.0) {
+            throw new InvalidArgumentException('Request header timeout must be a finite non-negative number');
+        }
+
+        if (!\is_finite($this->requestBodyTimeout) || $this->requestBodyTimeout < 0.0) {
+            throw new InvalidArgumentException('Request body timeout must be a finite non-negative number');
+        }
+
+        if ($this->maxLeadingEmptyLines < 0) {
+            throw new InvalidArgumentException('Max leading empty lines must not be negative');
         }
 
         if ($this->readChunkSize < 1) {

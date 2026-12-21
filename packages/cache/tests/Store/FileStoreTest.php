@@ -5,12 +5,16 @@ declare(strict_types=1);
 namespace Renesans\Cache\Tests\Store;
 
 require_once __DIR__ . '/../TestCase.php';
+require_once __DIR__ . '/../Fixtures/CacheStatus.php';
+require_once __DIR__ . '/../Fixtures/InjectionProbe.php';
 
 use DateTimeImmutable;
 use PHPUnit\Framework\Attributes\Test;
 use Renesans\Cache\Exception\CacheException;
 use Renesans\Cache\Store\CacheEntry;
 use Renesans\Cache\Store\FileStore;
+use Renesans\Cache\Tests\Fixtures\CacheStatus;
+use Renesans\Cache\Tests\Fixtures\InjectionProbe;
 use Renesans\Cache\Tests\TestCase;
 
 final class FileStoreTest extends TestCase
@@ -47,7 +51,7 @@ final class FileStoreTest extends TestCase
     public function itSerializesNullArraysObjectsAndDates(): void
     {
         $directory = $this->makeTempDirectory();
-        $store = new FileStore($directory);
+        $store = new FileStore($directory, allowedClasses: [\stdClass::class, DateTimeImmutable::class]);
         $object = new \stdClass();
         $object->name = 'cache';
         $date = new DateTimeImmutable('2026-12-16 10:00:00');
@@ -247,5 +251,125 @@ final class FileStoreTest extends TestCase
         self::assertSame('second', $store->get('repeat')?->value);
         self::assertTrue($store->delete('repeat'));
         self::assertFalse($store->has('repeat'));
+    }
+
+    #[Test]
+    public function itRejectsObjectsThatAreNotExplicitlyAllowed(): void
+    {
+        $directory = $this->makeTempDirectory();
+        $store = new FileStore($directory);
+
+        try {
+            $store->set('object', new \stdClass(), null);
+            self::fail('Expected CacheException for a disallowed object');
+        } catch (CacheException) {
+            self::addToAssertionCount(1);
+        }
+
+        try {
+            $store->set('enum', CacheStatus::Active, null);
+            self::fail('Expected CacheException for a disallowed enum');
+        } catch (CacheException) {
+            self::addToAssertionCount(1);
+        }
+
+        $store->set('scalar', 'plain', null);
+        $store->set('array', ['nested' => ['value' => 1]], null);
+        self::assertSame('plain', $store->get('scalar')?->value);
+        self::assertSame(['nested' => ['value' => 1]], $store->get('array')?->value);
+    }
+
+    #[Test]
+    public function itAllowsExplicitlyConfiguredObjectsAndEnums(): void
+    {
+        $directory = $this->makeTempDirectory();
+        $store = new FileStore($directory, allowedClasses: [\stdClass::class, CacheStatus::class]);
+        $object = new \stdClass();
+        $object->name = 'cache';
+
+        $store->set('object', $object, null);
+        $store->set('enum', CacheStatus::Active, null);
+        $store->set('nested', ['status' => CacheStatus::Inactive, 'object' => $object], null);
+
+        self::assertEquals($object, $store->get('object')?->value);
+        self::assertSame(CacheStatus::Active, $store->get('enum')?->value);
+        self::assertEquals(
+            ['status' => CacheStatus::Inactive, 'object' => $object],
+            $store->get('nested')?->value,
+        );
+
+        try {
+            $store->set('date', new DateTimeImmutable(), null);
+            self::fail('Expected CacheException for a non-allowlisted class');
+        } catch (CacheException) {
+            self::addToAssertionCount(1);
+        }
+    }
+
+    #[Test]
+    public function itDoesNotInstantiateInjectedObjectsFromCacheFiles(): void
+    {
+        $directory = $this->makeTempDirectory();
+        $store = new FileStore($directory);
+
+        $probe = new InjectionProbe();
+        $payloads = [
+            serialize(['expiresAt' => null, 'value' => $probe]),
+            serialize(['expiresAt' => null, 'value' => ['nested' => $probe]]),
+        ];
+        unset($probe);
+        gc_collect_cycles();
+        InjectionProbe::$wakeups = 0;
+        InjectionProbe::$destructs = 0;
+
+        foreach ($payloads as $index => $payload) {
+            $key = 'injected-' . $index;
+            $store->set($key, 'placeholder', null);
+            $files = glob($directory . '/*.cache') ?: [];
+            self::assertCount(1, $files);
+            file_put_contents($files[0], $payload);
+
+            self::assertNull($store->get($key));
+            self::assertFileDoesNotExist($files[0]);
+        }
+
+        self::assertSame(0, InjectionProbe::$wakeups);
+        self::assertSame(0, InjectionProbe::$destructs);
+    }
+
+    #[Test]
+    public function itCreatesRestrictedDirectoriesAndFiles(): void
+    {
+        if (\PHP_OS_FAMILY === 'Windows') {
+            self::markTestSkipped('POSIX permissions are not available on Windows');
+        }
+
+        $base = $this->makeTempDirectory();
+        $directory = $base . '/nested/cache';
+        $store = new FileStore($directory);
+
+        self::assertSame(0700, fileperms($directory) & 0777);
+        self::assertSame(0700, fileperms($base . '/nested') & 0777);
+
+        $store->set('key', 'value', null);
+        $files = glob($directory . '/*.cache') ?: [];
+        self::assertCount(1, $files);
+        self::assertSame(0600, fileperms($files[0]) & 0777);
+    }
+
+    #[Test]
+    public function itKeepsPermissionsOfExistingDirectories(): void
+    {
+        if (\PHP_OS_FAMILY === 'Windows') {
+            self::markTestSkipped('POSIX permissions are not available on Windows');
+        }
+
+        $directory = $this->makeTempDirectory();
+        chmod($directory, 0750);
+        $store = new FileStore($directory);
+        $store->set('key', 'value', null);
+
+        self::assertSame(0750, fileperms($directory) & 0777);
+        self::assertSame('value', $store->get('key')?->value);
     }
 }

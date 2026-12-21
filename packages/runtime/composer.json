@@ -2,18 +2,15 @@
     "name": "renesans/runtime",
     "description": "Renesans production runtime process manager with multi-worker, graceful reload and TLS certificate reload",
     "type": "library",
-    "license": "proprietary",
-    "version": "0.1.0",
+    "license": "MIT",
     "require": {
         "php": "^8.6",
         "ext-pcntl": "*",
         "ext-posix": "*",
         "psr/log": "^3.0",
-        "renesans/application": "^0.1.0",
-        "renesans/console": "^0.1.0",
+        "renesans/coroutine": "^0.1.0",
         "renesans/event-loop": "^0.1.0",
         "renesans/http": "^0.1.0",
-        "renesans/logger": "^0.1.0",
         "renesans/server": "^0.1.0"
     },
     "autoload": {

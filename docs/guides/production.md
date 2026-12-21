@@ -16,18 +16,62 @@
 ## Сборка и релиз
 
 1. Зафиксируйте зависимости (`composer.lock`) и соберите образ на базе `docker/php/Dockerfile`
-   (PHP 8.6 CLI ZTS + расширения) или собственный production-образ.
+   (PHP 8.6 CLI NTS + расширения) или собственный production-образ.
 2. В production отключите dev-режим: не используйте `serve`/inotify, запускайте точку входа
    напрямую или через `renesans/runtime`.
-3. Конфигурация задаётся окружением (`.env`/переменные контейнера); секреты не коммитьте.
-   `Application` загружает `.env` без перезаписи уже заданных переменных окружения, затем
-   `config/*.php`.
+3. Конфигурация задаётся окружением (`.env`/переменные контейнера); секреты не коммитьте
+   (см. раздел «Секреты и окружение»). `Application` загружает `.env` без перезаписи уже заданных
+   переменных окружения, затем `config/*.php`.
 4. Убедитесь, что каталоги для логов, кэша и сессий доступны пользователю процесса; для
    многопроцессных/многоконтейнерных развёртываний используйте Redis/БД-хранилища сессий,
    auth-токенов, rate-limit и кэша.
 5. Выполняйте миграции отдельным шагом релиза (`php bin/console migrate --dry-run`, затем `migrate`).
 6. После запуска проверьте `/health`/readiness и метрики; при ошибке откатывайте образ и при
    необходимости миграции (`migrate:rollback`).
+
+## Секреты и окружение
+
+- Источник секретов в production — секрет-менеджер или переменные/смонтированные файлы оркестратора
+  (`Docker secrets`, Kubernetes Secrets, `EnvSecrets`/`JsonFileSecrets` из `renesans/encryption`).
+  `.env` допустим только для локальной разработки и не должен попадать в образ, репозиторий или
+  логи; файл уже указан в `.gitignore`.
+- `.env.example` в репозитории содержит только пустые обязательные переменные и инструкцию
+  генерации. В `docker-compose.yml` пароли `POSTGRES_PASSWORD`, `MYSQL_PASSWORD`,
+  `MYSQL_ROOT_PASSWORD`, `MONGO_PASSWORD` и `REDIS_PASSWORD` заданы через `${VAR:?}`: запуск без
+  них невозможен, дефолтных/одинаковых паролей нет. Для локального dev сгенерируйте уникальные
+  значения `openssl rand -hex 32` (команда — в [`installation.md`](installation.md)), для production
+  используйте разные секреты для каждого сервиса и окружения и ротацию.
+- `APP_ENV=production`, `APP_DEBUG=false`, `APP_URL=https://...`, `SESSION_SECURE=true`; не
+  запускайте production-процесс с dev-`.env` или примером `skeleton/.env.example`. Приложение
+  API-only (MIT, без шаблонизатора): статику и шаблоны не добавляйте в runtime, отдавайте через
+  edge/веб-сервер, а наружу публикуйте только TLS-эндпоинт (reverse proxy/балансировщик или
+  `TlsOptions` с `SIGHUP`/`SIGUSR1`-перезагрузкой сертификатов).
+- Redis: обязательный `requirepass` (`REDIS_PASSWORD`), доступ только из приватной сети без
+  публикации портов; healthcheck использует `REDISCLI_AUTH`, приложение получает пароль через
+  `REDIS_PASSWORD`/конфиг соединения. `renesans/redis` поддерживает TLS (`rediss://`/опции
+  `tls*`, TLS 1.2+/1.3, проверка CA/имени/SNI) и ACL (`AUTH username password`), поэтому для
+  внешнего Redis включайте `tlsVerifyPeer`/`tlsVerifyPeerName`/`tlsCaFile` и не отключайте
+  проверку сертификата. Для PostgreSQL/MySQL включайте TLS опциями подключения `sslmode`
+  (`require`/`verify-full`) и `sslrootcert`/`sslcert`/`sslkey`; MongoDB поддерживает TLS
+  (`tls`, `tlsCAFile`, `tlsCertificateKeyFile`, `tlsVerifyPeer` и др.) и SCRAM-SHA-256 —
+  используйте их для внешних/облачных кластеров.
+- Секреты не логируйте и не передавайте в командную строку контейнеров, где они видны в
+  `docker inspect`/`ps`; не допускайте `MAIL_MAILER=log` в production (он пишет тела писем и токены).
+
+## Healthchecks, readiness и оркестрация
+
+В `docker-compose.yml` healthcheck есть у всех сервисов: `postgres` (`pg_isready`), `mysql`
+(`mysqladmin ping`), `mongo` (`mongosh` ping с аутентификацией), `redis` (`redis-cli ping` с
+`REDISCLI_AUTH`), `qdrant` (TCP `6333`) и `manticore` (TCP `9306`/`9308`). Сервис `php` зависит от
+них через `depends_on: condition: service_healthy`; для локального стека и CI используйте
+`docker compose up -d --wait --wait-timeout 240`, затем `docker compose ps` — все сервисы должны быть
+`healthy`.
+
+TCP-healthcheck Qdrant/Manticore подтверждает только доступность порта, а не готовность индексов.
+В production настройте liveness `/health/live` и readiness `/health/ready` (`ReadinessHandler`
+регистрирует проверки БД, кэша и очередей и возвращает `503` при `fail`), не направляйте трафик на
+инстанс до успешного readiness, применяйте миграции отдельным шагом до старта/раскатки новой
+версии и перезагружайте воркеры через `SIGHUP`/`SIGUSR1` без простоя.
 
 ## Многопроцессный HTTP-сервер
 
@@ -246,15 +290,20 @@ MIME-заголовки и логи `LogTransport`.
   (SQLite/PostgreSQL/MySQL). `Worker` резервирует задачу с visibility timeout, повторяет с
   экспоненциальным backoff (`retryBackoff * multiplier^(attempts-1)`), после исчерпания
   `maxAttempts` пишет dead-letter и поддерживает `requestStop()`, `maxJobs`, `maxTime`,
-  `memoryLimitBytes`. Payload сериализуется только в JSON, без `unserialize`.
+  `memoryLimitBytes`, `stopWhenEmpty`. Payload сериализуется только в JSON, без `unserialize`.
+  `QueueServiceProvider` регистрирует сервисы/воркер из конфигурации, а команды `queue:work`
+  (graceful `SIGTERM`/`SIGINT`), `queue:failed`, `queue:retry`, `queue:flush` — управляют
+  фоновыми воркерами и failed-задачами.
 - [`renesans/scheduler`](../../packages/scheduler/README.md) — `CronExpression` (5 полей, таймзона
   и DST), `Scheduler::runDue()` с атомарным `claimRun()` и блокировками `withoutOverlapping`;
-  `RedisSchedulerStore` использует Lua для занятия минуты и `SET NX EX` для блокировки. В
-  долгоживущем процессе запускайте `daemon(new SchedulerOptions(tickIntervalSeconds: 1.0))`,
-  который сам обрабатывает `SIGINT`/`SIGTERM`; альтернатива — системный cron с `runDue()`.
+  `RedisSchedulerStore` использует Lua для занятия минуты и `SET NX EX` для блокировки.
+  `SchedulerServiceProvider` регистрирует планировщик и задачи из `scheduler.tasks`, команды
+  `schedule:run`, `schedule:list`, `schedule:work` (демон спит до следующей due-минуты и
+  корректно завершается по `SIGINT`/`SIGTERM`); альтернатива — системный cron с `runDue()`.
 
 Воркеры очередей, Redis-хранилища планировщика и асинхронные обработчики должны работать внутри
-корутин/`EventLoop` и корректно завершаться по сигналу (через `requestStop()`/`stop()`).
+корутин/`EventLoop` и корректно завершаться по сигналу (через `requestStop()`/`stop()`). Готовые
+примеры systemd/supervisor и CLI — в [`queue-scheduler.md`](queue-scheduler.md).
 
 ## Файлы, шифрование и секреты
 
@@ -271,7 +320,15 @@ MIME-заголовки и логи `LogTransport`.
 
 ## Чек-лист production
 
-- `APP_ENV=production`, `APP_DEBUG=false`;
+- `APP_ENV=production`, `APP_DEBUG=false`, `APP_URL` с `https://`, dev-`.env` не используется;
+- `.env` не коммитится; секреты уникальны для сервисов/окружений, хранятся в секрет-менеджере и
+  не попадают в образ/логи; дефолтные пароли `renesans` и пустой Redis запрещены;
+- Redis с `requirepass` (`REDIS_PASSWORD`), БД с сильными паролями и минимальными правами, порты
+  БД/Redis/Qdrant/Manticore не опубликованы наружу; трафик к внешним хранилищам шифруется (TLS);
+- наружу опубликован только TLS-эндпоинт (TLS 1.2+/1.3, HSTS), включены security headers
+  (`SecurityHeadersMiddleware`: CSP/nonce, HSTS, Permissions-Policy) и корректные `trustedProxies`;
+- приложение MIT/API-only: без шаблонизатора, статика/шаблоны — на edge; healthchecks всех
+  зависимостей `healthy`, `/health/live` и `/health/ready` отвечают `200` до приёма трафика;
 - `SessionOptions::default()` (`secure: true`, `httpOnly: true`, `SameSite=Lax`) и подписанные cookie;
 - пароли — Argon2id (`PasswordHasher` по умолчанию), 2FA/passkeys для критичных аккаунтов;
 - JWT — асимметричные алгоритмы/`KeySet`, короткий TTL, revocation при необходимости;
@@ -283,9 +340,11 @@ MIME-заголовки и логи `LogTransport`.
   и корректные `trustedProxies` для rate-limit/access log; CSRF на изменяющих запросах;
 - почта через SMTP с TLS/AUTH и DKIM, секреты — из `EnvSecrets`/`JsonFileSecrets`, не из репозитория;
 - миграции применяются до старта новой версии, проверка `/health/live` и `/health/ready`;
+- зависимости и образы обновляются регулярно: `composer audit` в CI, Dependabot (`.github/dependabot.yml`)
+  для Composer, GitHub Actions и Docker-образов;
 - мониторинг RSS воркеров (`memoryLimitMb`), метрик Prometheus, трейсинга/OTLP и логов ошибок;
 - тесты приложения через `renesans/testing` без сети; пороги бенчмарков (`thresholds.json`,
-  `check-thresholds.php`) проверяются в CI (`thresholds-check` и `benchmarks`).
+  `check-thresholds.php`) проверяются в CI job `thresholds-check` на свежих quick-отчётах.
 
 См. также [`packages/runtime/README.md`](../../packages/runtime/README.md),
 [`packages/runtime/examples/README.md`](../../packages/runtime/examples/README.md),

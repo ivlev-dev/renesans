@@ -641,6 +641,129 @@ $jwt->decode($token); // ExpiredTokenException
 
 `Simulate time` для JWT работает потому, что `JwtManager` выпускает `iat` и проверяет `exp`/`nbf` по `JwtOptions::now()`, привязанному к `TestClock`.
 
+## ORM Factory и Fake-данные
+
+Плотная интеграция с ORM (`renesans/orm` должен быть установлен в проекте): базовый класс
+`Renesans\Testing\Factory\Factory<T>` создаёт сущности через reflection и метаданные ORM,
+автоматически заполняет не заданные `#[Column]` поля (кроме generated primary key) фейковыми
+значениями по типу колонки и умеет сохранять сущности через `EntityManager`.
+
+```php
+use Renesans\Testing\Factory\Factory;
+use Renesans\Testing\Factory\Fake;
+use Renesans\Testing\Factory\FactoryRegistry;
+use Renesans\Testing\Factory\FactoryException;
+
+/**
+ * @extends Factory<User>
+ */
+final class UserFactory extends Factory
+{
+    protected function entityClass(): string
+    {
+        return User::class;
+    }
+
+    protected function definition(): array
+    {
+        return [
+            'name' => $this->fake()->name(),
+            'email' => $this->fake()->email(),
+        ];
+    }
+}
+
+$factory = new UserFactory($entityManager, new Fake(42));
+
+$made = $factory->make(['age' => 30]);       // User, без persist
+$user = $factory->create(['age' => 30]);     // User, persist + flush
+$users = $factory->createMany(3, ['active' => false]); // list<User>
+$list = $factory->count(3)->make();          // list<User>
+$same = $factory->times(3)->count(1)->create(); // list<User>
+$none = $factory->count(0)->create();        // []
+```
+
+- `make()`/`create()` возвращают одиночную сущность, пока не вызван `count()`/`times()`, и
+  `list<T>` при заданном количестве. `makeMany()`/`createMany()` всегда возвращают список.
+- Атрибуты можно передавать по имени свойства или по имени колонки; неизвестный атрибут
+  вызывает `FactoryException`. Явные атрибуты перекрывают `state()`.
+- `state(array|callable $state)` накапливает состояния; callable получает текущий массив
+  атрибутов и должен вернуть массив. `sequence([...])` циклически применяет наборы атрибутов
+  или callable к генерируемым сущностям.
+- `make()` работает и без `EntityManager` (метаданные читаются через `MetadataFactory`),
+  `create()` без `EntityManager` бросает `FactoryException`.
+- Для необязательных полей при отсутствии значения генерируются подходящие fake-значения:
+  `int`/`float`/`decimal`, `bool`, `string`/`text`, `uuid`, `datetime`/`date` (с учётом PHP-типа
+  свойства: `DateTimeImmutable`/`DateTimeInterface` или строка), `json`, `binary`. Для свойств
+  с `email`/`name` в имени подбираются email/имя; generated primary key остаётся `null`.
+- Связи поддерживаются значениями-сущностями, фабриками и замыканиями:
+
+```php
+$post = (new PostFactory($entityManager))->create([
+    'title' => 'Hello',
+    'author' => $user,                          // существующая сущность
+    'tags' => [                                 // to-many: массив сущностей/фабрик/callable
+        $tagFactory->state(['label' => 'php']),
+        $tagFactory->state(['label' => 'orm']),
+    ],
+]);
+
+$postByFactory = (new PostFactory($entityManager))->create([
+    'author' => fn (): User => $userFactory->create(), // callable без аргументов
+]);
+$postWithFactory = (new PostFactory($entityManager))->create([
+    'author' => $userFactory, // при create() вызовет create(), при make() — make()
+]);
+```
+
+Для `create()` несохранённые связанные сущности с пустым идентификатором автоматически
+ставятся в `UnitOfWork` перед основной сущностью; фабричные связи сохраняются сами.
+
+`FactoryRegistry` сопоставляет класс сущности и фабрику (экземпляр, class-string фабрики или
+замыкание без аргументов), а `make()`/`create()` делегируют вызов:
+
+```php
+$registry = new FactoryRegistry($entityManager, new Fake(42));
+$registry->register(User::class, UserFactory::class);
+$registry->register(Post::class, static fn () => new PostFactory($entityManager));
+
+$registry->has(User::class);          // true
+$registry->for(User::class);          // UserFactory
+$user = $registry->create(User::class, ['age' => 30]);
+$registry->make(User::class);         // User без сохранения
+$registry->forget(Post::class);
+$registry->entityClasses();
+```
+
+### Fake
+
+`Renesans\Testing\Factory\Fake` — детерминированный seedable-генератор без внешних
+зависимостей (xorshift32, а не глобальный `mt_rand`):
+
+```php
+use Renesans\Testing\Factory\Fake;
+
+$fake = new Fake(1234);          // одинаковый seed -> одинаковая последовательность
+$fake->int(1, 100);
+$fake->intBetween(1, 100);
+$fake->number(1, 100);
+$fake->float(0.0, 10.0);
+$fake->bool();                   // вероятность true 50%, bool(100) -> всегда true
+$fake->string(16);
+$fake->word(); $fake->words(3); $fake->sentence(5); $fake->text(80);
+$fake->name(); $fake->firstName(); $fake->lastName();
+$fake->email(); $fake->safeEmail(); // уникальность за счёт внутреннего счётчика
+$fake->date(); $fake->dateTime();   // Y-m-d / DateTimeImmutable в UTC
+$fake->uuid();                      // v4-совместимый UUID
+$fake->randomElement([1, 2, 3]);    // также choice()/pick()
+$fake->seed(5678);                  // сброс состояния
+Fake::seeded(42);
+```
+
+Некорректный диапазон/пустой массив/отрицательная длина вызывают `InvalidArgumentException`.
+`UserFactory`/`TestUser` для аутентификации (`GenericUser`) остаются отдельным API и описаны
+выше.
+
 ## Интеграция с PHPUnit
 
 - Пакет совместим с PHPUnit 12/13 (проверено на 13.5).

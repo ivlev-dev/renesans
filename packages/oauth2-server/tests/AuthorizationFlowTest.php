@@ -369,35 +369,55 @@ final class AuthorizationFlowTest extends OAuthTestCase
     }
 
     #[Test]
-    public function plainPkceIsSupportedAndCanBeDisabled(): void
+    public function pkceRequiresExplicitMethodAndPlainIsDisabledByDefault(): void
     {
         [$server, $clients, $codes, , , $options] = $this->createDefaults();
         $auth = $this->authorizationEndpoint($clients, $codes, $options);
         $token = $server->tokenEndpoint();
         $verifier = str_repeat('p', 48);
 
-        $obtained = $this->obtainAuthorizationCode($auth, [
+        $missingMethod = $auth->handle($this->authorizeRequest([
             'code_challenge' => $verifier,
-        ]);
+        ]));
+        self::assertSame(302, $missingMethod->getStatusCode());
+        parse_str((string) parse_url($missingMethod->getHeaderLine('Location'), PHP_URL_QUERY), $query);
+        self::assertSame('invalid_request', $query['error']);
 
-        $response = $token->handle($this->tokenRequest([
+        $plainDefault = $auth->handle($this->authorizeRequest([
+            'code_challenge' => $verifier,
+            'code_challenge_method' => 'plain',
+        ]));
+        self::assertSame(302, $plainDefault->getStatusCode());
+        parse_str((string) parse_url($plainDefault->getHeaderLine('Location'), PHP_URL_QUERY), $query);
+        self::assertSame('invalid_request', $query['error']);
+
+        $s256Verifier = str_repeat('v', 64);
+        $s256 = $this->obtainAuthorizationCode($auth, [
+            'code_challenge' => Pkce::challengeFromVerifier($s256Verifier),
+            'code_challenge_method' => 'S256',
+        ]);
+        $s256Response = $token->handle($this->tokenRequest([
+            'grant_type' => 'authorization_code',
+            'code' => $s256['code'],
+            'redirect_uri' => 'https://client.example/callback',
+            'code_verifier' => $s256Verifier,
+        ], 'web-app', 'app-secret'));
+        self::assertSame(200, $s256Response->getStatusCode());
+
+        $permissiveOptions = new ServerOptions(clock: $this->clock(), allowPlainPkce: true);
+        [$permissiveServer, $permissiveClients, $permissiveCodes] = $this->createDefaults($permissiveOptions);
+        $permissiveAuth = $this->authorizationEndpoint($permissiveClients, $permissiveCodes, $permissiveOptions);
+        $obtained = $this->obtainAuthorizationCode($permissiveAuth, [
+            'code_challenge' => $verifier,
+            'code_challenge_method' => 'plain',
+        ]);
+        $response = $permissiveServer->tokenEndpoint()->handle($this->tokenRequest([
             'grant_type' => 'authorization_code',
             'code' => $obtained['code'],
             'redirect_uri' => 'https://client.example/callback',
             'code_verifier' => $verifier,
         ], 'web-app', 'app-secret'));
         self::assertSame(200, $response->getStatusCode());
-
-        $strictOptions = new ServerOptions(clock: $this->clock(), allowPlainPkce: false);
-        [, $strictClients, $strictCodes] = $this->createDefaults($strictOptions);
-        $strictAuth = $this->authorizationEndpoint($strictClients, $strictCodes, $strictOptions);
-        $rejected = $strictAuth->handle($this->authorizeRequest([
-            'code_challenge' => $verifier,
-            'code_challenge_method' => 'plain',
-        ]));
-        self::assertSame(302, $rejected->getStatusCode());
-        parse_str((string) parse_url($rejected->getHeaderLine('Location'), PHP_URL_QUERY), $query);
-        self::assertSame('invalid_request', $query['error']);
     }
 
     #[Test]

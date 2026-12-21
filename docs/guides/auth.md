@@ -131,8 +131,12 @@ $userFromToken = $jwtGuard->authenticate(
 ```
 
 `JwtManager` поддерживает HS*/RS*/ES*/EdDSA, `KeySet`, `JwkSet`, проверку `exp`/`nbf`/`iat`/`iss`/`aud`,
-`requiredClaims`, `leeway` и отзыв (`InMemoryJwtRevocation`). `JwtGuard` stateless: `login()` и
-`logout()` бросают `AuthenticationException`; `ttl = 0`/`null` — токен без `exp`.
+`requiredClaims`, `leeway` и отзыв (`InMemoryJwtRevocation`). По умолчанию `exp` при валидации
+обязателен (`requireExpiration: true`): подписанный токен без `exp` отклоняется
+`InvalidClaimException`; ослабить проверку можно только явным `requireExpiration: false` в
+`JwtOptions`/`JwtValidationOptions`. `JwtGuard` stateless: `login()` и `logout()` бросают
+`AuthenticationException`; `ttl = 0`/`null` при выпуске создаёт токен без `exp`, который затем не
+пройдёт `validate()` при настройках по умолчанию.
 
 ## Gate, роли и политики
 
@@ -390,11 +394,11 @@ OAuth2/OIDC/WebAuthn/2FA с атомарными consume/revoke-family/CAS. Redi
 
 В [`skeleton/`](../../skeleton/README.md) собран рабочий JSON API на SQLite (`users` +
 таблицы `renesans/auth-storage` с префиксом `app_`) с middleware
-`RequestId -> Session -> Auth -> Csrf -> RateLimit`:
+`RequestId -> SecurityHeaders -> Session -> RateLimit -> Auth -> Csrf`:
 
 | Группа | Эндпоинты |
 |--------|-----------|
-| Служебные | `GET /health`, `GET /auth/csrf` |
+| Служебные | `GET /health`, `GET /health/live`, `GET /health/ready`, `GET /auth/csrf` |
 | Аккаунт | `POST /auth/register`, `POST /auth/login`, `POST /auth/logout`, `GET /auth/me`, `POST /auth/forgot-password`, `POST /auth/reset-password`, `POST /auth/verify-email` |
 | 2FA | `POST /auth/2fa/enroll`, `POST /auth/2fa/confirm`, `POST /auth/2fa/disable`, `POST /auth/two-factor/verify` |
 | Passkeys | `POST /auth/passkeys/register/options`, `/register/verify`, `/login/options`, `/login/verify` |
@@ -405,8 +409,10 @@ OAuth2/OIDC/WebAuthn/2FA с атомарными consume/revoke-family/CAS. Redi
 токенов, 2FA, WebAuthn, сессий и лимитов лежат в `config/auth.php`/`config/session.php` и
 `skeleton/.env.example` (`APP_*`, `DB_*`, `SESSION_*`, `AUTH_*`, `WEBAUTHN_*`, `MAIL_*`). Письма
 подтверждения email и сброса пароля отправляет `App\Service\AccountMailer` через `renesans/mailer`:
-`MAIL_MAILER=log` (по умолчанию `LogTransport`), `memory` (`MemoryTransport` для тестов) или
-`smtp` (`MAIL_HOST`/`MAIL_PORT`/`MAIL_USERNAME`/`MAIL_PASSWORD`/`MAIL_ENCRYPTION`/`MAIL_TIMEOUT`).
+безопасный дефолт — `smtp` в production и `memory` в остальных окружениях (`MemoryTransport` для
+тестов/dev), также доступны `null` (`NullTransport`) и `log` (`LogTransport`, только локальная
+отладка: пишет тело письма с токеном). SMTP настраивается через
+`MAIL_HOST`/`MAIL_PORT`/`MAIL_USERNAME`/`MAIL_PASSWORD`/`MAIL_ENCRYPTION`/`MAIL_TIMEOUT`.
 Запуск dev-режима и миграций:
 
 ```bash
@@ -417,3 +423,48 @@ docker compose exec -T php ./vendor/bin/phpunit -c skeleton/phpunit.xml
 
 См. также [2FA и WebAuthn/passkeys](two-factor-webauthn.md), [OAuth2/OIDC](oauth2-oidc.md),
 [Dev-режим](dev-mode.md).
+
+## Реестр guard'ов и кастомные guard'ы
+
+- `GuardRegistry` — упорядоченный набор именованных `GuardInterface` (`register`, `remove`,
+  `has`, `get`, `getOrFail`, `all`, `names`, `count`); имя: `[A-Za-z0-9][A-Za-z0-9_.:-]*`.
+- `AuthManager` по умолчанию собирает цепочку `jwt → session → api → remember`
+  (`RememberMeGuard` как адаптер `RememberMeManager`); порядок/состав можно задать
+  `guards: new GuardRegistry([...])`. Методы: `authenticate($request, ?string $guard = null)`,
+  `authenticateUsing($request, string $guard)`, `authenticateChain($request, list<string>)`,
+  `guards()`, `guard(string $name)`. Прежние `AuthContext::guard()` (`jwt`, `session`, `api`,
+  remember → `session` + `viaRemember=true`) сохранены.
+
+## RBAC: роли, права, иерархия и БД
+
+- Контракты `AccessControlRegistryInterface`, `MutableAccessControlRegistryInterface`,
+  `RevisionAwareAccessControlRegistryInterface`; `AccessControl` вычисляет результативные
+  роли/права с кэшем и инвалидирует его по `revision()`; `PermissionMatcher` поддерживает `*`,
+  `posts.*`, `reports.*.daily`.
+- `InMemoryAccessControlRegistry` — конфиг `roles` (`parents`/`inherits`, `permissions`) и
+  `permissions` (граф импликаций); валидация циклов/неизвестных ролей; аудит мутаций `rbac.*`.
+- `DatabaseAccessControlRegistry` (SQLite/PostgreSQL/MySQL) — таблицы ролей, прав,
+  `role_permissions`, `role_parents`, `user_roles`, ревизия; `ConnectionAccessControlExecutor`
+  принимает объект с `query()`/`execute()`/`transaction()`/`getDriverName()` (подходит
+  `ConnectionInterface`/`ConnectionPool`); `RbacSchema::upSql()/downSql()` и `ensureSchema()`.
+  В `skeleton` RBAC-таблицы создаются отдельной миграцией.
+- Интеграция: `new Gate($registry)`/`$gate->useAccessControl($registry)`,
+  `AuthManager(..., accessControl: $registry)`; `AuthContext::hasRole()/hasPermission()`
+  делегируют в `Gate`, middleware `RequireRoleMiddleware`/`RequireAbilityMiddleware` работают
+  автоматически. Пустые permissions API-токена по-прежнему означают deny-all.
+
+## Audit log
+
+- `AuditEvent`, `AuditAction`, `AuditOutcome`, `AuditTrail`, `AuditQuery`,
+  `AuditLogInterface`/`AuditLogReaderInterface`; реализации `InMemoryAuditLog`,
+  `PsrAuditLogger`, `CallableAuditLog` (свой sink/БД), `NullAuditLog`.
+- `SensitiveDataMasker` рекурсивно заменяет значения ключей `password/secret/token/
+  authorization/cookie/api_key/credential/session_id/otp/...`, `Bearer ...` и JWT на
+  `[REDACTED]`; идентификаторы (`user_id`, `token_id`, `new_token_id`, `credential_id`)
+  сохраняются.
+- Интеграция (опционально, без логгера — no-op): `AuthManager` (`auth.login.success/failed`,
+  `auth.logout`, `session.invalidated`), `PasswordAuthenticator` (`password.changed`),
+  `PasswordResetManager`, `ApiTokenManager` (`api_token.issued/revoked/revoked_all/rotated`),
+  `PasskeyLoginService` (+`removePasskey()`), `TwoFactorManager`, RBAC-мутации.
+- Пример: `$audit = new InMemoryAuditLog(); $manager = new AuthManager(..., audit: $audit);`
+  В production подключайте `PsrAuditLogger` или `CallableAuditLog` в ваше хранилище/лог-систему.

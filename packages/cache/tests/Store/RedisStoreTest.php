@@ -5,11 +5,15 @@ declare(strict_types=1);
 namespace Renesans\Cache\Tests\Store;
 
 require_once __DIR__ . '/../TestCase.php';
+require_once __DIR__ . '/../Fixtures/CacheStatus.php';
+require_once __DIR__ . '/../Fixtures/InjectionProbe.php';
 
 use PHPUnit\Framework\Attributes\Test;
 use Renesans\Cache\Exception\RedisStoreException;
 use Renesans\Cache\Store\CacheEntry;
 use Renesans\Cache\Store\RedisStore;
+use Renesans\Cache\Tests\Fixtures\CacheStatus;
+use Renesans\Cache\Tests\Fixtures\InjectionProbe;
 use Renesans\Cache\Tests\TestCase;
 use Renesans\EventLoop\Loop;
 use Renesans\Redis\RedisClient;
@@ -175,6 +179,67 @@ final class RedisStoreTest extends TestCase
     }
 
     #[Test]
+    public function itRejectsDisallowedObjectsAndAllowsExplicitlyConfiguredClasses(): void
+    {
+        $client = $this->client();
+        $prefix = $this->prefix();
+        $store = new RedisStore($client, $prefix);
+        $allowedStore = new RedisStore($client, $prefix . 'allowed:', [\stdClass::class, CacheStatus::class]);
+
+        $this->runCoroutine(function () use ($store, $allowedStore): void {
+            $object = new \stdClass();
+            $object->name = 'cache';
+
+            try {
+                $store->set('object', $object, null);
+                self::fail('Expected RedisStoreException for a disallowed object');
+            } catch (RedisStoreException) {
+                self::addToAssertionCount(1);
+            }
+
+            try {
+                $store->set('enum', CacheStatus::Active, null);
+                self::fail('Expected RedisStoreException for a disallowed enum');
+            } catch (RedisStoreException) {
+                self::addToAssertionCount(1);
+            }
+
+            $allowedStore->set('object', $object, null);
+            $allowedStore->set('enum', CacheStatus::Active, null);
+            $allowedStore->set('array', ['status' => CacheStatus::Inactive], null);
+
+            self::assertEquals($object, $allowedStore->get('object')?->value);
+            self::assertSame(CacheStatus::Active, $allowedStore->get('enum')?->value);
+            self::assertSame(['status' => CacheStatus::Inactive], $allowedStore->get('array')?->value);
+        });
+    }
+
+    #[Test]
+    public function itDoesNotInstantiateInjectedObjectsFromRedisValues(): void
+    {
+        $client = $this->client();
+        $prefix = $this->prefix();
+        $store = new RedisStore($client, $prefix);
+        $redisKey = $prefix . hash('sha256', 'injected');
+        $probe = new InjectionProbe();
+        $payload = serialize($probe);
+        unset($probe);
+        gc_collect_cycles();
+        InjectionProbe::$wakeups = 0;
+        InjectionProbe::$destructs = 0;
+
+        $this->runCoroutine(function () use ($client, $store, $redisKey, $payload): void {
+            $client->command('SET', $redisKey, $payload);
+
+            self::assertNull($store->get('injected'));
+            self::assertFalse($store->has('injected'));
+        });
+
+        self::assertSame(0, InjectionProbe::$wakeups);
+        self::assertSame(0, InjectionProbe::$destructs);
+    }
+
+    #[Test]
     public function itWrapsRedisErrorsInRedisStoreException(): void
     {
         $client = $this->client();
@@ -188,6 +253,42 @@ final class RedisStoreTest extends TestCase
             } catch (RedisStoreException $error) {
                 self::assertNotSame('', $error->getMessage());
             }
+        });
+    }
+
+    #[Test]
+    public function itSupportsBatchGetSetAndDelete(): void
+    {
+        $client = $this->client();
+        $prefix = $this->prefix();
+        $store = new RedisStore($client, $prefix);
+        $redisKey = $prefix . hash('sha256', 'broken');
+
+        $this->runCoroutine(function () use ($client, $store, $redisKey): void {
+            self::assertSame([], $store->getMany([]));
+            self::assertTrue($store->deleteMany([]));
+
+            $expiresAt = microtime(true) + 30;
+            $store->setMany([
+                'one' => new CacheEntry('1', null),
+                'two' => new CacheEntry('2', $expiresAt),
+                'past' => new CacheEntry('old', microtime(true) - 1),
+            ]);
+
+            $entries = $store->getMany(['one', 'two', 'missing']);
+            self::assertSame(['one', 'two'], array_keys($entries));
+            self::assertSame('1', $entries['one']->value);
+            self::assertSame('2', $entries['two']->value);
+            self::assertNull($store->get('past'));
+
+            $client->command('SET', $redisKey, 'not-a-serialized-value');
+            $batch = $store->getMany(['one', 'broken']);
+            self::assertSame(['one'], array_keys($batch));
+            self::assertFalse($store->has('broken'));
+
+            self::assertTrue($store->deleteMany(['one', 'two']));
+            self::assertFalse($store->deleteMany(['one', 'two']));
+            self::assertSame([], $store->getMany(['one', 'two']));
         });
     }
 }

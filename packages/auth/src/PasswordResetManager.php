@@ -4,8 +4,13 @@ declare(strict_types=1);
 
 namespace Renesans\Auth;
 
+use Renesans\Auth\Audit\AuditAction;
+use Renesans\Auth\Audit\AuditLogInterface;
+use Renesans\Auth\Audit\AuditOutcome;
+use Renesans\Auth\Audit\AuditTrail;
 use Renesans\Password\PasswordHasher;
 use Renesans\Password\PasswordPolicy;
+use Renesans\Password\PasswordPolicyException;
 
 final class PasswordResetManager
 {
@@ -16,6 +21,8 @@ final class PasswordResetManager
 
     private readonly PasswordPolicy $policy;
 
+    private readonly AuditTrail $audit;
+
     public function __construct(
         private readonly PasswordResetStoreInterface $store,
         private readonly UserProviderInterface $provider,
@@ -23,9 +30,11 @@ final class PasswordResetManager
         ?PasswordPolicy $policy = null,
         private readonly PasswordResetOptions $options = new PasswordResetOptions(),
         ?\Closure $clock = null,
+        AuditLogInterface|AuditTrail|null $audit = null,
     ) {
         $this->policy = $policy ?? PasswordPolicy::defaults();
         $this->clock = $clock ?? static fn (): int => time();
+        $this->audit = AuditTrail::resolve($audit, $this->clock);
     }
 
     public function request(string $userId): PasswordResetTokenResult
@@ -35,6 +44,15 @@ final class PasswordResetManager
         }
 
         if ($this->provider->retrieveById($userId) === null) {
+            $this->audit->record(
+                AuditAction::PASSWORD_RESET_REQUESTED,
+                AuditOutcome::FAILURE,
+                actorId: $userId,
+                actorType: AuditAction::ACTOR_USER,
+                resource: 'user:' . $userId,
+                metadata: ['reason' => 'user_not_found'],
+            );
+
             throw new PasswordResetException('User not found.');
         }
 
@@ -48,6 +66,14 @@ final class PasswordResetManager
         );
 
         $this->store->save($token);
+        $this->audit->record(
+            AuditAction::PASSWORD_RESET_REQUESTED,
+            AuditOutcome::SUCCESS,
+            actorId: $userId,
+            actorType: AuditAction::ACTOR_USER,
+            resource: 'user:' . $userId,
+            metadata: ['expires_at' => $token->expiresAt],
+        );
 
         return new PasswordResetTokenResult($plainToken, $token);
     }
@@ -84,6 +110,8 @@ final class PasswordResetManager
         $token = $this->store->findByTokenHash($tokenHash);
 
         if ($token === null) {
+            $this->recordResetFailure(null, 'invalid_token');
+
             return null;
         }
 
@@ -91,6 +119,7 @@ final class PasswordResetManager
 
         if ($token->isExpired($now)) {
             $this->store->deleteByTokenHash($tokenHash);
+            $this->recordResetFailure($token->userId, 'expired_token');
 
             return null;
         }
@@ -99,19 +128,37 @@ final class PasswordResetManager
 
         if ($user === null) {
             $this->store->deleteByTokenHash($tokenHash);
+            $this->recordResetFailure($token->userId, 'user_not_found');
 
             return null;
         }
 
-        $this->policy->assertValid($newPassword);
+        try {
+            $this->policy->assertValid($newPassword);
+        } catch (PasswordPolicyException $exception) {
+            $this->recordResetFailure($token->userId, 'policy_violation');
+
+            throw $exception;
+        }
+
         $consumed = $this->store->consume($tokenHash, $now);
 
         if ($consumed === null) {
+            $this->recordResetFailure($token->userId, 'token_already_used');
+
             return null;
         }
 
         $newHash = $this->hasher->hash($newPassword);
         $this->provider->updatePassword($user, $newHash);
+        $userId = $token->userId;
+        $this->audit->record(
+            AuditAction::PASSWORD_RESET_COMPLETED,
+            AuditOutcome::SUCCESS,
+            actorId: $userId,
+            actorType: AuditAction::ACTOR_USER,
+            resource: 'user:' . $userId,
+        );
 
         return $user->withPassword($newHash);
     }
@@ -138,6 +185,18 @@ final class PasswordResetManager
     public function now(): int
     {
         return ($this->clock)();
+    }
+
+    private function recordResetFailure(?string $userId, string $reason): void
+    {
+        $this->audit->record(
+            AuditAction::PASSWORD_RESET_FAILED,
+            AuditOutcome::FAILURE,
+            actorId: $userId,
+            actorType: $userId !== null ? AuditAction::ACTOR_USER : AuditAction::ACTOR_ANONYMOUS,
+            resource: $userId !== null ? 'user:' . $userId : 'password_reset',
+            metadata: ['reason' => $reason],
+        );
     }
 
     private function randomBytes(int $length): string

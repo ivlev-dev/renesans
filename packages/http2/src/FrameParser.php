@@ -9,7 +9,19 @@ use Renesans\Http2\Exception\FrameSizeException;
 
 final class FrameParser
 {
-    private string $buffer = '';
+    private string $header = '';
+
+    private int $remaining = 0;
+
+    private int $frameType = 0;
+
+    private int $frameFlags = 0;
+
+    private int $frameStreamId = 0;
+
+    private string $payload = '';
+
+    private string $pendingInput = '';
 
     public function __construct(
         private readonly int $maxFrameSize = FrameCodec::DEFAULT_MAX_FRAME_SIZE,
@@ -24,47 +36,94 @@ final class FrameParser
      */
     public function push(string $data): array
     {
-        if ($data === '') {
+        if ($data === '' && $this->pendingInput === '') {
             return [];
         }
-        $buffer = $this->buffer === '' ? $data : $this->buffer . $data;
-        $total = \strlen($buffer);
-        $pos = 0;
+
+        if ($this->pendingInput !== '') {
+            $data = $this->pendingInput . $data;
+            $this->pendingInput = '';
+        }
+
+        $total = \strlen($data);
+        $offset = 0;
         $frames = [];
 
-        while ($total - $pos >= FrameCodec::HEADER_SIZE) {
-            $length = (\ord($buffer[$pos]) << 16)
-                | (\ord($buffer[$pos + 1]) << 8)
-                | \ord($buffer[$pos + 2]);
+        while ($offset < $total) {
+            if ($this->remaining > 0) {
+                $take = \min($this->remaining, $total - $offset);
+
+                if ($take === $this->remaining && $this->payload === '') {
+                    $this->payload = \substr($data, $offset, $take);
+                } else {
+                    $this->payload .= \substr($data, $offset, $take);
+                }
+
+                $offset += $take;
+                $this->remaining -= $take;
+
+                if ($this->remaining > 0) {
+                    break;
+                }
+
+                $frames[] = new Frame(
+                    $this->frameType,
+                    $this->frameFlags,
+                    $this->frameStreamId,
+                    $this->payload,
+                );
+                $this->payload = '';
+
+                continue;
+            }
+
+            $need = FrameCodec::HEADER_SIZE - \strlen($this->header);
+            $take = \min($need, $total - $offset);
+
+            if ($this->header === '' && $take === FrameCodec::HEADER_SIZE) {
+                $header = \substr($data, $offset, FrameCodec::HEADER_SIZE);
+            } else {
+                $this->header .= \substr($data, $offset, $take);
+
+                if (\strlen($this->header) < FrameCodec::HEADER_SIZE) {
+                    break;
+                }
+
+                $header = $this->header;
+                $this->header = '';
+            }
+
+            $offset += $take;
+            $length = (\ord($header[0]) << 16)
+                | (\ord($header[1]) << 8)
+                | \ord($header[2]);
+
             if ($length > $this->maxFrameSize) {
-                $this->buffer = $buffer;
+                $this->header = $header;
 
                 throw new FrameSizeException(
                     \sprintf('Frame payload length %d exceeds max frame size %d', $length, $this->maxFrameSize),
                 );
             }
-            $end = $pos + FrameCodec::HEADER_SIZE + $length;
-            if ($end > $total) {
-                break;
-            }
-            $frames[] = new Frame(
-                \ord($buffer[$pos + 3]),
-                \ord($buffer[$pos + 4]),
-                ((\ord($buffer[$pos + 5]) << 24)
-                    | (\ord($buffer[$pos + 6]) << 16)
-                    | (\ord($buffer[$pos + 7]) << 8)
-                    | \ord($buffer[$pos + 8])) & Frame::MAX_STREAM_ID,
-                $length === 0 ? '' : \substr($buffer, $pos + FrameCodec::HEADER_SIZE, $length),
-            );
-            $pos = $end;
-        }
 
-        if ($pos === 0) {
-            $this->buffer = $buffer;
-        } elseif ($pos === $total) {
-            $this->buffer = '';
-        } else {
-            $this->buffer = \substr($buffer, $pos);
+            $type = \ord($header[3]);
+            $flags = \ord($header[4]);
+            $streamId = ((\ord($header[5]) << 24)
+                | (\ord($header[6]) << 16)
+                | (\ord($header[7]) << 8)
+                | \ord($header[8])) & Frame::MAX_STREAM_ID;
+
+            if ($length === 0) {
+                $frames[] = new Frame($type, $flags, $streamId, '');
+
+                continue;
+            }
+
+            $this->frameType = $type;
+            $this->frameFlags = $flags;
+            $this->frameStreamId = $streamId;
+            $this->payload = '';
+            $this->remaining = $length;
         }
 
         return $frames;
@@ -75,64 +134,132 @@ final class FrameParser
      */
     public function parse(string $data, callable $onFrame): void
     {
-        if ($data === '') {
+        if ($data === '' && $this->pendingInput === '') {
             return;
         }
-        $buffer = $this->buffer === '' ? $data : $this->buffer . $data;
-        $total = \strlen($buffer);
-        $pos = 0;
 
-        while ($total - $pos >= FrameCodec::HEADER_SIZE) {
-            $length = (\ord($buffer[$pos]) << 16)
-                | (\ord($buffer[$pos + 1]) << 8)
-                | \ord($buffer[$pos + 2]);
+        if ($this->pendingInput !== '') {
+            $data = $this->pendingInput . $data;
+            $this->pendingInput = '';
+        }
+
+        $total = \strlen($data);
+        $offset = 0;
+
+        while ($offset < $total) {
+            if ($this->remaining > 0) {
+                $take = \min($this->remaining, $total - $offset);
+
+                if ($take === $this->remaining && $this->payload === '') {
+                    $this->payload = \substr($data, $offset, $take);
+                } else {
+                    $this->payload .= \substr($data, $offset, $take);
+                }
+
+                $offset += $take;
+                $this->remaining -= $take;
+
+                if ($this->remaining > 0) {
+                    break;
+                }
+
+                $payload = $this->payload;
+                $this->payload = '';
+                $continue = $onFrame($this->frameType, $this->frameFlags, $this->frameStreamId, $payload);
+
+                if ($continue === false) {
+                    if ($offset < $total) {
+                        $this->pendingInput .= \substr($data, $offset);
+                    }
+
+                    break;
+                }
+
+                continue;
+            }
+
+            $need = FrameCodec::HEADER_SIZE - \strlen($this->header);
+            $take = \min($need, $total - $offset);
+
+            if ($this->header === '' && $take === FrameCodec::HEADER_SIZE) {
+                $header = \substr($data, $offset, FrameCodec::HEADER_SIZE);
+            } else {
+                $this->header .= \substr($data, $offset, $take);
+
+                if (\strlen($this->header) < FrameCodec::HEADER_SIZE) {
+                    break;
+                }
+
+                $header = $this->header;
+                $this->header = '';
+            }
+
+            $offset += $take;
+            $length = (\ord($header[0]) << 16)
+                | (\ord($header[1]) << 8)
+                | \ord($header[2]);
+
             if ($length > $this->maxFrameSize) {
-                $this->buffer = $buffer;
+                $this->header = $header;
 
                 throw new FrameSizeException(
                     \sprintf('Frame payload length %d exceeds max frame size %d', $length, $this->maxFrameSize),
                 );
             }
-            $end = $pos + FrameCodec::HEADER_SIZE + $length;
-            if ($end > $total) {
-                break;
-            }
-            $continue = $onFrame(
-                \ord($buffer[$pos + 3]),
-                \ord($buffer[$pos + 4]),
-                ((\ord($buffer[$pos + 5]) << 24)
-                    | (\ord($buffer[$pos + 6]) << 16)
-                    | (\ord($buffer[$pos + 7]) << 8)
-                    | \ord($buffer[$pos + 8])) & Frame::MAX_STREAM_ID,
-                $length === 0 ? '' : \substr($buffer, $pos + FrameCodec::HEADER_SIZE, $length),
-            );
-            $pos = $end;
-            if ($continue === false) {
-                break;
-            }
-        }
 
-        if ($pos === 0) {
-            $this->buffer = $buffer;
-        } elseif ($pos === $total) {
-            $this->buffer = '';
-        } else {
-            $this->buffer = \substr($buffer, $pos);
+            $type = \ord($header[3]);
+            $flags = \ord($header[4]);
+            $streamId = ((\ord($header[5]) << 24)
+                | (\ord($header[6]) << 16)
+                | (\ord($header[7]) << 8)
+                | \ord($header[8])) & Frame::MAX_STREAM_ID;
+
+            if ($length === 0) {
+                $continue = $onFrame($type, $flags, $streamId, '');
+
+                if ($continue === false) {
+                    if ($offset < $total) {
+                        $this->pendingInput .= \substr($data, $offset);
+                    }
+
+                    break;
+                }
+
+                continue;
+            }
+
+            $this->frameType = $type;
+            $this->frameFlags = $flags;
+            $this->frameStreamId = $streamId;
+            $this->payload = '';
+            $this->remaining = $length;
         }
     }
 
     public function getBufferedBytes(): int
     {
-        return \strlen($this->buffer);
+        return (\strlen($this->header)
+            + \strlen($this->payload)
+            + \strlen($this->pendingInput))
+            + ($this->remaining > 0 ? FrameCodec::HEADER_SIZE : 0);
     }
 
     public function hasBufferedData(): bool
     {
-        return $this->buffer !== '';
+        return $this->header !== ''
+            || $this->payload !== ''
+            || $this->pendingInput !== ''
+            || $this->remaining > 0;
     }
 
     public function reset(): void
     {
-        $this->buffer = '';
+        $this->header = '';
+        $this->remaining = 0;
+        $this->frameType = 0;
+        $this->frameFlags = 0;
+        $this->frameStreamId = 0;
+        $this->payload = '';
+        $this->pendingInput = '';
     }
 }

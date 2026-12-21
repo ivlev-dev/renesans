@@ -2,12 +2,9 @@
     "name": "renesans/manticore",
     "description": "Renesans Manticore Search HTTP API client",
     "type": "library",
-    "license": "proprietary",
-    "version": "0.1.0",
+    "license": "MIT",
     "require": {
         "php": "^8.6",
-        "renesans/coroutine": "^0.1.0",
-        "renesans/event-loop": "^0.1.0",
         "renesans/http-client": "^0.1.0",
         "renesans/http-message": "^0.1.0"
     },

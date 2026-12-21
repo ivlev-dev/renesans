@@ -12,7 +12,7 @@ use Renesans\Queue\Exception\QueueDriverException;
 
 use function Renesans\Coroutine\delay;
 
-final class DatabaseQueueDriver implements QueueDriverInterface
+final class DatabaseQueueDriver implements QueueDriverInterface, FailedJobRetryInterface
 {
     private const int MAX_RESERVE_ATTEMPTS = 10;
 
@@ -59,6 +59,12 @@ final class DatabaseQueueDriver implements QueueDriverInterface
     private readonly string $failedJobsSql;
 
     private readonly string $purgeFailedSql;
+
+    private readonly string $retryFailedSelectSql;
+
+    private readonly string $retryFailedSelectByIdSql;
+
+    private readonly string $deleteFailedSql;
 
     private readonly string $existsSql;
 
@@ -204,6 +210,11 @@ final class DatabaseQueueDriver implements QueueDriverInterface
             . ' ORDER BY ' . $failedAt . ' ASC, ' . $id . ' ASC';
 
         $this->purgeFailedSql = 'DELETE FROM ' . $this->failedTable . ' WHERE ' . $queue . ' = ?';
+
+        $this->retryFailedSelectSql = 'SELECT * FROM ' . $this->failedTable . ' WHERE ' . $queue . ' = ?';
+        $this->retryFailedSelectByIdSql = $this->retryFailedSelectSql . ' AND ' . $id . ' = ?';
+        $this->deleteFailedSql = 'DELETE FROM ' . $this->failedTable
+            . ' WHERE ' . $queue . ' = ? AND ' . $id . ' = ?';
 
         $this->existsSql = 'SELECT ' . $id . ' FROM ' . $this->jobsTable . ' WHERE ' . $id . ' = ? LIMIT 1';
     }
@@ -487,6 +498,61 @@ final class DatabaseQueueDriver implements QueueDriverInterface
         $original = $this->options->originalQueue($queue);
 
         return $this->connection->execute($this->purgeFailedSql, [$original])->affectedRows();
+    }
+
+    public function retryFailed(string $queue, ?string $id = null): int
+    {
+        if ($id !== null && trim($id) === '') {
+            throw new InvalidArgumentException('Failed job id must not be empty');
+        }
+
+        $original = $this->options->originalQueue($queue);
+
+        try {
+            return $this->connection->transaction(function () use ($original, $id): int {
+                $sql = $id === null ? $this->retryFailedSelectSql : $this->retryFailedSelectByIdSql;
+                $params = $id === null ? [$original] : [$original, $id];
+                $rows = $this->connection->query($sql, $params)->rows();
+                $retried = 0;
+
+                foreach ($rows as $row) {
+                    $failedJob = $this->failedJobFromRow($row);
+                    $targetQueue = $this->options->originalQueue($failedJob->queue);
+                    $payload = $this->serializer->encodePayload($failedJob->payload);
+                    $availableAt = $failedJob->failedAt > 0 ? $failedJob->failedAt : time();
+
+                    $this->connection->execute($this->insertSql, [
+                        $failedJob->id,
+                        $targetQueue,
+                        $failedJob->jobClass,
+                        $payload,
+                        0,
+                        $failedJob->maxAttempts,
+                        $availableAt,
+                        null,
+                        null,
+                        $failedJob->createdAt > 0 ? $failedJob->createdAt : $availableAt,
+                    ]);
+
+                    $deleted = $this->connection->execute($this->deleteFailedSql, [$original, $failedJob->id])->affectedRows();
+
+                    if ($deleted !== 1) {
+                        throw new QueueDriverException(sprintf(
+                            'Unable to remove failed database queue job "%s" during retry',
+                            $failedJob->id,
+                        ));
+                    }
+
+                    $retried++;
+                }
+
+                return $retried;
+            });
+        } catch (QueueDriverException $error) {
+            throw $error;
+        } catch (\Throwable $error) {
+            throw new QueueDriverException('Unable to retry failed database queue jobs: ' . $error->getMessage(), 0, $error);
+        }
     }
 
     public function schema(): QueueSchema

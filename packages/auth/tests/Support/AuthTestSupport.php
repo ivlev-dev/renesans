@@ -17,6 +17,8 @@ use Renesans\Password\PasswordHasherOptions;
 
 trait AuthTestSupport
 {
+    private const JWT_SECRET = 'renesans-auth-test-jwt-secret-0123456789abcdef';
+
     protected function fastHasher(): PasswordHasher
     {
         return new PasswordHasher(new PasswordHasherOptions(
@@ -48,13 +50,19 @@ trait AuthTestSupport
         return new GenericUser($id, $passwordHash, $roles, $permissions, $attributes);
     }
 
-    protected function jwtManager(?Closure $clock = null): JwtManager
+    protected function jwtManager(?Closure $clock = null, bool $requireExpiration = true): JwtManager
     {
         if ($clock !== null) {
-            return new JwtManager(new HmacKey('test-jwt-secret'), JwtOptions::withClock($clock));
+            return new JwtManager(
+                new HmacKey(self::JWT_SECRET),
+                JwtOptions::withClock($clock, requireExpiration: $requireExpiration),
+            );
         }
 
-        return new JwtManager(new HmacKey('test-jwt-secret'));
+        return new JwtManager(
+            new HmacKey(self::JWT_SECRET),
+            new JwtOptions(requireExpiration: $requireExpiration),
+        );
     }
 
     /**

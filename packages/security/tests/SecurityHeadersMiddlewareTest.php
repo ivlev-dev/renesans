@@ -113,6 +113,35 @@ final class SecurityHeadersMiddlewareTest extends TestCase
         self::assertSame('max-age=600; preload', $result->getHeaderLine('Strict-Transport-Security'));
     }
 
+    public function testHstsIsEnabledWhenServerParamsMarkConnectionAsHttps(): void
+    {
+        $response = new Response(200, [], 'ok');
+        $middleware = new SecurityHeadersMiddleware();
+        $httpsParamRequest = new ServerRequest(
+            'GET',
+            'http://example.com/dashboard',
+            [],
+            null,
+            '1.1',
+            ['REMOTE_ADDR' => '203.0.113.10', 'HTTPS' => 'on'],
+        );
+
+        $result = $middleware->process($httpsParamRequest, $this->handler($response));
+        self::assertSame('max-age=31536000; includeSubDomains', $result->getHeaderLine('Strict-Transport-Security'));
+
+        $plainRequest = new ServerRequest(
+            'GET',
+            'https://example.com/dashboard',
+            [],
+            null,
+            '1.1',
+            ['REMOTE_ADDR' => '203.0.113.10', 'HTTPS' => 'off'],
+        );
+        self::assertFalse(
+            $middleware->process($plainRequest, $this->handler($response))->hasHeader('Strict-Transport-Security'),
+        );
+    }
+
     public function testHstsUsesTrustedProxyProto(): void
     {
         $httpRequest = new ServerRequest(

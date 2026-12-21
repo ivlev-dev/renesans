@@ -6,7 +6,6 @@ namespace Renesans\Validation\Attribute;
 
 use Attribute;
 use Renesans\Validation\ConstraintInterface;
-use Renesans\Validation\Internal\MessageFormatter;
 use Renesans\Validation\ValidationContext;
 
 #[Attribute(Attribute::TARGET_PROPERTY | Attribute::IS_REPEATABLE)]
@@ -30,9 +29,13 @@ final readonly class Integer implements ConstraintInterface
             return;
         }
 
-        $message = MessageFormatter::format($this->message ?? 'This value must be an integer.', [
-            'value' => $value,
-        ]);
+        $message = $context->message(
+            'integer',
+            $this->message,
+            'This value must be an integer.',
+            ['value' => $value],
+            $path,
+        );
         $context->addViolation($path, $message, 'integer', $value, self::class);
     }
 }

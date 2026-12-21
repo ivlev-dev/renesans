@@ -109,6 +109,12 @@ class Worker
             $reserved = $driver->reserve($queue, $clock->now(), $visibilityTimeout);
 
             if ($reserved === null) {
+                if ($workerOptions->stopWhenEmpty) {
+                    $this->stopReason = 'empty';
+
+                    break;
+                }
+
                 $sleep = $effectiveSleep;
 
                 if ($maxTime !== null) {

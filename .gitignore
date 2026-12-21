@@ -11,3 +11,6 @@
 /benchmarks/results/
 
 /.playwright-mcp/
+/coverage.xml
+/.php-cs-fixer.cache
+/skeleton/.phpunit.cache/

@@ -2,13 +2,11 @@
     "name": "renesans/webauthn",
     "description": "Renesans WebAuthn/FIDO2 passkeys server ceremonies, CBOR and COSE verification",
     "type": "library",
-    "license": "proprietary",
-    "version": "0.1.0",
+    "license": "MIT",
     "require": {
         "php": "^8.6",
         "ext-openssl": "*",
         "ext-sodium": "*",
-        "psr/http-message": "^2.0",
         "renesans/redis": "^0.1.0"
     },
     "autoload": {

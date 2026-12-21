@@ -149,14 +149,13 @@ final class TwoFactorPasskeyTest extends TestCase
             'password' => 'Secret123',
         ], $client->withCsrf());
         self::assertSame(201, $register->getStatusCode());
-        $userId = (string) (ApiTestClient::decode($register)['user']['id'] ?? '');
-        self::assertNotSame('', $userId);
-
         $login = $client->request('POST', '/auth/login', [
             'email' => 'eve@example.com',
             'password' => 'Secret123',
         ], $client->withCsrf());
         self::assertSame(200, $login->getStatusCode());
+        $userId = (string) (ApiTestClient::decode($login)['user']['id'] ?? '');
+        self::assertNotSame('', $userId);
 
         $optionsResponse = $client->request('POST', '/auth/passkeys/register/options', [], $client->withCsrf());
         self::assertSame(200, $optionsResponse->getStatusCode());
@@ -273,9 +272,12 @@ final class TwoFactorPasskeyTest extends TestCase
         self::assertSame('passkey_authentication_failed', ApiTestClient::decode($invalidVerify)['error'] ?? null);
 
         $unknownEmail = $this->newClient();
-        $notFound = $unknownEmail->request('POST', '/auth/passkeys/login/options', [
+        $unknownOptions = $unknownEmail->request('POST', '/auth/passkeys/login/options', [
             'email' => 'missing@example.com',
         ], $unknownEmail->withCsrf());
-        self::assertSame(404, $notFound->getStatusCode());
+        self::assertSame(200, $unknownOptions->getStatusCode());
+        $unknownOptionsPayload = ApiTestClient::decode($unknownOptions);
+        self::assertIsString($unknownOptionsPayload['challenge'] ?? null);
+        self::assertSame([], $unknownOptionsPayload['publicKey']['allowCredentials'] ?? null);
     }
 }

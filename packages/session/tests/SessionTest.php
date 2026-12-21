@@ -292,6 +292,20 @@ final class SessionTest extends TestCase
     }
 
     #[Test]
+    public function itUpdatesActivityWithoutMarkingContentDirty(): void
+    {
+        $now = 1000;
+        $session = new Session(bin2hex(random_bytes(32)), [], 1000, 1000, [], null, false, $this->clock($now));
+
+        $now = 1600;
+        $session->touchActivity();
+
+        self::assertSame(1600, $session->getLastActivityAt());
+        self::assertFalse($session->isDirty());
+        self::assertSame(1600, $session->toStorage()['lastActivityAt']);
+    }
+
+    #[Test]
     public function itUsesConfiguredIdBytes(): void
     {
         $session = new Session('abc', [], 1000, 1000, [], null, true, $this->fixedClock(1000), 16);

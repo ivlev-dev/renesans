@@ -2,11 +2,9 @@
     "name": "renesans/testing",
     "description": "Renesans application testing helpers and fakes for HTTP, auth, sessions, mailer and security",
     "type": "library",
-    "license": "proprietary",
-    "version": "0.1.0",
+    "license": "MIT",
     "require": {
         "php": "^8.6",
-        "phpunit/phpunit": "^12.0 || ^13.0",
         "psr/http-client": "^1.0",
         "psr/http-message": "^2.0",
         "psr/http-server-handler": "^1.0",
@@ -14,14 +12,14 @@
         "renesans/application": "^0.1.0",
         "renesans/auth": "^0.1.0",
         "renesans/cookie": "^0.1.0",
-        "renesans/csrf": "^0.1.0",
         "renesans/http": "^0.1.0",
         "renesans/http-message": "^0.1.0",
         "renesans/jwt": "^0.1.0",
         "renesans/mailer": "^0.1.0",
         "renesans/password": "^0.1.0",
-        "renesans/rate-limit": "^0.1.0",
-        "renesans/session": "^0.1.0"
+        "renesans/session": "^0.1.0",
+        "phpunit/phpunit": "^12.0 || ^13.0",
+        "renesans/orm": "^0.1.0"
     },
     "autoload": {
         "psr-4": {

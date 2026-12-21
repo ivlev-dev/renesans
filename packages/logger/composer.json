@@ -2,14 +2,11 @@
     "name": "renesans/logger",
     "description": "Renesans PSR-3 logger with formatters, stream handlers and service provider",
     "type": "library",
-    "license": "proprietary",
-    "version": "0.1.0",
+    "license": "MIT",
     "require": {
         "php": "^8.6",
         "psr/log": "^3.0",
-        "renesans/application": "^0.1.0",
-        "renesans/config": "^0.1.0",
-        "renesans/di": "^0.1.0"
+        "renesans/application": "^0.1.0"
     },
     "autoload": {
         "psr-4": {

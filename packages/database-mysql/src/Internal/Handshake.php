@@ -120,39 +120,35 @@ final class Handshake
     /**
      * @return array{payload: string, capabilities: int}
      */
+    public static function buildSslRequest(
+        ServerHandshake $handshake,
+        string $database,
+        int $charsetId = Protocol::CHARSET_UTF8MB4,
+    ): array {
+        $capabilities = self::negotiateCapabilities($handshake, $database, true);
+        $payload = pack('V', $capabilities)
+            . pack('V', 0x01000000)
+            . chr($charsetId & 0xFF)
+            . str_repeat("\x00", 23);
+
+        return [
+            'payload' => $payload,
+            'capabilities' => $capabilities,
+        ];
+    }
+
+    /**
+     * @return array{payload: string, capabilities: int}
+     */
     public static function buildHandshakeResponse(
         ServerHandshake $handshake,
         string $username,
         string $password,
         string $database,
         int $charsetId = Protocol::CHARSET_UTF8MB4,
+        bool $useSsl = false,
     ): array {
-        $desired = Protocol::CLIENT_LONG_PASSWORD
-            | Protocol::CLIENT_LONG_FLAG
-            | Protocol::CLIENT_PROTOCOL_41
-            | Protocol::CLIENT_TRANSACTIONS
-            | Protocol::CLIENT_SECURE_CONNECTION
-            | Protocol::CLIENT_MULTI_RESULTS
-            | Protocol::CLIENT_PLUGIN_AUTH;
-
-        if ($database !== '') {
-            $desired |= Protocol::CLIENT_CONNECT_WITH_DB;
-        }
-
-        if ($handshake->supports(Protocol::CLIENT_DEPRECATE_EOF)) {
-            $desired |= Protocol::CLIENT_DEPRECATE_EOF;
-        }
-
-        $capabilities = $desired & $handshake->capabilities;
-
-        if (($capabilities & Protocol::CLIENT_PROTOCOL_41) === 0) {
-            throw new ProtocolException('MySQL server does not support protocol 4.1');
-        }
-
-        if (($capabilities & Protocol::CLIENT_SECURE_CONNECTION) === 0) {
-            throw new ProtocolException('MySQL server does not support secure authentication');
-        }
-
+        $capabilities = self::negotiateCapabilities($handshake, $database, $useSsl);
         $plugin = $handshake->authPluginName !== '' ? $handshake->authPluginName : 'mysql_native_password';
         $authResponse = Auth::scramble($plugin, $password, $handshake->authPluginData);
 
@@ -176,6 +172,48 @@ final class Handshake
             'payload' => $payload,
             'capabilities' => $capabilities,
         ];
+    }
+
+    private static function negotiateCapabilities(
+        ServerHandshake $handshake,
+        string $database,
+        bool $useSsl,
+    ): int {
+        $desired = Protocol::CLIENT_LONG_PASSWORD
+            | Protocol::CLIENT_LONG_FLAG
+            | Protocol::CLIENT_PROTOCOL_41
+            | Protocol::CLIENT_TRANSACTIONS
+            | Protocol::CLIENT_SECURE_CONNECTION
+            | Protocol::CLIENT_MULTI_RESULTS
+            | Protocol::CLIENT_PLUGIN_AUTH;
+
+        if ($database !== '') {
+            $desired |= Protocol::CLIENT_CONNECT_WITH_DB;
+        }
+
+        if ($handshake->supports(Protocol::CLIENT_DEPRECATE_EOF)) {
+            $desired |= Protocol::CLIENT_DEPRECATE_EOF;
+        }
+
+        if ($useSsl) {
+            $desired |= Protocol::CLIENT_SSL;
+        }
+
+        $capabilities = $desired & $handshake->capabilities;
+
+        if (($capabilities & Protocol::CLIENT_PROTOCOL_41) === 0) {
+            throw new ProtocolException('MySQL server does not support protocol 4.1');
+        }
+
+        if (($capabilities & Protocol::CLIENT_SECURE_CONNECTION) === 0) {
+            throw new ProtocolException('MySQL server does not support secure authentication');
+        }
+
+        if ($useSsl && ($capabilities & Protocol::CLIENT_SSL) === 0) {
+            throw new ProtocolException('MySQL server does not support TLS');
+        }
+
+        return $capabilities;
     }
 
     /**

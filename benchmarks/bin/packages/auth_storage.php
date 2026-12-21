@@ -48,6 +48,17 @@ error_reporting(E_ALL);
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
 require dirname(__DIR__, 3) . '/vendor/autoload.php';
 
+function benchmarkRequiredEnv(string $name): string
+{
+    $value = getenv($name);
+
+    if (!is_string($value) || $value === '') {
+        throw new RuntimeException($name . ' is not configured; set it in .env (openssl rand -hex 32)');
+    }
+
+    return $value;
+}
+
 $quick = in_array('--quick', $argv, true);
 $budget = $quick ? 0.12 : 0.4;
 
@@ -148,13 +159,13 @@ $runInCoroutine(function () use ($quick, $runBench, $emit, $scenarioNames): void
         ],
         'pgsql' => [
             'driver' => new PostgresDriver(),
-            'options' => new ConnectionOptions(
+            'options' => static fn (): ConnectionOptions => new ConnectionOptions(
                 'pgsql',
                 getenv('POSTGRES_HOST') ?: 'postgres',
                 (int) (getenv('POSTGRES_PORT') ?: '5432'),
                 getenv('POSTGRES_DB') ?: 'renesans',
                 getenv('POSTGRES_USER') ?: 'renesans',
-                getenv('POSTGRES_PASSWORD') ?: 'renesans',
+                benchmarkRequiredEnv('POSTGRES_PASSWORD'),
                 [
                     'connect_timeout' => 2.0,
                     'request_timeout' => 5.0,
@@ -165,13 +176,13 @@ $runInCoroutine(function () use ($quick, $runBench, $emit, $scenarioNames): void
         ],
         'mysql' => [
             'driver' => new MysqlDriver(),
-            'options' => new ConnectionOptions(
+            'options' => static fn (): ConnectionOptions => new ConnectionOptions(
                 'mysql',
                 getenv('MYSQL_HOST') ?: 'mysql',
                 (int) (getenv('MYSQL_PORT') ?: '3306'),
                 getenv('MYSQL_DATABASE') ?: 'renesans',
                 getenv('MYSQL_USER') ?: 'renesans',
-                getenv('MYSQL_PASSWORD') ?: 'renesans',
+                benchmarkRequiredEnv('MYSQL_PASSWORD'),
                 [
                     'connect_timeout' => 2.0,
                     'request_timeout' => 5.0,
@@ -185,14 +196,15 @@ $runInCoroutine(function () use ($quick, $runBench, $emit, $scenarioNames): void
         $package = 'auth-storage-' . $driverLabel;
         $prefix = 'b' . bin2hex(random_bytes(4)) . '_';
         $sqliteFile = null;
-        $options = $config['options'];
-
-        if ($options === null) {
-            $sqliteFile = sys_get_temp_dir() . '/renesans-auth-storage-bench-' . bin2hex(random_bytes(8)) . '.sqlite';
-            $options = new ConnectionOptions('sqlite', database: $sqliteFile);
-        }
 
         try {
+            $options = $config['options'] === null ? null : $config['options']();
+
+            if ($options === null) {
+                $sqliteFile = sys_get_temp_dir() . '/renesans-auth-storage-bench-' . bin2hex(random_bytes(8)) . '.sqlite';
+                $options = new ConnectionOptions('sqlite', database: $sqliteFile);
+            }
+
             $connection = $config['driver']->connect($options, Loop::get());
         } catch (Throwable $error) {
             $reason = 'service unavailable: ' . $error->getMessage();

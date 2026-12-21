@@ -606,11 +606,19 @@ namespace {
         runBsonBench(PACKAGE_DRIVER, $quick);
 
         $databaseName = envValue('MONGO_DATABASE', 'renesans_bench');
+        $password = getenv('MONGO_PASSWORD');
+
+        if (!is_string($password) || $password === '') {
+            driverSkipped('MONGO_PASSWORD is not configured; set it in .env (openssl rand -hex 32)');
+
+            return;
+        }
+
         $options = new MongoClientOptions(
             host: envValue('MONGO_HOST', 'mongo'),
             port: (int) envValue('MONGO_PORT', '27017'),
             username: envValue('MONGO_USER', 'renesans'),
-            password: envValue('MONGO_PASSWORD', 'renesans'),
+            password: $password,
             authSource: envValue('MONGO_AUTH_SOURCE', 'admin'),
             defaultDatabase: $databaseName,
             connectTimeout: 3.0,

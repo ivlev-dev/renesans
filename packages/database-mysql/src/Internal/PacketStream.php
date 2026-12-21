@@ -37,17 +37,27 @@ final class PacketStream
         $this->stream = $stream;
     }
 
-    public static function connect(string $address, float $connectTimeout, EventLoop $loop): self
-    {
+    public static function connect(
+        string $address,
+        float $connectTimeout,
+        EventLoop $loop,
+        ?TlsConfig $tls = null,
+    ): self {
         if ($connectTimeout <= 0.0) {
             $connectTimeout = 1.0;
         }
 
-        $context = stream_context_create([
+        $contextOptions = [
             'socket' => [
                 'tcp_nodelay' => true,
             ],
-        ]);
+        ];
+
+        if ($tls !== null && $tls->isEnabled()) {
+            $contextOptions['ssl'] = $tls->contextOptions();
+        }
+
+        $context = stream_context_create($contextOptions);
         $errno = 0;
         $errstr = '';
         $stream = @stream_socket_client(
@@ -79,6 +89,39 @@ final class PacketStream
         }
 
         return $instance;
+    }
+
+    public function enableTls(TlsConfig $config, ?int $deadline): void
+    {
+        $stream = $this->requireStream();
+
+        while (true) {
+            $result = @\stream_socket_enable_crypto($stream, true, $config->cryptoMethod());
+
+            if ($result === true) {
+                return;
+            }
+
+            if ($result === false) {
+                $errors = [];
+
+                while (($error = \openssl_error_string()) !== false) {
+                    $errors[] = $error;
+                }
+
+                $message = 'MySQL TLS handshake failed';
+
+                if ($errors !== []) {
+                    $message .= ': ' . \implode('; ', \array_slice($errors, -3));
+                }
+
+                $this->close();
+
+                throw new ConnectionException($message);
+            }
+
+            $this->await(true, $deadline, 'MySQL TLS handshake timed out');
+        }
     }
 
     public function isClosed(): bool

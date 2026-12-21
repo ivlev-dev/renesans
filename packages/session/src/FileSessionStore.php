@@ -6,7 +6,7 @@ namespace Renesans\Session;
 
 use InvalidArgumentException;
 
-final class FileSessionStore implements SessionStoreInterface
+final class FileSessionStore implements SessionStoreInterface, SessionStoreTouchInterface
 {
     private const string ID_CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-';
 
@@ -139,6 +139,80 @@ final class FileSessionStore implements SessionStoreInterface
             }
 
             throw new SessionStoreException(sprintf('Unable to write session file: %s', $path), 0, $error);
+        }
+    }
+
+    public function touch(string $id, int $ttlSeconds, ?int $lastActivityAt = null): bool
+    {
+        self::assertValidId($id);
+
+        if ($ttlSeconds <= 0) {
+            throw new InvalidArgumentException('Session TTL must be positive');
+        }
+
+        $path = $this->pathForId($id);
+
+        if (!is_file($path)) {
+            return false;
+        }
+
+        $handle = @fopen($path, 'r+b');
+
+        if ($handle === false) {
+            throw new SessionStoreException(sprintf('Unable to open session file for update: %s', $path));
+        }
+
+        try {
+            $header = @fread($handle, SessionCodec::ENVELOPE_HEADER_LENGTH);
+
+            if ($header === false || strlen($header) !== SessionCodec::ENVELOPE_HEADER_LENGTH) {
+                @fclose($handle);
+
+                return false;
+            }
+
+            $now = $this->now();
+            $newHeader = SessionCodec::updateEnvelopeHeader(
+                $header,
+                $now + $ttlSeconds,
+                $lastActivityAt ?? $now,
+            );
+
+            if ($newHeader === null) {
+                @fclose($handle);
+
+                return false;
+            }
+
+            if (@fseek($handle, 0) !== 0) {
+                throw new SessionStoreException(sprintf('Unable to seek session file: %s', $path));
+            }
+
+            $written = @fwrite($handle, $newHeader);
+
+            if ($written !== strlen($newHeader)) {
+                throw new SessionStoreException(sprintf('Unable to update session file: %s', $path));
+            }
+
+            if (!@fflush($handle)) {
+                throw new SessionStoreException(sprintf('Unable to flush session file: %s', $path));
+            }
+
+            if (!@fclose($handle)) {
+                throw new SessionStoreException(sprintf('Unable to close session file: %s', $path));
+            }
+
+            return true;
+        } catch (\Throwable $error) {
+            if (is_resource($handle)) {
+                @fclose($handle);
+            }
+
+            if ($error instanceof SessionStoreException) {
+                throw $error;
+            }
+
+            throw new SessionStoreException(sprintf('Unable to touch session file: %s', $path), 0, $error);
         }
     }
 

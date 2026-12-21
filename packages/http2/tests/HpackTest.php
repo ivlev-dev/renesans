@@ -81,6 +81,38 @@ final class HpackTest extends TestCase
     }
 
     #[Test]
+    public function sensitiveHeaderValuesAreNotStoredInStaticStringCache(): void
+    {
+        $encoder = new HpackEncoder();
+        $decoder = new HpackDecoder();
+        $secrets = [
+            'authorization' => 'Bearer cache-secret-token-9f3a',
+            'proxy-authorization' => 'Basic cache-secret-proxy-7c2b',
+            'cookie' => 'session=cache-secret-cookie-5d1e',
+            'set-cookie' => 'session=cache-secret-setcookie-4a8f; Path=/',
+        ];
+
+        foreach ($secrets as $name => $value) {
+            $encoded = $encoder->encodeHeader($name, $value);
+            self::assertSame([[$name, $value]], $decoder->decode($encoded));
+        }
+
+        $property = new \ReflectionProperty(HpackEncoder::class, 'stringCache');
+        /** @var array<string, string> $cache */
+        $cache = $property->getValue(null);
+
+        foreach ($secrets as $value) {
+            self::assertArrayNotHasKey($value, $cache);
+        }
+
+        $publicValue = 'cache-public-value-123';
+        $encoder->encodeHeader('x-public', $publicValue);
+        /** @var array<string, string> $cache */
+        $cache = $property->getValue(null);
+        self::assertArrayHasKey($publicValue, $cache);
+    }
+
+    #[Test]
     public function setCookieIsIndexed(): void
     {
         $encoder = new HpackEncoder();

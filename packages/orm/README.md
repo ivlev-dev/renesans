@@ -93,7 +93,7 @@ Loop::reset();
 Свойства и связи:
 
 - [`#[Column(type: ..., name:, primary:, generated:, nullable:, length:, precision:, scale:, default:, unique:)]`](src/Attribute/Column.php) — типы: `int`, `bigint`, `smallint`, `string`, `text`, `bool`, `float`, `decimal`, `datetime`, `date`, `json`, `binary`, `uuid`; имя колонки по умолчанию — snake_case от свойства; `generated` допустим только вместе с `primary`.
-- [`#[Embedded(?string $prefix = null)]`](src/Attribute/Embedded.php) — атрибут объявлен, но в текущей версии `MetadataFactory` просто пропускает помеченные им свойства и не маппит вложенные поля во встроенные колонки.
+- [`#[Embedded(?string $prefix = null)]`](src/Attribute/Embedded.php) — встраивает value-object класс в колонки таблицы сущности: свойства value-object с `#[Column]` маппятся в колонки с префиксом (по умолчанию snake_case имени свойства, `prefix: ''` отключает префикс, явный `name` колонки учитывается). Поддерживаются вложенные `#[Embedded]` (префиксы объединяются), nullable embedded-свойства (все его колонки становятся nullable, а при всех `NULL` в БД свойство восстанавливается как `null`), DDL в `SchemaTool` и criteria по dotted-имени свойства (`['home.city' => 'Moscow']`). Внутри embedded-классов не поддерживаются primary/generated/version-колонки, связи и XML-маппинг embedded.
 - [`#[OneToOne]`](src/Attribute/OneToOne.php), [`#[ManyToOne]`](src/Attribute/ManyToOne.php), [`#[OneToMany]`](src/Attribute/OneToMany.php), [`#[ManyToMany]`](src/Attribute/ManyToMany.php) — связи с `targetEntity`, владеющей/обратной стороной (`mappedBy`/`inversedBy`), `cascade` (`persist`, `remove`, `merge`, `refresh`, `detach`, `all`), `fetch` (`lazy`/`eager`), `orphanRemoval`, `orderBy`, параметрами join-таблицы для ManyToMany.
 - [`#[Version]`](src/Attribute/Version.php) — оптимистическая блокировка вместе с числовым `#[Column]`; конфликт версий при `flush()` бросает `OptimisticLockException`.
 
@@ -105,15 +105,46 @@ Loop::reset();
 - `persist()`, `remove()`, `detach()`, `refresh()`, `contains()`, `clear()`, `flush()`;
 - `getReference(string $class, mixed $id): object` — ленивый прокси; для `final`-сущностей или невозможности сгенерировать прокси выполняется eager-загрузка, при отсутствии записи — `EntityNotFoundException`;
 - `initializeProxy(object $proxy)`;
-- `getRepository(string $class): EntityRepository` — `find`, `findAll`, `findBy`, `findOneBy`, `count`, `getEntityManager`, `getClassName`;
+- `getRepository(string $class): EntityRepositoryInterface` — по умолчанию `EntityRepository`
+  (`Entity`, `EntityRepository`, `ServiceEntityRepository`) с методами `find`, `findAll`,
+  `findBy`, `findOneBy`, `count`, `save`, `remove`, `paginate`, `getEntityManager`,
+  `getClassName`, `getMetadata`; кастомный класс задаётся `#[Entity(repositoryClass: MyRepo::class)]`
+  и должен реализовывать `EntityRepositoryInterface` (конструктор с `EntityManager` и/или
+  `ClassMetadata` поддерживается). Экземпляры репозиториев кэшируются.
 - `transaction(callable $callback)` / `wrapInTransaction()` — выполняет callback в транзакции соединения и передаёт `EntityManager`;
 - `getClassMetadata()`, `getMetadataFactory()`, `getEventManager()`, `getUnitOfWork()`, `getConnection()`, `getEntityClass()`.
 
 Особенности:
 
-- `flush()` автоматически оборачивает изменения в транзакцию соединения, если она ещё не начата; для managed-сущностей генерирует `UPDATE` только по изменённым колонкам и пропускается при отсутствии изменений; insert/update/delete чередуются в порядке зависимостей.
-- `findBy()` поддерживает скалярные значения, `null` (`IS NULL`), массивы (`IN (...)`), объекты связей и сортировку `['field' => 'ASC'|'DESC']`; criteria принимают имена свойств или колонок, учитываются `DateTimeInterface` и enum.
-- Criteria в `findBy`/`findOneBy` — только простые условия/списки (`=`, `NULL`, `IN`), без операторов `$gt`. Для сложных условий используйте `QueryBuilder`.
+- `flush()` автоматически оборачивает изменения в транзакцию соединения, если она ещё не начата; для managed-сущностей генерирует `UPDATE` только по изменённым колонкам и пропускается при отсутствии изменений; insert/update/delete чередуются в порядке зависимостей. Для сущностей с явными идентификаторами, одинаковым набором колонок и без зависимостей внутри пачки (и без `PRE_PERSIST`/`POST_PERSIST`-слушателей) вставки объединяются в один multi-row `INSERT`; сущности с generated-идентификаторами и зависимостями вставляются построчно.
+- Связи загружаются батчами без N+1: при обращении к одной lazy-коллекции `OneToMany`/`ManyToMany` догружаются коллекции всех уже гидратированных владельцев того же типа одним запросом `WHERE fk IN (...)`; eager-коллекции и inverse `OneToOne` также загружаются пачкой на уровне `findBy()`/`Query`; lazy to-one прокси инициализируются батчем по `WHERE id IN (...)` с сохранением identity map, фильтров/порядка, циклов и обратных ссылок.
+- `#[Embedded]` маппит value-object поля в колонки таблицы; `SchemaTool` и `OrmSchemaDiffer` видят их как обычные колонки.
+- Criteria (`findBy`/`findOneBy`/`count` и `QueryBuilder::whereCriteria/andWhereCriteria/orWhereCriteria`)
+  поддерживают значения, `null` (`IS NULL`), массивы (`IN (...)`), объекты связей, dotted-пути
+  embedded-полей (`home.geo.lat`), операторы `=`, `!=`, `<>`, `>`, `>=`, `<`, `<=`, `IN`,
+  `NOT IN`, `LIKE`, `NOT LIKE`, `IS NULL`, `IS NOT NULL`, `BETWEEN`, `NOT BETWEEN` (формы
+  `['field' => ['>=' => 5, '<' => 10]]`, алиасы `$gte/$in/...`), а также группы `OR`/`AND`
+  (`['OR' => [['a' => 1], ['b' => 2]]]`). Сортировка — `['field' => 'ASC'|'DESC']`.
+- **Пагинация:** `EntityManager::paginate(string $class, array $criteria = [], int $page = 1,
+  int $perPage = 20, ?array $orderBy = null, array $options = []): Paginator` и
+  `EntityRepository::paginate(...)`/`Query::paginate(...)`; `Paginator` (реализует
+  `PaginatorInterface`, `JsonSerializable`, `IteratorAggregate`): `getItems()/items()`,
+  `getTotal()`, `getPage()`, `getPerPage()`, `getLastPage()`, `getOffset()`, `hasNextPage()`,
+  `hasPreviousPage()`, `getNextPage()`, `getPreviousPage()`, `isEmpty()`, `count()`, `getPath()`,
+  `getQuery()`, `getPageParameter()`, `getPageUrl(int $page)`, `getUrls()`, `toArray()`.
+  Опции: `withDeleted`, `onlyDeleted`, `maxPerPage` (≤ `Paginator::MAX_PER_PAGE` = 100),
+  `path`, `query`, `pageParameter`. Значения `page < 1`, `perPage < 1` или больше лимита дают
+  `OrmException`.
+- **Soft delete:** `SoftDeletableInterface` (`getDeletedAt(): ?DateTimeImmutable`,
+  `setDeletedAt(?DateTimeImmutable)`, `isDeleted()`) + `SoftDeletableTrait` (или
+  `SoftDeletableEntity`) и nullable-свойство с `#[SoftDelete]`. `remove()` превращается в
+  установку даты удаления, `EntityManager::restore($entity)` возвращает сущность; запросы по
+  умолчанию исключают удалённые, `withDeleted()`/`onlyDeleted()` и опции
+  `['withDeleted' => true]`, `['onlyDeleted' => true]` управляют выборкой.
+- **Bulk DML:** `QueryBuilder::set(string $field, mixed $value)->update(): int` и
+  `->delete(): int` выполняют `UPDATE`/`DELETE` по текущим условиям и возвращают число затронутых
+  строк. Bulk-операции обходят UnitOfWork, события, каскады и identity map — при необходимости
+  вызывайте `EntityManager::clear()`/`detach()`.
 - События `EventManager`: `PRE_PERSIST`, `POST_PERSIST`, `PRE_UPDATE`, `POST_UPDATE`, `PRE_REMOVE`, `POST_REMOVE`, `POST_LOAD`, `PRE_FLUSH`, `POST_FLUSH`, `ON_CLEAR`; слушатель получает `($entity, $em)`. Регистрация: `addEventListener()`, `removeEventListener()`, `hasListeners()`, `clear()`.
 
 ## QueryBuilder и Query
@@ -131,7 +162,13 @@ $users = (new QueryBuilder($em, User::class, 'e'))
     ->getResult();
 ```
 
-Методы `QueryBuilder`: `select()`, `addSelect()`, `join()`, `innerJoin()`, `leftJoin()`, `where()`, `andWhere()`, `orWhere()`, `setParameters()`, `setParameter()`, `orderBy()`, `addOrderBy()`, `groupBy()`, `addGroupBy()`, `having()`, `andHaving()`, `orHaving()`, `setFirstResult()`, `setMaxResults()`, `getQuery()`, `getSQL()`, `getParameters()`, `getResult()`, `getOneOrNullResult()`, `getArrayResult()`, `getScalarResult()`, `getSingleScalarResult()`.
+Методы `QueryBuilder`: `select()`, `addSelect()`, `join()`, `innerJoin()`, `leftJoin()`, `where()`,
+`andWhere()`, `orWhere()`, `setParameters()`, `setParameter()`, `orderBy()`, `addOrderBy()`,
+`groupBy()`, `addGroupBy()`, `having()`, `andHaving()`, `orHaving()`, `setFirstResult()`,
+`setMaxResults()`, `withDeleted()`, `onlyDeleted()`, `whereCriteria()`, `andWhereCriteria()`,
+`orWhereCriteria()`, `set()`, `update()`, `delete()`, `paginate()`, `getQuery()`, `getSQL()`,
+`getParameters()`, `getResult()`, `getOneOrNullResult()`, `getArrayResult()`,
+`getScalarResult()`, `getSingleScalarResult()`.
 
 Идентификаторы вида `alias.property` в выражениях заменяются на нужные колонки и экранируются; именованные `:param` и позиционные `?` параметры нормализуются в позиционные. `Query` дополнительно предоставляет `execute()` (псевдоним `getResult()`), `getSQL()`, `getParameters()`. Параметры-массивы и объекты не поддерживаются (кроме преобразования `DateTimeInterface` и `BackedEnum`).
 

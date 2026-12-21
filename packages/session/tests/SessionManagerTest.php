@@ -16,6 +16,7 @@ use Renesans\Session\InMemorySessionStore;
 use Renesans\Session\SessionManager;
 use Renesans\Session\SessionOptions;
 use Renesans\Session\SessionStoreInterface;
+use Renesans\Session\SessionStoreTouchInterface;
 
 final class SessionManagerTest extends TestCase
 {
@@ -336,6 +337,111 @@ final class SessionManagerTest extends TestCase
     }
 
     #[Test]
+    public function itTouchesUnchangedSessionWithoutRewritingPayload(): void
+    {
+        $now = 1000;
+        $store = new CountingTouchStore($this->clock($now));
+        $options = new SessionOptions(idleTimeout: 1500, absoluteTimeout: 10000, gcProbability: 0);
+        $manager = new SessionManager($store, $options, $this->clock($now));
+
+        $session = $manager->start($this->request());
+        $session->set('user', 7);
+        $cookie = $manager->save($session);
+
+        self::assertNotNull($cookie);
+        self::assertSame(1, $store->writes);
+        $id = $session->id();
+
+        $now = 1500;
+        $loaded = $manager->start($this->request(['renesans_session' => $id]));
+
+        self::assertSame($id, $loaded->id());
+        self::assertSame(7, $loaded->get('user'));
+        self::assertNull($manager->save($loaded));
+        self::assertSame(1, $store->writes);
+        self::assertSame(1, $store->touches);
+        self::assertSame(1500, $loaded->getLastActivityAt());
+        self::assertSame(1500, $store->read($id)['lastActivityAt'] ?? null);
+
+        $now = 2600;
+        $stillAlive = $manager->start($this->request(['renesans_session' => $id]));
+
+        self::assertSame($id, $stillAlive->id());
+        self::assertSame(7, $stillAlive->get('user'));
+    }
+
+    #[Test]
+    public function itWritesFullPayloadWhenSessionChanges(): void
+    {
+        $now = 1000;
+        $store = new CountingTouchStore($this->clock($now));
+        $manager = new SessionManager($store, new SessionOptions(gcProbability: 0), $this->clock($now));
+
+        $session = $manager->start($this->request());
+        $session->set('user', 1);
+        $manager->save($session);
+        $id = $session->id();
+
+        $now = 1100;
+        $loaded = $manager->start($this->request(['renesans_session' => $id]));
+        $loaded->set('user', 2);
+        $manager->save($loaded);
+
+        self::assertSame(2, $store->writes);
+        self::assertSame(0, $store->touches);
+        self::assertSame(2, $store->read($id)['data']['user'] ?? null);
+    }
+
+    #[Test]
+    public function itPersistsFlashAgingEvenWhenUserDataIsUnchanged(): void
+    {
+        $now = 1000;
+        $store = new CountingTouchStore($this->clock($now));
+        $manager = new SessionManager($store, new SessionOptions(gcProbability: 0), $this->clock($now));
+
+        $session = $manager->start($this->request());
+        $session->flash('notice', 'saved');
+        $manager->save($session);
+        $id = $session->id();
+
+        self::assertSame(1, $store->writes);
+        self::assertSame(['notice' => 'saved'], $store->read($id)['flash'] ?? null);
+
+        $now = 1100;
+        $loaded = $manager->start($this->request(['renesans_session' => $id]));
+        self::assertSame('saved', $loaded->getFlash('notice'));
+        $manager->save($loaded);
+
+        self::assertSame(2, $store->writes);
+        self::assertSame(0, $store->touches);
+        self::assertSame([], $store->read($id)['flash'] ?? null);
+
+        $now = 1200;
+        self::assertNull($manager->start($this->request(['renesans_session' => $id]))->getFlash('notice'));
+    }
+
+    #[Test]
+    public function itRefreshesTtlWhenTouchStoreMissesTheSession(): void
+    {
+        $now = 1000;
+        $store = new CountingTouchStore($this->clock($now));
+        $store->failTouch = true;
+        $manager = new SessionManager($store, new SessionOptions(gcProbability: 0), $this->clock($now));
+        $session = $manager->start($this->request());
+        $session->set('user', 7);
+        $manager->save($session);
+        $id = $session->id();
+
+        $now = 1100;
+        $loaded = $manager->start($this->request(['renesans_session' => $id]));
+        $manager->save($loaded);
+
+        self::assertSame(1, $store->touches);
+        self::assertSame(2, $store->writes);
+        self::assertSame(7, $store->read($id)['data']['user'] ?? null);
+    }
+
+    #[Test]
     public function itPassesBoundedTtlToStore(): void
     {
         $now = 1000;
@@ -427,6 +533,88 @@ final class SessionManagerTest extends TestCase
         return static function () use (&$now): int {
             return (int) $now;
         };
+    }
+}
+
+final class CountingTouchStore implements SessionStoreInterface, SessionStoreTouchInterface
+{
+    /**
+     * @var array<string, array{data: array<string, mixed>, expiresAt: int}>
+     */
+    private array $sessions = [];
+
+    public int $writes = 0;
+
+    public int $touches = 0;
+
+    public bool $failTouch = false;
+
+    /**
+     * @param \Closure(): int $clock
+     */
+    public function __construct(private readonly \Closure $clock)
+    {
+    }
+
+    public function read(string $id): ?array
+    {
+        $entry = $this->sessions[$id] ?? null;
+
+        if ($entry === null) {
+            return null;
+        }
+
+        if ($entry['expiresAt'] <= ($this->clock)()) {
+            unset($this->sessions[$id]);
+
+            return null;
+        }
+
+        return $entry['data'];
+    }
+
+    public function write(string $id, array $data, int $ttlSeconds): void
+    {
+        $this->writes++;
+        $this->sessions[$id] = [
+            'data' => $data,
+            'expiresAt' => ($this->clock)() + $ttlSeconds,
+        ];
+    }
+
+    public function touch(string $id, int $ttlSeconds, ?int $lastActivityAt = null): bool
+    {
+        $this->touches++;
+
+        if ($this->failTouch) {
+            return false;
+        }
+
+        $entry = $this->sessions[$id] ?? null;
+
+        if ($entry === null || $entry['expiresAt'] <= ($this->clock)()) {
+            return false;
+        }
+
+        $entry['expiresAt'] = ($this->clock)() + $ttlSeconds;
+
+        if ($lastActivityAt !== null && array_key_exists('lastActivityAt', $entry['data'])) {
+            $entry['data']['lastActivityAt'] = $lastActivityAt;
+        }
+
+        $this->sessions[$id] = $entry;
+
+        return true;
+    }
+
+    public function destroy(string $id): void
+    {
+        unset($this->sessions[$id]);
+    }
+
+    public function gc(int $maxLifetimeSeconds): int
+    {
+        return 0;
     }
 }
 

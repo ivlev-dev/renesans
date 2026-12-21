@@ -91,8 +91,9 @@ $authEndpoint = AuthorizationEndpoint::withDecision(
 
 Возможности:
 
-- `authorization_code` с обязательным PKCE (`S256`/`plain`) для public-клиентов, одноразовые коды,
-  точное сравнение `redirect_uri`;
+- `authorization_code` с обязательным PKCE для public-клиентов: по умолчанию разрешён только
+  `S256`, `plain` запрещён (`allowPlainPkce: false`) и включается только явной опцией; одноразовые
+  коды, точное сравнение `redirect_uri`;
 - `refresh_token` с ротацией и отзывом всего семейства при повторном использовании;
 - `client_credentials` только для confidential-клиентов;
 - `RevocationEndpoint` (RFC 7009) и `IntrospectionEndpoint` (RFC 7662);

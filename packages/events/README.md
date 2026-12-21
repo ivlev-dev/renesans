@@ -10,7 +10,7 @@
 composer require renesans/events
 ```
 
-Требования: PHP 8.6, `psr/log`, `renesans/coroutine`, `renesans/event-loop`.
+Требования: PHP 8.6, `psr/log`, `psr/event-dispatcher`, `renesans/coroutine`, `renesans/event-loop`; для `EventServiceProvider` — `renesans/application`.
 
 ## Быстрый старт
 
@@ -54,7 +54,9 @@ $dispatcher->dispatch(new OrderPaid(7));
 
 ## API
 
-### `EventDispatcherInterface`
+### `EventDispatcherInterface` и PSR-14
+
+`Renesans\Events\EventDispatcherInterface` наследует `Psr\EventDispatcher\EventDispatcherInterface`, `ListenerProviderInterface` — `Psr\EventDispatcher\ListenerProviderInterface`, а `StoppableEventInterface` — `Psr\EventDispatcher\StoppableEventInterface`. `EventDispatcher` можно передавать как `Psr\EventDispatcher\EventDispatcherInterface` или `Psr\EventDispatcher\ListenerProviderInterface`; события, реализующие только PSR-интерфейс `StoppableEventInterface`, также останавливают распространение. Собственный `StoppableEventInterface` дополнительно требует удобный метод `stopPropagation(): void` (трейт `StoppableEventTrait` даёт готовую реализацию).
 
 - `listen(string $event, callable|string $listener, int $priority = 0): void` — регистрирует слушателя. Чем выше приоритет, тем раньше вызов; при равном приоритете сохраняется порядок регистрации.
 - `listenOnce(string $event, callable|string $listener, int $priority = 0): void` — одноразовый слушатель; удаляется перед первым вызовом, в том числе если бросает исключение.
@@ -66,10 +68,43 @@ $dispatcher->dispatch(new OrderPaid(7));
 - `dispatch(object $event): object` — синхронно вызывает слушателей и возвращает тот же объект события (слушатели могут мутировать его).
 - `dispatchAsync(object $event): Future<object>` — запускает доставку в корутине и возвращает `Renesans\Coroutine\Future<object>`; если слушатель вернул `Future`, он дожидается его перед следующим слушателем.
 
-`EventDispatcher` также реализует `ListenerProviderInterface`:
+`EventDispatcher` также реализует `ListenerProviderInterface` (и PSR-14 `Psr\EventDispatcher\ListenerProviderInterface`):
 
 - `getListenersForEvent(object $event): iterable<callable>`
 - `hasListeners(string $event): bool`
+
+### `EventServiceProvider`
+
+`EventServiceProvider` регистрирует в DI-контейнере `EventDispatcher` и псевдонимы `EventDispatcherInterface`, `ListenerProviderInterface`, `Psr\EventDispatcher\EventDispatcherInterface`, `Psr\EventDispatcher\ListenerProviderInterface`. Строковые слушатели разрешаются через `ContainerCallableResolver`: сервис из контейнера, класс (с автовайрингом), `Class::method`, функция.
+
+Секция конфигурации `events`:
+
+```php
+'events' => [
+    'listeners' => [
+        'user.created' => [
+            static function (NamedEvent $event): void {
+                // замыкание
+            },
+            [UserCreatedListener::class, 10], // класс/сервис и приоритет
+        ],
+        'user.*' => ['app.listener', 5],
+    ],
+    'subscribers' => [
+        UserSubscriber::class,      // класс или id сервиса из контейнера
+        'app.audit_subscriber',
+        new AuditSubscriber(),      // экземпляр EventSubscriberInterface
+    ],
+],
+```
+
+Поддерживаются форматы слушателя `callable|string`, `[listener, priority]` и списки таких элементов. Слушатели регистрируются на этапе `register()` провайдера (строковые сервисы резолвятся лениво при вызове), подписчики — на этапе `boot()`. Некорректная структура конфигурации даёт `EventDispatcherException`.
+
+```php
+$app->register(new \Renesans\Events\EventServiceProvider());
+$app->boot();
+$dispatcher = $app->get(\Psr\EventDispatcher\EventDispatcherInterface::class);
+```
 
 ### Имена событий и наследование
 
@@ -103,14 +138,16 @@ $event->has('order');           // true
 
 ### Остановка распространения
 
-`StoppableEventInterface`:
+`StoppableEventInterface` (наследует PSR-14 `Psr\EventDispatcher\StoppableEventInterface`):
 
 ```php
 public function isPropagationStopped(): bool;
 public function stopPropagation(): void;
 ```
 
-Перед вызовом каждого следующего слушателя диспетчер проверяет `isPropagationStopped()`; после остановки оставшиеся слушатели не вызываются. Исключения слушателей не перехватываются и прерывают доставку — ошибки не проглатываются.
+Перед вызовом каждого следующего слушателя диспетчер проверяет `isPropagationStopped()` (в том числе для событий, реализующих только `Psr\EventDispatcher\StoppableEventInterface`); после остановки оставшиеся слушатели не вызываются. Исключения слушателей не перехватываются и прерывают доставку — ошибки не проглатываются.
+
+Lifecycle-события ядра (`Renesans\Application\Events\*`, `Renesans\Http\Events\*`) — обычные объекты-события, поэтому подписывайтесь на них по классу (`RequestHandled::class`), родительскому интерфейсу или `*`.
 
 ### Подписчики
 

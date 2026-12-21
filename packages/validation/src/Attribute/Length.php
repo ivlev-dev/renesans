@@ -7,7 +7,6 @@ namespace Renesans\Validation\Attribute;
 use Attribute;
 use InvalidArgumentException;
 use Renesans\Validation\ConstraintInterface;
-use Renesans\Validation\Internal\MessageFormatter;
 use Renesans\Validation\ValidationContext;
 
 #[Attribute(Attribute::TARGET_PROPERTY | Attribute::IS_REPEATABLE)]
@@ -56,12 +55,18 @@ final readonly class Length implements ConstraintInterface
             default => 'This value must be at most {{max}} characters long.',
         };
 
-        $message = MessageFormatter::format($this->message ?? $default, [
-            'value' => $value,
-            'min' => $this->min,
-            'max' => $this->max,
-            'length' => $length,
-        ]);
+        $message = $context->message(
+            'length',
+            $this->message,
+            $default,
+            [
+                'value' => $value,
+                'min' => $this->min,
+                'max' => $this->max,
+                'length' => $length,
+            ],
+            $path,
+        );
 
         $context->addViolation($path, $message, 'length', $value, self::class);
     }

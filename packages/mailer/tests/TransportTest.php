@@ -67,6 +67,7 @@ final class TransportTest extends TestCase
             ],
             level: LogLevel::WARNING,
             maxBodyBytes: 8,
+            includeBody: true,
         );
 
         $message = new Message(
@@ -101,7 +102,7 @@ final class TransportTest extends TestCase
     public function logTransportTruncatesMultiByteBodySafely(): void
     {
         $logger = self::createLogger();
-        $transport = new LogTransport($logger, maxBodyBytes: 5);
+        $transport = new LogTransport($logger, maxBodyBytes: 5, includeBody: true);
         $transport->send(self::messageWithBody('Привет мир'));
 
         $body = $logger->records[0]['context']['body'];
@@ -114,11 +115,28 @@ final class TransportTest extends TestCase
     public function logTransportWithoutMaxBytesLogsFullBody(): void
     {
         $logger = self::createLogger();
-        $transport = new LogTransport($logger);
+        $transport = new LogTransport($logger, includeBody: true);
         $transport->send(self::messageWithBody('full body text'));
 
         self::assertSame('full body text', $logger->records[0]['context']['body']);
         self::assertSame(LogLevel::INFO, $logger->records[0]['level']);
+    }
+
+    #[Test]
+    public function logTransportDoesNotLogMessageBodyOrResetTokensByDefault(): void
+    {
+        $logger = self::createLogger();
+        $transport = new LogTransport($logger);
+        $secretBody = 'Reset your password: https://app.example/reset?token=super-secret-token';
+
+        $transport->send(self::messageWithBody($secretBody));
+
+        $record = $logger->records[0];
+        self::assertArrayNotHasKey('body', $record['context']);
+        self::assertArrayNotHasKey('body_bytes', $record['context']);
+        self::assertStringNotContainsString('super-secret-token', json_encode($record['context'], JSON_THROW_ON_ERROR));
+        self::assertSame('from@example.com', $record['context']['from']);
+        self::assertNull($record['context']['message_id']);
     }
 
     #[Test]

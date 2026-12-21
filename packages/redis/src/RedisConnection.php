@@ -18,6 +18,8 @@ use Renesans\Redis\Internal\RespDecoder;
 use Renesans\Redis\Internal\RespEncoder;
 use Renesans\Redis\Internal\RespError;
 use Renesans\Redis\Internal\RespPush;
+use Renesans\Redis\Internal\TlsConfig;
+use Renesans\Redis\Internal\TlsHandshake;
 
 final class RedisConnection
 {
@@ -28,13 +30,18 @@ final class RedisConnection
     /** @var resource|null */
     private mixed $stream;
 
-    private string $buffer = '';
-
-    private int $bufferOffset = 0;
-
     private bool $closed = false;
 
     private bool $subscribed = false;
+
+    private int $protocolVersion = 2;
+
+    /**
+     * @var list<string>
+     */
+    private array $handshakeWarnings = [];
+
+    private readonly RespDecoder $decoder;
 
     private function __construct(
         mixed $stream,
@@ -47,6 +54,7 @@ final class RedisConnection
         }
 
         $this->stream = $stream;
+        $this->decoder = new RespDecoder($options->maxResponseBytes);
         stream_set_blocking($this->stream, false);
     }
 
@@ -55,15 +63,41 @@ final class RedisConnection
         self::requireCoroutine();
         $loop ??= Coroutine::requireCurrent()->getLoop();
         $deadline = self::deadlineAfter($options->connectTimeout);
-        $context = stream_context_create([
-            'socket' => [
+        $tls = TlsConfig::fromOptions($options);
+        $host = $options->host;
+        $isUnix = \str_starts_with($host, '/') || \str_starts_with($host, 'unix://');
+
+        if ($isUnix) {
+            $path = \str_starts_with($host, 'unix://') ? \substr($host, 7) : $host;
+
+            if ($path === '') {
+                throw new ConnectionException('Redis Unix socket path must not be empty');
+            }
+
+            $address = 'unix://' . $path;
+        } else {
+            $addressHost = \str_contains($host, ':') && !\str_starts_with($host, '[')
+                ? '[' . $host . ']'
+                : $host;
+            $address = \sprintf('tcp://%s:%d', $addressHost, $options->port);
+        }
+
+        $contextOptions = [];
+
+        if (!$isUnix) {
+            $contextOptions['socket'] = [
                 'tcp_nodelay' => true,
-            ],
-        ]);
+            ];
+        }
+
+        if ($tls->isEnabled()) {
+            $contextOptions['ssl'] = $tls->contextOptions();
+        }
+
+        $context = \stream_context_create($contextOptions);
         $errno = 0;
         $errstr = '';
-        $address = sprintf('tcp://%s:%d', $options->host, $options->port);
-        $stream = @stream_socket_client(
+        $stream = @\stream_socket_client(
             $address,
             $errno,
             $errstr,
@@ -74,20 +108,24 @@ final class RedisConnection
 
         if ($stream === false) {
             throw new ConnectionException(
-                sprintf('Failed to connect to Redis at %s: [%d] %s', $address, $errno, $errstr),
+                \sprintf('Failed to connect to Redis at %s: [%d] %s', $address, $errno, $errstr),
             );
         }
 
         try {
-            stream_set_blocking($stream, false);
+            \stream_set_blocking($stream, false);
             Io::await(false, $stream, $deadline, 'Redis connection timed out');
 
-            if (@stream_socket_get_name($stream, true) === false) {
-                throw new ConnectionException(sprintf('Failed to connect to Redis at %s', $address));
+            if (@\stream_socket_get_name($stream, true) === false) {
+                throw new ConnectionException(\sprintf('Failed to connect to Redis at %s', $address));
+            }
+
+            if ($tls->isEnabled()) {
+                TlsHandshake::enable($stream, $tls, $deadline);
             }
         } catch (\Throwable $error) {
-            if (is_resource($stream)) {
-                @fclose($stream);
+            if (\is_resource($stream)) {
+                @\fclose($stream);
             }
 
             if ($error instanceof ConnectionException) {
@@ -320,8 +358,7 @@ final class RedisConnection
         }
 
         $this->closed = true;
-        $this->buffer = '';
-        $this->bufferOffset = 0;
+        $this->decoder->reset();
         $stream = $this->stream;
         $this->stream = null;
 
@@ -338,6 +375,19 @@ final class RedisConnection
     public function isSubscribed(): bool
     {
         return $this->subscribed;
+    }
+
+    public function getProtocolVersion(): int
+    {
+        return $this->protocolVersion;
+    }
+
+    /**
+     * @return list<string>
+     */
+    public function getHandshakeWarnings(): array
+    {
+        return $this->handshakeWarnings;
     }
 
     private function handshake(): void
@@ -357,9 +407,19 @@ final class RedisConnection
             }
         }
 
+        $this->protocolVersion = 2;
+
         try {
             $this->command('HELLO', 3);
-        } catch (CommandException) {
+            $this->protocolVersion = 3;
+        } catch (CommandException $error) {
+            $errorType = \strtoupper($error->errorType);
+
+            if ($errorType === 'NOAUTH' || $errorType === 'WRONGPASS') {
+                throw new ConnectionException('Redis authentication failed: ' . $error->getMessage(), 0, $error);
+            }
+
+            $this->handshakeWarnings[] = 'HELLO 3 failed, falling back to RESP2: ' . $error->getMessage();
         }
 
         if ($this->options->database !== 0) {
@@ -372,11 +432,14 @@ final class RedisConnection
 
         try {
             $this->command('CLIENT', 'SETNAME', $this->options->clientName);
-        } catch (CommandException) {
+        } catch (CommandException $error) {
+            $this->handshakeWarnings[] = 'CLIENT SETNAME failed: ' . $error->getMessage();
         } catch (ConnectionException $error) {
             if ($error instanceof TimeoutException || $this->isClosed()) {
                 throw $error;
             }
+
+            $this->handshakeWarnings[] = 'CLIENT SETNAME failed: ' . $error->getMessage();
         }
     }
 
@@ -412,29 +475,8 @@ final class RedisConnection
                 throw new ConnectionException('Redis connection is closed');
             }
 
-            $length = strlen($this->buffer);
-
-            if ($this->bufferOffset >= $length) {
-                $this->buffer = '';
-                $this->bufferOffset = 0;
-                $this->fill($deadline);
-                continue;
-            }
-
             try {
-                $end = $this->bufferOffset;
-                $value = RespDecoder::decode($this->buffer, $this->bufferOffset, $end);
-                $this->bufferOffset = $end;
-
-                if ($this->bufferOffset >= $length) {
-                    $this->buffer = '';
-                    $this->bufferOffset = 0;
-                } elseif ($this->bufferOffset > self::READ_CHUNK_SIZE) {
-                    $this->buffer = substr($this->buffer, $this->bufferOffset);
-                    $this->bufferOffset = 0;
-                }
-
-                return $value;
+                return $this->decoder->read();
             } catch (IncompleteFrameException) {
                 $this->fill($deadline);
             } catch (ProtocolException $error) {
@@ -469,7 +511,7 @@ final class RedisConnection
             }
 
             if ($chunk !== '') {
-                $this->buffer .= $chunk;
+                $this->decoder->append($chunk);
 
                 return;
             }

@@ -234,6 +234,93 @@ $stored->url;
 - `S3Exception` (`statusCode()`, `errorCode()`, `requestId()`)
 - `UploadException` → `InvalidUploadException`, `UploadTooLargeException`
 
+## Сервис-провайдер (Application)
+
+[`FilesystemServiceProvider`](src/FilesystemServiceProvider.php) регистрирует диски и
+`UploadManager` из секции `filesystem`:
+
+```php
+<?php
+
+declare(strict_types=1);
+
+use Renesans\Application\Application;
+use Renesans\Config\Config;
+use Renesans\Config\Env;
+use Renesans\Filesystem\FilesystemInterface;
+use Renesans\Filesystem\FilesystemServiceProvider;
+use Renesans\Filesystem\Upload\UploadManager;
+
+$app = new Application(__DIR__, new Config([
+    'filesystem' => [
+        'default' => 'public',
+        // 'signer' => UrlSigner instance or service id,
+        // 'signing_key' => 'secret',
+        // 'previous_signing_key' => null,
+        'aliases' => [
+            'cdn' => 's3',
+        ],
+        'disks' => [
+            'public' => [
+                'driver' => 'local',
+                'root' => dirname(__DIR__) . '/storage/app/public',
+                'base_url' => 'https://example.com/storage',
+                'file_permissions' => 0644,
+                'directory_permissions' => 0755,
+                'create_root' => true,
+                // 'signing_key' => 'per-disk-secret',
+                // 'previous_signing_key' => null,
+                // 'signer' => UrlSigner instance or service id,
+            ],
+            's3' => [
+                'driver' => 's3',
+                'bucket' => 'uploads',
+                'access_key' => 'AKID',
+                'secret_key' => 'SECRET',
+                'region' => 'us-east-1',
+                'endpoint' => 'http://minio:9000', // для AWS можно не указывать
+                'session_token' => null,
+                'path_style' => true,
+                'prefix' => 'app',
+                'public_base_url' => 'https://cdn.example.com',
+                'use_ssl' => true,
+                'default_acl' => '',
+                // 'client' => PSR-18 client instance or service id,
+            ],
+        ],
+    ],
+]), new Env());
+
+$app->register(new FilesystemServiceProvider());
+$app->boot();
+
+$disk = $app->get(FilesystemInterface::class); // default-диск
+$uploads = $app->get(UploadManager::class);
+```
+
+- Без секции `filesystem` создаётся локальный диск `local` с корнем `basePath('storage/app')`.
+  Если диск один, он становится диском по умолчанию; при нескольких дисках без `default`
+  используется `local`, если он есть, иначе требуется явный `default`.
+- Для каждого диска регистрируются сервисы `filesystem.disk.<name>` и `<name>`
+  (если id `<name>` не занят). `FilesystemInterface` и класс диска по умолчанию
+  (`LocalFilesystem`/`S3Filesystem`) — алиасы default-диска. Алиасы из `filesystem.aliases`
+  доступны как `filesystem.disk.<alias>` и `<alias>`.
+- `local`: `root` (обязателен), `base_url`, `file_permissions`, `directory_permissions`,
+  `create_root`, а также `signer` (инстанс/сервис) или `signing_key`/`previous_signing_key`.
+  Корневой `filesystem.signing_key` регистрирует общий `UrlSigner`, который используется локальными
+  дисками без собственной подписи.
+- `s3`/`minio`: `bucket`, `access_key`, `secret_key` (обязательны), `region`, `endpoint`,
+  `session_token`, `path_style`, `prefix`, `public_base_url`, `use_ssl`, `default_acl`, `client`
+  (инстанс `ClientInterface` или id сервиса). Без `client` используется зарегистрированный в
+  контейнере `ClientInterface`, иначе `Renesans\Http\Client\HttpClient`, если пакет установлен.
+- `UploadManager` создаётся для default-диска. Любой готовый сервис (`FilesystemInterface`,
+  `filesystem.disk.<name>`/`<name>`, `UploadManager`, `UrlSigner`) можно зарегистрировать в DI
+  заранее — провайдер не перезаписывает существующую регистрацию.
+
+Некорректная конфигурация даёт `Renesans\Filesystem\Exception\InvalidConfigurationException`.
+Для самостоятельного подключения пакету нужна зависимость `renesans/application`
+(`renesans/http-client` опционален и нужен только как fallback-клиент для S3).
+
 ## Тесты
 
 ```bash

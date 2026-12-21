@@ -12,29 +12,46 @@ WebDAV, dev-супервизор и production process manager.
 - **Event loop и корутины** — `EventLoop` поверх `Io\Poll\*` PHP 8.6, `async`/`await`, `Future`,
   `Channel`, `Mutex`, `Semaphore`, `TaskGroup`, отмена.
 - **HTTP/1.1 и HTTP/2** — keep-alive, pipelining, chunked и потоковые тела, PSR-15 middleware,
-  роутер, статика с precompressed-сайдкарами, сжатие gzip/deflate/zstd/brotli, in-memory кэш
-  ответов, TLS с ALPN `h2`/`http/1.1`, h2c prior knowledge/`Upgrade`, Server Push.
-- **HTTP-клиент** — PSR-18, keep-alive пул, h2c, ALPN, редиректы, сжатие, потоковые запросы/ответы,
-  server push, синхронный режим вне корутин.
-- **WebSocket** — сервер и клиент RFC 6455 поверх HTTP upgrade.
-- **Данные** — пул соединений, собственные драйверы PostgreSQL, MySQL, SQLite (без PDO),
-  MongoDB/ODM, Redis RESP3, PSR-6/16 кэш, DataMapper ORM, миграции и schema diff, очереди
-  `InMemory`/`Redis`/`Database` с воркерами и dead-letter, планировщик cron с Redis-блокировками,
+  роутер с группами/именованными маршрутами/per-route middleware и контроллерами, CORS,
+  `multipart/form-data`, content negotiation, Problem Details (RFC 9457), статика с
+  precompressed-сайдкарами, сжатие gzip/deflate/zstd/brotli, in-memory и Redis-кэш ответов, TLS
+  с ALPN `h2`/`http/1.1`, h2c prior knowledge/`Upgrade`, Server Push, защита от slowloris,
+  backpressure/инкрементальный парсер HTTP/2, upgrade через middleware, maintenance mode,
+  версионирование API, dev error pages/профайлер.
+- **HTTP-клиент** — PSR-18, keep-alive пул, лимиты активных соединений, h2c, ALPN, редиректы,
+  сжатие, потоковые запросы/ответы, server push, асинхронный DNS с кешем/coalescing, лимиты и
+  idle-sweep, синхронный режим вне корутин.
+- **WebSocket** — сервер/клиент RFC 6455 (`ws://`/`wss://`), Origin/аутентификация до `101`,
+  hub с комнатами/presence/broadcast и pub/sub-мостом для нескольких воркеров.
+- **Данные** — пул соединений (без гонок `lastInsertId`), собственные драйверы PostgreSQL, MySQL,
+  SQLite (без PDO), MongoDB/ODM, Redis RESP2/RESP3; TLS/ACL для Redis/БД/MongoDB, LRU prepared
+  statements; PSR-6/16 кэш (батчи, теги, single-flight, безопасная сериализация); DataMapper ORM
+  (батч-загрузка N+1, `#[Embedded]`, QueryBuilder SELECT/UPDATE/DELETE, пагинация, репозитории,
+  soft delete), миграции `fresh/reset/refresh`, сиды и фабрики; очереди `InMemory`/`Redis`/
+  `Database` с воркерами, retry/backoff/DLQ и graceful stop; планировщик cron с Redis-блокировками;
   локальное и S3/MinIO-хранилище с SigV4 и подписанными URL.
-- **Auth** — Argon2id-пароли, сессии/cookies/CSRF, session/JWT/API guards, Gate/политики,
-  remember-me, password reset/email verification, OAuth2 server/client (device grant, PAR, DPoP,
-  JAR/JARM), OIDC RP/Provider, WebAuthn/passkeys, TOTP/HOTP 2FA, rate limiting, Redis/SQL-хранилища
-  `renesans/auth-storage`, security-заголовки/CSP/trusted proxies и fuzz/conformance-тесты.
-- **Сервисы и инфраструктура** — Application/DI/Config/Console/Logger, события и диспетчер,
-  почта (MIME/SMTP/TLS/DKIM), i18n/склонения, feature flags, шифрование XChaCha20-Poly1305 и
-  секреты, OpenAPI 3.1, health/readiness/Prometheus/OTel-трейсинг/access log, WebDAV Class 2,
-  dev-супервизор с inotify, многопроцессный `Runtime` с graceful reload и TLS reload без рестарта,
-  `renesans/testing`, бенчмарки с пороговыми проверками в CI.
+- **Auth и security** — Argon2id-пароли, сессии/cookies/CSRF, guards и реестр именованных
+  guard'ов, Gate/политики, RBAC (иерархия, wildcard, in-memory и БД-реестр), audit log,
+  remember-me, password reset/email verification, API-токены (deny-all для пустых permissions,
+  выдача только из интерактивной сессии), OAuth2 server/client (device grant, PAR, DPoP,
+  JAR/JARM), OIDC RP/Provider, WebAuthn/passkeys, TOTP/HOTP 2FA, rate limiting (корректный
+  `X-Forwarded-For`, TTL/LRU, `EVALSHA`), security-заголовки/CSP/HSTS/trusted proxies, webhooks
+  с SSRF-политикой и HMAC-подписями, fuzz/conformance-тесты парсеров.
+- **Сервисы и инфраструктура** — Application/DI/Config/ConfigCache/Console/Logger, события
+  PSR-14 и lifecycle-события, почта (MIME/SMTP/TLS/DKIM, шаблоны писем, уведомления с каналами и
+  очередью), i18n/склонения с coroutine-safe локалью, feature flags (Redis/БД, аудит), шифрование
+  XChaCha20-Poly1305 и секреты, OpenAPI 3.1 (генерация + runtime-валидация), health/readiness/
+  Prometheus/OTel-трейсинг/access log/инструментация БД/Redis/очередей/HTTP-клиента, WebDAV
+  Class 2, dev-супервизор с inotify, многопроцессный `Runtime` с graceful reload и TLS reload без
+  рестарта, `renesans/testing` (TestClient, фабрики, фейки), бенчмарки с пороговыми проверками в CI.
 
 ## Быстрый старт
 
 ```bash
 cp .env.example .env
+for key in POSTGRES_PASSWORD MYSQL_PASSWORD MYSQL_ROOT_PASSWORD MONGO_PASSWORD REDIS_PASSWORD; do
+  sed -i.bak "s|^${key}=.*|${key}=$(openssl rand -hex 32)|" .env && rm -f .env.bak
+done
 make up
 make composer ARGS="install"
 
@@ -44,10 +61,16 @@ docker compose exec -T php php skeleton/bin/console serve
 docker compose exec -T php php skeleton/public/index.php
 ```
 
-`serve` запускает каркас в dev-режиме с автоперезапуском по inotify (`--no-watch`/`--prod` —
-без наблюдателя). В `skeleton` также готов JSON API аутентификации (регистрация, вход с 2FA и
-passkeys, сброс пароля, подтверждение email, API-токены, CSRF/rate limit) на SQLite и
-`renesans/auth-storage`; см. [`skeleton/README.md`](../skeleton/README.md).
+`docker-compose.yml` требует явные пароли (`${VAR:?}`) и запускает Redis с `--requirepass`,
+поэтому без сгенерированных секретов запуск завершится ошибкой. Полная инструкция —
+в [`guides/installation.md`](guides/installation.md).
+
+Готовый каркас содержит JSON API аутентификации (регистрация, вход с 2FA и passkeys, сброс
+пароля, подтверждение email, API-токены, CSRF/rate limit), провайдеры, healthchecks
+(`/health`, `/health/live`, `/health/ready`), security headers и кросс-СУБД миграции
+(SQLite/PostgreSQL/MySQL); см. [`skeleton/README.md`](../skeleton/README.md).
+Подробное описание всех возможностей, быстрый старт и пакеты — в корневом
+[`README.md`](../README.md).
 
 Проверка:
 
@@ -85,16 +108,35 @@ $app = new Application(__DIR__, new Config([
 
 - [Установка и запуск окружения](guides/installation.md)
 - [Конфигурация, DI, Application и консоль](guides/config-di-console.md)
-- [HTTP-сервер, роутер, middleware, статика, сжатие и кэш](guides/http-server.md)
+- [HTTP-сервер: Router, middleware, статика, сжатие, кэш](guides/http-server.md)
+- [HTTP API-слой: роутинг, CORS, multipart, ошибки, версии](guides/http-api.md)
+- [Dev-инструменты: страницы ошибок, профайлер, maintenance](guides/dev-tools.md)
 - [WebSocket](guides/websocket.md)
+- [События](guides/events.md)
+- [Файлы, S3/MinIO и загрузки](guides/filesystem.md)
+- [Переводы и локализация](guides/translation.md)
+- [Валидация](guides/validation.md)
+- [Сериализация JSON/XML](guides/serializer.md)
+- [OpenAPI 3.1](guides/openapi.md)
+- [Feature flags](guides/features.md)
+- [Security: заголовки, CSP, trusted proxies](guides/security.md)
+- [Шифрование и секреты](guides/encryption.md)
+- [Машина состояний](guides/state-machine.md)
 - [База данных, SQLite, миграции и ORM](guides/database.md)
-- [Redis и кэш](guides/redis-cache.md)
+- [Драйверы БД: SQLite, PostgreSQL, MySQL](guides/database-drivers.md)
+- [Redis-клиент](guides/redis.md)
+- [Кэш PSR-6/PSR-16](guides/cache.md)
+- [Redis и кэш (обзор)](guides/redis-cache.md)
 - [Сессии, cookies и CSRF](guides/sessions-cookies-csrf.md)
 - [Аутентификация, авторизация, API-токены и rate limiting](guides/auth.md)
 - [Двухфакторная аутентификация и WebAuthn/passkeys](guides/two-factor-webauthn.md)
 - [OAuth 2.0 и OpenID Connect](guides/oauth2-oidc.md)
+- [Почта: MIME, SMTP, DKIM](guides/mailer.md)
+- [Webhooks: подписи, SSRF-политика, ретраи и DLQ](guides/webhooks.md)
+- [Логирование, health, метрики, трейсинг](guides/observability-logging.md)
 - [WebDAV](guides/webdav.md)
 - [Dev-режим: serve и inotify](guides/dev-mode.md)
+- [Очереди, планировщик, CLI и graceful shutdown](guides/queue-scheduler.md)
 - [Production deployment, релиз и масштабирование](guides/production.md)
 - [Тестирование и статический анализ](guides/testing.md)
 
@@ -113,10 +155,26 @@ $app = new Application(__DIR__, new Config([
 ### Справочники
 
 - [Пакеты: namespace и назначение](reference/packages.md)
+- [API Reference (генерируется из исходников)](reference/api/index.md)
 - [Команды Makefile и консоли](reference/commands.md)
 - [Бенчмарки и пороги](reference/benchmarks.md)
 - [Окружение, Docker-сервисы и переменные](reference/environment.md)
 
-Дополнительно: [`benchmarks/THRESHOLDS.md`](../benchmarks/THRESHOLDS.md),
+### English documentation
+
+- [English overview and docs index](en/index.md)
+- [Quickstart](en/quickstart.md)
+
+### Лицензия, версии и границы
+
+- Лицензия — MIT (`LICENSE`); проект следует Semantic Versioning, текущая линия пакетов — `0.1.0`
+  (см. `CHANGELOG.md`).
+- Фреймворк API-only (без шаблонизатора); production-деплой поддерживается только собственным
+  runtime `renesans/runtime` (без адаптеров PHP-FPM/RoadRunner и аналогов).
+- JWT-валидация по умолчанию требует `exp`; OAuth2 PKCE по умолчанию разрешает только `S256`
+  (`plain` — только явной опцией `allowPlainPkce: true`).
+- В `skeleton` подключены `SecurityHeadersMiddleware` и `/health`, `/health/live`, `/health/ready`.
+
+Дополнительно: [`README.en.md`](../README.en.md), [`benchmarks/THRESHOLDS.md`](../benchmarks/THRESHOLDS.md),
 [`skeleton/README.md`](../skeleton/README.md), [`benchmarks/README.md`](../benchmarks/README.md) и
 README каждого пакета в `packages/<name>/README.md`.

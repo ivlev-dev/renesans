@@ -13,12 +13,15 @@ use Renesans\Database\Postgres\Internal\ErrorMapper;
 use Renesans\Database\Postgres\Internal\Io;
 use Renesans\Database\Postgres\Internal\Protocol;
 use Renesans\Database\Postgres\Internal\Scram;
+use Renesans\Database\Postgres\Internal\StatementCache;
 use Renesans\Database\Postgres\Internal\TypeCodec;
 use Renesans\Database\Result;
 use Renesans\EventLoop\EventLoop;
 
 final class PostgresConnection implements ConnectionInterface
 {
+    public const DEFAULT_STATEMENT_CACHE_SIZE = 128;
+
     /** @var resource|null */
     private mixed $stream;
 
@@ -37,6 +40,10 @@ final class PostgresConnection implements ConnectionInterface
 
     private string $transactionStatus = 'I';
 
+    private readonly StatementCache $statements;
+
+    private int $nextStatementId = 1;
+
     /**
      * @param resource $stream
      */
@@ -44,10 +51,12 @@ final class PostgresConnection implements ConnectionInterface
         mixed $stream,
         EventLoop $loop,
         private readonly float $requestTimeout,
+        int $statementCacheSize,
     ) {
         unset($loop);
         $this->stream = $stream;
         $this->mutex = new Mutex();
+        $this->statements = new StatementCache($statementCacheSize);
     }
 
     /**
@@ -61,12 +70,17 @@ final class PostgresConnection implements ConnectionInterface
         string $database,
         string $applicationName,
         float $requestTimeout,
+        int $statementCacheSize = self::DEFAULT_STATEMENT_CACHE_SIZE,
     ): self {
         if (!\is_resource($stream)) {
             throw new ConnectionException('PostgreSQL stream must be a valid resource');
         }
 
-        $connection = new self($stream, $loop, $requestTimeout);
+        if ($statementCacheSize < 0) {
+            throw new \InvalidArgumentException('Statement cache size must not be negative');
+        }
+
+        $connection = new self($stream, $loop, $requestTimeout, $statementCacheSize);
 
         try {
             $connection->startup($user, $password, $database, $applicationName);
@@ -233,9 +247,18 @@ final class PostgresConnection implements ConnectionInterface
         $this->stream = null;
         $this->buffer = '';
         $this->bufferOffset = 0;
+        $statementNames = $this->statements->values();
+        $this->statements->clear();
 
         if (\is_resource($stream)) {
-            @\fwrite($stream, Protocol::terminate());
+            $wire = '';
+
+            foreach ($statementNames as $statementName) {
+                $wire .= Protocol::closeStatement($statementName);
+            }
+
+            $wire .= Protocol::terminate();
+            @\fwrite($stream, $wire);
             @\fclose($stream);
         }
     }
@@ -387,28 +410,166 @@ final class PostgresConnection implements ConnectionInterface
     private function sendQuery(string $sql, array $params, ?int $deadline): Result
     {
         if ($params === []) {
-            $wire = Protocol::query($sql);
-        } else {
-            $compiled = SqlParameterCompiler::compile($sql, $params, true);
-            $encoded = [];
+            $this->writeAll(Protocol::query($sql), $deadline);
+            $response = $this->readQueryResponse($deadline);
 
-            foreach ($compiled['params'] as $param) {
-                $encoded[] = TypeCodec::encodeParam($param);
+            if ($response['error'] !== null) {
+                throw ErrorMapper::fromFields($response['error'], $sql);
             }
 
-            $wire = Protocol::parse($compiled['sql'])
-                . Protocol::bind($encoded)
-                . Protocol::describePortal()
-                . Protocol::execute()
-                . Protocol::sync();
+            return new Result($response['rows'], $response['affectedRows']);
         }
 
-        $this->writeAll($wire, $deadline);
+        $compiled = SqlParameterCompiler::compile($sql, $params, true);
+        $encoded = [];
 
+        foreach ($compiled['params'] as $param) {
+            $encoded[] = TypeCodec::encodeParam($param);
+        }
+
+        return $this->sendExtendedQuery($compiled['sql'], $encoded, $sql, $deadline);
+    }
+
+    /**
+     * @param list<?string> $encoded
+     */
+    private function sendExtendedQuery(string $compiledSql, array $encoded, string $originalSql, ?int $deadline): Result
+    {
+        $attempt = 0;
+
+        while (true) {
+            [$wire, $statementName, $created, $reused] = $this->buildExtendedQuery($compiledSql, $encoded);
+            $this->writeAll($wire, $deadline);
+            $response = $this->readQueryResponse($deadline);
+
+            if ($response['error'] === null) {
+                return new Result($response['rows'], $response['affectedRows']);
+            }
+
+            if ($statementName !== null) {
+                if ($created && !$response['parseCompleted']) {
+                    $this->statements->remove($compiledSql);
+                } elseif ($reused && self::isRetryableStatementError($response['error'])) {
+                    $this->statements->remove($compiledSql);
+                    $canRetry = $attempt === 0
+                        && $this->transactionDepth === 0
+                        && $this->transactionStatus === 'I';
+                    $closed = $this->tryClosePreparedStatement($statementName, $deadline);
+
+                    if ($canRetry && $closed) {
+                        $attempt++;
+                        continue;
+                    }
+                }
+            }
+
+            throw ErrorMapper::fromFields($response['error'], $originalSql);
+        }
+    }
+
+    /**
+     * @param list<?string> $encoded
+     * @return array{0: string, 1: ?string, 2: bool, 3: bool}
+     */
+    private function buildExtendedQuery(string $compiledSql, array $encoded): array
+    {
+        $wire = '';
+        $statementName = null;
+        $created = false;
+        $reused = false;
+
+        if ($this->statements->capacity() > 0) {
+            $statementName = $this->statements->get($compiledSql);
+
+            if ($statementName !== null) {
+                $reused = true;
+            } else {
+                $statementName = 'renesans_stmt_' . $this->nextStatementId;
+                $this->nextStatementId++;
+                $evicted = $this->statements->put($compiledSql, $statementName);
+
+                if ($evicted !== null) {
+                    $wire .= Protocol::closeStatement($evicted);
+                }
+
+                $wire .= Protocol::parse($compiledSql, $statementName);
+                $created = true;
+            }
+        } else {
+            $wire .= Protocol::parse($compiledSql);
+        }
+
+        $wire .= Protocol::bind($encoded, '', $statementName ?? '')
+            . Protocol::describePortal()
+            . Protocol::execute()
+            . Protocol::sync();
+
+        return [$wire, $statementName, $created, $reused];
+    }
+
+    /**
+     * @param array<string, string> $fields
+     */
+    private static function isRetryableStatementError(array $fields): bool
+    {
+        $state = $fields['C'] ?? '';
+
+        if ($state === '26000') {
+            return true;
+        }
+
+        if ($state === '0A000') {
+            $message = \strtolower($fields['M'] ?? '');
+
+            return \str_contains($message, 'cached plan');
+        }
+
+        return false;
+    }
+
+    private function tryClosePreparedStatement(string $statementName, ?int $deadline): bool
+    {
+        try {
+            $this->closePreparedStatement($statementName, $deadline);
+
+            return true;
+        } catch (\Throwable) {
+            $this->close();
+
+            return false;
+        }
+    }
+
+    private function closePreparedStatement(string $statementName, ?int $deadline): void
+    {
+        $this->writeAll(Protocol::closeStatement($statementName) . Protocol::sync(), $deadline);
+
+        while (true) {
+            $message = $this->readMessage($deadline);
+            $type = $message['type'];
+
+            if ($type === 'Z') {
+                $this->transactionStatus = Protocol::parseReadyForQuery($message['payload']);
+
+                return;
+            }
+
+            if ($type === 'S') {
+                Protocol::parseParameterStatus($message['payload']);
+            }
+        }
+    }
+
+    /**
+     * @return array{rows: list<array<string, mixed>>, affectedRows: int, error: array<string, string>|null, parseCompleted: bool}
+     */
+    private function readQueryResponse(?int $deadline): array
+    {
         $rows = [];
         $affectedRows = 0;
         $columns = [];
         $errorFields = null;
+        $parseCompleted = false;
         $ready = false;
 
         while (!$ready) {
@@ -463,6 +624,8 @@ final class PostgresConnection implements ConnectionInterface
 
                     break;
                 case '1':
+                    $parseCompleted = true;
+                    break;
                 case '2':
                 case '3':
                 case 'n':
@@ -477,11 +640,12 @@ final class PostgresConnection implements ConnectionInterface
             }
         }
 
-        if ($errorFields !== null) {
-            throw ErrorMapper::fromFields($errorFields, $sql);
-        }
-
-        return new Result($rows, $affectedRows);
+        return [
+            'rows' => $rows,
+            'affectedRows' => $affectedRows,
+            'error' => $errorFields,
+            'parseCompleted' => $parseCompleted,
+        ];
     }
 
     /**

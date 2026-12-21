@@ -2,8 +2,7 @@
     "name": "renesans/cache",
     "description": "Renesans PSR-6 and PSR-16 cache with memory, file and Redis stores",
     "type": "library",
-    "license": "proprietary",
-    "version": "0.1.0",
+    "license": "MIT",
     "require": {
         "php": "^8.6",
         "psr/cache": "^3.0",

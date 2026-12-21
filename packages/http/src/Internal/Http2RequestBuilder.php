@@ -9,6 +9,8 @@ use Psr\Http\Message\StreamInterface;
 use Renesans\Http\Message\ServerRequest;
 use Renesans\Http\Message\Stream;
 use Renesans\Http\Message\Uri;
+use Renesans\Http\Multipart\MultipartParser;
+use Renesans\Http2\Exception\HeaderException;
 use Renesans\Http2\Server\RequestHead;
 use Renesans\Server\Connection;
 
@@ -25,7 +27,16 @@ final class Http2RequestBuilder
         float $requestTime,
         ?array $remote = null,
         ?array $local = null,
+        ?int $maxBodyBytes = null,
     ): ServerRequestInterface {
+        if (
+            $connection->isTls()
+            ? $head->scheme !== 'https'
+            : $head->scheme !== 'http'
+        ) {
+            throw new HeaderException('Request :scheme does not match connection TLS state');
+        }
+
         $headers = [];
 
         foreach ($head->headers as [$name, $value]) {
@@ -79,6 +90,8 @@ final class Http2RequestBuilder
         ];
 
         $rawFormBody = null;
+        $rawMultipartBody = null;
+        $multipartContentType = '';
 
         if (isset($headers['content-type'])) {
             $contentType = $headers['content-type']['values'][0];
@@ -87,6 +100,10 @@ final class Http2RequestBuilder
             if ($mediaType === 'application/x-www-form-urlencoded') {
                 $rawFormBody = $body->getContents();
                 $body = new Stream($rawFormBody);
+            } elseif ($mediaType === 'multipart/form-data') {
+                $rawMultipartBody = $body->getContents();
+                $multipartContentType = $contentType;
+                $body = new Stream($rawMultipartBody);
             }
         }
 
@@ -111,6 +128,23 @@ final class Http2RequestBuilder
             $parsed = [];
             \parse_str($rawFormBody, $parsed);
             $request = $request->withParsedBody($parsed);
+        }
+
+        if ($rawMultipartBody !== null && $multipartContentType !== '') {
+            $maxFileBytes = $maxBodyBytes !== null && $maxBodyBytes > 0 ? $maxBodyBytes : null;
+
+            try {
+                $result = (new MultipartParser(maxFileBytes: $maxFileBytes))->parse($multipartContentType, $rawMultipartBody);
+            } catch (\Renesans\Http\Exception\HttpException $error) {
+                throw new HttpException($error->getStatusCode(), $error->getMessage());
+            }
+
+            $request = $request->withParsedBody($result->getFields());
+            $files = $result->getFiles();
+
+            if ($files !== []) {
+                $request = $request->withUploadedFiles($files);
+            }
         }
 
         return $request;

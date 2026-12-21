@@ -1,0 +1,28 @@
+{
+    "name": "renesans/webhooks",
+    "description": "Renesans webhooks: signed deliveries, SSRF-safe URL policy, retries, dead-letter and incoming verification",
+    "type": "library",
+    "license": "MIT",
+    "require": {
+        "php": "^8.6",
+        "psr/http-client": "^1.0",
+        "psr/http-message": "^2.0",
+        "renesans/http-client": "^0.1.0",
+        "renesans/http-message": "^0.1.0"
+    },
+    "autoload": {
+        "psr-4": {
+            "Renesans\\Webhooks\\": "src/"
+        }
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "Renesans\\Webhooks\\Tests\\": "tests/"
+        }
+    },
+    "suggest": {
+        "renesans/application": "WebhooksServiceProvider — опциональная интеграция с Application/ServiceProviderInterface",
+        "renesans/events": "WebhookEventBridge совместим с объектами событий Renesans\\Events (без жёсткой зависимости)",
+        "renesans/queue": "WebhookDeliveryJob и WebhookDeliveryJobHandler для обработки через очередь (без жёсткой зависимости)"
+    }
+}

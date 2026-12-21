@@ -442,6 +442,11 @@ final class Session
         $this->dirty = true;
     }
 
+    public function touchActivity(?int $now = null): void
+    {
+        $this->lastActivityAt = $now ?? ($this->clock)();
+    }
+
     /**
      * @return list<string>
      */

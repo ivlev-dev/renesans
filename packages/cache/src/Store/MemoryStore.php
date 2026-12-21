@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace Renesans\Cache\Store;
 
-final class MemoryStore implements StoreInterface
+final class MemoryStore implements BatchStoreInterface
 {
     /** @var array<string, CacheEntry> */
     private array $entries = [];
@@ -26,6 +26,33 @@ final class MemoryStore implements StoreInterface
         return $entry;
     }
 
+    /**
+     * @param list<string> $keys
+     * @return array<string, CacheEntry>
+     */
+    public function getMany(array $keys): array
+    {
+        $now = microtime(true);
+        $entries = [];
+
+        foreach ($keys as $key) {
+            $entry = $this->entries[$key] ?? null;
+
+            if ($entry === null) {
+                continue;
+            }
+
+            if ($entry->expiresAt !== null && $entry->expiresAt <= $now) {
+                unset($this->entries[$key]);
+                continue;
+            }
+
+            $entries[$key] = $entry;
+        }
+
+        return $entries;
+    }
+
     public function set(string $key, mixed $value, ?float $expiresAt): void
     {
         if ($expiresAt !== null && $expiresAt <= microtime(true)) {
@@ -37,6 +64,23 @@ final class MemoryStore implements StoreInterface
         $this->entries[$key] = new CacheEntry($value, $expiresAt);
     }
 
+    /**
+     * @param array<string, CacheEntry> $entries
+     */
+    public function setMany(array $entries): void
+    {
+        $now = microtime(true);
+
+        foreach ($entries as $key => $entry) {
+            if ($entry->expiresAt !== null && $entry->expiresAt <= $now) {
+                unset($this->entries[$key]);
+                continue;
+            }
+
+            $this->entries[$key] = new CacheEntry($entry->value, $entry->expiresAt);
+        }
+    }
+
     public function delete(string $key): bool
     {
         if (($this->entries[$key] ?? null) === null) {
@@ -46,6 +90,22 @@ final class MemoryStore implements StoreInterface
         unset($this->entries[$key]);
 
         return true;
+    }
+
+    /**
+     * @param list<string> $keys
+     */
+    public function deleteMany(array $keys): bool
+    {
+        $success = true;
+
+        foreach ($keys as $key) {
+            if (!$this->delete($key)) {
+                $success = false;
+            }
+        }
+
+        return $success;
     }
 
     public function clear(): bool

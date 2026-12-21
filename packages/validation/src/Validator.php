@@ -9,16 +9,28 @@ use InvalidArgumentException;
 use ReflectionClass;
 use Renesans\Reflection\ReflectionCache;
 use Renesans\Validation\Attribute\Groups;
+use Renesans\Validation\Attribute\Nullable;
 use Renesans\Validation\Attribute\Valid;
+use Renesans\Validation\Internal\CallableMessageTranslator;
+use Renesans\Validation\Internal\CallablePresenceChecker;
+use Renesans\Validation\Internal\Path;
 
 final class Validator
 {
-    /** @var array<string, array{properties: list<array{name: string, public: bool, getter: Closure, constraints: list<ConstraintInterface>, valid: bool, groups: array<string, true>}>, classConstraints: list<ConstraintInterface>}> */
+    /** @var array<string, array{properties: list<array{name: string, public: bool, getter: Closure, constraints: list<ConstraintInterface>, valid: bool, nullable: bool, groups: array<string, true>}>, classConstraints: list<ConstraintInterface>}> */
     private array $metadata = [];
+
+    private readonly ?MessageTranslatorInterface $messageTranslator;
+
+    private readonly ?PresenceCheckerInterface $presenceChecker;
 
     public function __construct(
         private readonly ?ReflectionCache $reflection = null,
+        MessageTranslatorInterface|callable|null $translator = null,
+        PresenceCheckerInterface|callable|null $presenceChecker = null,
     ) {
+        $this->messageTranslator = self::normalizeTranslator($translator);
+        $this->presenceChecker = self::normalizePresenceChecker($presenceChecker);
     }
 
     /**
@@ -29,6 +41,7 @@ final class Validator
         $context = new ValidationContext($object, $groups);
         $visited = [];
         $groupSet = $groups === null || $groups === [] ? null : array_fill_keys($groups, true);
+        $this->configureContext($context, $groups, $groupSet, $visited);
         $this->validateObject($object, '', $context, $groups, $groupSet, $visited);
 
         return new ValidationResult($context->getViolations());
@@ -71,17 +84,35 @@ final class Validator
         $context = new ValidationContext($value, $groups);
         $visited = [];
         $groupSet = $groups === null || $groups === [] ? null : array_fill_keys($groups, true);
+        $this->configureContext($context, $groups, $groupSet, $visited);
         foreach ($list as $constraint) {
-            if ($constraint instanceof Valid) {
-                $this->validateValidValue($value, $path, $context, $groups, $groupSet, $visited);
-
-                continue;
-            }
-
             $constraint->validate($value, $path, $context);
         }
 
         return new ValidationResult($context->getViolations());
+    }
+
+    /**
+     * @param list<string>|null $groups
+     * @param array<string, true>|null $groupSet
+     * @param array<int, true> $visited
+     */
+    private function configureContext(
+        ValidationContext $context,
+        ?array $groups,
+        ?array $groupSet,
+        array &$visited,
+    ): void {
+        $context->setMessageTranslator($this->messageTranslator);
+        $context->setPresenceChecker($this->presenceChecker);
+        $context->setPathResolver(
+            fn (string $path): array => $this->resolvePathValue($context->getRoot(), $path),
+        );
+        $context->setNestedValidator(
+            function (mixed $value, string $path) use ($context, $groups, $groupSet, &$visited): void {
+                $this->validateValidValue($value, $path, $context, $groups, $groupSet, $visited);
+            },
+        );
     }
 
     /**
@@ -115,12 +146,16 @@ final class Validator
                 ? $object->{$property['name']} ?? null
                 : ($property['getter'])($object);
 
+            if ($value === null && $property['nullable']) {
+                continue;
+            }
+
             foreach ($property['constraints'] as $constraint) {
                 $constraint->validate($value, $path, $context);
             }
 
             if ($property['valid']) {
-                $this->validateValidValue($value, $path, $context, $groups, $groupSet, $visited);
+                $context->validateNested($value, $path);
             }
         }
 
@@ -152,12 +187,72 @@ final class Validator
 
         if (is_iterable($value)) {
             foreach ($value as $key => $item) {
-                if (is_object($item)) {
-                    $elementPath = $path . '[' . (string) $key . ']';
-                    $this->validateObject($item, $elementPath, $context, $groups, $groupSet, $visited);
+                $elementPath = Path::append($path, $key);
+                if (is_object($item) || is_iterable($item)) {
+                    $this->validateValidValue($item, $elementPath, $context, $groups, $groupSet, $visited);
                 }
             }
         }
+    }
+
+    /**
+     * @return array{found: bool, value: mixed}
+     */
+    private function resolvePathValue(mixed $root, string $path): array
+    {
+        $current = $root;
+
+        foreach (Path::segments($path) as $segment) {
+            if (is_array($current)) {
+                $key = self::arrayKey($segment);
+                if (!array_key_exists($key, $current)) {
+                    return ['found' => false, 'value' => null];
+                }
+
+                $current = $current[$key];
+                continue;
+            }
+
+            if (is_object($current)) {
+                $resolved = $this->readObjectProperty($current, $segment);
+                if (!$resolved['found']) {
+                    return ['found' => false, 'value' => null];
+                }
+
+                $current = $resolved['value'];
+                continue;
+            }
+
+            return ['found' => false, 'value' => null];
+        }
+
+        return ['found' => true, 'value' => $current];
+    }
+
+    /**
+     * @return array{found: bool, value: mixed}
+     */
+    private function readObjectProperty(object $object, string $name): array
+    {
+        $metadata = $this->metadataFor($object::class);
+        foreach ($metadata['properties'] as $property) {
+            if ($property['name'] !== $name) {
+                continue;
+            }
+
+            $value = $property['public']
+                ? $object->{$property['name']} ?? null
+                : ($property['getter'])($object);
+
+            return ['found' => true, 'value' => $value];
+        }
+
+        $publicProperties = get_object_vars($object);
+        if (array_key_exists($name, $publicProperties)) {
+            return ['found' => true, 'value' => $publicProperties[$name]];
+        }
+
+        return ['found' => false, 'value' => null];
     }
 
     /**
@@ -177,7 +272,7 @@ final class Validator
 
     /**
      * @param class-string $class
-     * @return array{properties: list<array{name: string, public: bool, getter: Closure, constraints: list<ConstraintInterface>, valid: bool, groups: array<string, true>}>, classConstraints: list<ConstraintInterface>}
+     * @return array{properties: list<array{name: string, public: bool, getter: Closure, constraints: list<ConstraintInterface>, valid: bool, nullable: bool, groups: array<string, true>}>, classConstraints: list<ConstraintInterface>}
      */
     private function metadataFor(string $class): array
     {
@@ -202,12 +297,19 @@ final class Validator
 
                 $constraints = [];
                 $valid = false;
+                $nullable = false;
                 $groups = [];
 
                 foreach ($reflection->getAttributes() as $attribute) {
                     $attributeName = $attribute->getName();
                     if ($attributeName === Valid::class) {
                         $valid = true;
+
+                        continue;
+                    }
+
+                    if ($attributeName === Nullable::class) {
+                        $nullable = true;
 
                         continue;
                     }
@@ -247,6 +349,7 @@ final class Validator
                     ),
                     'constraints' => $constraints,
                     'valid' => $valid,
+                    'nullable' => $nullable,
                     'groups' => $groups,
                 ];
             }
@@ -273,5 +376,34 @@ final class Validator
         $this->metadata[$class] = $metadata;
 
         return $metadata;
+    }
+
+    private static function normalizeTranslator(
+        MessageTranslatorInterface|callable|null $translator,
+    ): ?MessageTranslatorInterface {
+        if ($translator === null || $translator instanceof MessageTranslatorInterface) {
+            return $translator;
+        }
+
+        return new CallableMessageTranslator($translator);
+    }
+
+    private static function normalizePresenceChecker(
+        PresenceCheckerInterface|callable|null $checker,
+    ): ?PresenceCheckerInterface {
+        if ($checker === null || $checker instanceof PresenceCheckerInterface) {
+            return $checker;
+        }
+
+        return new CallablePresenceChecker($checker);
+    }
+
+    private static function arrayKey(string $segment): string|int
+    {
+        if ($segment !== '' && ctype_digit($segment) && (string) (int) $segment === $segment) {
+            return (int) $segment;
+        }
+
+        return $segment;
     }
 }

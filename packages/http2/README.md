@@ -97,6 +97,7 @@ $parser->push(string $chunk): list<Frame>
 ```
 
 - Принимает произвольные фрагменты данных (в том числе середину заголовка/фрейма), буферизует остаток и возвращает все полностью полученные фреймы.
+- Парсер хранит состояние (до 9 байт заголовка и текущий payload) и не пересканирует ранее полученные байты: каждый байт входного потока обрабатывается один раз, буфер компактизируется без копирования накопленных чанков. `parse()` с callback также сохраняет остаток входных данных при остановке (`return false`).
 - Если объявленная длина payload превышает `$maxFrameSize` (`0..16777215`), бросает `FrameSizeException` (наследник `ProtocolException`).
 - `getBufferedBytes(): int`, `hasBufferedData(): bool`, `reset(): void`.
 - Парсер не проверяет семантику фреймов (порядок, stream ID, флаги) — это задача вызывающего кода.
@@ -128,7 +129,7 @@ $parser->push(string $chunk): list<Frame>
 ### HpackEncoder / HpackDecoder
 
 - `new HpackEncoder(int $maxTableSize = 4096)` и `new HpackDecoder(int $maxTableSize = 4096)`; отрицательный размер — `InvalidArgumentException`.
-- `HpackEncoder::encode(array $headers): string` — применяет статическую таблицу (61 запись), динамическую таблицу с инкрементальной индексацией, эвристическое Huffman-кодирование (только если строка получается короче) и literal-представления. Заголовки `authorization`, `proxy-authorization`, `cookie` всегда кодируются literal without indexing и не попадают в динамическую таблицу. При изменённом максимальном размере таблицы первым в блоке выводится dynamic table size update.
+- `HpackEncoder::encode(array $headers): string` — применяет статическую таблицу (61 запись), динамическую таблицу с инкрементальной индексацией, эвристическое Huffman-кодирование (только если строка получается короче) и literal-представления. Заголовки `authorization`, `proxy-authorization`, `cookie` всегда кодируются literal without indexing и не попадают в динамическую таблицу. Значения чувствительных заголовков (`authorization`, `proxy-authorization`, `cookie`, `set-cookie`) не помещаются в общий статический кеш строковых представлений. При изменённом максимальном размере таблицы первым в блоке выводится dynamic table size update.
 - `HpackDecoder::decode(string $headerBlock): array` — декодирует индексированные и литеральные поля, Huffman и не-Huffman строки, обновления размера динамической таблицы (только в начале блока, значение не больше разрешённого максимума; иначе `CompressionException`). Повреждённые/оборванные данные и выход за границы таблицы дают `CompressionException`.
 - Управление таблицей: `setMaxTableSize(int $size): void`, `getMaxTableSize(): int`, `getTableSize(): int`, `getDynamicTable(): array`; у декодера дополнительно `reset(): void`. Размер записи считается как `strlen(name) + strlen(value) + 32` (`ENTRY_OVERHEAD`).
 - Экземпляры stateful: для каждого направления соединения (клиент→сервер и сервер→клиент) нужен свой encoder/decoder, сохраняющий динамическую таблицу между блоками заголовков.

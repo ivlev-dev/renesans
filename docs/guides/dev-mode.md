@@ -19,7 +19,8 @@ docker compose exec -T php php skeleton/bin/console serve --prod
 `php`, `env`, `json`, `xml`, `yaml`, `yml`. `--no-watch` (и синоним `--prod`) запускает сервер без
 наблюдателя и пробрасывает `SIGINT`/`SIGTERM` дочернему процессу. В `skeleton` по `serve`
 поднимается весь пример приложения, включая JSON API аутентификации (2FA, passkeys, API-токены,
-CSRF/rate limit) и письма через `MAIL_MAILER=log|memory|smtp` — подробности в
+CSRF/rate limit) и письма через `MAIL_MAILER=memory|smtp|null|log` (для dev по умолчанию `memory`,
+`log` только для локальной отладки и не подходит для production) — подробности в
 [`skeleton/README.md`](../../skeleton/README.md). В production используйте не `serve`, а точку
 входа напрямую или [`renesans/runtime`](../../packages/runtime/README.md).
 
@@ -87,3 +88,14 @@ exit($server->run());
 - `ChildProcess` не оставляет зомби-процессов и закрывает дескрипторы в деструкторе.
 
 См. также [`packages/dev-server/README.md`](../../packages/dev-server/README.md).
+
+## Страницы ошибок, профайлер и maintenance
+
+Полное руководство — [`dev-tools.md`](dev-tools.md):
+
+- dev/production error renderer (`HtmlErrorRenderer`/`JsonErrorRenderer`) с маскированием
+  секретов и стектрейсом только в debug;
+- `ProfilerMiddleware`/`ProfilerHandler`/`DebugToolbarRenderer`: `X-Debug-Token`, toolbar в
+  HTML-ответах, JSON профиля `/_profiler/{token}` (в production no-op);
+- `MaintenanceMiddleware`/`MaintenanceMode`: `503` + `Retry-After`, bypass по IP/секрету/
+  health-путям, флаг-файл/резолвер.

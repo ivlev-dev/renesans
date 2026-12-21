@@ -6,7 +6,6 @@ namespace Renesans\Validation\Attribute;
 
 use Attribute;
 use Renesans\Validation\ConstraintInterface;
-use Renesans\Validation\Internal\MessageFormatter;
 use Renesans\Validation\ValidationContext;
 
 #[Attribute(Attribute::TARGET_PROPERTY | Attribute::IS_REPEATABLE)]
@@ -26,9 +25,13 @@ final readonly class Url implements ConstraintInterface
             return;
         }
 
-        $message = MessageFormatter::format($this->message ?? 'This value is not a valid URL.', [
-            'value' => $value,
-        ]);
+        $message = $context->message(
+            'url',
+            $this->message,
+            'This value is not a valid URL.',
+            ['value' => $value],
+            $path,
+        );
         $context->addViolation($path, $message, 'url', $value, self::class);
     }
 }

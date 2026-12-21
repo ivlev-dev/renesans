@@ -6,7 +6,6 @@ namespace Renesans\Validation\Attribute;
 
 use Attribute;
 use Renesans\Validation\ConstraintInterface;
-use Renesans\Validation\Internal\MessageFormatter;
 use Renesans\Validation\ValidationContext;
 
 #[Attribute(Attribute::TARGET_PROPERTY | Attribute::IS_REPEATABLE)]
@@ -26,13 +25,13 @@ final readonly class NotBlank implements ConstraintInterface
             return;
         }
 
-        $message = $this->message ?? 'This value must not be blank.';
-        $context->addViolation(
-            $path,
-            MessageFormatter::format($message, ['value' => $value]),
+        $message = $context->message(
             'not_blank',
-            $value,
-            self::class,
+            $this->message,
+            'This value must not be blank.',
+            ['value' => $value],
+            $path,
         );
+        $context->addViolation($path, $message, 'not_blank', $value, self::class);
     }
 }

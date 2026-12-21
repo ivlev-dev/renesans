@@ -157,6 +157,7 @@ $runRedisBench = static function (string $name, string $notes, callable $operati
 };
 
 $redisHost = getenv('REDIS_HOST') ?: 'redis';
+$redisPassword = getenv('REDIS_PASSWORD');
 
 if (!is_string($redisHost) || $redisHost === '') {
     $emit([
@@ -165,6 +166,17 @@ if (!is_string($redisHost) || $redisHost === '') {
         'skipped' => true,
         'reason' => 'REDIS_HOST is not configured; Redis stores are network-bound',
         'notes' => 'Run inside benchmarks compose network to measure real Redis round-trips',
+    ]);
+    exit(0);
+}
+
+if (!is_string($redisPassword) || $redisPassword === '') {
+    $emit([
+        'benchmark' => 'redis_two_factor_store_secret',
+        'package' => 'two-factor',
+        'skipped' => true,
+        'reason' => 'REDIS_PASSWORD is not configured; Redis requires AUTH (set it in .env)',
+        'notes' => 'Run inside benchmarks compose network with REDIS_PASSWORD from .env to measure real Redis round-trips',
     ]);
     exit(0);
 }
@@ -191,7 +203,7 @@ $prefix = 'renesans:bench:two_factor_redis:' . bin2hex(random_bytes(6)) . ':';
 $client = new RedisClient(new RedisOptions(
     host: $redisHost,
     port: (int) (getenv('REDIS_PORT') ?: 6379),
-    password: (string) (getenv('REDIS_PASSWORD') ?: ''),
+    password: $redisPassword,
     database: (int) (getenv('REDIS_DB') ?: 15),
     clientName: 'renesans-two-factor-redis-bench',
 ), null, $loop);

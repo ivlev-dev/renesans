@@ -44,17 +44,20 @@ php bin/console list
 ```text
 skeleton/
 ├── bin/console                         # консольная точка входа (ConsoleKernel)
-├── bootstrap.php                       # Application + регистрация провайдеров
+├── bootstrap.php                       # Application + регистрация ServiceProvider'ов
 ├── config/
 │   ├── app.php                         # имя, URL, окружение, debug
 │   ├── auth.php                        # пароли, 2FA, WebAuthn, API-токены, rate limits
 │   ├── console.php                     # консольные команды
-│   ├── database.php                    # SQLite по умолчанию
+│   ├── csrf.php                        # JSON-обработчик ошибок CSRF для CsrfServiceProvider
+│   ├── database.php                    # SQLite/PostgreSQL/MySQL подключения
 │   ├── http.php                        # адрес, Router, порядок middleware
 │   ├── logging.php                     # PSR-3 логгер
-│   ├── mail.php                        # log/memory/smtp транспорт
+│   ├── mail.php                        # memory/smtp/null/log транспорт
 │   ├── migrations.php                  # пути миграций
+│   ├── observability.php               # health checks для ObservabilityServiceProvider
 │   ├── orm.php                         # классы сущностей
+│   ├── security.php                    # CSP/HSTS для SecurityServiceProvider
 │   └── session.php                     # файловые сессии, cookie
 ├── migrations/
 │   ├── 20261216000000_create_users_table.php
@@ -63,18 +66,58 @@ skeleton/
 ├── src/
 │   ├── Controller/ApiController.php    # JSON-ответы, разбор JSON/form тела
 │   ├── Controller/Auth/*Controller.php # контроллеры auth/API
+│   ├── Controller/HealthController.php # health/readiness с реальными проверками
+│   ├── Database/UsersTableSchema.php   # DDL users для SQLite/PostgreSQL/MySQL
 │   ├── Entity/User.php                 # сущность users + UserInterface
+│   ├── Health/*HealthCheck.php         # проверки БД и файлового хранилища
+│   ├── Http/Middleware/CsrfFailureHandler.php      # JSON 403 для CSRF
+│   ├── Http/Middleware/RateLimitExceededHandler.php # JSON 429 для rate limit
 │   ├── Http/Middleware/RequestIdMiddleware.php
-│   ├── Provider/AppServiceProvider.php # DI-wiring всех сервисов и маршрутов
+│   ├── Provider/AppServiceProvider.php # маршруты, auth/2FA/WebAuthn, доменные сервисы
 │   ├── Provider/OrmUserProvider.php    # UserProviderInterface поверх ORM
 │   └── Service/AccountMailer.php       # письма подтверждения и сброса пароля
 ├── storage/                            # SQLite, сессии, логи (игнорируется git)
 └── tests/                              # PHPUnit-тесты каркаса и auth/API
 ```
 
+## Провайдеры и DI
+
+`bootstrap.php` регистрирует переиспользуемые провайдеры пакетов (их `register()` выполняются
+`Application::boot()`): `LoggerServiceProvider`, `SessionServiceProvider`,
+`SecurityServiceProvider`, `CsrfServiceProvider`, `RateLimitServiceProvider`,
+`MailerServiceProvider`, `ObservabilityServiceProvider`, `OrmServiceProvider`,
+`MigrationServiceProvider` и `AppServiceProvider`.
+
+Провайдеры собирают сервисы из конфигурации:
+- `session` → `FileSessionStore`/`SessionOptions`/`SessionManager`/`SessionMiddleware`;
+- `security` → `TrustedProxies`/`ClientIpResolver`/`SecurityHeadersMiddleware` (CSP `strict`, HSTS; trusted proxies по умолчанию берутся из `auth.rate_limits.trusted_proxies`);
+- `csrf` → `CsrfOptions`/`CsrfMiddleware` с JSON-обработчиком `App\Http\Middleware\CsrfFailureHandler` из `config/csrf.php`;
+- `auth.rate_limits` → `InMemoryRateLimitStore`/`ClientIpKeyResolver`/`RateLimiter`/`RateLimitMiddleware` с JSON-обработчиком `App\Http\Middleware\RateLimitExceededHandler`;
+- `mail` → транспорт (`memory`, `smtp`, `null`, `log`) и `Mailer`; `MemoryTransport` дополнительно зарегистрирован singleton'ом;
+- `observability.health.checks` → `HealthRegistry` с `DatabaseHealthCheck` и `StorageHealthCheck`;
+- `logging`, `orm`, `migrations` → логгер, соединения/`EntityManager`/`SchemaTool` и `Migrator`/консольные команды миграций.
+
+`AppServiceProvider` оставлен для доменных и auth-специфичных сервисов: маршруты, `PasswordHasher`/`PasswordPolicy`, `OrmUserProvider`, `Gate`, DB-хранилища `renesans/auth-storage`, `AuthManager`/guard'ы, `PasswordResetManager`, `EmailVerificationManager`, `TwoFactorManager`/`TwoFactorLoginService`, `WebAuthnManager`/`PasskeyLoginService`, `AccountMailer` и фабрики health-проверок. Остальные провайдеры пакетов (`CacheServiceProvider`, `QueueServiceProvider`, `SchedulerServiceProvider`, `EventServiceProvider`, `FeaturesServiceProvider`, `FilesystemServiceProvider`, `WebSocketServiceProvider`) подключаются по мере добавления соответствующих пакетов и секций конфигурации.
+
 ## База данных и миграции
 
-По умолчанию SQLite-файл `skeleton/storage/database.sqlite` (`DB_DATABASE`). Первая миграция создаёт `users` (включая `password_hash`, `roles`, `permissions`, `email_verified_at`), вторая — все таблицы `renesans/auth-storage` через `AuthSchema` с префиксом `app_` (`app_auth_remember_tokens`, `app_auth_api_tokens`, `app_auth_password_reset_tokens`, `app_auth_email_verification_tokens`, `app_two_factor_*`, `app_webauthn_*` и др.).
+Поддерживаются SQLite (по умолчанию), PostgreSQL и MySQL: `DB_CONNECTION=sqlite|pgsql|mysql`
+(алиасы `postgres`, `postgresql`, `mariadb`), `DB_HOST`, `DB_PORT`, `DB_DATABASE`,
+`DB_USERNAME`, `DB_PASSWORD`. Для SQLite пустой `DB_DATABASE` означает
+`skeleton/storage/database.sqlite`; для PostgreSQL/MySQL — базу `renesans` и порты `5432`/`3306`.
+В `config/database.php` описаны все три подключения.
+
+Первая миграция создаёт `users` (включая `password_hash`, `roles`, `permissions`,
+`email_verified_at`) через `App\Database\UsersTableSchema` с драйвер-специфичным DDL:
+SQLite (`INTEGER PRIMARY KEY AUTOINCREMENT`, `TEXT`, внешний `CREATE UNIQUE INDEX`),
+PostgreSQL (`SERIAL PRIMARY KEY`, `JSON`, `TIMESTAMP`, `CREATE UNIQUE INDEX`),
+MySQL (`INT AUTO_INCREMENT`, `JSON` с expression default, `DATETIME`, inline `UNIQUE KEY`).
+Вторая миграция создаёт все таблицы `renesans/auth-storage` через `AuthSchema` с префиксом
+`app_` (`app_auth_remember_tokens`, `app_auth_api_tokens`,
+`app_auth_password_reset_tokens`, `app_auth_email_verification_tokens`,
+`app_two_factor_*`, `app_webauthn_*`, `app_oauth2_*`, `app_oidc_*`,
+`app_rate_limit_buckets`), выбирая SQL по драйверу текущего соединения. Обе миграции
+идемпотентны и откатываются через `down()` на всех трёх СУБД.
 
 ```bash
 docker compose exec -T php php skeleton/bin/console migrate
@@ -89,10 +132,11 @@ docker compose exec -T php php skeleton/bin/console migrate:rollback
 Порядок middleware задан в `config/http.php` и резолвится `HttpKernel` из DI-контейнера:
 
 1. `RequestIdMiddleware` — `X-Request-Id` и атрибут `request_id`;
-2. `SessionMiddleware` — `FileSessionStore` в `SESSION_PATH` (по умолчанию `storage/sessions`), cookie `HttpOnly`, `SameSite=Lax`, `Secure` в production;
-3. `AuthMiddleware` — создаёт `CookieJar`, определяет `AuthContext` (session → API token → remember-me), применяет cookie;
-4. `CsrfMiddleware` — для `POST/PUT/PATCH/DELETE` требует `X-CSRF-Token` или поле `_token` (form-urlencoded); ошибка возвращается JSON `403 {"error":"csrf_failed",...}`;
-5. `RateLimitMiddleware` — `InMemoryRateLimitStore`, лимиты по IP и конкретному path+method из `config/auth.php`.
+2. `SecurityHeadersMiddleware` — CSP (`CspBuilder::strict()`), `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy`, `Cross-Origin-Opener-Policy`/`Cross-Origin-Resource-Policy`, удаление `Server`/`X-Powered-By`; `Strict-Transport-Security` только для secure-запросов (с учётом `trustedProxies` из `auth.rate_limits.trusted_proxies`);
+3. `SessionMiddleware` — `FileSessionStore` в `SESSION_PATH` (по умолчанию `storage/sessions`), cookie `HttpOnly`, `SameSite=Lax`, `Secure` в production;
+4. `RateLimitMiddleware` — `InMemoryRateLimitStore`, лимиты по IP и конкретному path+method из `config/auth.php` (до auth и CSRF, чтобы не тратить аутентификацию/CSRF на превышающие лимит запросы);
+5. `AuthMiddleware` — создаёт `CookieJar`, определяет `AuthContext` (session → API token → remember-me), применяет cookie;
+6. `CsrfMiddleware` — для `POST/PUT/PATCH/DELETE` требует `X-CSRF-Token` или поле `_token` (form-urlencoded); ошибка возвращается JSON `403 {"error":"csrf_failed",...}`.
 
 Все ответы API — `application/json; charset=utf-8`. Ошибки имеют вид `{"error":"...","message":"...","details":{...}}`.
 
@@ -102,7 +146,9 @@ docker compose exec -T php php skeleton/bin/console migrate:rollback
 
 | Метод и путь | Назначение |
 |---|---|
-| `GET /health` | Проверка работоспособности |
+| `GET /health` | Проверка БД + файлового хранилища; `200` при `ok`/`degraded`, `503` при `fail`; добавляет `app`, `environment`, `request_id`, `checks` |
+| `GET /health/live` | Liveness (`LivenessHandler`): всегда `200 {"status":"ok"}` |
+| `GET /health/ready` | Readiness (`ReadinessHandler`): проверки `database` (`SELECT 1`) и `storage` (каталог сессий); `503` при `fail` |
 | `GET /auth/csrf` | Создаёт сессию при необходимости и возвращает `{"csrf_token":"..."}` |
 
 Все небезопасные запросы (`POST`, `DELETE`) требуют CSRF-токен и cookie сессии, полученные через `GET /auth/csrf`. Исключение по смыслу — запросы с API-токеном к `GET`-эндпоинтам (они безопасны и CSRF не требуют).
@@ -111,7 +157,7 @@ docker compose exec -T php php skeleton/bin/console migrate:rollback
 
 | Метод и путь | Тело / параметры | Успех |
 |---|---|---|
-| `POST /auth/register` | `{"name?","email","password"}` | `201 {"user":{...},"verification_sent":true}`; письмо со ссылкой `${APP_URL}/verify-email?token=...` |
+| `POST /auth/register` | `{"name?","email","password"}` | `201 {"verification_sent":true}`; письмо со ссылкой `${APP_URL}/verify-email?token=...` отправляется только для нового аккаунта. Повторная регистрация существующего email возвращает тот же `201 {"verification_sent":true}`, не раскрывая существование адреса |
 | `POST /auth/login` | `{"email"\|"username","password","remember?":bool}` | `200 {"user":{...}}` или `202 {"status":"2fa_required"}`; неверные данные — `401 {"error":"invalid_credentials"}` |
 | `POST /auth/two-factor/verify` | `{"code","remember?":bool}` | `200 {"user":{...}}`; нет challenge — `400`, неверный код — `401`, лимит попыток — `429` |
 | `POST /auth/logout` | — | `204` (сессия регенерируется, remember-cookie удаляется) |
@@ -138,7 +184,7 @@ docker compose exec -T php php skeleton/bin/console migrate:rollback
 |---|---|---|
 | `POST /auth/passkeys/register/options` | — (требует входа) | `200 {"challenge","publicKey"}` |
 | `POST /auth/passkeys/register/verify` | `{"clientDataJSON","attestationObject","transports?"}` или `{"response":{...}}` | `201 {"credential_id","user_id","transports","sign_count",...}` |
-| `POST /auth/passkeys/login/options` | `{"email"?}` или `{}` | `200 {"challenge","publicKey"}`; без email — discoverable, неизвестный email — `404` |
+| `POST /auth/passkeys/login/options` | `{"email"?}` или `{}` | `200 {"challenge","publicKey"}`; без email — discoverable, неизвестный email возвращает те же discoverable-опции с пустым `allowCredentials` (`404` не используется, чтобы не раскрывать существование аккаунта) |
 | `POST /auth/passkeys/login/verify` | `{"clientDataJSON","authenticatorData","signature","credentialId"\|"rawId","userHandle"?,"remember?":bool}` или `{"response":{...},"remember?":bool}` | `200 {"user":{...},"remember":bool}`; ошибка — `401` |
 
 RP ID, имя и разрешённые origin задаются `WEBAUTHN_RP_ID`, `WEBAUTHN_RP_NAME`, `WEBAUTHN_ORIGIN` (через запятую можно несколько). По умолчанию `WEBAUTHN_RP_ID=localhost`, а `WEBAUTHN_ORIGIN` берётся из `APP_URL` (`http://localhost:8080`). Для реального браузера WebAuthn требует HTTPS или localhost.
@@ -147,12 +193,12 @@ RP ID, имя и разрешённые origin задаются `WEBAUTHN_RP_ID`
 
 | Метод и путь | Аутентификация | Назначение |
 |---|---|---|
-| `POST /api-tokens` | session + CSRF + ability `api-tokens.manage` | `201 {"token":"rnsp_...","api_token":{"id","name","permissions","expires_at","created_at","last_used_at","revoked_at","fingerprint"}}`; plain-токен возвращается один раз |
-| `GET /api-tokens` | auth + ability `api-tokens.manage` | `200 {"tokens":[...]}` без plain/hash; отозванные содержат `revoked_at` |
-| `DELETE /api-tokens/{id}` | auth + CSRF + ability `api-tokens.manage` | `204`; только свой токен, иначе `404` |
+| `POST /api-tokens` | session + CSRF + ability `api-tokens.manage` | `201 {"token":"rnsp_...","api_token":{"id","name","permissions","expires_at","created_at","last_used_at","revoked_at","fingerprint"}}`; plain-токен возвращается один раз; только интерактивная сессия (не API-токен и не remember-me) |
+| `GET /api-tokens` | session + ability `api-tokens.manage` | `200 {"tokens":[...]}` без plain/hash; отозванные содержат `revoked_at`; только интерактивная сессия |
+| `DELETE /api-tokens/{id}` | session + CSRF + ability `api-tokens.manage` | `204`; только свой токен, иначе `404`; только интерактивная сессия |
 | `GET /api/me` | API-токен (`Authorization: Bearer <token>` или `X-API-Key`) + ability `profile.view` | `200 {"user":{...},"token":{...}}`; гость/невалидный токен — `401`, недостаточно прав токена — `403` |
 
-Тело `POST /api-tokens`: `{"name":"...","permissions?":["profile.view"],"expires_in?":3600}`. `permissions` должны быть подмножеством permissions пользователя; пустой список означает неограниченный токен (действуют permissions пользователя). Права токена учитываются в `Gate`/`AuthContext` (`profile.view`, `api-tokens.manage`, `admin.access` по роли `admin`). `GET /api/me` через обычную сессию возвращает `401 api_token_required`, для сессии используйте `/auth/me`.
+Тело `POST /api-tokens`: `{"name":"...","permissions?":["profile.view"],"expires_in?":3600}`. `permissions` должны быть подмножеством permissions пользователя, а при запросе по API-токену — ещё и подмножеством permissions текущего токена. Пустой список `permissions` или отсутствие поля создают токен **без каких-либо прав** (это не wildcard); чтобы выдать токену все права пользователя, перечислите их явно или укажите `["*"]` для пользователя с wildcard-правами. Управление API-токенами (`GET/POST/DELETE /api-tokens`) по API-токену или remember-me запрещено (`403 session_required`) — требуется интерактивная сессия (повторная аутентификация). Права токена учитываются в `Gate`/`AuthContext` (`profile.view`, `api-tokens.manage`, `admin.access` по роли `admin`); для пользователя без API-токена (`apiTokenPermissions === null`) действует обычная семантика permissions пользователя. `GET /api/me` через обычную сессию возвращает `401 api_token_required`, для сессии используйте `/auth/me`.
 
 ### Rate limit
 
@@ -176,7 +222,7 @@ curl -s -b "$JAR" -c "$JAR" -X POST "$BASE/auth/register" \
   -H "X-CSRF-Token: $CSRF" \
   -d '{"name":"Alice","email":"alice@example.com","password":"Secret123"}'
 
-# 3. Токен подтверждения email (см. письмо в логе или MemoryTransport в тестах)
+# 3. Токен подтверждения email (см. письмо; в тестах — MemoryTransport, локально — временно MAIL_MAILER=log или SMTP)
 TOKEN="<token из письма>"
 curl -s -b "$JAR" -c "$JAR" -X POST "$BASE/auth/verify-email" \
   -H 'Content-Type: application/json' -H "X-CSRF-Token: $CSRF" \
@@ -204,11 +250,12 @@ curl -s "$BASE/api/me" -H "X-API-Key: rnsp_..."
 
 ## Почта
 
-`MAIL_MAILER`:
+`MAIL_MAILER` (безопасный дефолт зависит от `APP_ENV`: `smtp` в production, `memory` в остальных окружениях; в `.env.example` для dev явно указан `memory`):
 
-- `log` (по умолчанию) — `LogTransport` пишет письмо через PSR-3 логгер (`LOG_STREAM`/`LOG_LEVEL`), в контексте есть `to`, `subject`, `body` с ссылкой и токеном;
-- `memory` — `MemoryTransport` (удобно для тестов; доступен сервисом `Renesans\Mailer\Transport\MemoryTransport` из контейнера, методы `messages()`, `last()`, `count()`, `clear()`);
-- `smtp` — `SmtpTransport` с `MAIL_HOST`, `MAIL_PORT`, `MAIL_USERNAME`, `MAIL_PASSWORD`, `MAIL_ENCRYPTION` (`none`/`starttls`/`tls`), `MAIL_TIMEOUT`, `MAIL_HELO_DOMAIN`.
+- `memory` — `MemoryTransport` (удобно для тестов и dev; доступен сервисом `Renesans\Mailer\Transport\MemoryTransport` из контейнера, методы `messages()`, `last()`, `count()`, `clear()`; письма не попадают в логи);
+- `smtp` — `SmtpTransport` с `MAIL_HOST`, `MAIL_PORT`, `MAIL_USERNAME`, `MAIL_PASSWORD`, `MAIL_ENCRYPTION` (`none`/`starttls`/`tls`), `MAIL_TIMEOUT`, `MAIL_HELO_DOMAIN`;
+- `null` — `NullTransport`, письма отбрасываются без логирования;
+- `log` — `LogTransport` пишет письмо через PSR-3 логгер (`LOG_STREAM`/`LOG_LEVEL`), в контексте есть `to`, `subject`, `body` с ссылкой и **токеном**. Используйте только для локальной отладки: в production `log` не является дефолтом и не должен включаться, так как раскрывает токены сброса пароля/подтверждения email.
 
 Отправитель: `MAIL_FROM_ADDRESS`/`MAIL_FROM_NAME` (по умолчанию `no-reply@example.com` и `APP_NAME`). Тема и тексты писем — в `App\Service\AccountMailer`; ссылки строятся от `APP_URL`.
 
@@ -219,15 +266,17 @@ curl -s "$BASE/api/me" -H "X-API-Key: rnsp_..."
 | Переменная | По умолчанию | Назначение |
 |---|---|---|
 | `APP_NAME` | `Renesans Skeleton` | Имя приложения |
-| `APP_ENV` | `development` | Окружение (`production` включает `Secure` cookie) |
-| `APP_DEBUG` | `true` | Флаг отладки |
+| `APP_ENV` | `production` | Окружение (`production` включает `Secure` cookie; `.env.example` явно задаёт `development` для локального запуска) |
+| `APP_DEBUG` | `false` | Флаг отладки (`.env.example` явно задаёт `true` для dev) |
 | `APP_URL` | `http://localhost:8080` | Базовый URL для ссылок в письмах и origin WebAuthn |
 | `HTTP_ADDRESS` | `127.0.0.1:8080` | Адрес HTTP-сервера |
-| `DB_CONNECTION` | `sqlite` | Соединение из `config/database.php` |
-| `DB_DATABASE` | `storage/database.sqlite` | Путь к SQLite |
+| `DB_CONNECTION` | `sqlite` | Соединение из `config/database.php`: `sqlite`, `pgsql`/`postgres`/`postgresql`, `mysql`/`mariadb` |
+| `DB_HOST`, `DB_PORT` | `127.0.0.1`, `5432`/`3306` | Хост и порт PostgreSQL/MySQL |
+| `DB_DATABASE` | `storage/database.sqlite` (SQLite), `renesans` (PG/MySQL) | Путь к SQLite или имя базы |
+| `DB_USERNAME`, `DB_PASSWORD` | `renesans`, пусто | Учётные данные PostgreSQL/MySQL |
 | `LOG_CHANNEL`, `LOG_LEVEL`, `LOG_STREAM` | `app`, `debug`, `stderr` | Логгер |
 | `MIGRATIONS_TABLE` | `migrations` | Таблица журнала миграций |
-| `MAIL_MAILER` | `log` | `log`, `memory` или `smtp` |
+| `MAIL_MAILER` | `smtp` в production, `memory` иначе | `memory`, `smtp`, `null` или `log` (только локальная отладка: логирует токены) |
 | `MAIL_FROM_ADDRESS`, `MAIL_FROM_NAME` | `no-reply@example.com`, `APP_NAME` | Отправитель |
 | `MAIL_LOG_LEVEL`, `MAIL_LOG_MAX_BODY_BYTES` | `info`, без ограничения | Настройки log-транспорта |
 | `MAIL_HOST`, `MAIL_PORT`, `MAIL_USERNAME`, `MAIL_PASSWORD`, `MAIL_ENCRYPTION`, `MAIL_TIMEOUT` | `127.0.0.1`, `2525`, пусто, пусто, `none`, `10` | SMTP |
@@ -253,7 +302,7 @@ curl -s "$BASE/api/me" -H "X-API-Key: rnsp_..."
 - Rate limit использует `InMemoryRateLimitStore` (состояние живёт в процессе; для multi-worker production замените на Redis-хранилище). Сессии файловые локальные — для нескольких инстансов используйте общее хранилище/Redis.
 - `SmtpTransport` требует корутинный контекст (HTTP-запросы и тесты работают в корутинах).
 - Пароль Argon2id по умолчанию — `65536 KiB / 4 / 2`; не снижайте production-значения, тесты переопределяют их через env.
-- `migrate` создаёт таблицы auth-storage для SQLite (`AuthSchema` с драйвером `sqlite`); для PostgreSQL/MySQL замените DDL-часть миграции на `AuthSchema::statements('pgsql'|'mysql')` и настройте подключение.
+- `migrate` создаёт `users` и таблицы auth-storage для SQLite, PostgreSQL и MySQL (DDL выбирается по `ConnectionInterface::getDriverName()`); для PG/MySQL задайте `DB_CONNECTION` и параметры подключения.
 
 ## Консоль
 
@@ -264,7 +313,20 @@ docker compose exec -T php php skeleton/bin/console app:hello Renesans
 docker compose exec -T php php skeleton/bin/console serve --no-watch --address=127.0.0.1:8090
 ```
 
-Команды: `app:hello`, `serve` (`--no-watch`, `--prod`, `--watch=DIR`, `--address=HOST:PORT`), `migrate`, `migrate:status`, `migrate:rollback`, `migrate:diff`, `make:migration`, `make:entity`, `orm:schema:create`, `orm:schema:drop`.
+Команды: `app:hello`, `serve` (`--no-watch`, `--prod`, `--watch=DIR`, `--address=HOST:PORT`), `migrate`, `migrate:status`, `migrate:rollback`, `migrate:diff`, `make:migration`, `make:entity`, `orm:schema:create`, `orm:schema:drop`, а также DX-команды:
+
+- `about` — версия PHP/Renesans, окружение, установленные `renesans/*` пакеты, провайдеры, расширения PHP, ключевые настройки без секретов и статус кэша конфигурации;
+- `route:list` (`--method=GET`, `--path=/auth`, `--name=...`) — таблица маршрутов из `Router` (для `Closure` выводится файл и строка);
+- `config:cache` / `config:clear` (`--path=FILE`) — сборка/удаление `storage/cache/config.php` (путь задаётся `console.config_cache.path`); `bootstrap.php` подхватывает свежий кэш и игнорирует устаревший, если изменились `config/*.php`; замыкания в конфигурации кэшировать нельзя — команда вернёт понятную ошибку;
+- `make:controller`, `make:provider`, `make:middleware`, `make:test`, `make:request`, `make:command` — генерация в `src/...` (namespace и пути задаются в `config/console.php` → `console.generators`), с опциями `--path=`, `--namespace=`, `--force`, `--dry-run` и вложенными namespace (`Admin/UserController`).
+
+```bash
+docker compose exec -T php php skeleton/bin/console about
+docker compose exec -T php php skeleton/bin/console route:list --method=POST --path=/auth
+docker compose exec -T php php skeleton/bin/console config:cache
+docker compose exec -T php php skeleton/bin/console config:clear
+docker compose exec -T php php skeleton/bin/console make:controller Admin/UserController
+```
 
 ## Тесты
 
@@ -272,21 +334,23 @@ docker compose exec -T php php skeleton/bin/console serve --no-watch --address=1
 docker compose exec -T php ./vendor/bin/phpunit -c skeleton/phpunit.xml
 ```
 
-`tests/bootstrap.php` регистрирует PSR-4 для `Skeleton\Tests\` и загружает `skeleton/bootstrap.php`. Каждый интеграционный тест создаёт временную SQLite-БД и каталог сессий в `sys_get_temp_dir()`, поднимает приложение через `bootstrap.php`, применяет миграции и собирает реальный middleware pipeline из `config/http.php` и контейнера (`RequestId → Session → Auth → Csrf → RateLimit → Router`), сохраняя cookie между запросами.
+`tests/bootstrap.php` регистрирует PSR-4 для `Skeleton\Tests\` и загружает `skeleton/bootstrap.php`. Каждый интеграционный тест создаёт временную SQLite-БД и каталог сессий в `sys_get_temp_dir()`, поднимает приложение через `bootstrap.php`, применяет миграции и собирает реальный middleware pipeline из `config/http.php` и контейнера (`RequestId → SecurityHeaders → Session → RateLimit → Auth → Csrf → Router`), сохраняя cookie между запросами.
 
 Покрыто:
 
-- миграции users + auth-storage таблиц, порядок middleware и резолв из DI;
-- CSRF (отказ/успех через заголовок и form `_token`), регистрация, проверка и повторная проверка email, вход/выход, `/auth/me`, `remember-me` ротация и отзыв после logout;
+- миграции users + auth-storage таблиц, порядок middleware и резолв из DI, генерация драйвер-специфичного SQL для SQLite/PostgreSQL/MySQL (`MigrationDriversTest`); опциональные интеграционные тесты PG/MySQL пропускаются, если сервер недоступен;
+- работу провайдеров сессий, CSRF, security headers, rate limit, почты, health и консольных команд;
+- health/readiness (`/health`, `/health/live`, `/health/ready`, 503 при недоступной БД), security-заголовки и HSTS только для HTTPS;
+- CSRF (отказ/успех через заголовок и form `_token`), регистрация (без раскрытия существования email), проверка и повторная проверка email, вход/выход, `/auth/me`, `remember-me` ротация и отзыв после logout;
 - сброс пароля через токен из письма `MemoryTransport`, повторное использование токена, смена пароля;
 - rate limit логина (429 + заголовки, отдельный bucket на IP);
 - 2FA: enroll/confirm, вход с TOTP и recovery-кодом, повторное использование recovery-кода, disable;
-- passkeys: регистрация, вход по email и discoverable, remember-cookie, отклонение неверной подписи (синтетический аутентификатор из `Renesans\WebAuthn\Tests\Support`);
-- API-токены: выпуск, список, `/api/me` через Bearer и `X-API-Key`, `/auth/me`, ограничения прав (403), отзыв, запрет чужого токена (404).
+- passkeys: регистрация, вход по email и discoverable (неизвестный email не раскрывается), remember-cookie, отклонение неверной подписи (синтетический аутентификатор из `Renesans\WebAuthn\Tests\Support`);
+- API-токены: выпуск, список, `/api/me` через Bearer и `X-API-Key`, `/auth/me`, ограничения прав (403, пустой список прав — не wildcard), запрет управления токенами по API-токену и попытка расширения scope (`403 session_required`), отзыв, запрет чужого токена (404).
 
 ## Ограничения примера
 
 - Вход не требует подтверждённого email — флаг `email_verified` доступен в профиле; при необходимости добавьте проверку в `AuthController::login`.
 - Plain recovery-коды 2FA возвращаются в `confirm` только если сессия между `enroll` и `confirm` сохранена; при потере сессии коды сгенерируются заново только при повторном enrollment.
 - Отозванные API-токены остаются в списке с `revoked_at` (не удаляются физически).
-- Таблица `users` и auth-storage SQLite-DDL рассчитаны на SQLite из коробки; для других СУБД адаптируйте миграции.
+- Для PostgreSQL/MySQL миграции используют драйвер-специфичный DDL (`SERIAL`/`AUTO_INCREMENT`, `JSON`, `TIMESTAMP`/`DATETIME`, inline индексы MySQL); реальные интеграционные тесты с этими серверами автоматически пропускаются при их недоступности.

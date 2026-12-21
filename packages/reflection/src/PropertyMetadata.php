@@ -56,8 +56,9 @@ final class PropertyMetadata
 
     /**
      * @param array<string, mixed> $data
+     * @param array<array-key, mixed> $allowedClasses
      */
-    public static function fromArray(array $data): self
+    public static function fromArray(array $data, array $allowedClasses = []): self
     {
         $name = $data['name'] ?? null;
         if (!is_string($name)) {
@@ -86,7 +87,7 @@ final class PropertyMetadata
             if (!is_array($attributeData)) {
                 throw new MetadataException('Invalid PropertyMetadata attribute');
             }
-            $attributes[] = AttributeMetadata::fromArray($attributeData);
+            $attributes[] = AttributeMetadata::fromArray($attributeData, $allowedClasses);
         }
 
         return new self(
@@ -100,7 +101,7 @@ final class PropertyMetadata
             (bool) ($data['isPromoted'] ?? false),
             $type,
             (bool) ($data['hasDefaultValue'] ?? false),
-            ValueCodec::decode($data['defaultValue'] ?? null),
+            ValueCodec::decode($data['defaultValue'] ?? null, $allowedClasses),
             $attributes,
         );
     }

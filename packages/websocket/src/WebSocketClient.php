@@ -43,16 +43,14 @@ final class WebSocketClient
 
         $scheme = \strtolower($parts['scheme']);
 
-        if ($scheme === 'wss') {
-            throw new HandshakeException('TLS (wss://) is not supported yet; use ws://');
-        }
-
-        if ($scheme !== 'ws') {
+        if ($scheme !== 'ws' && $scheme !== 'wss') {
             throw new HandshakeException('Unsupported WebSocket URL scheme: ' . $scheme);
         }
 
+        $isTls = $scheme === 'wss';
         $host = $parts['host'];
-        $port = isset($parts['port']) ? (int) $parts['port'] : 80;
+        $defaultPort = $isTls ? 443 : 80;
+        $port = isset($parts['port']) ? (int) $parts['port'] : $defaultPort;
 
         if ($port < 1) {
             throw new HandshakeException('Invalid WebSocket port: ' . $port);
@@ -72,7 +70,7 @@ final class WebSocketClient
             $path .= '?' . $parts['query'];
         }
 
-        $hostHeader = $host . ($port === 80 ? '' : ':' . $port);
+        $hostHeader = $host . ($port === $defaultPort ? '' : ':' . $port);
         $key = \base64_encode(\random_bytes(16));
         [$request, $offeredProtocols] = self::buildRequest($hostHeader, $path, $key, $headers, $options);
 
@@ -82,12 +80,14 @@ final class WebSocketClient
 
         $errno = 0;
         $errstr = '';
+        $context = \stream_context_create($isTls ? ['ssl' => self::sslOptions($host, $options)] : []);
         $stream = @\stream_socket_client(
             'tcp://' . $connectHost . ':' . $port,
             $errno,
             $errstr,
             0.0,
             \STREAM_CLIENT_CONNECT | \STREAM_CLIENT_ASYNC_CONNECT,
+            $context,
         );
 
         if ($stream === false) {
@@ -100,6 +100,11 @@ final class WebSocketClient
 
         try {
             self::awaitWritable($stream, $deadline);
+
+            if ($isTls) {
+                self::enableTls($stream, $deadline);
+            }
+
             self::writeAll($stream, $request, $deadline);
 
             [$headerBlock, $remainder] = self::readResponseHeaders($stream, $deadline);
@@ -201,6 +206,73 @@ final class WebSocketClient
     {
         if (\str_contains($value, "\r") || \str_contains($value, "\n")) {
             throw new HandshakeException('HTTP header value must not contain CR or LF');
+        }
+    }
+
+
+    /**
+     * @return array<string, mixed>
+     */
+    private static function sslOptions(string $host, WebSocketOptions $options): array
+    {
+        $peerName = $options->tlsPeerName ?? \trim($host, '[]');
+        $verifyPeer = $options->tlsVerifyPeer;
+        $ssl = [
+            'verify_peer' => $verifyPeer,
+            'verify_peer_name' => $verifyPeer && $options->tlsVerifyPeerName,
+            'allow_self_signed' => $options->tlsAllowSelfSigned,
+            'peer_name' => $peerName,
+            'SNI_enabled' => true,
+            'capture_peer_cert' => true,
+        ];
+
+        if ($options->tlsCaFile !== null) {
+            $ssl['cafile'] = $options->tlsCaFile;
+        }
+
+        return $ssl;
+    }
+
+    private static function enableTls(mixed $stream, ?int $deadline): void
+    {
+        if (!\is_resource($stream)) {
+            throw new HandshakeException('Connection closed during TLS handshake');
+        }
+
+        $method = \STREAM_CRYPTO_METHOD_TLSv1_2_CLIENT | \STREAM_CRYPTO_METHOD_TLSv1_3_CLIENT;
+
+        while (true) {
+            if (!\is_resource($stream)) {
+                throw new HandshakeException('Connection closed during TLS handshake');
+            }
+
+            $result = @\stream_socket_enable_crypto($stream, true, $method);
+
+            if ($result === true) {
+                return;
+            }
+
+            if ($result === false) {
+                $errors = [];
+
+                while (($error = \openssl_error_string()) !== false) {
+                    $errors[] = $error;
+                }
+
+                $message = 'WebSocket TLS handshake failed';
+
+                if ($errors !== []) {
+                    $message .= ': ' . \implode('; ', \array_slice($errors, -3));
+                }
+
+                throw new HandshakeException($message);
+            }
+
+            try {
+                Io::await(true, $stream, self::remaining($deadline), 'WebSocket TLS handshake timed out');
+            } catch (TimeoutException $error) {
+                throw new HandshakeException('WebSocket TLS handshake timed out', 0, $error);
+            }
         }
     }
 

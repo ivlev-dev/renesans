@@ -238,6 +238,91 @@ final class FrameParserTest extends TestCase
     }
 
     #[Test]
+    public function handlesLargePayloadFragmentedOneByteAtATime(): void
+    {
+        $parser = new FrameParser(32768);
+        $frame = new Frame(0, 0, 7, \str_repeat('x', 20000));
+        $encoded = FrameCodec::encode($frame);
+        $complete = null;
+        $length = \strlen($encoded);
+
+        for ($i = 0; $i < $length; $i++) {
+            $frames = $parser->push($encoded[$i]);
+
+            if ($i < $length - 1) {
+                self::assertSame([], $frames);
+            } else {
+                self::assertCount(1, $frames);
+                $complete = $frames[0];
+            }
+        }
+
+        self::assertNotNull($complete);
+        self::assertSame($frame->payload, $complete->payload);
+        self::assertSame(0, $parser->getBufferedBytes());
+    }
+
+    #[Test]
+    public function callbackParseHandlesByteByByteFragmentation(): void
+    {
+        $parser = new FrameParser();
+        $first = FrameCodec::encode(new Frame(1, 4, 3, 'header-block'));
+        $second = FrameCodec::encode(new Frame(0, 1, 5, 'data'));
+        $wire = $first . $second;
+        $collected = [];
+        $length = \strlen($wire);
+
+        for ($i = 0; $i < $length; $i++) {
+            $parser->parse($wire[$i], static function (
+                int $type,
+                int $flags,
+                int $streamId,
+                string $payload,
+            ) use (&$collected): bool {
+                $collected[] = [$type, $flags, $streamId, $payload];
+
+                return true;
+            });
+        }
+
+        self::assertSame(
+            [
+                [1, 4, 3, 'header-block'],
+                [0, 1, 5, 'data'],
+            ],
+            $collected,
+        );
+        self::assertFalse($parser->hasBufferedData());
+    }
+
+    #[Test]
+    public function parseStoppedByCallbackPreservesRemainderForNextCall(): void
+    {
+        $parser = new FrameParser();
+        $first = new Frame(0, 1, 1, 'first');
+        $second = new Frame(1, 4, 3, 'second');
+        $wire = FrameCodec::encode($first) . FrameCodec::encode($second);
+        $seen = [];
+        $parser->parse($wire, static function (
+            int $type,
+            int $flags,
+            int $streamId,
+            string $payload,
+        ) use (&$seen): bool {
+            $seen[] = [$type, $flags, $streamId, $payload];
+
+            return false;
+        });
+        self::assertCount(1, $seen);
+        self::assertGreaterThan(0, $parser->getBufferedBytes());
+
+        $rest = $parser->push('');
+        self::assertCount(1, $rest);
+        self::assertSame($second->payload, $rest[0]->payload);
+        self::assertSame(0, $parser->getBufferedBytes());
+    }
+
+    #[Test]
     public function streamsTenThousandFrames(): void
     {
         $parser = new FrameParser();

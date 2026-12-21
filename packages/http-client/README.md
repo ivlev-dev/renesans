@@ -99,6 +99,12 @@ new HttpClient(?HttpClientOptions $options = null, ?EventLoop $loop = null)
 | `acceptEncoding` | `null` | `null` — автоматический `Accept-Encoding` из доступных кодеков; строка — явное значение заголовка; пустая строка отключает отправку `Accept-Encoding`. Явный заголовок в запросе/`defaultHeaders` имеет приоритет. |
 | `keepAlive` | `true` | Переиспользовать соединения HTTP/1.1 и HTTP/2. При `false` клиент просит `Connection: close` в HTTP/1.1, а HTTP/2-соединение закрывает после ответа. |
 | `maxIdleConnectionsPerOrigin` | `64` | Максимум простаивающих соединений на origin (схема+хост+порт); `0` отключает повторное использование пула. |
+| `maxConnectionsPerOrigin` | `64` | Максимум одновременно открытых соединений на origin (активные + idle + устанавливаемые, включая HTTP/2); `0` — без лимита. При достижении лимита новые запросы ждут освобождения слота/появления idle-соединения; таймаут ожидания ограничен `requestTimeout`. |
+| `maxConnectionsTotal` | `256` | Максимум одновременно открытых соединений глобально по всем origin; `0` — без лимита. При нехватке глобального слота может вытесняться самое старое idle-соединение. |
+| `idleSweepInterval` | `10.0` | Интервал фонового sweep пула (сек); при простое idle-соединения с истёкшим `idleTimeout` закрываются по таймеру event-loop. `0` отключает периодический sweep (остаётся ленивая проверка при acquire). Таймер снимается при `close()` и когда idle-пул пуст. |
+| `asyncDns` | `true` | Резолвить hostname асинхронно через `renesans/dns` до установки TCP-соединения (IP-литералы и `localhost` обрабатываются без DNS-запроса). При `false` используется системный резолвер ОС. |
+| `dnsNameserver` | `null` | Nameserver для async DNS (`host`, `host:port`, `[ipv6]:port`). `null` — взять `nameserver` из `/etc/resolv.conf`; если адрес не найден, используется системный резолвер. |
+| `dnsTimeout` | `2.0` | Таймаут одного DNS-запроса через `DnsClient`, положительное конечное число (сек). |
 | `userAgent` | `'Renesans HttpClient/0.1'` | Значение `User-Agent`; `null` — не отправлять заголовок. Символы CR/LF запрещены. |
 | `defaultHeaders` | `[]` | Заголовки по умолчанию: `array<string, string|list<string>>`; применяются, если запрос не задаёт заголовок явно. Имена и значения валидируются. |
 | `verifyPeer` | `true` | Проверять сертификат HTTPS-сервера. |
@@ -203,12 +209,16 @@ $client->close();
 - Если обработчик не задан, pushed-потоки принимаются и отбрасываются, не ломая основной запрос.
 - Исключение внутри обработчика изолируется и не ломает соединение и последующие запросы.
 - Тело pushed-ответа буферизуется целиком (ограничено `maxResponseBytes`, превышение — `HttpClientException`) и декодируется по `Content-Encoding` при `decompress: true`; при ошибке декомпрессии pushed-ответ пропускается без разрыва соединения.
-- Поддержаны `PUSH_PROMISE` с `CONTINUATION`, несколько push-потоков, `RST_STREAM` (отмена push), `GOAWAY`, flow control и обновления окон.
+- Поддержаны `PUSH_PROMISE` с `CONTINUATION` (не более 32 последовательных `CONTINUATION`), несколько push-потоков, `RST_STREAM` (отмена push), `GOAWAY`, flow control и обновления окон.
+- Одновременно принимается не более 16 активных push-потоков; лишние `PUSH_PROMISE` отклоняются `RST_STREAM(REFUSED_STREAM)` с сохранением состояния HPACK. Буферизация тела push ограничена 1 МиБ на поток и 4 МиБ суммарно; при превышении push-поток отменяется `RST_STREAM(CANCEL)` без роста памяти, а освобождение буфера уменьшает общий лимит.
 - При `http2Push: false` `SETTINGS_ENABLE_PUSH=0`; если сервер всё равно пришлёт `PUSH_PROMISE`, соединение завершается ошибкой протокола `HttpClientException`.
 
 ## Keep-alive, пул и редиректы
 
 - HTTP/1.1-соединения переиспользуются по origin при `keepAlive: true`, если ответ `HTTP/1.1`, не содержит `Connection: close` и клиент не запросил закрытие. HTTP/2-соединения переиспользуются для всех потоков origin до `GOAWAY`, ошибки или закрытия.
+- Пул ограничивает число открытых соединений: `maxConnectionsPerOrigin` и `maxConnectionsTotal` учитывают активные, idle- и устанавливаемые соединения (включая HTTP/2). Запросы сверх лимита ожидают в корутине (FIFO-пробуждение по освобождению слота или появлению idle-соединения), слоты освобождаются при `discard()`/`close()`/ошибке подключения; `0` означает отсутствие лимита.
+- Фоновый sweep по `idleSweepInterval` закрывает просроченные/закрытые/EOF idle-соединения и освобождает их слоты; таймер отменяется при `close()` и когда idle-пул становится пуст. `$all` не накапливает соединения: удалённые из пула/закрытые соединения удаляются из учёта.
+- Асинхронный DNS: для hostname (кроме `localhost` и IP-литералов) `HttpClient` через `HostResolver`/`renesans/dns` резолвит A (при отсутствии — AAAA) и подключается уже к IP-адресу; при этом TLS-контекст сохраняет исходные `peer_name` и `SNI_server_name`, а заголовок `Host` строится из исходного URI. DNS-ответы кешируются/коалесцируются внутри `DnsClient`; DNS-клиент закрывается в `HttpClient::close()`. Если `dnsNameserver` не задан и в `/etc/resolv.conf` не найден nameserver, используется системный резолвер ОС.
 - Устаревшее keep-alive-соединение, оборванное до получения первых байт ответа, повторяется один раз для идемпотентного метода с перематываемым телом. Для неидемпотентного метода или уже полученных байт ответа выбрасывается `NetworkException`.
 - Тело ответа, которое не было прочитано/закрыто, удерживает соединение HTTP/1.1 или поток HTTP/2; чтобы вернуть соединение в пул, дочитайте тело или вызовите `close()` у потока тела. `close()` клиента закрывает все соединения пула.
 - Редиректы (`followRedirects: true`): `Location` может быть абсолютным или относительным; ответ редиректа считывается/закрывается перед следующим запросом. Для `303`, а также `301`/`302` на `POST`, метод становится `GET`, тело и заголовки `Content-Type`/`Content-Length`/`Transfer-Encoding` удаляются. Для `307`/`308` (и прочих методов) тело переотправляется; если оно не перематывается и `bufferRequestBodies: false` — `RequestException`. При смене origin удаляются `Authorization`, `Proxy-Authorization`, `Cookie`, `Host` пересчитывается. Переход на схему кроме `http`/`https` — `RequestException`; отсутствие `Location` — возврат исходного ответа; превышение `maxRedirects` — `TooManyRedirectsException`.
@@ -298,6 +308,7 @@ while (!$body->eof()) {
 
 - [`renesans/http-message`](../http-message/README.md) — PSR-7 `Request`/`Response`/`Stream`.
 - [`renesans/http2`](../http2/README.md) — фреймы (включая `Frame::pushPromise()`), HPACK, `Settings` и control frames для HTTP/2-клиента.
+- [`renesans/dns`](../dns/README.md) — корутиновый DNS-клиент (`DnsClient` с TTL-кешем и coalescing) для асинхронного резолвинга hostname в `HostResolver`.
 - [`renesans/coroutine`](../coroutine/README.md), [`renesans/event-loop`](../event-loop/README.md) — `async`/`await`, `Channel`, `Future`, `Loop`.
 - [`renesans/http`](../http/README.md) — совместимый сервер (HTTP/1.1, TLS с ALPN `h2`/`http/1.1`, h2c prior knowledge, `Upgrade: h2c`, `StreamingBody` для потоковых тел).
 - Клиент не привязан к `renesans/http` и может использоваться как PSR-18-клиент в любом приложении Renesans.

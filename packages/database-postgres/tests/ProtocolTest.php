@@ -60,6 +60,38 @@ final class ProtocolTest extends TestCase
     }
 
     #[Test]
+    public function buildsSslRequestAndNamedStatementMessages(): void
+    {
+        self::assertSame(
+            \pack('N', 8) . \pack('N', Protocol::SSL_REQUEST_CODE),
+            Protocol::sslRequest(),
+        );
+
+        $parse = Protocol::parse('SELECT $1', 'stmt_1');
+        self::assertSame('P', $parse[0]);
+        self::assertSame("stmt_1\0SELECT \$1\0" . \pack('n', 0), \substr($parse, 5));
+
+        $bind = Protocol::bind(['abc'], 'portal_1', 'stmt_1');
+        $expectedPayload = "portal_1\0stmt_1\0"
+            . \pack('n', 0)
+            . \pack('n', 1)
+            . \pack('N', 3) . 'abc'
+            . \pack('n', 0);
+        self::assertSame('B' . \pack('N', \strlen($expectedPayload) + 4) . $expectedPayload, $bind);
+
+        $close = Protocol::closeStatement('stmt_1');
+        self::assertSame('C' . \pack('N', 12) . "Sstmt_1\0", $close);
+    }
+
+    #[Test]
+    public function rejectsEmptyCloseStatementName(): void
+    {
+        $this->expectException(\InvalidArgumentException::class);
+
+        Protocol::closeStatement('');
+    }
+
+    #[Test]
     public function buildsSaslMessages(): void
     {
         $initial = Protocol::saslInitialResponse('SCRAM-SHA-256', 'n,,n=user');

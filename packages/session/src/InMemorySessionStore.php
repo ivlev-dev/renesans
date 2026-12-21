@@ -6,7 +6,7 @@ namespace Renesans\Session;
 
 use InvalidArgumentException;
 
-final class InMemorySessionStore implements SessionStoreInterface
+final class InMemorySessionStore implements SessionStoreInterface, SessionStoreTouchInterface
 {
     /**
      * @var array<string, array{data: array<string, mixed>, expiresAt: int, updatedAt: int}>
@@ -57,6 +57,42 @@ final class InMemorySessionStore implements SessionStoreInterface
             'expiresAt' => $now + $ttlSeconds,
             'updatedAt' => $now,
         ];
+    }
+
+    public function touch(string $id, int $ttlSeconds, ?int $lastActivityAt = null): bool
+    {
+        if ($id === '') {
+            throw new InvalidArgumentException('Session ID must not be empty');
+        }
+
+        if ($ttlSeconds <= 0) {
+            throw new InvalidArgumentException('Session TTL must be positive');
+        }
+
+        $entry = $this->sessions[$id] ?? null;
+
+        if ($entry === null) {
+            return false;
+        }
+
+        $now = $this->now();
+
+        if ($entry['expiresAt'] <= $now) {
+            unset($this->sessions[$id]);
+
+            return false;
+        }
+
+        $entry['expiresAt'] = $now + $ttlSeconds;
+        $entry['updatedAt'] = $now;
+
+        if (array_key_exists('lastActivityAt', $entry['data'])) {
+            $entry['data']['lastActivityAt'] = $lastActivityAt ?? $now;
+        }
+
+        $this->sessions[$id] = $entry;
+
+        return true;
     }
 
     public function destroy(string $id): void

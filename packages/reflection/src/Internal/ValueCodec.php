@@ -12,6 +12,8 @@ final class ValueCodec
 {
     private const MARKER = '___renesans_reflection_value___';
 
+    private const MAX_DEPTH = 256;
+
     public static function encode(mixed $value): mixed
     {
         if (is_array($value)) {
@@ -56,8 +58,23 @@ final class ValueCodec
         return $value;
     }
 
-    public static function decode(mixed $value): mixed
+    /**
+     * @param array<array-key, mixed> $allowedClasses
+     */
+    public static function decode(mixed $value, array $allowedClasses = []): mixed
     {
+        return self::decodeValue($value, self::normalizeAllowedClasses($allowedClasses), 0);
+    }
+
+    /**
+     * @param array<string, string> $allowedClasses
+     */
+    private static function decodeValue(mixed $value, array $allowedClasses, int $depth): mixed
+    {
+        if ($depth > self::MAX_DEPTH) {
+            throw new MetadataException('Encoded metadata value is nested too deeply');
+        }
+
         if (!is_array($value)) {
             return $value;
         }
@@ -73,7 +90,7 @@ final class ValueCodec
 
                 $decoded = [];
                 foreach ($items as $key => $item) {
-                    $decoded[$key] = self::decode($item);
+                    $decoded[$key] = self::decodeValue($item, $allowedClasses, $depth + 1);
                 }
 
                 return $decoded;
@@ -110,9 +127,13 @@ final class ValueCodec
                     throw new MetadataException('Corrupted base64 metadata value');
                 }
 
-                $decoded = unserialize($raw);
+                $decoded = @unserialize($raw, ['allowed_classes' => array_values($allowedClasses)]);
                 if ($decoded === false && $raw !== serialize(false)) {
                     throw new MetadataException('Unable to unserialize metadata value');
+                }
+
+                if (self::containsDisallowedObject($decoded, $allowedClasses)) {
+                    throw new MetadataException('Encoded metadata contains an object of a disallowed class');
                 }
 
                 return $decoded;
@@ -123,9 +144,96 @@ final class ValueCodec
 
         $decoded = [];
         foreach ($value as $key => $item) {
-            $decoded[$key] = self::decode($item);
+            $decoded[$key] = self::decodeValue($item, $allowedClasses, $depth + 1);
         }
 
         return $decoded;
+    }
+
+    /**
+     * @param array<array-key, mixed> $allowedClasses
+     * @return array<string, string>
+     */
+    private static function normalizeAllowedClasses(array $allowedClasses): array
+    {
+        $normalized = [];
+
+        foreach ($allowedClasses as $class) {
+            if (!is_string($class)) {
+                throw new MetadataException('Allowed metadata classes must be class names');
+            }
+
+            $stripped = ltrim($class, '\\');
+
+            if ($stripped === '') {
+                throw new MetadataException('Allowed metadata classes must be non-empty class names');
+            }
+
+            $normalized[strtolower($stripped)] = $stripped;
+        }
+
+        return $normalized;
+    }
+
+    /**
+     * @param array<string, string> $allowedClasses
+     */
+    private static function containsDisallowedObject(mixed $value, array $allowedClasses): bool
+    {
+        $seenObjects = [];
+
+        return self::hasDisallowedObject($value, $allowedClasses, 0, $seenObjects);
+    }
+
+    /**
+     * @param array<string, string> $allowedClasses
+     * @param array<int, true> $seenObjects
+     */
+    private static function hasDisallowedObject(
+        mixed $value,
+        array $allowedClasses,
+        int $depth,
+        array &$seenObjects,
+    ): bool {
+        if ($depth > self::MAX_DEPTH) {
+            return true;
+        }
+
+        if (is_array($value)) {
+            foreach ($value as $item) {
+                if (self::hasDisallowedObject($item, $allowedClasses, $depth + 1, $seenObjects)) {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        if (!is_object($value)) {
+            return false;
+        }
+
+        if ($value instanceof \__PHP_Incomplete_Class) {
+            return true;
+        }
+
+        $class = $value::class;
+        if (!isset($allowedClasses[strtolower(ltrim($class, '\\'))])) {
+            return true;
+        }
+
+        $objectId = spl_object_id($value);
+        if (isset($seenObjects[$objectId])) {
+            return false;
+        }
+        $seenObjects[$objectId] = true;
+
+        foreach ((array) $value as $item) {
+            if (self::hasDisallowedObject($item, $allowedClasses, $depth + 1, $seenObjects)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 }

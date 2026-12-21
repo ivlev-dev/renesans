@@ -120,9 +120,19 @@ return [
 ];
 ```
 
+## Встроенные DX-команды
+
+Пакет поставляет команды, которые регистрируются в `config/console.php` приложения:
+
+- [`about`](src/Command/AboutCommand.php) — версия PHP и Renesans, окружение, рантайм, список установленных `renesans/*` пакетов, зарегистрированные провайдеры, включённые расширения и ключевые настройки (только безопасный whitelist ключей, без секретов), а также статус кэша конфигурации, если задан `console.config_cache.path`.
+- [`route:list`](src/Command/RouteListCommand.php) — таблица маршрутов из `http.handler` (например, `Router`): метод, путь, имя (если роутер его хранит), handler. Для `Closure` выводится файл и строка. Опции `--method=GET`, `--path=/auth` (подстрока), `--name=...` (имя, а для роутеров без имён — путь/handler). Текущий `renesans/http` `Router` не хранит имена маршрутов, поэтому колонка `Name` появляется только у роутеров, которые возвращают её из `routes()`.
+- [`make:controller`](src/Command/MakeControllerCommand.php), [`make:provider`](src/Command/MakeProviderCommand.php), [`make:middleware`](src/Command/MakeMiddlewareCommand.php), [`make:test`](src/Command/MakeTestCommand.php), [`make:request`](src/Command/MakeRequestCommand.php), [`make:command`](src/Command/MakeCommandCommand.php) — генерация классов по stub-шаблонам. Аргумент `name` поддерживает вложенные namespace (`Admin/UserController`), опции `--path=`, `--namespace=`, `--force`, `--dry-run`. Базовые каталоги и namespace читаются из конфигурации `console.generators.<тип>.path` и `console.generators.<тип>.namespace` (относительный путь считается от `Application::basePath()`), значения по умолчанию: `src/Controller` / `App\Controller`, `src/Provider` / `App\Provider`, `src/Http/Middleware` / `App\Http\Middleware`, `src/Http/Request` / `App\Http\Request`, `tests` / `Tests`, `src/Command` / `App\Command`. Существующий файл без `--force` не перезаписывается; `--dry-run` только показывает целевой путь.
+
+Команды `config:cache` и `config:clear` работают с [`ConfigCache`](../config/README.md) и обычно размещаются в приложении (в skeleton — `App\Command\ConfigCacheCommand`, `App\Command\ConfigClearCommand`) с путём из `console.config_cache.path`: первая компилирует текущую конфигурацию и хэши исходников, вторая удаляет файл. При изменении `config/*.php` кэш автоматически считается устаревшим и не загружается.
+
 ## Интеграция
 
-Зависит от `renesans/application`, `renesans/config`, `renesans/di`. Ошибки пакета наследуют [`ConsoleException`](src/Exception/ConsoleException.php): `InvalidInputException`, `CommandNotFoundException`.
+Зависит от `renesans/application` (который подключает `renesans/config`, `renesans/di`). Ошибки пакета наследуют [`ConsoleException`](src/Exception/ConsoleException.php): `InvalidInputException`, `CommandNotFoundException`.
 
 ## Тесты
 

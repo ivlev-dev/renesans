@@ -58,3 +58,29 @@ final class TestErrorHandler
 final class NotCallableValue
 {
 }
+
+final class ScopedProbe implements \Renesans\DI\DisposableInterface
+{
+    private static int $nextId = 0;
+
+    /** @var list<int> */
+    public static array $disposed = [];
+
+    public readonly int $id;
+
+    public function __construct()
+    {
+        $this->id = ++self::$nextId;
+    }
+
+    public function dispose(): void
+    {
+        self::$disposed[] = $this->id;
+    }
+
+    public static function reset(): void
+    {
+        self::$nextId = 0;
+        self::$disposed = [];
+    }
+}

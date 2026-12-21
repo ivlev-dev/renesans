@@ -2,9 +2,11 @@
 
 declare(strict_types=1);
 
+use App\Http\Middleware\RateLimitExceededHandler;
+
 $appName = $env?->get('APP_NAME', 'Renesans Skeleton') ?? 'Renesans Skeleton';
 $appUrl = rtrim($env?->get('APP_URL', 'http://localhost:8080') ?? 'http://localhost:8080', '/');
-$appEnv = $env?->get('APP_ENV', 'development') ?? 'development';
+$appEnv = $env?->get('APP_ENV', 'production') ?? 'production';
 $secureDefault = $appEnv === 'production';
 $secureRaw = $env?->get('SESSION_SECURE');
 $secure = $secureRaw === null || trim($secureRaw) === ''
@@ -76,7 +78,9 @@ return [
         'resident_key' => 'preferred',
     ],
     'rate_limits' => [
+        'store' => 'memory',
         'trusted_proxies' => [],
+        'on_exceeded' => RateLimitExceededHandler::class,
         'rules' => [
             ['method' => 'POST', 'path' => '/auth/login', 'key' => 'auth-login', 'max_attempts' => 5, 'decay_seconds' => 60],
             ['method' => 'POST', 'path' => '/auth/register', 'key' => 'auth-register', 'max_attempts' => 5, 'decay_seconds' => 60],

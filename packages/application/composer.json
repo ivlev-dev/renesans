@@ -2,12 +2,12 @@
     "name": "renesans/application",
     "description": "Renesans application kernel, service providers and HTTP kernel",
     "type": "library",
-    "license": "proprietary",
-    "version": "0.1.0",
+    "license": "MIT",
     "require": {
         "php": "^8.6",
+        "ext-pcntl": "*",
         "psr/container": "^2.0",
-        "psr/http-message": "^2.0",
+        "psr/event-dispatcher": "^1.0",
         "psr/http-server-handler": "^1.0",
         "psr/http-server-middleware": "^1.0",
         "renesans/config": "^0.1.0",
@@ -15,7 +15,7 @@
         "renesans/di": "^0.1.0",
         "renesans/event-loop": "^0.1.0",
         "renesans/http": "^0.1.0",
-        "renesans/http-message": "^0.1.0"
+        "renesans/server": "^0.1.0"
     },
     "autoload": {
         "psr-4": {
@@ -26,5 +26,8 @@
         "psr-4": {
             "Renesans\\Application\\Tests\\": "tests/"
         }
+    },
+    "suggest": {
+        "renesans/events": "Опциональная интеграция событий приложения (Application/HttpKernel ищут PSR-14 dispatcher в контейнере)"
     }
 }

@@ -90,7 +90,12 @@ final class AuthController extends ApiController
         }
 
         if ($this->users->findByEmail($email) !== null) {
-            return $this->error('email_taken', 409, 'A user with this email address already exists.');
+            // Perform a comparable password hash operation and return the same
+            // response as for a new account so the endpoint does not reveal
+            // whether the email address is already registered.
+            $this->hasher->hash($password);
+
+            return $this->json(['verification_sent' => true], 201);
         }
 
         $user = new User($name, $email);
@@ -103,10 +108,7 @@ final class AuthController extends ApiController
         $verification = $this->verification->request($user->getAuthIdentifier());
         $this->mailer->sendEmailVerification($user, $verification->plainToken);
 
-        return $this->json([
-            'user' => $this->userPayload($user),
-            'verification_sent' => true,
-        ], 201);
+        return $this->json(['verification_sent' => true], 201);
     }
 
     public function login(ServerRequestInterface $request): ResponseInterface

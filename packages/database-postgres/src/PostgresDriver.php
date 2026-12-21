@@ -10,6 +10,8 @@ use Renesans\Database\ConnectionOptions;
 use Renesans\Database\DriverInterface;
 use Renesans\Database\Exception\ConnectionException;
 use Renesans\Database\Postgres\Internal\Io;
+use Renesans\Database\Postgres\Internal\TlsConfig;
+use Renesans\Database\Postgres\Internal\TlsHandshake;
 use Renesans\EventLoop\EventLoop;
 use Renesans\EventLoop\Loop;
 
@@ -56,17 +58,12 @@ final class PostgresDriver implements DriverInterface
             throw new ConnectionException('PostgreSQL username is required');
         }
 
-        $sslmode = \strtolower((string) $options->getOption('sslmode', 'disable'));
-
-        if ($sslmode !== '' && $sslmode !== 'disable') {
-            throw new ConnectionException(
-                \sprintf(
-                    "PostgreSQL SSL mode '%s' is not supported; only 'disable' is available in this version",
-                    $sslmode,
-                ),
-            );
-        }
-
+        $socketOption = $options->getOption('socket');
+        $usesUnixSocket = (\is_string($socketOption) && $socketOption !== '') || \str_starts_with($host, '/');
+        $tls = TlsConfig::fromOptions($options, $usesUnixSocket ? 'localhost' : $host);
+        $statementCacheSize = self::parseStatementCacheSize(
+            $options->getOption('statement_cache_size', PostgresConnection::DEFAULT_STATEMENT_CACHE_SIZE),
+        );
         $connectTimeout = self::parseTimeout(
             $options->getOption('connect_timeout', self::DEFAULT_CONNECT_TIMEOUT),
             'connect_timeout',
@@ -78,13 +75,19 @@ final class PostgresDriver implements DriverInterface
             self::DEFAULT_REQUEST_TIMEOUT,
         );
         $applicationName = (string) $options->getOption('application_name', '');
-        $address = self::resolveAddress($host, $port, $options->getOption('socket'));
+        $address = self::resolveAddress($host, $port, $socketOption);
 
-        $context = \stream_context_create([
+        $contextOptions = [
             'socket' => [
                 'tcp_nodelay' => true,
             ],
-        ]);
+        ];
+
+        if ($tls->isEnabled()) {
+            $contextOptions['ssl'] = $tls->contextOptions();
+        }
+
+        $context = \stream_context_create($contextOptions);
         $errno = 0;
         $errstr = '';
         $stream = @\stream_socket_client(
@@ -111,6 +114,8 @@ final class PostgresDriver implements DriverInterface
             if (@\stream_socket_get_name($stream, true) === false) {
                 throw new ConnectionException('Failed to connect to PostgreSQL at ' . $address);
             }
+
+            TlsHandshake::negotiate($stream, $tls, $deadline);
         } catch (\Throwable $error) {
             if (\is_resource($stream)) {
                 @\fclose($stream);
@@ -132,6 +137,7 @@ final class PostgresDriver implements DriverInterface
                 $options->database,
                 $applicationName,
                 $requestTimeout,
+                $statementCacheSize,
             );
         } catch (\Throwable $error) {
             if (\is_resource($stream)) {
@@ -155,6 +161,27 @@ final class PostgresDriver implements DriverInterface
         $hostPart = \str_contains($host, ':') && !\str_starts_with($host, '[') ? '[' . $host . ']' : $host;
 
         return 'tcp://' . $hostPart . ':' . $port;
+    }
+
+    private static function parseStatementCacheSize(mixed $value): int
+    {
+        if ($value === null) {
+            return PostgresConnection::DEFAULT_STATEMENT_CACHE_SIZE;
+        }
+
+        if (\is_int($value)) {
+            $size = $value;
+        } elseif (\is_string($value) && \preg_match('/^-?\d+$/D', \trim($value)) === 1) {
+            $size = (int) \trim($value);
+        } else {
+            throw new ConnectionException('Invalid PostgreSQL statement_cache_size option');
+        }
+
+        if ($size < 0) {
+            throw new ConnectionException('PostgreSQL statement_cache_size must be a non-negative integer');
+        }
+
+        return $size;
     }
 
     private static function parseTimeout(mixed $value, string $name, float $default): float

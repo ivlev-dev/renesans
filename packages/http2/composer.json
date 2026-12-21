@@ -2,8 +2,7 @@
     "name": "renesans/http2",
     "description": "Renesans HTTP/2 wire codec: frames and HPACK",
     "type": "library",
-    "license": "proprietary",
-    "version": "0.1.0",
+    "license": "MIT",
     "require": {
         "php": "^8.6"
     },

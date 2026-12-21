@@ -1,0 +1,69 @@
+name: Баг
+description: Сообщить об ошибке в работе фреймворка или пакета
+title: "[Bug]: "
+labels: ["bug", "triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Спасибо за отчёт! Для уязвимостей безопасности используйте приватный GitHub Security Advisory (см. SECURITY.md), а не публичный issue.
+  - type: input
+    id: version
+    attributes:
+      label: Версия / коммит
+      description: Версия пакетов (0.1.0), git-коммит или тег
+      placeholder: "0.1.0 / f03d7ca"
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Область
+      options:
+        - packages/http, http2, http-client
+        - packages/event-loop, coroutine, server, runtime
+        - packages/database*, orm, migrations, mongodb
+        - packages/auth, auth-storage, session, cookie, csrf, jwt
+        - packages/oauth2-*, oidc, webauthn, two-factor
+        - packages/cache, redis, qdrant, manticore
+        - skeleton
+        - benchmarks / CI / tooling
+        - Другое
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: Описание ошибки
+      description: Что произошло и что ожидалось
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Шаги воспроизведения
+      description: Минимальный код, конфигурация и команды запуска
+      render: php
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Окружение
+      description: Версия PHP, ОС/Docker, включённые расширения, сервисы
+      placeholder: "PHP 8.6.1 CLI NTS, Docker, расширения pcntl/inotify/..."
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Логи и вывод
+      description: Текст ошибки, stack trace, вывод тестов/бенчмарков
+      render: shell
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Проверки
+      options:
+        - label: Я проверил(а), что это не уязвимость безопасности и не дубликат существующего issue
+          required: true

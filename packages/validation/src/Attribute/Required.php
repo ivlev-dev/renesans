@@ -6,7 +6,6 @@ namespace Renesans\Validation\Attribute;
 
 use Attribute;
 use Renesans\Validation\ConstraintInterface;
-use Renesans\Validation\Internal\MessageFormatter;
 use Renesans\Validation\ValidationContext;
 
 #[Attribute(Attribute::TARGET_PROPERTY | Attribute::IS_REPEATABLE)]
@@ -22,13 +21,13 @@ final readonly class Required implements ConstraintInterface
             return;
         }
 
-        $message = $this->message ?? 'This value is required.';
-        $context->addViolation(
-            $path,
-            MessageFormatter::format($message, ['value' => $value]),
+        $message = $context->message(
             'required',
-            $value,
-            self::class,
+            $this->message,
+            'This value is required.',
+            ['value' => $value],
+            $path,
         );
+        $context->addViolation($path, $message, 'required', $value, self::class);
     }
 }

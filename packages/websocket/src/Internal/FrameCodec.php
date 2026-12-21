@@ -81,13 +81,42 @@ final class FrameCodec
             return '';
         }
 
-        $remainder = $length & 3;
-        $repeated = \str_repeat($maskKey, $length >> 2);
-
-        if ($remainder !== 0) {
-            $repeated .= \substr($maskKey, 0, $remainder);
+        if (\strlen($maskKey) !== 4) {
+            throw new \InvalidArgumentException('Mask key must be exactly 4 bytes');
         }
 
-        return $payload ^ $repeated;
+        $blockSize = 4096;
+
+        if ($length <= $blockSize) {
+            return $payload ^ self::maskBlock($length, $maskKey);
+        }
+
+        $fullMask = \str_repeat($maskKey, $blockSize >> 2);
+        $result = '';
+
+        for ($offset = 0; $offset < $length; $offset += $blockSize) {
+            $chunk = \substr($payload, $offset, $blockSize);
+            $chunkLength = \strlen($chunk);
+
+            if ($chunkLength === $blockSize) {
+                $result .= $chunk ^ $fullMask;
+            } else {
+                $result .= $chunk ^ self::maskBlock($chunkLength, $maskKey);
+            }
+        }
+
+        return $result;
+    }
+
+    private static function maskBlock(int $length, string $maskKey): string
+    {
+        $remainder = $length & 3;
+        $mask = \str_repeat($maskKey, $length >> 2);
+
+        if ($remainder !== 0) {
+            $mask .= \substr($maskKey, 0, $remainder);
+        }
+
+        return $mask;
     }
 }

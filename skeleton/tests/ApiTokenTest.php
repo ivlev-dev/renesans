@@ -142,6 +142,38 @@ final class ApiTokenTest extends TestCase
         self::assertSame(403, $forbiddenList->getStatusCode());
         self::assertSame('forbidden', ApiTestClient::decode($forbiddenList)['error'] ?? null);
 
+        $manageApiClient = $this->newClient();
+        $manageList = $manageApiClient->request('GET', '/api-tokens', null, ['Authorization' => 'Bearer ' . $manageToken]);
+        self::assertSame(403, $manageList->getStatusCode());
+        self::assertSame('session_required', ApiTestClient::decode($manageList)['error'] ?? null);
+
+        $manageCsrfHeaders = $manageApiClient->withCsrf(['Authorization' => 'Bearer ' . $manageToken]);
+        $scopeEscalation = $manageApiClient->request('POST', '/api-tokens', [
+            'name' => 'Escalated',
+            'permissions' => ['profile.view', 'api-tokens.manage'],
+        ], $manageCsrfHeaders);
+        self::assertSame(403, $scopeEscalation->getStatusCode());
+        self::assertSame('session_required', ApiTestClient::decode($scopeEscalation)['error'] ?? null);
+
+        $manageDelete = $manageApiClient->request('DELETE', '/api-tokens/' . $tokenId, null, $manageCsrfHeaders);
+        self::assertSame(403, $manageDelete->getStatusCode());
+        self::assertSame('session_required', ApiTestClient::decode($manageDelete)['error'] ?? null);
+
+        $emptyPermissions = $client->request('POST', '/api-tokens', [
+            'name' => 'No permissions',
+        ], $client->withCsrf());
+        self::assertSame(201, $emptyPermissions->getStatusCode());
+        $emptyPermissionsPayload = ApiTestClient::decode($emptyPermissions);
+        self::assertSame([], $emptyPermissionsPayload['api_token']['permissions'] ?? null);
+        $emptyToken = $emptyPermissionsPayload['token'] ?? null;
+        self::assertIsString($emptyToken);
+
+        $emptyMe = $manageApiClient->request('GET', '/api/me', null, [
+            'Authorization' => 'Bearer ' . $emptyToken,
+        ]);
+        self::assertSame(403, $emptyMe->getStatusCode());
+        self::assertSame('forbidden', ApiTestClient::decode($emptyMe)['error'] ?? null);
+
         $otherClient = $this->newClient();
         $otherRegister = $otherClient->request('POST', '/auth/register', [
             'name' => 'Grace',
@@ -175,7 +207,7 @@ final class ApiTokenTest extends TestCase
         self::assertSame(200, $listAfter->getStatusCode());
         $remaining = ApiTestClient::decode($listAfter)['tokens'] ?? [];
         self::assertIsArray($remaining);
-        self::assertCount(2, $remaining);
+        self::assertCount(3, $remaining);
         $byId = [];
 
         foreach ($remaining as $item) {
@@ -189,5 +221,34 @@ final class ApiTokenTest extends TestCase
         self::assertArrayHasKey($manageTokenId, $byId);
         self::assertArrayHasKey('revoked_at', $byId[$manageTokenId]);
         self::assertNull($byId[$manageTokenId]['revoked_at']);
+    }
+
+    #[Test]
+    public function itRequiresAnInteractiveSessionRatherThanRememberMeForApiTokenManagement(): void
+    {
+        $this->bootApp();
+        $client = $this->client();
+
+        $register = $client->request('POST', '/auth/register', [
+            'name' => 'Henry',
+            'email' => 'henry@example.com',
+            'password' => 'Secret123',
+        ], $client->withCsrf());
+        self::assertSame(201, $register->getStatusCode());
+
+        $login = $client->request('POST', '/auth/login', [
+            'email' => 'henry@example.com',
+            'password' => 'Secret123',
+            'remember' => true,
+        ], $client->withCsrf());
+        self::assertSame(200, $login->getStatusCode());
+        $remember = $client->cookie('renesans_remember');
+        self::assertIsString($remember);
+
+        $rememberClient = $this->newClient();
+        $rememberClient->setCookie('renesans_remember', $remember);
+        $list = $rememberClient->request('GET', '/api-tokens');
+        self::assertSame(403, $list->getStatusCode());
+        self::assertSame('session_required', ApiTestClient::decode($list)['error'] ?? null);
     }
 }

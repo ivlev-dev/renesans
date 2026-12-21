@@ -74,6 +74,26 @@ final class ResponseTest extends TestCase
     }
 
     #[Test]
+    public function rejectsControlCharactersInReasonPhrase(): void
+    {
+        foreach (["Bad\r\nInjected: 1", "Bad\n", "Bad\r", "Bad\x00", "Bad\t"] as $reason) {
+            try {
+                new Response(200, [], null, '1.1', $reason);
+                self::fail('Expected constructor rejection for reason with control characters');
+            } catch (InvalidArgumentException) {
+                self::addToAssertionCount(1);
+            }
+
+            try {
+                (new Response())->withStatus(200, $reason);
+                self::fail('Expected withStatus rejection for reason with control characters');
+            } catch (InvalidArgumentException) {
+                self::addToAssertionCount(1);
+            }
+        }
+    }
+
+    #[Test]
     public function withStatusUnknownCodeHasEmptyReason(): void
     {
         self::assertSame('', (new Response())->withStatus(499)->getReasonPhrase());

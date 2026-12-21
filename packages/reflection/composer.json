@@ -2,8 +2,7 @@
     "name": "renesans/reflection",
     "description": "Renesans reflection metadata cache with optional persistent storage",
     "type": "library",
-    "license": "proprietary",
-    "version": "0.1.0",
+    "license": "MIT",
     "require": {
         "php": "^8.6"
     },

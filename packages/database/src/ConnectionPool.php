@@ -49,6 +49,13 @@ final class ConnectionPool implements ConnectionInterface
 
     private ?ConnectionInterface $lastConnection = null;
 
+    /**
+     * Last insert id per coroutine; entries are released automatically with coroutines.
+     *
+     * @var \WeakMap<Coroutine, ?string>
+     */
+    private \WeakMap $lastInsertIds;
+
     public function __construct(
         private readonly DriverInterface $driver,
         private readonly ConnectionOptions $options,
@@ -57,6 +64,7 @@ final class ConnectionPool implements ConnectionInterface
     ) {
         $this->poolOptions = $poolOptions ?? new PoolOptions();
         $this->loop = $loop ?? (Coroutine::getCurrent()?->getLoop() ?? Loop::get());
+        $this->lastInsertIds = new \WeakMap();
     }
 
     public function query(string $sql, array $params = []): Result
@@ -94,12 +102,13 @@ final class ConnectionPool implements ConnectionInterface
 
     public function beginTransaction(): void
     {
-        $id = $this->requireCoroutine()->getId();
+        $coroutine = $this->requireCoroutine();
+        $id = $coroutine->getId();
         $this->ensureOpen();
 
         if (isset($this->pins[$id])) {
             $connection = $this->pins[$id]['connection'];
-            $this->lastConnection = $connection;
+            $this->rememberLastConnection($coroutine, $connection);
 
             try {
                 $connection->beginTransaction();
@@ -113,7 +122,7 @@ final class ConnectionPool implements ConnectionInterface
         }
 
         $connection = $this->acquire();
-        $this->lastConnection = $connection;
+        $this->rememberLastConnection($coroutine, $connection);
 
         try {
             $connection->beginTransaction();
@@ -203,6 +212,12 @@ final class ConnectionPool implements ConnectionInterface
 
     public function lastInsertId(): ?string
     {
+        $coroutine = Coroutine::getCurrent();
+
+        if ($coroutine !== null) {
+            return $this->lastInsertIds[$coroutine] ?? null;
+        }
+
         return $this->lastConnection?->lastInsertId();
     }
 
@@ -219,6 +234,7 @@ final class ConnectionPool implements ConnectionInterface
 
         $this->closed = true;
         $this->lastConnection = null;
+        $this->lastInsertIds = new \WeakMap();
         $idle = $this->idle;
         $this->idle = [];
 
@@ -261,23 +277,28 @@ final class ConnectionPool implements ConnectionInterface
      */
     private function runOperation(string $sql, array $params, bool $execute): Result
     {
-        $id = $this->requireCoroutine()->getId();
+        $coroutine = $this->requireCoroutine();
+        $id = $coroutine->getId();
         $this->ensureOpen();
 
         if (isset($this->pins[$id])) {
             $connection = $this->pins[$id]['connection'];
-            $this->lastConnection = $connection;
+            $this->rememberLastConnection($coroutine, $connection);
 
             try {
-                return $execute ? $connection->execute($sql, $params) : $connection->query($sql, $params);
+                $result = $execute ? $connection->execute($sql, $params) : $connection->query($sql, $params);
             } catch (\Throwable $error) {
                 $this->handlePinnedFailure($id, $connection, $error);
                 throw $error;
             }
+
+            $this->rememberLastConnection($coroutine, $connection, $result->lastInsertId());
+
+            return $result;
         }
 
         $connection = $this->acquire();
-        $this->lastConnection = $connection;
+        $this->rememberLastConnection($coroutine, $connection);
 
         try {
             $result = $execute ? $connection->execute($sql, $params) : $connection->query($sql, $params);
@@ -287,6 +308,7 @@ final class ConnectionPool implements ConnectionInterface
             throw $error;
         }
 
+        $this->rememberLastConnection($coroutine, $connection, $result->lastInsertId());
         $this->release($connection, true);
 
         return $result;
@@ -298,14 +320,12 @@ final class ConnectionPool implements ConnectionInterface
 
         if ($connection !== null) {
             $this->active++;
-            $this->lastConnection = $connection;
             return $connection;
         }
 
         if ($this->created < $this->poolOptions->maxConnections) {
             $connection = $this->createConnection();
             $this->active++;
-            $this->lastConnection = $connection;
             return $connection;
         }
 
@@ -322,8 +342,6 @@ final class ConnectionPool implements ConnectionInterface
             $this->closeConnection($connection);
             throw new ConnectionException('Connection pool is closed');
         }
-
-        $this->lastConnection = $connection;
 
         return $connection;
     }
@@ -454,7 +472,6 @@ final class ConnectionPool implements ConnectionInterface
             unset($this->waiters[$id]);
             $waiter['timer']->cancel();
             $this->active++;
-            $this->lastConnection = $connection;
             $waiter['coroutine']->resume($connection);
 
             return;
@@ -508,6 +525,15 @@ final class ConnectionPool implements ConnectionInterface
         }
 
         $this->closeConnection($connection);
+    }
+
+    private function rememberLastConnection(
+        Coroutine $coroutine,
+        ConnectionInterface $connection,
+        ?string $lastInsertId = null,
+    ): void {
+        $this->lastConnection = $connection;
+        $this->lastInsertIds[$coroutine] = $lastInsertId ?? $connection->lastInsertId();
     }
 
     private function requireCoroutine(): Coroutine

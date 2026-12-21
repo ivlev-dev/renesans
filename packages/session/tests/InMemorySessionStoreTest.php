@@ -55,6 +55,26 @@ final class InMemorySessionStoreTest extends TestCase
     }
 
     #[Test]
+    public function itTouchesSessionsWithoutRewritingData(): void
+    {
+        $now = 1000;
+        $store = new InMemorySessionStore($this->clock($now));
+        $store->write('id', ['user' => 1, 'lastActivityAt' => 1000], 60);
+
+        $now = 1059;
+        self::assertTrue($store->touch('id', 60, 1100));
+        self::assertSame(['user' => 1, 'lastActivityAt' => 1100], $store->read('id'));
+
+        $now = 1118;
+        self::assertSame(['user' => 1, 'lastActivityAt' => 1100], $store->read('id'));
+
+        $now = 1119;
+        self::assertNull($store->read('id'));
+        self::assertFalse($store->touch('id', 60, 1200));
+        self::assertFalse($store->touch('missing', 60, 1200));
+    }
+
+    #[Test]
     public function itCollectsExpiredAndOldSessions(): void
     {
         $now = 1000;

@@ -14,13 +14,16 @@ use App\Controller\Auth\PasswordResetController;
 use App\Controller\Auth\TwoFactorController;
 use App\Controller\HealthController;
 use App\Entity\User;
+use App\Health\DatabaseHealthCheck;
+use App\Health\StorageHealthCheck;
+use App\Http\Middleware\CsrfFailureHandler;
+use App\Http\Middleware\RateLimitExceededHandler;
 use App\Http\Middleware\RequestIdMiddleware;
 use App\Service\AccountMailer;
 use DateTimeImmutable;
 use InvalidArgumentException;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
-use Psr\Log\LoggerInterface;
 use Renesans\Application\Application;
 use Renesans\Application\ServiceProviderInterface;
 use Renesans\Auth\ApiTokenGuard;
@@ -41,6 +44,12 @@ use Renesans\Auth\PasswordResetStoreInterface;
 use Renesans\Auth\RememberMeManager;
 use Renesans\Auth\RememberMeOptions;
 use Renesans\Auth\RememberTokenStoreInterface;
+use Renesans\Auth\Rbac\AccessControl;
+use Renesans\Auth\Rbac\AccessControlRegistryInterface;
+use Renesans\Auth\Rbac\ConnectionAccessControlExecutor;
+use Renesans\Auth\Rbac\DatabaseAccessControlRegistry;
+use Renesans\Auth\Rbac\MutableAccessControlRegistryInterface;
+use Renesans\Auth\Rbac\RevisionAwareAccessControlRegistryInterface;
 use Renesans\Auth\SessionGuard;
 use Renesans\Auth\UserInterface;
 use Renesans\Auth\UserProviderInterface;
@@ -54,35 +63,16 @@ use Renesans\AuthStorage\DatabaseRememberTokenStore;
 use Renesans\AuthStorage\DatabaseTimeStepStore;
 use Renesans\AuthStorage\DatabaseTwoFactorStore;
 use Renesans\Cookie\SameSite;
-use Renesans\Csrf\CsrfMiddleware;
-use Renesans\Csrf\CsrfOptions;
 use Renesans\Database\ConnectionInterface;
-use Renesans\Http\Message\Response;
 use Renesans\Http\Router;
-use Renesans\Mailer\Address;
 use Renesans\Mailer\Mailer;
-use Renesans\Mailer\Transport\LogTransport;
 use Renesans\Mailer\Transport\MemoryTransport;
-use Renesans\Mailer\Transport\SmtpEncryption;
-use Renesans\Mailer\Transport\SmtpOptions;
-use Renesans\Mailer\Transport\SmtpTransport;
-use Renesans\Mailer\Transport\TransportInterface;
+use Renesans\Observability\Health\LivenessHandler;
+use Renesans\Observability\Health\ReadinessHandler;
 use Renesans\Orm\EntityManager;
 use Renesans\Password\PasswordHasher;
 use Renesans\Password\PasswordHasherOptions;
 use Renesans\Password\PasswordPolicy;
-use Renesans\RateLimit\ClientIpKeyResolver;
-use Renesans\RateLimit\InMemoryRateLimitStore;
-use Renesans\RateLimit\RateLimiter;
-use Renesans\RateLimit\RateLimitMiddleware;
-use Renesans\RateLimit\RateLimitMiddlewareOptions;
-use Renesans\RateLimit\RateLimitResult;
-use Renesans\RateLimit\RateLimitRule;
-use Renesans\Session\FileSessionStore;
-use Renesans\Session\SessionManager;
-use Renesans\Session\SessionMiddleware;
-use Renesans\Session\SessionOptions;
-use Renesans\Session\SessionStoreInterface;
 use Renesans\TwoFactor\RecoveryCodeManager;
 use Renesans\TwoFactor\RecoveryCodeOptions;
 use Renesans\TwoFactor\RecoveryCodeStoreInterface;
@@ -107,7 +97,9 @@ final class AppServiceProvider implements ServiceProviderInterface
 
         $container->singleton(Router::class, static function () use ($app): Router {
             $router = new Router();
-            $router->get('/health', $app->get(HealthController::class));
+            $router->get('/health', static fn (ServerRequestInterface $request): ResponseInterface => $app->get(HealthController::class)($request));
+            $router->get('/health/live', static fn (ServerRequestInterface $request): ResponseInterface => $app->get(LivenessHandler::class)->handle($request));
+            $router->get('/health/ready', static fn (ServerRequestInterface $request): ResponseInterface => $app->get(ReadinessHandler::class)->handle($request));
 
             $router->get('/auth/csrf', static fn (ServerRequestInterface $request): ResponseInterface => $app->get(CsrfController::class)($request));
             $router->post('/auth/register', static fn (ServerRequestInterface $request): ResponseInterface => $app->get(AuthController::class)->register($request));
@@ -133,114 +125,23 @@ final class AppServiceProvider implements ServiceProviderInterface
             return $router;
         });
 
-        $this->registerSession($app);
-        $this->registerMail($app);
+        $this->registerMailSupport($app);
         $this->registerAuth($app, $tablePrefix);
-        $this->registerMiddleware($app);
+        $this->registerHealth($app);
+        $this->registerMiddlewareHandlers($app);
     }
 
     public function boot(Application $app): void
     {
     }
 
-    private function registerSession(Application $app): void
+    private function registerMailSupport(Application $app): void
     {
         $container = $app->getContainer();
 
-        $container->singleton(FileSessionStore::class, static function () use ($app): FileSessionStore {
-            $directory = self::stringConfig($app, 'session.directory', $app->basePath('storage/sessions'));
-
-            if (!str_starts_with($directory, '/')) {
-                $directory = $app->basePath($directory);
-            }
-
-            return new FileSessionStore($directory);
-        });
-        $container->alias(SessionStoreInterface::class, FileSessionStore::class);
-
-        $container->singleton(SessionOptions::class, static function () use ($app): SessionOptions {
-            $sameSite = match (strtolower(self::stringConfig($app, 'session.same_site', 'lax'))) {
-                'strict' => SameSite::Strict,
-                'none' => SameSite::None,
-                'lax' => SameSite::Lax,
-                default => throw new InvalidArgumentException('Invalid session.same_site configuration.'),
-            };
-
-            $domain = $app->config('session.domain');
-            $domain = is_string($domain) && $domain !== '' ? $domain : null;
-
-            return new SessionOptions(
-                cookieName: self::stringConfig($app, 'session.cookie_name', 'renesans_session'),
-                cookieLifetime: self::intConfig($app, 'session.cookie_lifetime', 0),
-                idleTimeout: self::intConfig($app, 'session.idle_timeout', 1800),
-                absoluteTimeout: self::intConfig($app, 'session.absolute_timeout', 86400),
-                secure: self::boolConfig($app, 'session.secure', false),
-                httpOnly: self::boolConfig($app, 'session.http_only', true),
-                sameSite: $sameSite,
-                path: self::stringConfig($app, 'session.cookie_path', '/'),
-                domain: $domain,
-                gcProbability: self::intConfig($app, 'session.gc_probability', 2),
-                idBytes: self::intConfig($app, 'session.id_bytes', 32),
-            );
-        });
-
-        $container->singleton(SessionManager::class, static function () use ($container): SessionManager {
-            $store = $container->get(SessionStoreInterface::class);
-            $options = $container->get(SessionOptions::class);
-
-            if (!$store instanceof SessionStoreInterface || !$options instanceof SessionOptions) {
-                throw new InvalidArgumentException('Session services are not configured correctly.');
-            }
-
-            return new SessionManager($store, $options);
-        });
-
-        $container->singleton(SessionMiddleware::class, static function () use ($container): SessionMiddleware {
-            $manager = $container->get(SessionManager::class);
-
-            if (!$manager instanceof SessionManager) {
-                throw new InvalidArgumentException('SessionManager service is invalid.');
-            }
-
-            return new SessionMiddleware($manager);
-        });
-    }
-
-    private function registerMail(Application $app): void
-    {
-        $container = $app->getContainer();
-
+        // MailerServiceProvider resolves this singleton when mail.mailer=memory, so tests and
+        // application code share one transport instance accessible by class name.
         $container->singleton(MemoryTransport::class, static fn (): MemoryTransport => new MemoryTransport());
-
-        $container->singleton(TransportInterface::class, static function () use ($app, $container): TransportInterface {
-            $mailer = strtolower(self::stringConfig($app, 'mail.mailer', 'log'));
-
-            return match ($mailer) {
-                'log' => new LogTransport(
-                    self::logger($container),
-                    null,
-                    null,
-                    self::stringConfig($app, 'mail.log.level', 'info'),
-                    self::nullableIntConfig($app, 'mail.log.max_body_bytes'),
-                ),
-                'memory' => $container->get(MemoryTransport::class),
-                'smtp' => self::buildSmtpTransport($app),
-                default => throw new InvalidArgumentException(sprintf('Unsupported mail.mailer "%s".', $mailer)),
-            };
-        });
-
-        $container->singleton(Mailer::class, static function () use ($app, $container): Mailer {
-            $transport = $container->get(TransportInterface::class);
-
-            if (!$transport instanceof TransportInterface) {
-                throw new InvalidArgumentException('Mail transport service is invalid.');
-            }
-
-            $fromAddress = self::stringConfig($app, 'mail.from.address', 'no-reply@example.com');
-            $fromName = self::stringConfig($app, 'mail.from.name', '');
-
-            return new Mailer($transport, new Address($fromAddress, $fromName !== '' ? $fromName : null));
-        });
 
         $container->singleton(AccountMailer::class, static function () use ($container): AccountMailer {
             $mailer = $container->get(Mailer::class);
@@ -252,32 +153,6 @@ final class AppServiceProvider implements ServiceProviderInterface
 
             return new AccountMailer($mailer, $application);
         });
-    }
-
-    private static function buildSmtpTransport(Application $app): SmtpTransport
-    {
-        $encryptionName = strtolower(self::stringConfig($app, 'mail.smtp.encryption', 'none'));
-
-        $encryption = match ($encryptionName) {
-            'none', '' => SmtpEncryption::None,
-            'starttls', 'tls_start' => SmtpEncryption::StartTls,
-            'tls', 'smtps' => SmtpEncryption::Tls,
-            default => throw new InvalidArgumentException(sprintf('Unsupported mail.smtp.encryption "%s".', $encryptionName)),
-        };
-
-        $username = self::nullableStringConfig($app, 'mail.smtp.username');
-        $password = self::nullableStringConfig($app, 'mail.smtp.password');
-        $heloDomain = self::nullableStringConfig($app, 'mail.smtp.helo_domain');
-
-        return new SmtpTransport(new SmtpOptions(
-            host: self::stringConfig($app, 'mail.smtp.host', '127.0.0.1'),
-            port: self::intConfig($app, 'mail.smtp.port', 2525),
-            encryption: $encryption,
-            username: $username,
-            password: $password,
-            timeout: self::floatConfig($app, 'mail.smtp.timeout', 10.0),
-            heloDomain: $heloDomain,
-        ));
     }
 
     private function registerAuth(Application $app, string $tablePrefix): void
@@ -324,6 +199,28 @@ final class AppServiceProvider implements ServiceProviderInterface
             $gate->define('admin.access', static fn (UserInterface $user): bool => in_array('admin', $user->getRoles(), true));
 
             return $gate;
+        });
+
+        $container->singleton(
+            DatabaseAccessControlRegistry::class,
+            static function () use ($container, $tablePrefix): DatabaseAccessControlRegistry {
+                return new DatabaseAccessControlRegistry(
+                    new ConnectionAccessControlExecutor(self::connection($container)),
+                    $tablePrefix,
+                );
+            },
+        );
+        $container->alias(AccessControlRegistryInterface::class, DatabaseAccessControlRegistry::class);
+        $container->alias(MutableAccessControlRegistryInterface::class, DatabaseAccessControlRegistry::class);
+        $container->alias(RevisionAwareAccessControlRegistryInterface::class, DatabaseAccessControlRegistry::class);
+        $container->singleton(AccessControl::class, static function () use ($container): AccessControl {
+            $registry = $container->get(AccessControlRegistryInterface::class);
+
+            if (!$registry instanceof AccessControlRegistryInterface) {
+                throw new InvalidArgumentException('Access control registry service is invalid.');
+            }
+
+            return new AccessControl($registry);
         });
 
         $container->singleton(RecoveryCodeOptions::class, static function () use ($app): RecoveryCodeOptions {
@@ -697,114 +594,42 @@ final class AppServiceProvider implements ServiceProviderInterface
         });
     }
 
-    private function registerMiddleware(Application $app): void
+
+    private function registerHealth(Application $app): void
     {
         $container = $app->getContainer();
 
-        $container->singleton(RequestIdMiddleware::class, static fn (): RequestIdMiddleware => new RequestIdMiddleware());
-
-        $container->singleton(AuthMiddleware::class, static function () use ($container): AuthMiddleware {
-            $manager = $container->get(AuthManager::class);
-
-            if (!$manager instanceof AuthManager) {
-                throw new InvalidArgumentException('AuthManager service is invalid.');
-            }
-
-            return new AuthMiddleware($manager);
+        // Referenced by observability.health.checks and built by ObservabilityServiceProvider.
+        $container->singleton(DatabaseHealthCheck::class, static function () use ($container): DatabaseHealthCheck {
+            return new DatabaseHealthCheck(self::connection($container));
         });
 
-        $container->singleton(CsrfMiddleware::class, static function (): CsrfMiddleware {
-            return new CsrfMiddleware(
-                new CsrfOptions(),
-                static function (ServerRequestInterface $request, ?string $providedToken, string $reason): ResponseInterface {
-                    $body = json_encode(
-                        ['error' => 'csrf_failed', 'message' => 'Invalid CSRF token', 'reason' => $reason],
-                        JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES,
-                    );
-
-                    return new Response(403, ['Content-Type' => 'application/json; charset=utf-8'], $body);
-                },
-            );
-        });
-
-        $container->singleton(InMemoryRateLimitStore::class, static fn (): InMemoryRateLimitStore => new InMemoryRateLimitStore());
-
-        $container->singleton(RateLimiter::class, static function () use ($container): RateLimiter {
-            $store = $container->get(InMemoryRateLimitStore::class);
-
-            if (!$store instanceof InMemoryRateLimitStore) {
-                throw new InvalidArgumentException('Rate limit store is invalid.');
-            }
-
-            return new RateLimiter($store);
-        });
-
-        $container->singleton(RateLimitMiddleware::class, static function () use ($app, $container): RateLimitMiddleware {
-            $limiter = $container->get(RateLimiter::class);
-
-            if (!$limiter instanceof RateLimiter) {
-                throw new InvalidArgumentException('RateLimiter service is invalid.');
-            }
-
-            $rules = [];
-            $configured = $app->config('auth.rate_limits.rules', []);
-
-            if (!is_array($configured)) {
-                throw new InvalidArgumentException("Configuration 'auth.rate_limits.rules' must be an array.");
-            }
-
-            foreach ($configured as $entry) {
-                if (!is_array($entry)) {
-                    throw new InvalidArgumentException("Configuration 'auth.rate_limits.rules' items must be arrays.");
-                }
-
-                $method = strtoupper(self::arrayString($entry, 'method', 'POST'));
-                $path = self::arrayString($entry, 'path', '');
-                $key = self::arrayString($entry, 'key', strtolower($method . '-' . trim($path, '/')));
-
-                if ($path === '') {
-                    throw new InvalidArgumentException("Rate limit rule requires a non-empty path.");
-                }
-
-                $rules[$method . ' ' . $path] = new RateLimitRule(
-                    key: $key,
-                    maxAttempts: self::arrayInt($entry, 'max_attempts', 5),
-                    decaySeconds: self::arrayInt($entry, 'decay_seconds', 60),
-                );
-            }
-
-            $trustedProxies = $app->config('auth.rate_limits.trusted_proxies', []);
-            $trustedProxies = is_array($trustedProxies) ? $trustedProxies : [];
-
-            $ruleResolver = static function (ServerRequestInterface $request) use ($rules): ?RateLimitRule {
-                $method = strtoupper($request->getMethod());
-                $path = $request->getUri()->getPath();
-
-                if ($path === '') {
-                    $path = '/';
-                }
-
-                return $rules[$method . ' ' . $path] ?? null;
-            };
-
-            $onExceeded = static function (ServerRequestInterface $request, RateLimitResult $result): ResponseInterface {
-                $body = json_encode(
-                    ['error' => 'rate_limited', 'message' => 'Too Many Requests'],
-                    JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES,
-                );
-
-                return new Response(429, ['Content-Type' => 'application/json; charset=utf-8'], $body);
-            };
-
-            return new RateLimitMiddleware(
-                $limiter,
-                $ruleResolver,
-                new ClientIpKeyResolver($trustedProxies),
-                $onExceeded,
-                new RateLimitMiddlewareOptions(keyPrefix: 'rate_limit:', onExceeded: $onExceeded),
-            );
+        $container->singleton(StorageHealthCheck::class, static function () use ($app): StorageHealthCheck {
+            return new StorageHealthCheck(self::sessionDirectory($app));
         });
     }
+
+    private function registerMiddlewareHandlers(Application $app): void
+    {
+        $container = $app->getContainer();
+
+        // Referenced from config/csrf.php and auth.rate_limits.on_exceeded so the framework
+        // providers keep the skeleton's JSON error contracts without manual middleware wiring.
+        $container->singleton(CsrfFailureHandler::class, static fn (): CsrfFailureHandler => new CsrfFailureHandler());
+        $container->singleton(RateLimitExceededHandler::class, static fn (): RateLimitExceededHandler => new RateLimitExceededHandler());
+    }
+
+    private static function sessionDirectory(Application $app): string
+    {
+        $directory = self::stringConfig($app, 'session.directory', $app->basePath('storage/sessions'));
+
+        if (!str_starts_with($directory, '/')) {
+            $directory = $app->basePath($directory);
+        }
+
+        return $directory;
+    }
+
 
     private static function connection(\Psr\Container\ContainerInterface $container): ConnectionInterface
     {
@@ -817,16 +642,6 @@ final class AppServiceProvider implements ServiceProviderInterface
         return $connection;
     }
 
-    private static function logger(\Psr\Container\ContainerInterface $container): LoggerInterface
-    {
-        $logger = $container->get(LoggerInterface::class);
-
-        if (!$logger instanceof LoggerInterface) {
-            throw new InvalidArgumentException('LoggerInterface service is invalid.');
-        }
-
-        return $logger;
-    }
 
     private static function stringConfig(Application $app, string $key, string $default): string
     {
@@ -839,22 +654,6 @@ final class AppServiceProvider implements ServiceProviderInterface
         return $value;
     }
 
-    private static function nullableStringConfig(Application $app, string $key): ?string
-    {
-        $value = $app->config($key);
-
-        if ($value === null) {
-            return null;
-        }
-
-        if (!is_string($value)) {
-            throw new InvalidArgumentException(sprintf("Configuration '%s' must be a string or null.", $key));
-        }
-
-        $trimmed = trim($value);
-
-        return $trimmed === '' ? null : $trimmed;
-    }
 
     private static function intConfig(Application $app, string $key, int $default): int
     {
@@ -866,6 +665,7 @@ final class AppServiceProvider implements ServiceProviderInterface
 
         return $value;
     }
+
 
     private static function nullableIntConfig(Application $app, string $key, ?int $default = null): ?int
     {
@@ -882,16 +682,6 @@ final class AppServiceProvider implements ServiceProviderInterface
         return $value;
     }
 
-    private static function floatConfig(Application $app, string $key, float $default): float
-    {
-        $value = $app->config($key, $default);
-
-        if (!is_float($value) && !is_int($value)) {
-            throw new InvalidArgumentException(sprintf("Configuration '%s' must be a number.", $key));
-        }
-
-        return (float) $value;
-    }
 
     private static function boolConfig(Application $app, string $key, bool $default): bool
     {
@@ -907,28 +697,4 @@ final class AppServiceProvider implements ServiceProviderInterface
     /**
      * @param array<array-key, mixed> $entry
      */
-    private static function arrayString(array $entry, string $key, string $default): string
-    {
-        $value = $entry[$key] ?? $default;
-
-        if (!is_string($value)) {
-            throw new InvalidArgumentException(sprintf("Rate limit rule '%s' must be a string.", $key));
-        }
-
-        return $value;
-    }
-
-    /**
-     * @param array<array-key, mixed> $entry
-     */
-    private static function arrayInt(array $entry, string $key, int $default): int
-    {
-        $value = $entry[$key] ?? $default;
-
-        if (!is_int($value)) {
-            throw new InvalidArgumentException(sprintf("Rate limit rule '%s' must be an integer.", $key));
-        }
-
-        return $value;
-    }
 }

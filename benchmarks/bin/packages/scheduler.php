@@ -161,13 +161,19 @@ $runBench('scheduler_daemon_single_iteration', 'scheduler', 'Scheduler::daemon s
 });
 
 $redisHost = getenv('REDIS_HOST') ?: 'redis';
+$redisPassword = getenv('REDIS_PASSWORD');
+$redisSkipReason = !is_string($redisHost) || $redisHost === ''
+    ? 'REDIS_HOST is not configured; RedisSchedulerStore is network-bound'
+    : (!is_string($redisPassword) || $redisPassword === ''
+        ? 'REDIS_PASSWORD is not configured; Redis requires AUTH (set it in .env)'
+        : null);
 
-if (!is_string($redisHost) || $redisHost === '') {
+if ($redisSkipReason !== null) {
     $emit([
         'benchmark' => 'redis_scheduler_claim_lock_unlock',
         'package' => 'scheduler',
         'skipped' => true,
-        'reason' => 'REDIS_HOST is not configured; RedisSchedulerStore is network-bound',
+        'reason' => $redisSkipReason,
         'notes' => 'Run inside compose network to measure real Redis round-trips',
     ]);
 } else {
@@ -177,7 +183,7 @@ if (!is_string($redisHost) || $redisHost === '') {
     $client = new RedisClient(new RedisOptions(
         host: $redisHost,
         port: (int) (getenv('REDIS_PORT') ?: 6379),
-        password: (string) (getenv('REDIS_PASSWORD') ?: ''),
+        password: (string) $redisPassword,
         database: (int) (getenv('REDIS_DB') ?: 15),
         clientName: 'renesans-scheduler-bench',
     ), null, $loop);

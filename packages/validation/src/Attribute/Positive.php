@@ -6,7 +6,6 @@ namespace Renesans\Validation\Attribute;
 
 use Attribute;
 use Renesans\Validation\ConstraintInterface;
-use Renesans\Validation\Internal\MessageFormatter;
 use Renesans\Validation\ValidationContext;
 
 #[Attribute(Attribute::TARGET_PROPERTY | Attribute::IS_REPEATABLE)]
@@ -37,10 +36,16 @@ final readonly class Positive implements ConstraintInterface
         $default = $this->allowZero
             ? 'This value must be zero or positive.'
             : 'This value must be positive.';
-        $message = MessageFormatter::format($this->message ?? $default, [
-            'value' => $value,
-            'allowZero' => $this->allowZero,
-        ]);
+        $message = $context->message(
+            'positive',
+            $this->message,
+            $default,
+            [
+                'value' => $value,
+                'allowZero' => $this->allowZero,
+            ],
+            $path,
+        );
         $context->addViolation($path, $message, 'positive', $value, self::class);
     }
 }

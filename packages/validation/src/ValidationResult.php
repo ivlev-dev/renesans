@@ -59,6 +59,26 @@ final class ValidationResult
         return $errors;
     }
 
+    /**
+     * Alias for getErrors(), convenient for JSON error responses.
+     *
+     * @return array<string, list<string>>
+     */
+    public function errors(): array
+    {
+        return $this->getErrors();
+    }
+
+    /**
+     * Structured field => messages map suitable for an HTTP 422 JSON body.
+     *
+     * @return array<string, list<string>>
+     */
+    public function toArray(): array
+    {
+        return $this->getErrors();
+    }
+
     public function firstViolation(): ?Violation
     {
         return $this->violations[0] ?? null;

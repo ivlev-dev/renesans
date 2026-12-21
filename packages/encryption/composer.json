@@ -2,11 +2,9 @@
     "name": "renesans/encryption",
     "description": "Renesans encryption, key rotation and secrets management",
     "type": "library",
-    "license": "proprietary",
-    "version": "0.1.0",
+    "license": "MIT",
     "require": {
         "php": "^8.6",
-        "ext-openssl": "*",
         "ext-sodium": "*"
     },
     "autoload": {

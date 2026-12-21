@@ -17,6 +17,10 @@ use Renesans\Jwt\Key\HmacKey;
 
 final class RevocationTest extends TestCase
 {
+    private const SECRET = '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
+
+    private const EXP = 4_000_000_000;
+
     #[Test]
     public function revokesAndRejectsTokenByJti(): void
     {
@@ -25,7 +29,7 @@ final class RevocationTest extends TestCase
             return $now;
         };
         $revocation = new InMemoryJwtRevocation($clock);
-        $key = new HmacKey('secret');
+        $key = new HmacKey(self::SECRET);
         $manager = new JwtManager($key, new JwtOptions(clock: $clock), $revocation);
 
         $token = $manager->issue(['sub' => 'u', 'jti' => 'id-1', 'exp' => $now + 100]);
@@ -47,7 +51,7 @@ final class RevocationTest extends TestCase
             return $now;
         };
         $revocation = new InMemoryJwtRevocation($clock);
-        $manager = new JwtManager(new HmacKey('secret'), new JwtOptions(clock: $clock), $revocation);
+        $manager = new JwtManager(new HmacKey(self::SECRET), new JwtOptions(clock: $clock), $revocation);
         $token = $manager->issue(['jti' => 'id-1', 'exp' => $now + 50]);
 
         $manager->revoke($manager->validate($token));
@@ -59,8 +63,8 @@ final class RevocationTest extends TestCase
     #[Test]
     public function managerRevokeWithoutRevocationThrows(): void
     {
-        $manager = new JwtManager(new HmacKey('secret'));
-        $jwt = $manager->validate($manager->issue(['jti' => 'id-1']));
+        $manager = new JwtManager(new HmacKey(self::SECRET));
+        $jwt = $manager->validate($manager->issue(['jti' => 'id-1', 'exp' => self::EXP]));
 
         $this->expectException(JwtException::class);
         $manager->revoke($jwt);
@@ -74,7 +78,7 @@ final class RevocationTest extends TestCase
             return $now;
         };
         $revocation = new InMemoryJwtRevocation($clock);
-        $manager = new JwtManager(new HmacKey('secret'), new JwtOptions(clock: $clock), $revocation);
+        $manager = new JwtManager(new HmacKey(self::SECRET), new JwtOptions(clock: $clock), $revocation);
 
         $tokenA = $manager->issue(['jti' => 'a', 'exp' => $now + 100]);
         $tokenB = $manager->issue(['jti' => 'b', 'exp' => $now + 100]);
@@ -91,7 +95,7 @@ final class RevocationTest extends TestCase
             return $now;
         };
         $revocation = new InMemoryJwtRevocation($clock);
-        $manager = new JwtManager(new HmacKey('secret'), new JwtOptions(clock: $clock), $revocation);
+        $manager = new JwtManager(new HmacKey(self::SECRET), new JwtOptions(clock: $clock), $revocation);
         $token = $manager->issue(['jti' => 'id-1', 'exp' => $now + 1000]);
         $jwt = $manager->validate($token);
 
@@ -115,7 +119,7 @@ final class RevocationTest extends TestCase
             return $now;
         };
         $revocation = new InMemoryJwtRevocation($clock);
-        $manager = new JwtManager(new HmacKey('secret'), new JwtOptions(clock: $clock), $revocation);
+        $manager = new JwtManager(new HmacKey(self::SECRET), new JwtOptions(clock: $clock), $revocation);
         $token = $manager->issue(['jti' => 'id-1', 'exp' => $now + 20]);
         $jwt = $manager->validate($token);
 
@@ -135,7 +139,7 @@ final class RevocationTest extends TestCase
             return $now;
         };
         $revocation = new InMemoryJwtRevocation($clock);
-        $manager = new JwtManager(new HmacKey('secret'), new JwtOptions(clock: $clock), $revocation);
+        $manager = new JwtManager(new HmacKey(self::SECRET), new JwtOptions(clock: $clock), $revocation);
 
         $token = $manager->issue(['sub' => 'u', 'exp' => $now + 100]);
         $jwt = $manager->validate($token);
@@ -166,7 +170,7 @@ final class RevocationTest extends TestCase
             return $now;
         };
         $revocation = new InMemoryJwtRevocation($clock);
-        $manager = new JwtManager(new HmacKey('secret'), new JwtOptions(clock: $clock), $revocation);
+        $manager = new JwtManager(new HmacKey(self::SECRET), new JwtOptions(clock: $clock), $revocation);
 
         $tokenA = $manager->issue(['jti' => 'a', 'exp' => $now + 10]);
         $tokenB = $manager->issue(['jti' => 'b', 'exp' => $now + 100]);

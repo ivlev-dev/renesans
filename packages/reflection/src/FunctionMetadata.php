@@ -49,8 +49,9 @@ final class FunctionMetadata
 
     /**
      * @param array<string, mixed> $data
+     * @param array<array-key, mixed> $allowedClasses
      */
-    public static function fromArray(array $data): self
+    public static function fromArray(array $data, array $allowedClasses = []): self
     {
         $name = $data['name'] ?? null;
         if (!is_string($name)) {
@@ -76,7 +77,7 @@ final class FunctionMetadata
             if (!is_array($parameterData)) {
                 throw new MetadataException('Invalid FunctionMetadata parameter');
             }
-            $parameters[] = ParameterMetadata::fromArray($parameterData);
+            $parameters[] = ParameterMetadata::fromArray($parameterData, $allowedClasses);
         }
 
         $returnType = null;
@@ -96,7 +97,7 @@ final class FunctionMetadata
             if (!is_array($attributeData)) {
                 throw new MetadataException('Invalid FunctionMetadata attribute');
             }
-            $attributes[] = AttributeMetadata::fromArray($attributeData);
+            $attributes[] = AttributeMetadata::fromArray($attributeData, $allowedClasses);
         }
 
         return new self($name, $namespace, $shortName, $parameters, $returnType, $attributes);

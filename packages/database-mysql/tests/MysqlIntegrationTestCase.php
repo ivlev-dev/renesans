@@ -8,6 +8,7 @@ use PHPUnit\Framework\TestCase;
 use Renesans\Database\ConnectionInterface;
 use Renesans\Database\ConnectionOptions;
 use Renesans\Database\CoroutineRunner;
+use Renesans\Database\Exception\ConnectionException;
 use Renesans\Database\Mysql\MysqlDriver;
 use Renesans\EventLoop\EventLoop;
 use Renesans\EventLoop\Loop;
@@ -19,10 +20,16 @@ abstract class MysqlIntegrationTestCase extends TestCase
     /** @var list<ConnectionInterface> */
     protected array $connections = [];
 
+    private static ?string $unavailableReason = null;
+
     protected function setUp(): void
     {
         $this->loop = new EventLoop();
         Loop::set($this->loop);
+
+        if (self::$unavailableReason !== null) {
+            $this->markTestSkipped(self::$unavailableReason);
+        }
     }
 
     protected function tearDown(): void
@@ -64,7 +71,14 @@ abstract class MysqlIntegrationTestCase extends TestCase
      */
     protected function connect(array $options = []): ConnectionInterface
     {
-        $connection = (new MysqlDriver())->connect($this->connectionOptions($options), $this->loop);
+        try {
+            $connection = (new MysqlDriver())->connect($this->connectionOptions($options), $this->loop);
+        } catch (ConnectionException $error) {
+            self::$unavailableReason = 'MySQL server is not available: ' . $error->getMessage();
+            $this->markTestSkipped(self::$unavailableReason);
+            throw $error;
+        }
+
         $this->connections[] = $connection;
 
         return $connection;

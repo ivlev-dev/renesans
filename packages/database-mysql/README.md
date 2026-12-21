@@ -72,12 +72,20 @@ CoroutineRunner::run(static function () use ($options): void {
 | `database`, `username`/`user`, `password` | — | Учётные данные; `username` берётся из поля, иначе из `options['user']`. |
 | `options['socket']` | — | Путь к Unix-сокету; при задании используется `unix://` вместо TCP. |
 | `options['charset']` | `utf8mb4` | `utf8mb4`/`utf8mb4_general_ci`, `utf8`/`utf8mb3`, `latin1`, `ascii`, `binary`; неизвестное значение → `utf8mb4`. |
+| `options['sslmode']` | `disable` | `disable`, `allow`, `prefer`, `require`, `verify-ca`, `verify-full`. `require` шифрует без проверки сертификата, `verify-ca` проверяет цепочку, `verify-full` дополнительно проверяет имя хоста. `allow`/`prefer` используют TLS, если сервер объявил `CLIENT_SSL`, и откатываются на plaintext, если сервер его не поддерживает; ошибка TLS-рукопожатия не приводит к тихому downgrade. Неизвестное значение — `ConnectionException`. |
+| `options['sslrootcert']` (алиасы `ssl_ca`, `ssl-ca`) | системные CA | Путь к читаемому PEM-файлу CA для `verify-ca`/`verify-full`. |
+| `options['sslcert']` (алиасы `ssl_cert`, `ssl-cert`) | — | Путь к клиентскому сертификату для mTLS. |
+| `options['sslkey']` (алиасы `ssl_key`, `ssl-key`) | — | Путь к приватному ключу клиента; требует `sslcert`. |
+| `options['sslpassword']` (алиас `ssl_passphrase`) | — | Пароль к приватному ключу клиента. |
+| `options['ssl_peer_name']` | хост (или `localhost` для Unix-сокета) | Ожидаемое имя сервера для `verify-full` и SNI. |
 | `options['connect_timeout']` | `5.0` | Таймаут подключения и handshake, сек. Неположительное → значение по умолчанию. |
 | `options['request_timeout']` | `30.0` | Таймаут запроса, сек. Неположительное → значение по умолчанию. |
+| `options['statement_cache_size']` | `128` | Размер LRU-кеша prepared statements; `0` отключает кеш (prepare/execute/close на каждый вызов). Отрицательное или нецелое значение — `ConnectionException`. |
 
 ## Поведение протокола
 
-- `query()` и `execute()` эквивалентны. Без параметров выполняется `COM_QUERY`; с параметрами — `COM_STMT_PREPARE` + `COM_STMT_EXECUTE`. Подготовленные выражения кэшируются по тексту SQL и закрываются при `close()`.
+- `query()` и `execute()` эквивалентны. Без параметров выполняется `COM_QUERY`; с параметрами — `COM_STMT_PREPARE` + `COM_STMT_EXECUTE`. Подготовленные выражения кэшируются по тексту SQL в LRU-кеше ограниченного размера; при вытеснении отправляется `COM_STMT_CLOSE` (ответа сервер не присылает), при ошибке выполнения выражение удаляется из кеша и закрывается, при `close()` закрываются все оставшиеся выражения.
+- TLS: при включённом `sslmode` после server handshake проверяется `CLIENT_SSL`; клиент отправляет 32-байтный SSLRequest с `CLIENT_SSL`, выполняет TLS 1.2+/1.3 handshake (`stream_socket_enable_crypto`) и затем отправляет HandshakeResponse41 с тем же набором capability flags.
 - Поддерживаются параметры `int`, `float`, `string`, `bool`, `null`; неподдерживаемые типы (например, объекты) отклоняются `InvalidArgumentException`. Результаты декодируются в `int`/`string`/`float`/`null` (буферные колонки и JSON — строки; `DECIMAL` — строка).
 - Аутентификация: `mysql_native_password`, `caching_sha2_password` (fast auth и full auth через RSA; для full auth нужно расширение `openssl`), переключение плагина через `AuthSwitchRequest`.
 - `affectedRows()` и `lastInsertId()` заполняются из OK-пакета; `lastInsertId()` доступен и на соединении. SELECT/`RETURNING`-подобные ответы отдают строки, `affectedRows = 0`.
@@ -96,4 +104,4 @@ make test ARGS="--testsuite=DatabaseMysql"
 docker compose exec -T php ./vendor/bin/phpunit packages/database-mysql/tests
 ```
 
-Интеграционные тесты подключаются к сервису `mysql` из `docker-compose.yml` (`MYSQL_HOST` по умолчанию `mysql`, база/пользователь/пароль `renesans`).
+Интеграционные тесты подключаются к сервису `mysql` из `docker-compose.yml` (`MYSQL_HOST` по умолчанию `mysql`, база/пользователь/пароль `renesans`); при недоступности сервера они пропускаются. Протокольные тесты TLS и prepared statements (переиспользование, LRU-вытеснение, `COM_STMT_CLOSE`) работают без сервера на локальном fake MySQL-сервере.

@@ -2,13 +2,10 @@
     "name": "renesans/console",
     "description": "Renesans console input/output, commands and console kernel",
     "type": "library",
-    "license": "proprietary",
-    "version": "0.1.0",
+    "license": "MIT",
     "require": {
         "php": "^8.6",
-        "renesans/application": "^0.1.0",
-        "renesans/config": "^0.1.0",
-        "renesans/di": "^0.1.0"
+        "renesans/application": "^0.1.0"
     },
     "autoload": {
         "psr-4": {
@@ -19,5 +16,8 @@
         "psr-4": {
             "Renesans\\Console\\Tests\\": "tests/"
         }
+    },
+    "suggest": {
+        "ext-mbstring": "Для корректной ширины таблиц и регистронезависимого ввода в UTF-8 (при отсутствии используется fallback)"
     }
 }

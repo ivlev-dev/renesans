@@ -125,6 +125,8 @@ $queue->dispatch(new GenerateReport(42), 'reports');
 
 `ReservedJob` содержит сообщение с обновлёнными `attempts` и `reservationToken`, токен резервирования и `reservedUntil`. Все операции `ack`/`release`/`fail` проверяют токен: устаревший воркер не сможет удалить или вернуть задачу, которую уже перехватил другой воркер.
 
+Встроенные драйверы также реализуют `FailedJobRetryInterface::retryFailed(string $queue, ?string $id = null): int`: переносят одну failed-задачу по id или все failed-задачи очереди обратно в исходную очередь с `attempts = 0` и сохранённым `maxAttempts`. Метод доступен через `Queue::retryFailed()` / `QueueManager::retryFailed()` и CLI `queue:retry`; сторонние драйверы могут реализовать интерфейс опционально.
+
 ### InMemoryQueueDriver
 
 Для тестов и разработки. Поддерживает injectable `ClockInterface`, задержку `availableAt`, visibility timeout (зарезервированная задача скрыта до истечения срока и затем возвращается с увеличенным `attempts`), FIFO, dead-letter хранилище. Подходит для одного процесса.
@@ -248,7 +250,7 @@ $worker = new Worker(
 $worker->run('default');
 ```
 
-`$worker->run($queue, $maxJobs, $sleepSeconds)` — основной цикл; `$worker->work($queueFacade, $workerOptions, $queueName)` — запуск через фасад `Queue`. При необходимости graceful-остановки по сигналу вызовите `requestStop()` из обработчика сигнала или хука.
+`$worker->run($queue, $maxJobs, $sleepSeconds)` — основной цикл; `$worker->work($queueFacade, $workerOptions, $queueName)` — запуск через фасад `Queue`. `WorkerOptions` поддерживает `stopWhenEmpty` (остановиться, когда очередной `reserve()` вернул `null`, причина `empty`). При необходимости graceful-остановки по сигналу вызывайте `requestStop()` из обработчика сигнала или хука — воркер завершит текущую задачу и выйдет.
 
 `FailedJob` — readonly модель записи dead-letter хранилища: `id`, `queue`, `jobClass`, `payload`, `attempts`, `maxAttempts`, `failedAt`, `exceptionClass`, `exceptionMessage`, `createdAt`; имеет `toArray()` / `fromArray()`.
 
@@ -284,6 +286,7 @@ $manager->size('default', 'redis');
 $manager->failedJobs('default', 10, 'redis');
 $manager->clear('default', 'redis');
 $manager->purgeFailed('default', 'redis');
+$manager->retryFailed('default', null, 'redis'); // все failed-задачи; или id вторым аргументом
 ```
 
 Также доступна фабрика из конфигурации:
@@ -325,40 +328,120 @@ $manager = QueueManager::fromConfig([
 ], resolver: $registry, logger: $logger);
 ```
 
-Пример подключения через ServiceProvider приложения:
+### `QueueServiceProvider` и конфигурация
+
+`QueueServiceProvider` регистрирует в контейнере `HandlerRegistry` (если не зарегистрирован вручную),
+`JobHandlerResolverInterface`, `WorkerOptions` из `queue.worker`, `QueueManager`, `Queue` и
+`Worker`; зависимости Redis/БД берутся из контейнера или конфигурации соединения. Провайдер
+опционален, ленив (сервисы создаются при первом `get()`) и заодно добавляет команды
+`queue:work`, `queue:failed`, `queue:retry`, `queue:flush` в `console.commands`.
 
 ```php
-use Psr\Log\LoggerInterface;
-use Renesans\Application\Application;
-use Renesans\Application\ServiceProviderInterface;
-use Renesans\Queue\HandlerRegistry;
-use Renesans\Queue\QueueManager;
+// config/queue.php
+return [
+    'default' => 'redis', // имя соединения по умолчанию (иначе первое из connections)
+    'options' => [
+        'default_queue' => 'default',
+        'max_attempts' => 3,
+        'retry_backoff' => 5,
+        'retry_backoff_multiplier' => 2.0,
+        'max_retry_backoff' => 3600,
+        'visibility_timeout' => 60,
+        'dead_letter_queue_suffix' => 'failed',
+    ],
+    'connections' => [
+        'memory' => ['driver' => 'memory'],
+        'redis' => [
+            'driver' => 'redis',
+            // 'client' => RedisClient::class, // или зарегистрированный RedisClient в контейнере
+            'prefix' => 'renesans:queue:',
+            'payload_ttl' => 86400,
+        ],
+        'database' => [
+            'driver' => 'database',
+            // 'connection' => ConnectionInterface::class, // или имя сервиса/соединения БД
+            'table_prefix' => 'app_',
+        ],
+    ],
+    'worker' => [
+        'max_jobs' => 0,
+        'max_time' => null,
+        'memory_limit_bytes' => 0,
+        'sleep_seconds' => 0.1,
+        'visibility_timeout' => null,
+        'stop_when_empty' => false,
+    ],
+];
 
-final class QueueServiceProvider implements ServiceProviderInterface
-{
-    public function register(Application $app): void
-    {
-        $container = $app->getContainer();
-        $container->singleton(HandlerRegistry::class, static fn (): HandlerRegistry => new HandlerRegistry(true));
-        $container->singleton(QueueManager::class, static function (Application $app): QueueManager {
-            $config = $app->getConfig();
-            $container = $app->getContainer();
-
-            return QueueManager::fromConfig(
-                (array) $config->get('queue', []),
-                resolver: $container->get(HandlerRegistry::class),
-                logger: $container->get(LoggerInterface::class),
-            );
-        });
-    }
-
-    public function boot(Application $app): void
-    {
-    }
-}
+// config/app.php
+'providers' => [
+    // ...
+    \Renesans\Queue\QueueServiceProvider::class,
+],
 ```
 
-Зарегистрируйте обработчики в `HandlerRegistry` при старте приложения, затем используйте `QueueManager` из контейнера.
+Без секции `queue` (или с пустыми `connections`) провайдер поднимает `default` с
+`InMemoryQueueDriver` — удобно для тестов и dev. Для Redis-соединения зарегистрируйте
+`RedisClient` в контейнере (или укажите `client` как экземпляр/имя сервиса); для database —
+`ConnectionInterface` (или укажите `connection` как экземпляр/имя сервиса, в том числе имена из
+`OrmServiceProvider`). `queue.worker` парсится в `WorkerOptions::fromArray()`.
+
+Обработчики регистрируйте в `HandlerRegistry` из контейнера (провайдер создаёт его с
+`new HandlerRegistry(true)`), например в своём `AppServiceProvider::register()`/`boot()`.
+
+## CLI-команды
+
+Команды попадают в `ConsoleKernel` автоматически при регистрации `QueueServiceProvider`
+(добавляются в `console.commands` без дублей). Все команды выполняют операции драйвера внутри
+корутины, поэтому работают с `InMemoryQueueDriver`, `DatabaseQueueDriver` и `RedisQueueDriver`.
+
+| Команда | Опции / аргументы | Назначение |
+| --- | --- | --- |
+| `queue:work` | `--connection=`, `--queue=`, `--once`, `--stop-when-empty`, `--max-jobs=`, `--max-time=`, `--max-memory=` (MB), `--sleep=` (сек) | Запуск воркера; по `SIGTERM`/`SIGINT` завершает текущую задачу и выходит с кодом `0` |
+| `queue:failed` | `--connection=`, `--queue=`, `--limit=` | Таблица failed-задач: id, очередь, job, попытки, время (UTC), исключение |
+| `queue:retry <id\|all>` | `--connection=`, `--queue=` | Вернуть одну failed-задачу по id или все обратно в очередь (код `1`, если id не найден) |
+| `queue:flush` | `--connection=`, `--queue=` | Удалить все failed-задачи очереди (dead-letter списка) |
+
+По умолчанию `--queue` берётся из `queue.options.default_queue`. `--once` эквивалентен
+`--max-jobs=1 --stop-when-empty`. Ненулевой код возврата (`1`) — ошибка конфигурации/опции,
+недоступный драйвер или исключение команды.
+
+```bash
+php bin/console queue:work --connection=redis --queue=default
+php bin/console queue:work --once
+php bin/console queue:work --stop-when-empty --sleep=0.05
+php bin/console queue:work --max-jobs=100 --max-time=3600 --max-memory=256
+php bin/console queue:failed --connection=database --limit=20
+php bin/console queue:retry all
+php bin/console queue:flush
+```
+
+### Graceful shutdown и systemd/supervisor
+
+`queue:work` устанавливает обработчики `SIGTERM`/`SIGINT` (через `pcntl_signal` +
+`pcntl_async_signals`) и вызывает `Worker::requestStop()`: текущая задача доводится до конца
+(`ack`/`release`/`fail`), новая не резервируется, обработчики сигналов восстанавливаются, после
+чего `Application::shutdown()` освобождает пулы БД/Redis и другие disposable-ресурсы. Второй
+сигнал также лишь повторяет `requestStop()`.
+
+Пример systemd-юнита:
+
+```ini
+[Service]
+User=www-data
+WorkingDirectory=/srv/app
+ExecStart=/usr/bin/php /srv/app/bin/console queue:work --max-jobs=1000 --max-time=3600 --max-memory=256
+Restart=always
+RestartSec=2
+KillSignal=SIGTERM
+TimeoutStopSec=30
+```
+
+Для supervisor: `command=php /srv/app/bin/console queue:work --max-time=3600`,
+`stopasgroup=true`, `stopsignal=TERM`, `stopwaitsecs=30`, `autorestart=true`. Ограничители
+`--max-jobs`/`--max-time`/`--max-memory` позволяют периодически перезапускать воркер (защита от
+утечек памяти); `--stop-when-empty` и `--once` используйте для разовых прогонов/cron, а не для
+постоянного демона.
 
 ## Опции
 
@@ -377,7 +460,7 @@ final class QueueServiceProvider implements ServiceProviderInterface
 
 `QueueOptions::fromArray()` принимает ключи `default_queue`, `max_attempts`, `retry_backoff`, `retry_backoff_multiplier`, `max_retry_backoff`, `visibility_timeout`, `dead_letter_queue_suffix`, `reserve_timeout`. Методы `retryBackoffFor(int $attempts)`, `deadLetterQueue(string $queue)`, `originalQueue(string $queue)`.
 
-`WorkerOptions` (readonly): `maxJobs` (`0` — без лимита), `maxTime` (`null`), `memoryLimitBytes` (`0`), `sleepSeconds` (`0.1`), `visibilityTimeout` (`null` — из `QueueOptions`).
+`WorkerOptions` (readonly): `maxJobs` (`0` — без лимита), `maxTime` (`null`), `memoryLimitBytes` (`0`), `sleepSeconds` (`0.1`), `visibilityTimeout` (`null` — из `QueueOptions`), `stopWhenEmpty` (`false`). `WorkerOptions::fromArray()` принимает ключи `max_jobs`, `max_time`, `memory_limit_bytes`, `sleep_seconds`, `visibility_timeout`, `stop_when_empty`.
 
 ## Исключения
 
@@ -392,7 +475,7 @@ final class QueueServiceProvider implements ServiceProviderInterface
 
 ## Тесты
 
-Тесты пакета включают unit-тесты InMemory, HandlerRegistry, Worker, QueueManager, QueueSchema, интеграционные тесты Redis и Database (SQLite, PostgreSQL, MySQL) на реальных сервисах `redis`, `postgres`, `mysql` из `docker-compose.yml`.
+Тесты пакета включают unit-тесты InMemory, HandlerRegistry, Worker, QueueManager, QueueSchema, `QueueServiceProvider`/`QueueCommandTest` (CLI `queue:work`/`failed`/`retry`/`flush`, graceful shutdown по сигналу, failed-job retry), а также интеграционные тесты Redis и Database (SQLite, PostgreSQL, MySQL) на реальных сервисах `redis`, `postgres`, `mysql` из `docker-compose.yml`.
 
 ```bash
 docker compose exec -T php ./vendor/bin/phpunit --testsuite Queue

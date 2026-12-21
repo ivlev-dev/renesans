@@ -3,9 +3,11 @@
 declare(strict_types=1);
 
 $appName = $env?->get('APP_NAME', 'Renesans Skeleton') ?? 'Renesans Skeleton';
+$appEnv = strtolower($env?->get('APP_ENV', 'production') ?? 'production');
+$defaultMailer = $appEnv === 'production' ? 'smtp' : 'memory';
 
 return [
-    'mailer' => strtolower($env?->get('MAIL_MAILER', 'log') ?? 'log'),
+    'mailer' => strtolower($env?->get('MAIL_MAILER', $defaultMailer) ?? $defaultMailer),
     'from' => [
         'address' => $env?->get('MAIL_FROM_ADDRESS', 'no-reply@example.com') ?? 'no-reply@example.com',
         'name' => $env?->get('MAIL_FROM_NAME', $appName) ?? $appName,

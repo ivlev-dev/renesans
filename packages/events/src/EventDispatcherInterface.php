@@ -4,9 +4,10 @@ declare(strict_types=1);
 
 namespace Renesans\Events;
 
+use Psr\EventDispatcher\EventDispatcherInterface as PsrEventDispatcherInterface;
 use Renesans\Coroutine\Future;
 
-interface EventDispatcherInterface
+interface EventDispatcherInterface extends PsrEventDispatcherInterface
 {
     public function listen(string $event, callable|string $listener, int $priority = 0): void;
 

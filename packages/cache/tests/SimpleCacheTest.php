@@ -274,7 +274,10 @@ final class SimpleCacheTest extends TestCase
     public function itSerializesValuesWithFileStore(): void
     {
         $directory = $this->makeTempDirectory();
-        $cache = new SimpleCache(new FileStore($directory));
+        $cache = new SimpleCache(new FileStore(
+            $directory,
+            allowedClasses: [\stdClass::class, DateTimeImmutable::class],
+        ));
         $object = new \stdClass();
         $object->name = 'cache';
         $date = new DateTimeImmutable('2026-12-16 10:00:00');

@@ -7,14 +7,47 @@ namespace Renesans\Migrations;
 use Renesans\Application\Application;
 use Renesans\Application\ServiceProviderInterface;
 use Renesans\Database\ConnectionInterface;
+use Renesans\Migrations\Command\MakeMigrationCommand;
+use Renesans\Migrations\Command\MakeSeederCommand;
+use Renesans\Migrations\Command\MigrateCommand;
+use Renesans\Migrations\Command\MigrateDiffCommand;
+use Renesans\Migrations\Command\MigrateFreshCommand;
+use Renesans\Migrations\Command\MigrateInstallCommand;
+use Renesans\Migrations\Command\MigrateRefreshCommand;
+use Renesans\Migrations\Command\MigrateResetCommand;
+use Renesans\Migrations\Command\MigrateRollbackCommand;
+use Renesans\Migrations\Command\MigrateSeedCommand;
+use Renesans\Migrations\Command\MigrateStatusCommand;
+use Renesans\Migrations\Command\SeedCommand;
 use Renesans\Migrations\Exception\MigrationException;
+use Renesans\Migrations\Seeder\DatabaseSeeder;
+use Renesans\Migrations\Seeder\SeederInterface;
+use Renesans\Migrations\Seeder\SeederRegistry;
+use Renesans\Migrations\Seeder\SeederRunner;
 use Throwable;
 
 final class MigrationServiceProvider implements ServiceProviderInterface
 {
+    /** @var list<class-string> */
+    private const COMMANDS = [
+        MigrateCommand::class,
+        MigrateRollbackCommand::class,
+        MigrateStatusCommand::class,
+        MigrateInstallCommand::class,
+        MigrateFreshCommand::class,
+        MigrateResetCommand::class,
+        MigrateRefreshCommand::class,
+        MigrateDiffCommand::class,
+        MakeMigrationCommand::class,
+        MakeSeederCommand::class,
+        SeedCommand::class,
+        MigrateSeedCommand::class,
+    ];
+
     public function register(Application $app): void
     {
         $paths = $this->resolvePaths($app);
+        $seederClasses = $this->resolveSeederClasses($app);
         $table = $app->config('migrations.table', 'migrations');
 
         if (!is_string($table) || trim($table) === '') {
@@ -96,10 +129,136 @@ final class MigrationServiceProvider implements ServiceProviderInterface
 
             return new Migrator($connection, $loader, $repository, $lock, $lockKey);
         });
+
+        $container->singleton(SeederRegistry::class, static function () use ($container, $seederClasses): SeederRegistry {
+            $registry = new SeederRegistry(static function (string $class) use ($container): SeederInterface {
+                try {
+                    $instance = $container->get($class);
+                } catch (Throwable $error) {
+                    throw new MigrationException(
+                        sprintf("Failed to resolve seeder '%s': %s", $class, $error->getMessage()),
+                        0,
+                        $error,
+                    );
+                }
+
+                if (!$instance instanceof SeederInterface) {
+                    throw new MigrationException(
+                        sprintf("Seeder '%s' must implement %s", $class, SeederInterface::class),
+                    );
+                }
+
+                return $instance;
+            });
+
+            foreach ($seederClasses as $class) {
+                $registry->add($class);
+            }
+
+            return $registry;
+        });
+
+        $container->singleton(SeederRunner::class, static function () use ($container): SeederRunner {
+            $registry = $container->get(SeederRegistry::class);
+
+            if (!$registry instanceof SeederRegistry) {
+                throw new MigrationException('SeederRegistry service is invalid');
+            }
+
+            return new SeederRunner($registry);
+        });
+
+        self::registerConsoleCommands($app, self::COMMANDS);
     }
 
     public function boot(Application $app): void
     {
+    }
+
+    /**
+     * @return list<class-string<SeederInterface>>
+     */
+    private function resolveSeederClasses(Application $app): array
+    {
+        $configured = $app->config('seeders.classes');
+
+        if ($configured === null) {
+            return [DatabaseSeeder::class];
+        }
+
+        if (is_string($configured)) {
+            $configured = [$configured];
+        }
+
+        if (!is_array($configured)) {
+            throw new MigrationException("Configuration 'seeders.classes' must be a string, array or null");
+        }
+
+        $classes = [];
+
+        foreach ($configured as $class) {
+            if (!is_string($class) || trim($class) === '') {
+                throw new MigrationException("Configuration 'seeders.classes' must contain non-empty strings");
+            }
+
+            $normalized = ltrim(trim($class), '\\');
+
+            if (!class_exists($normalized)) {
+                throw new MigrationException(sprintf("Seeder class '%s' not found", $normalized));
+            }
+
+            if (!is_subclass_of($normalized, SeederInterface::class)) {
+                throw new MigrationException(
+                    sprintf("Seeder '%s' must implement %s", $normalized, SeederInterface::class),
+                );
+            }
+
+            /** @var class-string<SeederInterface> $normalized */
+            $classes[] = $normalized;
+        }
+
+        return $classes;
+    }
+
+    /**
+     * @param list<class-string> $commands
+     */
+    private static function registerConsoleCommands(Application $app, array $commands): void
+    {
+        $config = $app->getConfig();
+        $console = $config->get('console');
+
+        if ($console === null) {
+            $console = [];
+        }
+
+        if (!is_array($console)) {
+            return;
+        }
+
+        $configured = $console['commands'] ?? [];
+
+        if (!is_array($configured)) {
+            return;
+        }
+
+        foreach ($commands as $commandClass) {
+            $present = false;
+
+            foreach ($configured as $entry) {
+                if ($entry === $commandClass || (is_object($entry) && $entry instanceof $commandClass)) {
+                    $present = true;
+                    break;
+                }
+            }
+
+            if (!$present) {
+                $configured[] = $commandClass;
+            }
+        }
+
+        $console['commands'] = $configured;
+        $config->set('console', $console);
     }
 
     /**

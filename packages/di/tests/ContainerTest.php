@@ -244,6 +244,32 @@ final class ContainerTest extends ContainerTestCase
     }
 
     #[Test]
+    public function itDistinguishesExplicitlyRegisteredServicesFromAutowirableClasses(): void
+    {
+        $container = new Container();
+        $container->value('value', 1);
+        $container->singleton('singleton', Logger::class);
+        $container->transient('transient', SimpleService::class);
+        $container->alias('value.alias', 'value');
+        $container->alias('autowire.alias', SimpleService::class);
+        $container->alias('cycle.a', 'cycle.b');
+        $container->alias('cycle.b', 'cycle.a');
+
+        self::assertTrue($container->isRegistered('value'));
+        self::assertTrue($container->isRegistered('value.alias'));
+        self::assertTrue($container->isRegistered('singleton'));
+        self::assertTrue($container->isRegistered('transient'));
+        self::assertTrue($container->hasDefinition('value'));
+        self::assertTrue($container->has(SimpleService::class));
+        self::assertFalse($container->isRegistered(SimpleService::class));
+        self::assertFalse($container->isRegistered(Logger::class));
+        self::assertFalse($container->isRegistered('autowire.alias'));
+        self::assertFalse($container->isRegistered('missing.service'));
+        self::assertFalse($container->isRegistered('cycle.a'));
+        self::assertFalse($container->has('cycle.a'));
+    }
+
+    #[Test]
     public function itThrowsNotFoundForMissingAndUninstantiableServices(): void
     {
         $container = new Container();

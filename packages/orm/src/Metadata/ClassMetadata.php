@@ -20,6 +20,8 @@ final class ClassMetadata
         public readonly array $associations,
         public readonly array $idProperties,
         public readonly ?string $versionProperty = null,
+        public readonly ?string $repositoryClass = null,
+        public readonly ?string $softDeleteProperty = null,
     ) {
         if ($idProperties === []) {
             throw new MappingException("Entity '{$className}' must define at least one identifier property");
@@ -109,5 +111,24 @@ final class ClassMetadata
         }
 
         return $this->properties[$this->versionProperty] ?? null;
+    }
+
+    public function isSoftDeletable(): bool
+    {
+        return $this->softDeleteProperty !== null;
+    }
+
+    public function getSoftDeleteProperty(): ?PropertyMetadata
+    {
+        if ($this->softDeleteProperty === null) {
+            return null;
+        }
+
+        return $this->properties[$this->softDeleteProperty] ?? null;
+    }
+
+    public function getSoftDeleteColumnName(): ?string
+    {
+        return $this->getSoftDeleteProperty()?->columnName;
     }
 }

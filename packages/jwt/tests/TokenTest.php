@@ -23,14 +23,18 @@ use Renesans\Jwt\Tests\Support\KeyFixtures;
 
 final class TokenTest extends TestCase
 {
+    private const SECRET = '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
+
+    private const EXP = 4_000_000_000;
+
     /**
      * @return iterable<string, array{HmacKey}>
      */
     public static function hmacProvider(): iterable
     {
-        yield 'HS256' => [new HmacKey('top-secret', 'hmac', Algorithm::HS256)];
-        yield 'HS384' => [new HmacKey('top-secret', 'hmac', Algorithm::HS384)];
-        yield 'HS512' => [new HmacKey('top-secret', 'hmac', Algorithm::HS512)];
+        yield 'HS256' => [new HmacKey(self::SECRET, 'hmac', Algorithm::HS256)];
+        yield 'HS384' => [new HmacKey(self::SECRET, 'hmac', Algorithm::HS384)];
+        yield 'HS512' => [new HmacKey(self::SECRET, 'hmac', Algorithm::HS512)];
     }
 
     #[Test]
@@ -38,7 +42,7 @@ final class TokenTest extends TestCase
     public function issuesAndValidatesHmacTokens(HmacKey $key): void
     {
         $manager = new JwtManager($key);
-        $token = $manager->issue(['sub' => 'user-1', 'name' => 'Test'], algorithm: $key->algorithm()?->value);
+        $token = $manager->issue(['sub' => 'user-1', 'name' => 'Test', 'exp' => self::EXP], algorithm: $key->algorithm()?->value);
 
         $jwt = $manager->validate($token);
 
@@ -56,13 +60,13 @@ final class TokenTest extends TestCase
     #[Test]
     public function usesDefaultAlgorithmAndAllowsExplicitOverride(): void
     {
-        $key = new HmacKey('top-secret');
+        $key = new HmacKey(self::SECRET);
         $manager = new JwtManager($key);
 
-        $defaultToken = $manager->issue(['sub' => 'a']);
+        $defaultToken = $manager->issue(['sub' => 'a', 'exp' => self::EXP]);
         self::assertSame(Algorithm::HS256, $manager->validate($defaultToken)->getAlgorithm());
 
-        $explicitToken = $manager->issue(['sub' => 'a'], algorithm: 'HS512');
+        $explicitToken = $manager->issue(['sub' => 'a', 'exp' => self::EXP], algorithm: 'HS512');
         self::assertSame(Algorithm::HS512, $manager->validate($explicitToken)->getAlgorithm());
     }
 
@@ -73,7 +77,7 @@ final class TokenTest extends TestCase
             $issuer = new JwtManager(new RsaKey(KeyFixtures::rsaPrivatePem(), 'rsa-1'));
             $validator = new JwtManager(new RsaKey(KeyFixtures::rsaPublicPem(), 'rsa-1'));
 
-            $token = $issuer->issue(['sub' => 'rsa-user'], algorithm: $algorithm);
+            $token = $issuer->issue(['sub' => 'rsa-user', 'exp' => self::EXP], algorithm: $algorithm);
             $jwt = $validator->validate($token);
 
             self::assertSame($algorithm, $jwt->getHeader()['alg']);
@@ -92,7 +96,7 @@ final class TokenTest extends TestCase
         self::assertInstanceOf(OpenSSLAsymmetricKey::class, $public);
 
         $manager = new JwtManager(new RsaKey($private));
-        $token = $manager->issue(['sub' => 'rsa-object'], algorithm: 'RS256');
+        $token = $manager->issue(['sub' => 'rsa-object', 'exp' => self::EXP], algorithm: 'RS256');
 
         $validator = new JwtManager(new RsaKey($public));
         self::assertSame('rsa-object', $validator->validate($token)->getSubject());
@@ -115,7 +119,7 @@ final class TokenTest extends TestCase
         $issuer = new JwtManager(new EcKey(KeyFixtures::ecPrivatePem($curve), 'ec-1'));
         $validator = new JwtManager(new EcKey(KeyFixtures::ecPublicPem($curve), 'ec-1'));
 
-        $token = $issuer->issue(['sub' => 'ec-user'], algorithm: $algorithm);
+        $token = $issuer->issue(['sub' => 'ec-user', 'exp' => self::EXP], algorithm: $algorithm);
         $jwt = $validator->validate($token);
 
         self::assertSame($algorithm, $jwt->getHeader()['alg']);
@@ -129,7 +133,7 @@ final class TokenTest extends TestCase
         $issuer = new JwtManager(new EdDsaKey(KeyFixtures::edSecretKey(), 'ed-1'));
         $validator = new JwtManager(new EdDsaKey(KeyFixtures::edPublicKey(), 'ed-1'));
 
-        $token = $issuer->issue(['sub' => 'ed-user'], algorithm: 'EdDSA');
+        $token = $issuer->issue(['sub' => 'ed-user', 'exp' => self::EXP], algorithm: 'EdDSA');
         $jwt = $validator->validate($token);
 
         self::assertSame('EdDSA', $jwt->getHeader()['alg']);
@@ -152,17 +156,17 @@ final class TokenTest extends TestCase
         $openSslIssuer = new JwtManager(new EdDsaKey($private));
         $publicValidator = new JwtManager(new EdDsaKey($publicPem));
 
-        $token = $pemIssuer->issue(['sub' => 'ed-pem'], algorithm: 'EdDSA');
+        $token = $pemIssuer->issue(['sub' => 'ed-pem', 'exp' => self::EXP], algorithm: 'EdDSA');
         self::assertSame('ed-pem', $publicValidator->validate($token)->getSubject());
 
-        $other = $openSslIssuer->issue(['sub' => 'ed-openssl'], algorithm: 'EdDSA');
+        $other = $openSslIssuer->issue(['sub' => 'ed-openssl', 'exp' => self::EXP], algorithm: 'EdDSA');
         self::assertSame('ed-openssl', $publicValidator->validate($other)->getSubject());
     }
 
     #[Test]
     public function issuePreservesExplicitTimeClaimsAndEscapesJson(): void
     {
-        $key = new HmacKey('secret');
+        $key = new HmacKey(self::SECRET);
         $manager = new JwtManager($key);
         $token = $manager->issue([
             'sub' => 'u',
@@ -188,23 +192,23 @@ final class TokenTest extends TestCase
     #[Test]
     public function exposesTypAndKidOptions(): void
     {
-        $manager = new JwtManager(new HmacKey('secret', 'kid-1'));
-        $jwt = $manager->validate($manager->issue(['sub' => 'u']));
+        $manager = new JwtManager(new HmacKey(self::SECRET, 'kid-1'));
+        $jwt = $manager->validate($manager->issue(['sub' => 'u', 'exp' => self::EXP]));
         self::assertSame('JWT', $jwt->getHeader()['typ']);
         self::assertSame('kid-1', $jwt->getKeyId());
 
-        $custom = new JwtManager(new HmacKey('secret', 'kid-2'), new \Renesans\Jwt\JwtOptions(typ: 'at+jwt'));
-        self::assertSame('at+jwt', $custom->validate($custom->issue(['sub' => 'u']))->getHeader()['typ']);
+        $custom = new JwtManager(new HmacKey(self::SECRET, 'kid-2'), new \Renesans\Jwt\JwtOptions(typ: 'at+jwt'));
+        self::assertSame('at+jwt', $custom->validate($custom->issue(['sub' => 'u', 'exp' => self::EXP]))->getHeader()['typ']);
 
-        $withoutTyp = new JwtManager(new HmacKey('secret'), new \Renesans\Jwt\JwtOptions(typ: null));
-        self::assertArrayNotHasKey('typ', $withoutTyp->validate($withoutTyp->issue(['sub' => 'u']))->getHeader());
+        $withoutTyp = new JwtManager(new HmacKey(self::SECRET), new \Renesans\Jwt\JwtOptions(typ: null));
+        self::assertArrayNotHasKey('typ', $withoutTyp->validate($withoutTyp->issue(['sub' => 'u', 'exp' => self::EXP]))->getHeader());
     }
 
     #[Test]
     public function rejectsTamperedPayload(): void
     {
-        $manager = new JwtManager(new HmacKey('secret'));
-        $token = $manager->issue(['sub' => 'alice']);
+        $manager = new JwtManager(new HmacKey(self::SECRET));
+        $token = $manager->issue(['sub' => 'alice', 'exp' => self::EXP]);
         $parts = explode('.', $token);
         $parts[1] = Base64Url::encode('{"sub":"eve","iat":1}');
 
@@ -215,8 +219,8 @@ final class TokenTest extends TestCase
     #[Test]
     public function rejectsTamperedSignature(): void
     {
-        $manager = new JwtManager(new HmacKey('secret'));
-        $token = $manager->issue(['sub' => 'alice']);
+        $manager = new JwtManager(new HmacKey(self::SECRET));
+        $token = $manager->issue(['sub' => 'alice', 'exp' => self::EXP]);
         $parts = explode('.', $token);
         $signature = $parts[2];
         $signature[0] = $signature[0] === 'A' ? 'B' : 'A';
@@ -229,16 +233,16 @@ final class TokenTest extends TestCase
     #[Test]
     public function rejectsWrongVerificationKey(): void
     {
-        $token = (new JwtManager(new HmacKey('secret-a')))->issue(['sub' => 'alice']);
+        $token = (new JwtManager(new HmacKey(self::SECRET . '-a')))->issue(['sub' => 'alice', 'exp' => self::EXP]);
 
         $this->expectException(SignatureException::class);
-        (new JwtManager(new HmacKey('secret-b')))->validate($token);
+        (new JwtManager(new HmacKey(self::SECRET . '-b')))->validate($token);
     }
 
     #[Test]
     public function rejectsWrongAsymmetricKey(): void
     {
-        $token = (new JwtManager(new RsaKey(KeyFixtures::rsaPrivatePem())))->issue(['sub' => 'a'], algorithm: 'RS256');
+        $token = (new JwtManager(new RsaKey(KeyFixtures::rsaPrivatePem())))->issue(['sub' => 'a', 'exp' => self::EXP], algorithm: 'RS256');
         $otherDetails = openssl_pkey_get_details(KeyFixtures::rsaOtherPrivateKey());
         self::assertNotFalse($otherDetails);
 
@@ -254,7 +258,7 @@ final class TokenTest extends TestCase
         $token = $header . '.' . $payload . '.' . Base64Url::encode('sig');
 
         $this->expectException(UnsupportedAlgorithmException::class);
-        (new JwtManager(new HmacKey('secret')))->validate($token);
+        (new JwtManager(new HmacKey(self::SECRET)))->validate($token);
     }
 
     #[Test]
@@ -265,7 +269,7 @@ final class TokenTest extends TestCase
         $token = $header . '.' . $payload . '.' . Base64Url::encode('sig');
 
         $this->expectException(UnsupportedAlgorithmException::class);
-        (new JwtManager(new HmacKey('secret')))->validate($token);
+        (new JwtManager(new HmacKey(self::SECRET)))->validate($token);
     }
 
     #[Test]
@@ -305,7 +309,7 @@ final class TokenTest extends TestCase
         $payload = Base64Url::encode('{"sub":"alice"}');
         $signature = Base64Url::encode(hash_hmac('sha256', $header . '.' . $payload, $rsaPublic, true));
         $keys = new KeySet([
-            new HmacKey('hmac-secret', 'hmac-1'),
+            new HmacKey(self::SECRET, 'hmac-1'),
             new RsaKey($rsaPublic, 'rsa-1'),
         ]);
 
@@ -317,8 +321,8 @@ final class TokenTest extends TestCase
     public function rejectsRsaTokenWhenKeySetContainsHmacKeyWithSameKid(): void
     {
         $issuer = new JwtManager(new RsaKey(KeyFixtures::rsaPrivatePem(), 'shared'));
-        $token = $issuer->issue(['sub' => 'alice'], algorithm: 'RS256');
-        $keys = new KeySet([new HmacKey('hmac-secret', 'shared')]);
+        $token = $issuer->issue(['sub' => 'alice', 'exp' => self::EXP], algorithm: 'RS256');
+        $keys = new KeySet([new HmacKey(self::SECRET, 'shared')]);
 
         $this->expectException(KeyNotFoundException::class);
         (new JwtManager($keys))->validate($token);
@@ -339,30 +343,30 @@ final class TokenTest extends TestCase
     #[Test]
     public function validatesAlternatingKidsWithoutHeaderCacheLeak(): void
     {
-        $keyA = new HmacKey('secret-a', 'a');
-        $keyB = new HmacKey('secret-b', 'b');
+        $keyA = new HmacKey(self::SECRET . '-a', 'a');
+        $keyB = new HmacKey(self::SECRET . '-b', 'b');
         $manager = new JwtManager(new KeySet([$keyA, $keyB]));
-        $tokenA = $manager->issue(['sub' => 'a'], 'a');
-        $tokenB = $manager->issue(['sub' => 'b'], 'b');
+        $tokenA = $manager->issue(['sub' => 'a', 'exp' => self::EXP], 'a');
+        $tokenB = $manager->issue(['sub' => 'b', 'exp' => self::EXP], 'b');
 
         self::assertSame('a', $manager->validate($tokenA)->getKeyId());
         self::assertSame('b', $manager->validate($tokenB)->getKeyId());
         self::assertSame('a', $manager->validate($tokenA)->getKeyId());
-        self::assertSame('secret-a', $keyA->secret());
-        self::assertSame('secret-b', $keyB->secret());
+        self::assertSame(self::SECRET . '-a', $keyA->secret());
+        self::assertSame(self::SECRET . '-b', $keyB->secret());
     }
 
     #[Test]
     public function validatesTokenAfterSwitchingTypAndKid(): void
     {
-        $default = new JwtManager(new HmacKey('secret', 'one'));
-        $custom = new JwtManager(new HmacKey('secret', 'two'), new \Renesans\Jwt\JwtOptions(typ: 'at+jwt'));
+        $default = new JwtManager(new HmacKey(self::SECRET, 'one'));
+        $custom = new JwtManager(new HmacKey(self::SECRET, 'two'), new \Renesans\Jwt\JwtOptions(typ: 'at+jwt'));
 
-        self::assertSame('JWT', $default->validate($default->issue(['sub' => 'u']))->getHeader()['typ']);
-        self::assertSame('at+jwt', $custom->validate($custom->issue(['sub' => 'u']))->getHeader()['typ']);
+        self::assertSame('JWT', $default->validate($default->issue(['sub' => 'u', 'exp' => self::EXP]))->getHeader()['typ']);
+        self::assertSame('at+jwt', $custom->validate($custom->issue(['sub' => 'u', 'exp' => self::EXP]))->getHeader()['typ']);
 
-        $withoutTyp = new JwtManager(new HmacKey('secret', 'one'), new \Renesans\Jwt\JwtOptions(typ: null));
-        $jwt = $withoutTyp->validate($withoutTyp->issue(['sub' => 'u']));
+        $withoutTyp = new JwtManager(new HmacKey(self::SECRET, 'one'), new \Renesans\Jwt\JwtOptions(typ: null));
+        $jwt = $withoutTyp->validate($withoutTyp->issue(['sub' => 'u', 'exp' => self::EXP]));
         self::assertArrayNotHasKey('typ', $jwt->getHeader());
         self::assertSame('one', $jwt->getKeyId());
     }
@@ -370,8 +374,8 @@ final class TokenTest extends TestCase
     #[Test]
     public function encodeIsAliasForIssue(): void
     {
-        $manager = new JwtManager(new HmacKey('secret', 'k'));
-        $token = $manager->encode(['sub' => 'alias'], 'k', 'HS256');
+        $manager = new JwtManager(new HmacKey(self::SECRET, 'k'));
+        $token = $manager->encode(['sub' => 'alias', 'exp' => self::EXP], 'k', 'HS256');
         self::assertSame('alias', $manager->validate($token)->getSubject());
     }
 
@@ -379,6 +383,6 @@ final class TokenTest extends TestCase
     public function issueRejectsUnknownAlgorithm(): void
     {
         $this->expectException(UnsupportedAlgorithmException::class);
-        (new JwtManager(new HmacKey('secret')))->issue(['sub' => 'a'], algorithm: 'none');
+        (new JwtManager(new HmacKey(self::SECRET)))->issue(['sub' => 'a', 'exp' => self::EXP], algorithm: 'none');
     }
 }

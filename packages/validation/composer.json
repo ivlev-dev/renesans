@@ -2,11 +2,11 @@
     "name": "renesans/validation",
     "description": "Renesans validation library with attribute-based constraints",
     "type": "library",
-    "license": "proprietary",
-    "version": "0.1.0",
+    "license": "MIT",
     "require": {
         "php": "^8.6",
-        "renesans/reflection": "^0.1.0"
+        "renesans/reflection": "^0.1.0",
+        "renesans/database": "^0.1.0"
     },
     "autoload": {
         "psr-4": {
@@ -17,5 +17,9 @@
         "psr-4": {
             "Renesans\\Validation\\Tests\\": "tests/"
         }
+    },
+    "suggest": {
+        "ext-mbstring": "Unicode-длина строк в Length; при отсутствии используется ext-iconv/strlen",
+        "ext-fileinfo": "Точное определение MIME для File/Image/Mimes"
     }
 }

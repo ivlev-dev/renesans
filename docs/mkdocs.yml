@@ -33,17 +33,50 @@ nav:
       - Установка и запуск: guides/installation.md
       - Конфигурация, DI и консоль: guides/config-di-console.md
       - HTTP-сервер: guides/http-server.md
+      - HTTP API-слой: guides/http-api.md
+      - Dev-инструменты: guides/dev-tools.md
       - WebSocket: guides/websocket.md
+      - События: guides/events.md
+      - Файлы и S3/MinIO: guides/filesystem.md
+      - Переводы и локализация: guides/translation.md
+      - Валидация: guides/validation.md
+      - Сериализация: guides/serializer.md
+      - OpenAPI 3.1: guides/openapi.md
+      - Feature flags: guides/features.md
+      - Security-заголовки и прокси: guides/security.md
+      - Шифрование и секреты: guides/encryption.md
+      - Машина состояний: guides/state-machine.md
       - База данных и ORM: guides/database.md
-      - Redis и кэш: guides/redis-cache.md
+      - Драйверы БД: guides/database-drivers.md
+      - Redis: guides/redis.md
+      - Кэш: guides/cache.md
+      - Redis и кэш (обзор): guides/redis-cache.md
       - Сессии, cookies и CSRF: guides/sessions-cookies-csrf.md
       - Аутентификация: guides/auth.md
       - 2FA и WebAuthn: guides/two-factor-webauthn.md
       - OAuth2 и OIDC: guides/oauth2-oidc.md
+      - Почта: guides/mailer.md
+      - Webhooks: guides/webhooks.md
+      - Логирование и наблюдаемость: guides/observability-logging.md
       - WebDAV: guides/webdav.md
       - Dev-режим: guides/dev-mode.md
+      - Очереди и планировщик: guides/queue-scheduler.md
       - Production deployment: guides/production.md
       - Тестирование: guides/testing.md
+  - English:
+      - Overview: en/index.md
+      - Quickstart: en/quickstart.md
+      - Installation: en/installation.md
+      - Configuration and environment: en/configuration.md
+      - HTTP server, routing, middleware: en/http-server.md
+      - Dependency injection: en/di.md
+      - Database, ORM, migrations: en/database.md
+      - Authentication and security: en/auth-security.md
+      - Cache and Redis: en/cache-redis.md
+      - Queues and scheduler: en/queue-scheduler.md
+      - Testing: en/testing.md
+      - Production deployment: en/production.md
+      - Console and CLI: en/console.md
   - Архитектура:
       - Обзор: architecture/overview.md
       - HTTP/1.1 и HTTP/2: architecture/http-lifecycle.md
@@ -56,6 +89,7 @@ nav:
       - Рантайм (dev/prod): architecture/runtime-dev.md
   - Справочники:
       - Пакеты: reference/packages.md
+      - API Reference: reference/api/index.md
       - Команды: reference/commands.md
       - Бенчмарки: reference/benchmarks.md
       - Окружение: reference/environment.md

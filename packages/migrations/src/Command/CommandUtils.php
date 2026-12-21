@@ -5,10 +5,26 @@ declare(strict_types=1);
 namespace Renesans\Migrations\Command;
 
 use Renesans\Application\Application;
+use Renesans\Console\Input;
 use Renesans\Migrations\Exception\MigrationException;
 
 final class CommandUtils
 {
+    public static function assertForceInProduction(Application $app, Input $input, string $command): void
+    {
+        if (!$app->isProduction()) {
+            return;
+        }
+
+        if ($input->getOption('force') === true) {
+            return;
+        }
+
+        throw new MigrationException(
+            sprintf('Command "%s" is disabled in production. Use --force to run it.', $command),
+        );
+    }
+
     public static function normalizeName(string $name): string
     {
         $trimmed = trim($name);
@@ -64,6 +80,112 @@ final class CommandUtils
         }
 
         return $directory;
+    }
+
+    /**
+     * @return array{namespace: string, class: string}
+     */
+    public static function parseSeederName(string $name): array
+    {
+        $trimmed = trim($name);
+
+        if ($trimmed === '') {
+            throw new MigrationException('Seeder name must not be empty');
+        }
+
+        $rawSegments = explode('\\', $trimmed);
+        $segments = [];
+
+        foreach ($rawSegments as $rawSegment) {
+            $segment = trim($rawSegment);
+
+            if ($segment === '' || preg_match('/^[A-Za-z][A-Za-z0-9_ -]*$/', $segment) !== 1) {
+                throw new MigrationException(sprintf("Invalid seeder name '%s'", $name));
+            }
+
+            $parts = preg_split('/[\s_-]+/', $segment);
+
+            if ($parts === false) {
+                throw new MigrationException(sprintf("Invalid seeder name '%s'", $name));
+            }
+
+            if (count($parts) > 1) {
+                $studly = '';
+
+                foreach ($parts as $part) {
+                    $studly .= ucfirst(strtolower($part));
+                }
+            } else {
+                $studly = ucfirst(strtolower(substr($segment, 0, 1))) . substr($segment, 1);
+            }
+
+            if (preg_match('/^[A-Za-z_][A-Za-z0-9_]*$/', $studly) !== 1) {
+                throw new MigrationException(sprintf("Invalid seeder name '%s'", $name));
+            }
+
+            $segments[] = $studly;
+        }
+
+        $class = (string) array_pop($segments);
+        $namespace = implode('\\', $segments);
+
+        return ['namespace' => $namespace, 'class' => $class];
+    }
+
+    public static function seederDirectory(Application $app, ?string $override = null): string
+    {
+        if ($override !== null) {
+            if (trim($override) === '') {
+                throw new MigrationException('Seeder path must not be empty');
+            }
+
+            $directory = $override;
+        } else {
+            $configured = $app->config('seeders.path');
+
+            if (is_string($configured) && trim($configured) !== '') {
+                $directory = $configured;
+            } else {
+                $directory = $app->basePath('database/seeders');
+            }
+        }
+
+        if (!is_dir($directory) && !@mkdir($directory, 0777, true) && !is_dir($directory)) {
+            throw new MigrationException(sprintf("Unable to create seeder directory '%s'", $directory));
+        }
+
+        return $directory;
+    }
+
+    public static function writeSeeder(string $directory, string $className, string $content, bool $force = false): string
+    {
+        $path = rtrim($directory, '/\\') . '/' . $className . '.php';
+
+        if (file_exists($path) && !$force) {
+            throw new MigrationException(sprintf("Seeder file already exists: %s (use --force to overwrite)", $path));
+        }
+
+        if (@file_put_contents($path, $content) === false) {
+            throw new MigrationException(sprintf("Unable to write seeder file '%s'", $path));
+        }
+
+        return $path;
+    }
+
+    public static function renderSeeder(string $namespace, string $className): string
+    {
+        $namespaceBlock = $namespace !== '' ? "namespace {$namespace};\n\n" : '';
+
+        return "<?php\n\n"
+            . "declare(strict_types=1);\n\n"
+            . $namespaceBlock
+            . "use Renesans\\Migrations\\Seeder\\Seeder;\n\n"
+            . "class {$className} extends Seeder\n"
+            . "{\n"
+            . "    public function run(): void\n"
+            . "    {\n"
+            . "    }\n"
+            . "}\n";
     }
 
     public static function writeMigration(string $directory, string $snakeName, string $content): string

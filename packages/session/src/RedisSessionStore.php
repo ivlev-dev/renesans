@@ -7,13 +7,32 @@ namespace Renesans\Session;
 use InvalidArgumentException;
 use Renesans\Redis\RedisClient;
 
-final class RedisSessionStore implements SessionStoreInterface
+final class RedisSessionStore implements SessionStoreInterface, SessionStoreTouchInterface
 {
     private const int SCAN_COUNT = 200;
 
     private const int MAX_SCAN_ITERATIONS = 1000000;
 
     private const string ID_CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-';
+
+    private const string TOUCH_SCRIPT = <<<'LUA'
+        local header = redis.call('GETRANGE', KEYS[1], 0, 45)
+        if string.len(header) ~= 46 or string.sub(header, 1, 3) ~= 'v2:' then
+            return 0
+        end
+        local flag = string.sub(header, 25, 25)
+        if flag ~= '0' and flag ~= '1' then
+            return 0
+        end
+        local updated = ARGV[1]
+        if string.len(updated) ~= 46 then
+            return 0
+        end
+        updated = string.sub(updated, 1, 24) .. flag .. string.sub(updated, 26)
+        redis.call('SETRANGE', KEYS[1], 0, updated)
+        redis.call('EXPIRE', KEYS[1], ARGV[2])
+        return 1
+        LUA;
 
     private readonly string $prefix;
 
@@ -83,6 +102,26 @@ final class RedisSessionStore implements SessionStoreInterface
 
         $key = $this->redisKey($id);
         $this->execute(fn (): mixed => $this->redis->setex($key, $ttlSeconds, $payload));
+    }
+
+    public function touch(string $id, int $ttlSeconds, ?int $lastActivityAt = null): bool
+    {
+        self::assertValidId($id);
+
+        if ($ttlSeconds <= 0) {
+            throw new InvalidArgumentException('Session TTL must be positive');
+        }
+
+        $now = $this->now();
+        $expiresAt = $now + $ttlSeconds;
+        $activity = $lastActivityAt ?? $now;
+        $header = SessionCodec::buildEnvelopeHeader($expiresAt, true, $activity);
+        $key = $this->redisKey($id);
+        $result = $this->execute(
+            fn (): mixed => $this->redis->eval(self::TOUCH_SCRIPT, [$key], [$header, (string) $ttlSeconds]),
+        );
+
+        return is_int($result) && $result === 1;
     }
 
     public function destroy(string $id): void

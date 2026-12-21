@@ -14,6 +14,8 @@ final class Protocol
 
     public const CLIENT_PROTOCOL_41 = 0x00000200;
 
+    public const CLIENT_SSL = 0x00000800;
+
     public const CLIENT_TRANSACTIONS = 0x00002000;
 
     public const CLIENT_SECURE_CONNECTION = 0x00008000;

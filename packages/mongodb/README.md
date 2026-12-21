@@ -61,7 +61,51 @@ Loop::run();
 ## Ключевые классы
 
 - [`MongoClient`](src/MongoClient.php) — `command(string $database, array $command): array`, `selectDatabase()`, `database()`, `selectCollection()`, `getOptions()`, `isConnected()`, `close()`. Команды получают `$db` автоматически; ошибки ответа (`ok != 1`, `writeErrors`, `writeConcernError`) превращаются в `CommandException`. Поддерживается пул свободных соединений и ленивое подключение.
-- [`MongoClientOptions`](src/MongoClientOptions.php) — `host` (`127.0.0.1`), `port` (`27017`), `username`/`password` (`''`), `authSource` (`admin`), `defaultDatabase` (`test`), `connectTimeout` (`5.0`), `requestTimeout` (`30.0`), `appName` (`renesans-mongodb`). Таймауты должны быть положительными конечными числами.
+- [`MongoClientOptions`](src/MongoClientOptions.php) — `host` (`127.0.0.1`), `port` (`27017`), `username`/`password` (`''`), `authSource` (`admin`), `defaultDatabase` (`test`), `connectTimeout` (`5.0`), `requestTimeout` (`30.0`), `appName` (`renesans-mongodb`), а также TLS-параметры:
+  - `tls` (`false`) — включить TLS (TLS 1.2/1.3, SNI, проверка цепочки и имени хоста по умолчанию);
+  - `tlsCaFile` (`null`) — CA-сертификат (PEM) для self-signed/корпоративного/Atlas CA;
+  - `tlsCertificateKeyFile` (`null`) — клиентский сертификат+ключ (combined PEM) для mTLS;
+  - `tlsCertificateKeyFilePassword` (`null`) — пароль ключа (требует `tlsCertificateKeyFile`);
+  - `tlsAllowInvalidCertificates` (`false`) — отключает только проверку цепочки сертификата (не имени); используйте только в отладке;
+  - `tlsInsecure` (`false`) — явное отключение проверки сертификата и имени хоста; не используйте в production;
+  - `tlsDisableOcspEndpointCheck` (`false`) — принимается для совместимости с MongoDB connection string (PHP stream-транспорт не делает OCSP endpoint check);
+  - `serverSelectionTimeout` (`30.0`) — таймаут выбора сервера/установления соединения (ограничивает сверху `connectTimeout` при подключении).
+
+  Таймауты должны быть положительными конечными числами. `MongoClientOptions::fromUri(string)` (алиас `fromDsn()`) разбирает `mongodb://[user:pass@]host[:port][/database][?options]` с percent-decoding и опциями `tls`/`ssl`, `tlsCAFile`, `tlsCertificateKeyFile`, `tlsCertificateKeyFilePassword`, `tlsAllowInvalidCertificates`, `tlsInsecure`, `tlsDisableOCSPEndpointCheck`, `authSource`, `authMechanism=SCRAM-SHA-256`, `serverSelectionTimeoutMS`, `connectTimeoutMS`, `socketTimeoutMS`/`requestTimeoutMS`, `appName`. Если задан TLS-файл/опция без `tls`/`ssl`, TLS включается автоматически; явное `tls=false` с TLS-опциями отклоняется. Пароль и пароль ключа скрыты в `__debugInfo` (`[redacted]`).
+
+```php
+$options = MongoClientOptions::fromUri(
+    'mongodb://app:secret@mongo.internal:27017/appdb'
+    . '?tls=true'
+    . '&tlsCAFile=%2Fetc%2Fssl%2Fmongo-ca.pem'
+    . '&authSource=appdb'
+    . '&authMechanism=SCRAM-SHA-256'
+    . '&serverSelectionTimeoutMS=5000'
+    . '&appName=orders-api',
+);
+$client = new MongoClient($options);
+```
+
+### TLS и аутентификация
+
+- **TLS**: handshake выполняется неблокирующим `stream_socket_enable_crypto()` с ожиданием через event loop и ограничением по `connectTimeout`/`serverSelectionTimeout`. При ошибке проверки сертификата/имени или handshake бросается `TlsException` (наследник `ConnectionException`) с описанием ошибки OpenSSL. По умолчанию `verify_peer=true`, `verify_peer_name=true`, `allow_self_signed=false`, SNI включён, `peer_name` берётся из `host`. Для TLS нужен `ext-openssl`.
+- **SCRAM**: поддерживается `SCRAM-SHA-256` через `saslStart`/`saslContinue` с проверкой nonce, PBKDF2-HMAC-SHA256, client proof и server signature (тест-векторы RFC 7677/5802). `username`/`password` можно задать в конструкторе или в URI; `authSource` — в опциях или URI (по умолчанию БД из пути URI, иначе `admin`). При неверных кредах подключение прерывается `ConnectionException`, пароль не попадает в сообщения/логи.
+
+```php
+// Atlas / managed MongoDB: TLS + SCRAM-SHA-256
+$client = new MongoClient(new MongoClientOptions(
+    host: 'cluster0.example.mongodb.net',
+    username: 'app',
+    password: getenv('MONGO_PASSWORD') ?: '',
+    authSource: 'admin',
+    tls: true,
+    tlsCaFile: '/etc/ssl/certs/atlas-ca.pem',
+    connectTimeout: 5.0,
+    requestTimeout: 30.0,
+    serverSelectionTimeout: 10.0,
+    appName: 'orders-api',
+));
+```
 - [`Database`](src/Database.php) — `collection()`, `command()`, `listCollections()`, `drop()`, `name()`.
 - [`Collection`](src/Collection.php):
   - `insertOne(array $document): ObjectId|string`, `insertMany(list<array>): list<ObjectId|string>` (при отсутствии `_id` генерируется `ObjectId`);
@@ -76,18 +120,31 @@ Loop::run();
 ## Особенности
 
 - Драйвер реализует wire protocol поверх `renesans/event-loop`: операции должны вызываться внутри корутины; несколько корутин могут конкурентно использовать один `MongoClient`, каждая берёт свободное соединение из пула.
-- Аутентификация — только SCRAM-SHA-256 (`saslStart`/`saslContinue`), выполняется при подключении, если задан `username`.
+- Аутентификация — только SCRAM-SHA-256 (`saslStart`/`saslContinue`), выполняется при подключении, если задан `username`. `SCRAM-SHA-1` и `MONGODB-X509`/`PLAIN` не поддерживаются; `authMechanism` в URI допускается только `SCRAM-SHA-256`.
+- TLS-опции читаются при подключении; клиентские сертификаты не перечитываются на лету. Для mTLS используется combined PEM в `tlsCertificateKeyFile`.
+- `tlsAllowInvalidCertificates` отключает только проверку цепочки, а `tlsInsecure` — и цепочку, и имя хоста; оба флага по умолчанию `false` и предназначены только для отладки/тестовых стендов.
 - Для `find` с пустым фильтром используется `stdClass`, чтобы фильтр был корректным пустым BSON-документом.
 - `insertMany()` отправляет `ordered: true`; первая ошибка записи поднимает `CommandException`.
 - `MongoClient::command()` возвращает декодированный BSON-документ как PHP-массив.
 
 ## Тесты
 
-Юнит-тесты BSON/SCRAM: `packages/mongodb/tests/Bson`, `packages/mongodb/tests/Internal`.
-Интеграционные тесты требуют сервис `mongo` из `docker-compose.yml` и переменные `MONGO_HOST`, `MONGO_PORT`, `MONGO_USER`, `MONGO_PASSWORD`.
+Юнит-тесты BSON/SCRAM/URI/TLS-конфига и тесты с локальным fake MongoDB-сервером (SCRAM-SHA-256, TLS handshake, self-signed/hostname mismatch, `tlsAllowInvalidCertificates`/`tlsInsecure`) не требуют внешнего Mongo:
+
+```bash
+php vendor/bin/phpunit packages/mongodb/tests/Bson packages/mongodb/tests/Internal packages/mongodb/tests/MongoClientOptionsTest.php packages/mongodb/tests/MongoClientUriTest.php packages/mongodb/tests/MongoTlsAndScramTest.php
+```
+
+Интеграционные тесты требуют сервис `mongo` из `docker-compose.yml` и переменные `MONGO_HOST`, `MONGO_PORT`, `MONGO_USER`, `MONGO_PASSWORD`; если сервер недоступен, они помечаются как skipped.
 
 ```bash
 docker compose exec -T php ./vendor/bin/phpunit packages/mongodb/tests
 # или из корня
 make test ARGS="--testsuite=MongoDb"
 ```
+
+## Ограничения
+
+- Поддерживается только одиночный `mongodb://host` (без `mongodb+srv://`, нескольких хостов/реплик и DNS seedlist), только SCRAM-SHA-256 (без SCRAM-SHA-1), TLS 1.2/1.3 (TLS 1.0/1.1 и SSL отключены). Для TLS нужен `ext-openssl`.
+- Не поддерживаются изменение TLS-настроек на лету, OCSP-проверка (опция `tlsDisableOCSPEndpointCheck` только принимается), сжатие (`OP_COMPRESSED`), `OP_MSG` document sequence и транзакции MongoDB.
+- Ошибки TLS/handshake/сертификата приходят как `TlsException` (наследник `ConnectionException`, который в свою очередь наследует `MongoException`).

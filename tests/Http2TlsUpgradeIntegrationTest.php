@@ -87,7 +87,7 @@ final class Http2TlsUpgradeIntegrationTest extends TestCase
 
         $csr = openssl_csr_new(['commonName' => 'localhost'], $key, ['digest_alg' => 'sha256']);
 
-        if ($csr === false) {
+        if (!$csr instanceof \OpenSSLCertificateSigningRequest) {
             self::fail('Failed to generate CSR');
         }
 
@@ -349,6 +349,10 @@ final class Http2TlsUpgradeIntegrationTest extends TestCase
         self::assertSame('2.0:/a', $result['parallel']['/a']['body']);
         self::assertSame('2.0', $result['parallel']['/b']['protocol']);
         self::assertSame('2.0:/b', $result['parallel']['/b']['body']);
+        if ($connectionCounts === []) {
+            self::fail('Expected at least one connection count');
+        }
+
         self::assertSame(1, max($connectionCounts));
         self::assertSame(1, min($connectionCounts));
     }

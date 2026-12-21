@@ -1,6 +1,6 @@
 # renesans/migrations
 
-Миграции базы данных для Renesans: журнал применённых миграций, блокировки, откат, dry-run, генерация миграций по diff ORM-схемы и консольные команды.
+Миграции базы данных для Renesans: журнал применённых миграций, блокировки, откат, dry-run, сброс/пересоздание схемы, генерация миграций по diff ORM-схемы, сидеры (`Seeder`) и консольные команды.
 
 Пространство имён: `Renesans\Migrations`.
 
@@ -81,8 +81,17 @@ $rolledBack = $migrator->rollback();
   - `pending(): list<string>`;
   - `migrate(?int $limit = null, bool $dryRun = false)` — `limit = 0` означает все ожидающие, `null` — без ограничения; каждая миграция получает новую партию (batch);
   - `rollback(?int $steps = null, bool $dryRun = false)` — `null` откатывает последнюю партию, `0` возвращает `[]`, иначе — последние `$steps` миграций в обратном порядке;
+  - `install()` — создаёт таблицу журнала миграций, если её нет;
+  - `wipe(): list<string>` — удаляет все пользовательские таблицы/представления в текущей схеме (через [`SchemaWiper`](src/SchemaWiper.php));
+  - `fresh(): array` — `wipe()` + `migrate()` (все миграции заново с batch 1);
+  - `reset(): array` — откатывает все применённые миграции независимо от batch;
+  - `refresh(): array` — `reset()` + `migrate()`; возвращает объединённый список записей со статусами `rolled-back`/`migrated`;
   - `status()` — статусы `pending`, `applied`, `missing`;
   - `getRepository()`, `getLoader()`.
+- [`SchemaWiper`](src/SchemaWiper.php) — удаление всех таблиц и представлений: SQLite (`sqlite_master`, отключает/восстанавливает `foreign_keys`), PostgreSQL (`pg_views`/`pg_matviews`/`pg_tables` с `CASCADE`), MySQL (`information_schema.TABLES`, `SET FOREIGN_KEY_CHECKS = 0/1`); неподдерживаемый драйвер отклоняется `MigrationException`.
+- [`SeederInterface`](src/Seeder/SeederInterface.php), [`Seeder`](src/Seeder/Seeder.php), [`DatabaseSeeder`](src/Seeder/DatabaseSeeder.php) — контракт сидера (`run(): void`) и базовый класс: `dependencies(): list<class-string<SeederInterface>>`, `call(string|array $seeders)`, `log(string $message)`.
+- [`SeederRegistry`](src/Seeder/SeederRegistry.php) — реестр сидеров (`add(instance|class-string)`, `has()`, `all()`, `resolve()`), поддерживает резолвер (в провайдере — через DI-контейнер).
+- [`SeederRunner`](src/Seeder/SeederRunner.php) — топологический запуск сидеров с учётом `dependencies()`, защитой от циклов, пропуском уже запущенных в этом запуске, логированием `Seeding: <class>` / `Seeded: <class>` и пользовательских `log()`; `run(?array $classes = null, ?callable $logger = null): list<class-string>`.
 - [`OrmSchemaDiffer`](src/OrmSchemaDiffer.php) — `diff(bool $dropExtraColumns = false): array{up: list<string>, down: list<string>, warnings: list<string>}` сравнивает метаданные ORM с БД: создаёт отсутствующие таблицы/колонки, по флагу удаляет лишние колонки, отличия типов и nullability и лишние таблицы отдаёт предупреждениями (авто-ALTER типов не генерируется).
 - [`MigrationLock`](src/MigrationLock.php) / [`MigrationLockInterface`](src/MigrationLockInterface.php) — блокировка миграций: `pg_advisory_lock` в PostgreSQL, `GET_LOCK`/`RELEASE_LOCK` в MySQL, файловая блокировка `flock` в остальных драйверах (каталог по умолчанию `sys_get_temp_dir()`).
 
@@ -95,20 +104,89 @@ $rolledBack = $migrator->rollback();
 | `migrate` | `--dry-run`, `--limit=N` | Применить ожидающие миграции |
 | `migrate:rollback` | `--steps=N`, `--dry-run` | Откатить миграции |
 | `migrate:status` | — | Показать статусы миграций |
+| `migrate:install` | — | Создать таблицу журнала миграций |
+| `migrate:fresh` | `--force` | Удалить все таблицы/схему и выполнить все миграции заново |
+| `migrate:reset` | `--force` | Откатить все применённые миграции |
+| `migrate:refresh` | `--force` | Откатить все миграции и выполнить их заново |
 | `migrate:diff` | `--name=schema_diff`, `--dry-run`, `--drop-extra-columns` | Сгенерировать миграцию по diff ORM-схемы |
 | `make:migration <name>` | `--path=DIR` | Создать пустой файл миграции `YmdHis_<snake_name>.php` |
+| `make:seeder <Name>` | `--path=DIR`, `--force` | Создать класс сидера (`user_seeder` → `UserSeeder`, поддерживается `App\\...\\Name`) |
+| `db:seed` | `--class=Class[,Class...]`, `--force` | Запустить сидеры из `seeders.classes` или указанные через `--class` |
+| `migrate:seed` | `--class=...`, `--force` | Псевдоним `db:seed` |
 
-Dry-run поддерживается только для миграций, наследующих `AbstractMigration`.
+`migrate:fresh`, `migrate:reset`, `migrate:refresh`, `db:seed` и `migrate:seed` — разрушительные: при `app.env=production` (или `APP_ENV=production`) без `--force` команда завершается ошибкой с кодом 1. Dry-run поддерживается только для миграций, наследующих `AbstractMigration` и для `migrate`/`migrate:rollback`/`migrate:diff`.
+
+## Сидеры
+
+```php
+<?php
+
+declare(strict_types=1);
+
+use Renesans\Migrations\Seeder\Seeder;
+
+final class UserSeeder extends Seeder
+{
+    public function run(): void
+    {
+        $this->log('Seeding admin user...');
+        // например, через EntityManager из контейнера или фабрики renesans/testing
+    }
+}
+```
+
+Сидер может объявить зависимости и вызывать другие сидеры (повторный запуск в рамках одного
+`run()` пропускается, циклы считаются ошибкой):
+
+```php
+final class DatabaseSeeder extends Seeder
+{
+    public function dependencies(): array
+    {
+        return [RoleSeeder::class];
+    }
+
+    public function run(): void
+    {
+        $this->call(UserSeeder::class);
+    }
+}
+```
+
+Регистрация через конфиг:
+
+```php
+'seeders' => [
+    'classes' => [
+        App\Database\Seeders\DatabaseSeeder::class,
+        App\Database\Seeders\UserSeeder::class,
+    ],
+    'path' => __DIR__ . '/database/seeders',
+],
+```
+
+`seeders.classes` — строка или список class-string (по умолчанию
+`[Renesans\Migrations\Seeder\DatabaseSeeder::class]`); каждый класс должен реализовывать
+`SeederInterface`, иначе провайдер бросит `MigrationException`. Сидеры создаются через
+DI-контейнер (можно внедрять зависимости в конструктор). `seeders.path` используется
+`make:seeder` (по умолчанию `<basePath>/database/seeders`). `SeederRegistry` и `SeederRunner`
+регистрируются как singleton, а команды миграций и сидов добавляются провайдером в
+`console.commands`.
+
+Неподдерживаемый драйвер, пустой `--class`, отсутствующий класс/файл сидера, циклические
+зависимости и отсутствие `SeederRunner` возвращают код 1 и сообщение в stderr.
 
 ## Конфигурация и интеграция
 
-`MigrationServiceProvider` регистрирует `Migrator`, `MigrationLoader`, `MigrationRepository`, `MigrationLock`; для него нужны `ConnectionInterface` (обычно предоставляется `OrmServiceProvider` или провайдером БД) и сервис `EntityManager` для `migrate:diff`.
+`MigrationServiceProvider` регистрирует `Migrator`, `MigrationLoader`, `MigrationRepository`, `MigrationLock`, `SeederRegistry`, `SeederRunner` и добавляет команды в `console.commands`; для него нужны `ConnectionInterface` (обычно предоставляется `OrmServiceProvider` или провайдером БД) и сервис `EntityManager` для `migrate:diff`.
 
 Опции конфигурации (`config`):
 
 - `migrations.paths` — строка или список каталогов/файлов; по умолчанию `basePath('migrations')`, если каталог существует;
 - `migrations.table` — имя таблицы журнала (по умолчанию `migrations`);
-- `migrations.lock_key` — ключ блокировки (по умолчанию `renesans_migrations`, `null` или пустая строка отключают блокировку).
+- `migrations.lock_key` — ключ блокировки (по умолчанию `renesans_migrations`, `null` или пустая строка отключают блокировку);
+- `seeders.classes` — строка или список классов сидеров; по умолчанию `[DatabaseSeeder::class]`;
+- `seeders.path` — каталог для `make:seeder`; по умолчанию `basePath('database/seeders')`.
 
 Пример:
 

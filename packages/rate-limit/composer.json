@@ -2,8 +2,7 @@
     "name": "renesans/rate-limit",
     "description": "Renesans rate limiting algorithms, Redis/in-memory stores and PSR-15 middleware",
     "type": "library",
-    "license": "proprietary",
-    "version": "0.1.0",
+    "license": "MIT",
     "require": {
         "php": "^8.6",
         "psr/http-message": "^2.0",
@@ -21,5 +20,11 @@
         "psr-4": {
             "Renesans\\RateLimit\\Tests\\": "tests/"
         }
+    },
+    "suggest": {
+        "renesans/application": "RateLimitServiceProvider — опциональная интеграция с Application/ServiceProviderInterface",
+        "renesans/auth": "Опциональная интеграция UserOrIpKeyResolver с Renesans\\Auth\\AuthContext (проверяется через class_exists)",
+        "renesans/auth-storage": "Опциональное SQL-хранилище DatabaseRateLimitStore (класс выбирается по имени и проверяется через class_exists); обратная зависимость auth-storage -> rate-limit исключает require",
+        "renesans/di": "RateLimitServiceProvider типизирует контейнер через Renesans\\DI\\Container"
     }
 }

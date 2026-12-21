@@ -271,7 +271,7 @@ final class FuzzSecurityTest extends OAuthTestCase
         }
 
         $hmacConfused = new JwtManager(
-            new HmacKey('secret'),
+            new HmacKey('hmac-confusion-secret-0123456789abcdef'),
             new JwtOptions(algorithm: Algorithm::HS256, clock: $this->clock()),
         )->issue(['sub' => 'user-1', 'exp' => $this->now + 300]);
         try {

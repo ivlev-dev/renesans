@@ -545,6 +545,50 @@ final class EventDispatcherTest extends TestCase
 
         self::assertSame(['high', 'low'], $calls);
     }
+
+    #[Test]
+    public function implementsPsr14DispatcherAndListenerProviderAndStopsPsrStoppableEvents(): void
+    {
+        $dispatcher = new EventDispatcher();
+
+        self::assertInstanceOf(\Psr\EventDispatcher\EventDispatcherInterface::class, $dispatcher);
+        self::assertInstanceOf(\Psr\EventDispatcher\ListenerProviderInterface::class, $dispatcher);
+        self::assertInstanceOf(\Renesans\Events\EventDispatcherInterface::class, $dispatcher);
+        self::assertInstanceOf(\Renesans\Events\ListenerProviderInterface::class, $dispatcher);
+        self::assertInstanceOf(
+            \Psr\EventDispatcher\StoppableEventInterface::class,
+            new NamedEvent('psr.event'),
+        );
+
+        $calls = [];
+        $dispatcher->listen(PsrOnlyStoppableEvent::class, static function (PsrOnlyStoppableEvent $event) use (&$calls): void {
+            $calls[] = 'high';
+            $event->stopPropagation();
+        }, 10);
+        $dispatcher->listen(PsrOnlyStoppableEvent::class, static function () use (&$calls): void {
+            $calls[] = 'low';
+        }, 0);
+
+        $event = new PsrOnlyStoppableEvent();
+        $psrDispatcher = $dispatcher;
+        $result = $psrDispatcher->dispatch($event);
+
+        self::assertSame($event, $result);
+        self::assertSame(['high'], $calls);
+        self::assertTrue($event->isPropagationStopped());
+
+        $provider = $dispatcher;
+        $plain = new PlainEvent();
+        $infected = static function (PlainEvent $e) use (&$calls): void {
+            $calls[] = 'provider:' . $e->value;
+        };
+        $dispatcher->listen(PlainEvent::class, $infected);
+        $listeners = \iterator_to_array($provider->getListenersForEvent($plain));
+
+        self::assertCount(1, $listeners);
+        $listeners[0]($plain);
+        self::assertSame(['high', 'provider:0'], $calls);
+    }
 }
 
 final class TestSubscriber implements EventSubscriberInterface
@@ -619,6 +663,21 @@ final class CustomNamedEvent extends ParentEvent implements DomainEventInterface
 final class PlainEvent
 {
     public int $value = 0;
+}
+
+final class PsrOnlyStoppableEvent implements \Psr\EventDispatcher\StoppableEventInterface
+{
+    private bool $stopped = false;
+
+    public function isPropagationStopped(): bool
+    {
+        return $this->stopped;
+    }
+
+    public function stopPropagation(): void
+    {
+        $this->stopped = true;
+    }
 }
 
 final class StatefulListenerFixture

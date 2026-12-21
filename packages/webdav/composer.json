@@ -2,11 +2,12 @@
     "name": "renesans/webdav",
     "description": "Renesans WebDAV Class 2 server with pluggable storage, property and lock backends",
     "type": "library",
-    "license": "proprietary",
-    "version": "0.1.0",
+    "license": "MIT",
     "require": {
         "php": "^8.6",
         "ext-dom": "*",
+        "ext-libxml": "*",
+        "ext-xml": "*",
         "psr/http-message": "^2.0",
         "psr/http-server-handler": "^1.0",
         "renesans/http-message": "^0.1.0"

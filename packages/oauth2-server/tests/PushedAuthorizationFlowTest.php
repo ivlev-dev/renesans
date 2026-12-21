@@ -286,6 +286,53 @@ final class PushedAuthorizationFlowTest extends OAuthTestCase
     }
 
     #[Test]
+    public function pushedAuthorizationEndpointRequiresExplicitPkceMethodAndPlainIsDisabledByDefault(): void
+    {
+        [$server] = $this->parServer();
+        $endpoint = $server->pushedAuthorizationEndpoint();
+        $verifier = str_repeat('p', 48);
+        $base = [
+            'response_type' => 'code',
+            'redirect_uri' => 'https://client.example/callback',
+            'scope' => 'openid',
+        ];
+
+        $missingMethod = $endpoint->handle($this->tokenRequest(
+            $base + ['code_challenge' => $verifier],
+            'web-app',
+            'app-secret',
+        ));
+        self::assertSame(400, $missingMethod->getStatusCode());
+        self::assertSame('invalid_request', $this->decodeJson($missingMethod)['error']);
+
+        $plainDefault = $endpoint->handle($this->tokenRequest(
+            $base + ['code_challenge' => $verifier, 'code_challenge_method' => 'plain'],
+            'web-app',
+            'app-secret',
+        ));
+        self::assertSame(400, $plainDefault->getStatusCode());
+        self::assertSame('invalid_request', $this->decodeJson($plainDefault)['error']);
+
+        $s256 = $endpoint->handle($this->tokenRequest(
+            $base + [
+                'code_challenge' => Pkce::challengeFromVerifier(str_repeat('v', 64)),
+                'code_challenge_method' => 'S256',
+            ],
+            'web-app',
+            'app-secret',
+        ));
+        self::assertSame(201, $s256->getStatusCode());
+
+        [$permissiveServer] = $this->parServer(['allowPlainPkce' => true]);
+        $plainAllowed = $permissiveServer->pushedAuthorizationEndpoint()->handle($this->tokenRequest(
+            $base + ['code_challenge' => $verifier, 'code_challenge_method' => 'plain'],
+            'web-app',
+            'app-secret',
+        ));
+        self::assertSame(201, $plainAllowed->getStatusCode());
+    }
+
+    #[Test]
     public function requirePushedAuthorizationRequestsIsEnforcedForClientAndServer(): void
     {
         [$server, , $auth] = $this->parServer();

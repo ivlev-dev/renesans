@@ -13,7 +13,6 @@ use Renesans\Cache\Store\FileStore;
 use Renesans\Cache\Store\MemoryStore;
 use Renesans\Cache\Store\RedisStore;
 use Renesans\Cache\Store\StoreInterface;
-use Renesans\DI\Container;
 use Renesans\Redis\RedisClient;
 use Renesans\Redis\RedisOptions;
 use Renesans\Redis\RedisPoolOptions;
@@ -126,7 +125,28 @@ final class CacheServiceProvider implements ServiceProviderInterface
             $namespace = $config['namespace'];
         }
 
-        return new FileStore($path, $namespace);
+        $allowedClasses = self::allowedClasses($config, $name);
+
+        return new FileStore($path, $namespace, allowedClasses: $allowedClasses);
+    }
+
+    /**
+     * @param array<array-key, mixed> $config
+     * @return array<array-key, mixed>
+     */
+    private static function allowedClasses(array $config, string $name): array
+    {
+        if (!array_key_exists('allowed_classes', $config)) {
+            return [];
+        }
+
+        $allowedClasses = $config['allowed_classes'];
+
+        if (!is_array($allowedClasses)) {
+            throw new CacheException(sprintf("Cache store '%s' allowed_classes must be an array", $name));
+        }
+
+        return $allowedClasses;
     }
 
     /**
@@ -135,6 +155,7 @@ final class CacheServiceProvider implements ServiceProviderInterface
     private static function buildRedisStore(Application $app, array $config, string $prefix, string $name): RedisStore
     {
         $storePrefix = $prefix;
+        $allowedClasses = self::allowedClasses($config, $name);
 
         if (array_key_exists('prefix', $config)) {
             if (!is_string($config['prefix'])) {
@@ -160,13 +181,13 @@ final class CacheServiceProvider implements ServiceProviderInterface
                 $client->close();
             });
 
-            return new RedisStore($client, $storePrefix);
+            return new RedisStore($client, $storePrefix, $allowedClasses);
         }
 
         $client = self::resolveRegisteredRedisClient($app);
 
         if ($client !== null) {
-            return new RedisStore($client, $storePrefix);
+            return new RedisStore($client, $storePrefix, $allowedClasses);
         }
 
         $rootConfig = $app->getConfig()->get('redis');
@@ -185,7 +206,7 @@ final class CacheServiceProvider implements ServiceProviderInterface
                 $client->close();
             });
 
-            return new RedisStore($client, $storePrefix);
+            return new RedisStore($client, $storePrefix, $allowedClasses);
         }
 
         throw new CacheException(
@@ -294,7 +315,7 @@ final class CacheServiceProvider implements ServiceProviderInterface
     {
         $container = $app->getContainer();
 
-        if (!self::isRegistered($container, RedisClient::class)) {
+        if (!$container->isRegistered(RedisClient::class)) {
             return null;
         }
 
@@ -309,30 +330,5 @@ final class CacheServiceProvider implements ServiceProviderInterface
         }
 
         return $client;
-    }
-
-    private static function isRegistered(Container $container, string $id): bool
-    {
-        $check = \Closure::bind(
-            static function (Container $container, string $id): bool {
-                $visited = [];
-                $current = $id;
-
-                while (isset($container->aliases[$current])) {
-                    if (isset($visited[$current])) {
-                        return false;
-                    }
-
-                    $visited[$current] = true;
-                    $current = $container->aliases[$current];
-                }
-
-                return array_key_exists($current, $container->values) || isset($container->definitions[$current]);
-            },
-            null,
-            Container::class,
-        );
-
-        return $check($container, $id);
     }
 }

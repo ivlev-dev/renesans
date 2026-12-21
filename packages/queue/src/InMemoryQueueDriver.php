@@ -7,7 +7,7 @@ namespace Renesans\Queue;
 use InvalidArgumentException;
 use Renesans\Queue\Exception\QueueDriverException;
 
-final class InMemoryQueueDriver implements QueueDriverInterface
+final class InMemoryQueueDriver implements QueueDriverInterface, FailedJobRetryInterface
 {
     private readonly QueueOptions $options;
 
@@ -179,6 +179,52 @@ final class InMemoryQueueDriver implements QueueDriverInterface
         unset($this->failed[$key]);
 
         return $count;
+    }
+
+    public function retryFailed(string $queue, ?string $id = null): int
+    {
+        if ($id !== null && trim($id) === '') {
+            throw new InvalidArgumentException('Failed job id must not be empty');
+        }
+
+        $key = $this->options->deadLetterQueue($this->options->originalQueue($queue));
+        $failed = $this->failed[$key] ?? [];
+
+        if ($failed === []) {
+            return 0;
+        }
+
+        $remaining = [];
+        $retried = 0;
+
+        foreach ($failed as $job) {
+            if ($id !== null && $job->id !== $id) {
+                $remaining[] = $job;
+                continue;
+            }
+
+            $targetQueue = $this->options->originalQueue($job->queue);
+            $message = new QueueMessage(
+                id: $job->id,
+                queue: $targetQueue,
+                jobClass: $job->jobClass,
+                payload: $job->payload,
+                attempts: 0,
+                maxAttempts: $job->maxAttempts,
+                availableAt: $this->clock->now(),
+                createdAt: $job->createdAt > 0 ? $job->createdAt : time(),
+            );
+            $this->queues[$targetQueue][$message->id] = [$message, 0];
+            $retried++;
+        }
+
+        if ($remaining === []) {
+            unset($this->failed[$key]);
+        } else {
+            $this->failed[$key] = $remaining;
+        }
+
+        return $retried;
     }
 
     /**

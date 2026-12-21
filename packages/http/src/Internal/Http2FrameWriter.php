@@ -202,10 +202,43 @@ final class Http2FrameWriter
             return;
         }
 
+        $this->writeWindowUpdates([$streamId => $increment]);
+    }
+
+    /**
+     * @param array<int, int> $updates streamId => increment
+     */
+    public function writeWindowUpdates(array $updates): void
+    {
+        $hasUpdates = false;
+
+        foreach ($updates as $increment) {
+            if ($increment > 0) {
+                $hasUpdates = true;
+
+                break;
+            }
+        }
+
+        if (!$hasUpdates) {
+            return;
+        }
+
         $this->lockHeaders();
 
         try {
-            $this->appendEncoded(FrameType::WINDOW_UPDATE->value, 0, $streamId, \pack('N', $increment));
+            foreach ($updates as $streamId => $increment) {
+                if ($increment <= 0) {
+                    continue;
+                }
+
+                $this->appendEncoded(
+                    FrameType::WINDOW_UPDATE->value,
+                    0,
+                    $streamId,
+                    \pack('N', $increment),
+                );
+            }
         } finally {
             $this->unlockHeaders();
         }

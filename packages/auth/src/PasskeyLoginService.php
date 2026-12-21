@@ -5,8 +5,13 @@ declare(strict_types=1);
 namespace Renesans\Auth;
 
 use Psr\Http\Message\ServerRequestInterface;
+use Renesans\Auth\Audit\AuditAction;
+use Renesans\Auth\Audit\AuditLogInterface;
+use Renesans\Auth\Audit\AuditOutcome;
+use Renesans\Auth\Audit\AuditTrail;
 use Renesans\WebAuthn\AuthenticationOptions;
 use Renesans\WebAuthn\AuthenticationResponse;
+use Renesans\WebAuthn\CredentialStoreInterface;
 use Renesans\WebAuthn\RegistrationOptions;
 use Renesans\WebAuthn\RegistrationResponse;
 use Renesans\WebAuthn\RegisteredCredential;
@@ -19,13 +24,18 @@ class PasskeyLoginService
      */
     private readonly \Closure $clock;
 
+    private readonly AuditTrail $audit;
+
     public function __construct(
         protected readonly WebAuthnManager $webauthn,
         protected readonly UserProviderInterface $provider,
         protected readonly AuthManager $authManager,
         ?\Closure $clock = null,
+        private readonly ?CredentialStoreInterface $credentialStore = null,
+        AuditLogInterface|AuditTrail|null $audit = null,
     ) {
         $this->clock = $clock ?? static fn (): int => time();
+        $this->audit = AuditTrail::resolve($audit, $this->clock);
     }
 
     /**
@@ -74,8 +84,32 @@ class PasskeyLoginService
 
     public function finishRegistration(RegistrationResponse $response): RegisteredCredential
     {
-        $credential = $this->webauthn->finishRegistration($response);
-        $this->requireUser($credential->userId);
+        try {
+            $credential = $this->webauthn->finishRegistration($response);
+            $this->requireUser($credential->userId);
+        } catch (\Throwable $exception) {
+            $this->audit->record(
+                AuditAction::WEBAUTHN_REGISTRATION_FAILED,
+                AuditOutcome::FAILURE,
+                actorType: AuditAction::ACTOR_ANONYMOUS,
+                resource: 'passkey',
+                metadata: ['reason' => $exception::class],
+            );
+
+            throw $exception;
+        }
+
+        $this->audit->record(
+            AuditAction::WEBAUTHN_REGISTERED,
+            AuditOutcome::SUCCESS,
+            actorId: $credential->userId,
+            actorType: AuditAction::ACTOR_USER,
+            resource: 'passkey:' . $credential->credentialId,
+            metadata: [
+                'credential_id' => $credential->credentialId,
+                'user_id' => $credential->userId,
+            ],
+        );
 
         return $credential;
     }
@@ -107,16 +141,93 @@ class PasskeyLoginService
         AuthenticationResponse $response,
         bool $remember = false,
     ): PasskeyAuthenticationResult {
-        $authenticated = $this->webauthn->finishAuthentication($response);
-        $user = $this->provider->retrieveById($authenticated->userId);
+        try {
+            $authenticated = $this->webauthn->finishAuthentication($response);
+            $user = $this->provider->retrieveById($authenticated->userId);
 
-        if ($user === null) {
-            throw new PasskeyException('User for passkey credential not found.');
+            if ($user === null) {
+                throw new PasskeyException('User for passkey credential not found.');
+            }
+        } catch (\Throwable $exception) {
+            $this->audit->record(
+                AuditAction::WEBAUTHN_AUTH_FAILED,
+                AuditOutcome::FAILURE,
+                actorType: AuditAction::ACTOR_ANONYMOUS,
+                request: $request,
+                resource: 'passkey',
+                metadata: ['reason' => $exception::class],
+            );
+
+            throw $exception;
         }
 
-        $this->authManager->login($request, $user, $remember);
+        $this->audit->record(
+            AuditAction::WEBAUTHN_AUTHENTICATED,
+            AuditOutcome::SUCCESS,
+            actorId: $user->getAuthIdentifier(),
+            actorType: AuditAction::ACTOR_USER,
+            request: $request,
+            resource: 'passkey:' . $authenticated->credential->credentialId,
+            metadata: [
+                'credential_id' => $authenticated->credential->credentialId,
+                'user_id' => $user->getAuthIdentifier(),
+            ],
+        );
+
+        $this->authManager->login($request, $user, $remember, 'passkey');
 
         return new PasskeyAuthenticationResult($authenticated, $user, $remember);
+    }
+
+    public function removePasskey(string $credentialId, ?string $userId = null): bool
+    {
+        if ($this->credentialStore === null) {
+            throw new PasskeyException('Credential store is not configured for passkey removal.');
+        }
+
+        if ($credentialId === '' || str_contains($credentialId, "\0")) {
+            throw new PasskeyException('Credential id must be a non-empty string without null bytes.');
+        }
+
+        $credential = $this->credentialStore->findByCredentialId($credentialId);
+
+        if ($credential === null) {
+            $this->audit->record(
+                AuditAction::WEBAUTHN_REMOVE_FAILED,
+                AuditOutcome::FAILURE,
+                actorId: $userId,
+                actorType: $userId !== null ? AuditAction::ACTOR_USER : AuditAction::ACTOR_SYSTEM,
+                resource: 'passkey:' . $credentialId,
+                metadata: ['credential_id' => $credentialId, 'reason' => 'not_found'],
+            );
+
+            return false;
+        }
+
+        if ($userId !== null && $credential->userId !== $userId) {
+            $this->audit->record(
+                AuditAction::WEBAUTHN_REMOVE_FAILED,
+                AuditOutcome::DENIED,
+                actorId: $userId,
+                actorType: AuditAction::ACTOR_USER,
+                resource: 'passkey:' . $credentialId,
+                metadata: ['credential_id' => $credentialId, 'reason' => 'user_mismatch'],
+            );
+
+            return false;
+        }
+
+        $this->credentialStore->delete($credentialId);
+        $this->audit->record(
+            AuditAction::WEBAUTHN_REMOVED,
+            AuditOutcome::SUCCESS,
+            actorId: $credential->userId,
+            actorType: AuditAction::ACTOR_USER,
+            resource: 'passkey:' . $credentialId,
+            metadata: ['credential_id' => $credentialId, 'user_id' => $credential->userId],
+        );
+
+        return true;
     }
 
     /**

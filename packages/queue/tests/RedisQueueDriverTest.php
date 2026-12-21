@@ -334,6 +334,51 @@ final class RedisQueueDriverTest extends RedisQueueTestCase
     }
 
     #[Test]
+    public function retriesFailedJobsByIdAndAll(): void
+    {
+        $driver = $this->createDriver();
+
+        $this->runCoroutine(static function () use ($driver): void {
+            foreach (['failed-1', 'failed-2'] as $id) {
+                $driver->push(new \Renesans\Queue\QueueMessage(
+                    id: $id,
+                    queue: 'default',
+                    jobClass: 'test.job',
+                    payload: ['id' => $id],
+                    availableAt: 1000,
+                    createdAt: 1000,
+                ));
+                $reserved = $driver->reserve('default', 1000, 30);
+                self::assertNotNull($reserved);
+                $driver->fail($reserved->message, 1020, \RuntimeException::class, 'boom');
+            }
+
+            self::assertCount(2, $driver->failedJobs('default'));
+            self::assertSame(1, $driver->retryFailed('default', 'failed-1'));
+            self::assertCount(1, $driver->failedJobs('default'));
+            self::assertSame(1, $driver->size('default'));
+            self::assertSame(0, $driver->retryFailed('default', 'missing'));
+
+            $reserved = $driver->reserve('default', 1020, 30);
+            self::assertNotNull($reserved);
+            self::assertSame('failed-1', $reserved->message->id);
+            self::assertSame(['id' => 'failed-1'], $reserved->message->payload);
+            self::assertSame(1, $reserved->message->attempts);
+            $driver->ack($reserved->message);
+
+            self::assertSame(1, $driver->retryFailed('default'));
+            self::assertSame([], $driver->failedJobs('default'));
+            self::assertSame(1, $driver->size('default'));
+
+            $second = $driver->reserve('default', 1020, 30);
+            self::assertNotNull($second);
+            self::assertSame('failed-2', $second->message->id);
+            $driver->ack($second->message);
+            self::assertSame(0, $driver->size('default'));
+        });
+    }
+
+    #[Test]
     public function workerIntegrationRetriesAndDeadLettersOnRedis(): void
     {
         $clock = new FakeClock(1000);

@@ -2,12 +2,12 @@
     "name": "renesans/mongodb",
     "description": "Renesans asynchronous pure PHP MongoDB driver",
     "type": "library",
-    "license": "proprietary",
-    "version": "0.1.0",
+    "license": "MIT",
     "require": {
         "php": "^8.6",
         "renesans/coroutine": "^0.1.0",
-        "renesans/event-loop": "^0.1.0"
+        "renesans/event-loop": "^0.1.0",
+        "ext-openssl": "*"
     },
     "autoload": {
         "psr-4": {
@@ -18,5 +18,6 @@
         "psr-4": {
             "Renesans\\MongoDb\\Tests\\": "tests/"
         }
-    }
+    },
+    "suggest": {}
 }

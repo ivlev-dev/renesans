@@ -225,6 +225,62 @@ $stack = new MiddlewareDispatcher([
 
 Nonce из `SecurityHeadersMiddleware::nonceFromRequest($request)` можно использовать при рендере HTML/JSONP в handler-е или в шаблонах.
 
+## Сервис-провайдер
+
+[`SecurityServiceProvider`](src/SecurityServiceProvider.php) собирает `TrustedProxies`, `ClientIpResolver`, `SecurityHeadersOptions`, `SecurityHeadersMiddleware` и `ClientIpRateLimitKeyResolver` из секции `security`. Провайдер ленив (валидация прокси/заголовков и построение middleware выполняются при `get()`) и уважает готовые сервисы контейнера или объекты в `security.trusted_proxies`, `security.client_ip_resolver`, `security.options`, `security.middleware`, `security.rate_limit_key_resolver`.
+
+```php
+<?php
+
+declare(strict_types=1);
+
+use Renesans\Application\Application;
+use Renesans\Config\Config;
+use Renesans\Config\Env;
+use Renesans\Security\SecurityHeadersMiddleware;
+use Renesans\Security\SecurityServiceProvider;
+
+$app = new Application(__DIR__, new Config([
+    'security' => [
+        'trusted_proxies' => ['10.0.0.0/8', '::1'],
+        'excluded_proxies' => ['10.10.0.0/16'],
+        'csp' => 'strict', // 'strict' | 'default' | header-строка | ContentSecurityPolicy | массив директив | false/null
+        'csp_nonce_directives' => ['script-src', 'style-src'],
+        'hsts' => true,
+        'hsts_max_age' => 31536000,
+        'hsts_include_subdomains' => true,
+        'hsts_preload' => false,
+        'hsts_always' => false,
+        'x_content_type_options' => true,
+        'frame_options' => 'DENY',
+        'referrer_policy' => 'strict-origin-when-cross-origin',
+        'permissions_policy' => [
+            'camera' => '',
+            'geolocation' => ['self'],
+            'fullscreen' => '*',
+        ],
+        'cross_origin_opener_policy' => 'same-origin',
+        'cross_origin_embedder_policy' => null,
+        'cross_origin_resource_policy' => 'same-origin',
+        'xss_protection' => '0',
+        'remove_server_header' => true,
+        'remove_powered_by' => true,
+        'custom_headers' => ['X-Custom' => 'value'],
+        'override_existing' => false,
+    ],
+]), new Env());
+
+$app->register(new SecurityServiceProvider());
+$app->boot();
+
+$middleware = $app->get(SecurityHeadersMiddleware::class);
+```
+
+- `security.trusted_proxies` также принимает готовый `TrustedProxies`. Если ключ отсутствует, список прокси берётся из `rate_limit.trusted_proxies` / `rate_limits.trusted_proxies` / `auth.rate_limits.trusted_proxies`, затем пустой. `excluded_proxies` (алиас `trusted_proxies_excluded`) — исключения для `TrustedProxies`.
+- `csp`: `'strict'` (`CspBuilder::strict()`), `'default'` (`CspBuilder::default()`), `true` (= strict), `false`/`null` (выключен), готовая `ContentSecurityPolicy`, строка заголовка или массив директив. `permissions_policy`: готовая `PermissionsPolicy`, строка заголовка, массив фич или `false`/`null`.
+- Булевы ключи (`hsts*`, `x_content_type_options`, `remove_server_header`, `remove_powered_by`, `override_existing`), enum-строки (`frame_options`, `referrer_policy`, `cross_origin_*_policy`, `xss_protection`) и `custom_headers`/`csp_nonce_directives` валидируются `SecurityException` (`InvalidSecurityHeaderException`/`InvalidProxyException` для значений заголовков и прокси).
+- Регистрируются `TrustedProxies::class`, `ClientIpResolver::class`, `SecurityHeadersOptions::class`, `SecurityHeadersMiddleware::class`, `ClientIpRateLimitKeyResolver::class` (синглтоны). Для провайдера требуются `renesans/application`, `renesans/config` и `renesans/di`.
+
 ## Fuzz и conformance
 
 `packages/security/tests/FuzzConformanceTest.php` содержит детерминированный fuzz-набор (фиксированные seed и корпус мутаций: битовые/байтовые вставки, удаления, дублирование, усечение, переполнения, интересные символы) для публичных парсеров:

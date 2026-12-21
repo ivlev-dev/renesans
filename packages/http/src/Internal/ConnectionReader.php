@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace Renesans\Http\Internal;
 
+use InvalidArgumentException;
 use Renesans\Server\Connection;
+use Renesans\Server\Exception\TimeoutException;
 use RuntimeException;
 
 final class ConnectionReader
@@ -42,10 +44,28 @@ final class ConnectionReader
         return $data;
     }
 
-    public function peekPrefix(string $prefix, float $timeout = 0.0): bool
+    /**
+     * Waits until at least one byte is available in the internal buffer.
+     *
+     * Passing a null timeout uses the connection/server default timeout,
+     * while an explicit 0.0 disables the timeout.
+     */
+    public function waitForData(?float $timeout = null, ?int $deadline = null): bool
     {
-        $waitForFirstData = $this->offset === \strlen($this->buffer) && !$this->eof;
-        $filled = false;
+        if ($this->offset < \strlen($this->buffer)) {
+            return true;
+        }
+
+        if ($this->eof) {
+            return false;
+        }
+
+        return $this->fill($this->resolveDeadline($timeout, $deadline), $timeout);
+    }
+
+    public function peekPrefix(string $prefix, ?float $timeout = null, ?int $deadline = null): bool
+    {
+        $deadline = $this->resolveDeadline($timeout, $deadline);
         $prefixLength = \strlen($prefix);
 
         while (true) {
@@ -64,19 +84,20 @@ final class ConnectionReader
                 return false;
             }
 
-            $this->fill($waitForFirstData && !$filled ? $timeout : 0.0);
-            $filled = true;
+            $this->fill($deadline, $timeout);
         }
     }
 
-    public function readUpTo(int $maxLength): string
+    public function readUpTo(int $maxLength, ?float $timeout = null, ?int $deadline = null): string
     {
         if ($maxLength < 1) {
             return '';
         }
 
+        $deadline = $this->resolveDeadline($timeout, $deadline);
+
         while ($this->offset === \strlen($this->buffer) && !$this->eof) {
-            $this->fill(0.0);
+            $this->fill($deadline, $timeout);
         }
 
         $available = \strlen($this->buffer) - $this->offset;
@@ -101,10 +122,9 @@ final class ConnectionReader
         return $data;
     }
 
-    public function readLine(int $maxBytes, int $tooLongStatus, float $timeout = 0.0): ?string
+    public function readLine(int $maxBytes, int $tooLongStatus, ?float $timeout = null, ?int $deadline = null): ?string
     {
-        $waitForFirstData = $this->offset === \strlen($this->buffer);
-        $filled = false;
+        $deadline = $this->resolveDeadline($timeout, $deadline);
 
         while (true) {
             $available = \strlen($this->buffer) - $this->offset;
@@ -156,15 +176,13 @@ final class ConnectionReader
                 return $line;
             }
 
-            $this->fill($waitForFirstData && !$filled ? $timeout : 0.0);
-            $filled = true;
+            $this->fill($deadline, $timeout);
         }
     }
 
-    public function readHeaderBlock(int $maxBytes, int $tooLongStatus, float $timeout = 0.0): string
+    public function readHeaderBlock(int $maxBytes, int $tooLongStatus, ?float $timeout = null, ?int $deadline = null): string
     {
-        $waitForFirstData = $this->offset === \strlen($this->buffer);
-        $filled = false;
+        $deadline = $this->resolveDeadline($timeout, $deadline);
 
         while (true) {
             $available = \strlen($this->buffer) - $this->offset;
@@ -175,8 +193,7 @@ final class ConnectionReader
                         throw new HttpException(400, 'Unexpected end of headers');
                     }
 
-                    $this->fill($waitForFirstData && !$filled ? $timeout : 0.0);
-                    $filled = true;
+                    $this->fill($deadline, $timeout);
                     continue;
                 }
 
@@ -220,16 +237,23 @@ final class ConnectionReader
                 throw new HttpException(400, 'Unexpected end of headers');
             }
 
-            $this->fill($waitForFirstData && !$filled ? $timeout : 0.0);
-            $filled = true;
+            $this->fill($deadline, $timeout);
         }
     }
 
     /**
      * @return list<string>
      */
-    public function readHeaderLines(int $maxLineBytes, int $maxTotalBytes, int $maxCount, int $tooLongStatus, float $timeout = 0.0): array
-    {
+    public function readHeaderLines(
+        int $maxLineBytes,
+        int $maxTotalBytes,
+        int $maxCount,
+        int $tooLongStatus,
+        ?float $timeout = null,
+        ?int $deadline = null,
+    ): array {
+        $deadline = $this->resolveDeadline($timeout, $deadline);
+
         if ($this->offset > 0) {
             $this->buffer = $this->offset >= \strlen($this->buffer)
                 ? ''
@@ -241,8 +265,6 @@ final class ConnectionReader
         $scan = 0;
         $totalBytes = 0;
         $count = 0;
-        $waitForFirstData = $this->buffer === '';
-        $filled = false;
 
         while (true) {
             $bufferLength = \strlen($this->buffer);
@@ -296,20 +318,19 @@ final class ConnectionReader
                 throw new HttpException(400, 'Unexpected end of headers');
             }
 
-            $this->fill($waitForFirstData && !$filled ? $timeout : 0.0);
-            $filled = true;
+            $this->fill($deadline, $timeout);
         }
     }
 
-    public function readExact(int $length, float $timeout = 0.0): string
+    public function readExact(int $length, ?float $timeout = null, ?int $deadline = null): string
     {
         if ($length === 0) {
             return '';
         }
 
+        $deadline = $this->resolveDeadline($timeout, $deadline);
         $result = '';
         $remaining = $length;
-        $waitForFirstData = $this->offset === \strlen($this->buffer) && !$this->eof;
 
         while ($remaining > 0) {
             $available = \strlen($this->buffer) - $this->offset;
@@ -333,12 +354,7 @@ final class ConnectionReader
                 throw new HttpException(400, 'Unexpected end of request body');
             }
 
-            $waitTimeout = $waitForFirstData ? $timeout : 0.0;
-            $received = $this->fill($waitTimeout);
-
-            if ($received) {
-                $waitForFirstData = false;
-            }
+            $this->fill($deadline, $timeout);
         }
 
         return $result;
@@ -347,10 +363,10 @@ final class ConnectionReader
     /**
      * @param resource $target
      */
-    public function readInto(int $length, mixed $target, float $timeout = 0.0): void
+    public function readInto(int $length, mixed $target, ?float $timeout = null, ?int $deadline = null): void
     {
+        $deadline = $this->resolveDeadline($timeout, $deadline);
         $remaining = $length;
-        $waitForFirstData = $this->offset === \strlen($this->buffer) && !$this->eof;
 
         while ($remaining > 0) {
             $available = \strlen($this->buffer) - $this->offset;
@@ -376,18 +392,56 @@ final class ConnectionReader
                 throw new HttpException(400, 'Unexpected end of request body');
             }
 
-            $waitTimeout = $waitForFirstData ? $timeout : 0.0;
-            $received = $this->fill($waitTimeout);
-
-            if ($received) {
-                $waitForFirstData = false;
-            }
+            $this->fill($deadline, $timeout);
         }
     }
 
-    private function fill(float $timeout): bool
+    /**
+     * Resolves nullable timeout semantics:
+     * - null timeout and no deadline: use the connection/server default;
+     * - explicit 0.0: disable the timeout;
+     * - positive timeout: one absolute deadline for the whole operation.
+     */
+    private function resolveDeadline(?float $timeout, ?int $deadline): ?int
     {
-        $data = $this->connection->read($this->chunkSize, $timeout);
+        if ($deadline !== null) {
+            return $deadline;
+        }
+
+        if ($timeout === null) {
+            return null;
+        }
+
+        if (!\is_finite($timeout) || $timeout < 0.0) {
+            throw new InvalidArgumentException('Timeout must be a finite non-negative number');
+        }
+
+        if ($timeout === 0.0) {
+            return null;
+        }
+
+        return \hrtime(true) + (int) ($timeout * 1_000_000_000);
+    }
+
+    private function fill(?int $deadline, ?float $timeout): bool
+    {
+        if ($deadline !== null) {
+            $remaining = $deadline - \hrtime(true);
+
+            if ($remaining <= 0) {
+                throw new TimeoutException('Read timed out');
+            }
+
+            $readTimeout = $remaining / 1_000_000_000;
+        } else {
+            if ($timeout !== null && (!\is_finite($timeout) || $timeout < 0.0)) {
+                throw new InvalidArgumentException('Timeout must be a finite non-negative number');
+            }
+
+            $readTimeout = $timeout;
+        }
+
+        $data = $this->connection->read($this->chunkSize, $readTimeout);
 
         if ($data === '') {
             $this->eof = true;

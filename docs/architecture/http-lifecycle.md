@@ -43,6 +43,9 @@ sequenceDiagram
 
 Особенности HTTP/1.1:
 
+- каждый запрос на keep-alive-соединении выполняется в отдельном `RequestScopeInterface::run()`
+  (в `HttpKernel` — `Container::withScope()`), scope освобождается после отправки ответа, в том числе
+  при ошибке; один и тот же `Scoped`-сервис не переиспользуется между запросами;
 - keep-alive, pipelining с ответами в порядке запросов, `Expect: 100-continue`, `Content-Length` и
   chunked-тела, HTTP/1.0 только с явным keep-alive;
 - лимиты `maxRequestLineBytes` (414), `maxHeaderBytes`/`maxHeaderCount` (431), `maxBodyBytes` (413),
@@ -80,6 +83,8 @@ sequenceDiagram
 
 HTTP/2 поддерживает:
 
+- отдельный request scope на каждый stream (включая stream 1 после h2c `Upgrade` и pushed-потоки):
+  `Scoped`-сервисы изолированы между параллельными потоками и освобождаются после завершения потока;
 - h2c prior knowledge (`PRI * HTTP/2.0...`), `Upgrade: h2c` (с `HTTP2-Settings`) и HTTPS с ALPN `h2`;
 - фреймы `HEADERS`/`CONTINUATION`/`DATA`/`SETTINGS`/`PING`/`WINDOW_UPDATE`/`RST_STREAM`/`GOAWAY`;
 - строгую валидацию заголовков (`RequestHeaderValidator`): псевдозаголовки, запрет
@@ -114,8 +119,14 @@ flowchart LR
 
 ## Обработка ошибок и graceful shutdown
 
-- исключения handler/middleware попадают в `setErrorHandler()`; если он не задан или сам упал,
-  возвращается стандартный `500`;
+- обработка ошибок — явный слой PSR-15 pipeline: error-boundary оборачивает каждый слой, поэтому
+  исключение handler'а или middleware превращается в `Response` и проходит пост-обработку внешних
+  middleware (security headers, cookies, request-id, tracing, метрики, access log);
+- `setErrorHandler()` получает актуальный запрос с атрибутами middleware и `Router` (`_route`,
+  `_route_params`, `request_id`, `AuthContext`, `Span`); если обработчик не задан или сам упал,
+  возвращается стандартный `500`; поведение едино для HTTP/1.1 и HTTP/2;
+- `SessionMiddleware` не сохраняет сессию и не выставляет session-cookie для ответа, сформированного
+  error-boundary; контракт при исключении сохранён, при этом остальные cookies/заголовки применяются;
 - невалидный результат handler (не `ResponseInterface`) → `500`;
 - `stop($timeout)` перестаёт принимать новые соединения и ждёт завершения активных handler'ов;
 - `HttpKernel::run()` по `SIGTERM`/`SIGINT` вызывает `stop($shutdownTimeout)` и
@@ -127,3 +138,24 @@ flowchart LR
 мультиплексирование потоков на одном HTTP/2-соединении, ALPN `h2` с fallback, h2c prior knowledge
 и `Upgrade: h2c`, server push, редиректы, таймауты, сжатие и потоковые тела. Вне корутины
 синхронный вызов сам прокручивает event loop до получения ответа.
+
+## Request scope, ошибки и upgrade
+
+- `HttpServer` оборачивает каждый HTTP/1.1 keep-alive запрос, каждый HTTP/2 stream (включая
+  h2c/push) и upgrade-handshake в `RequestScopeInterface::run()` (по умолчанию
+  `ContainerRequestScope` поверх `Container::withScope()`); scoped-сервисы освобождаются после
+  завершения запроса даже при исключении.
+- `ErrorHandlingHandler` находится внутри PSR-15 pipeline: ошибка на любом уровне превращается в
+  `Response` error handler'ом, а внешние middleware (security headers, cookies, request-id,
+  tracing) выполняют пост-обработку и для 500/ошибочных ответов. Error handler получает
+  `RequestContext` с актуальными атрибутами (`_route`, `request_id`, `AuthContext`, `Span`).
+- Lifecycle-события `RequestReceived`/`RequestHandled`/`RequestFailed` публикуются внутри request
+  scope для обычных HTTP/1.1 и HTTP/2 запросов (включая push-потоки); для upgrade-handshake
+  события не публикуются.
+- Upgrade (WebSocket/custom) проходит через те же глобальные middleware до `101`; см.
+  [`../guides/http-api.md`](../guides/http-api.md). `MaintenanceMiddleware` и dev-профайлер
+  встраиваются в pipeline; `ProfilerMiddleware` в debug собирает профиль и добавляет toolbar,
+  в production — no-op.
+- Dev/production error renderer (`HtmlErrorRenderer`/`JsonErrorRenderer`) выбирает HTML-страницу
+  (debug, с маскированием секретов) или Problem Details JSON; production generic 500 не раскрывает
+  стектрейс/сообщение.

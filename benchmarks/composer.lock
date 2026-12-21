@@ -4,7 +4,7 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "7d55d026f8cc16e552a4b22a47bee3e9",
+    "content-hash": "b3e16121c91aa51c8eae3e24dc8266fe",
     "packages": [
         {
             "name": "amphp/amp",
@@ -2609,7 +2609,7 @@
             "dist": {
                 "type": "path",
                 "url": "../packages/coroutine",
-                "reference": "1b734711b5b1f33f1fe91b6550023af6d98c8475"
+                "reference": "5b5fd42755ae8b100ca65e7f3c0b6d30cf95d742"
             },
             "require": {
                 "php": "^8.6",
@@ -2630,7 +2630,7 @@
                 }
             },
             "license": [
-                "proprietary"
+                "MIT"
             ],
             "description": "Renesans coroutine runtime on top of PHP Fibers and the Renesans event loop",
             "transport-options": {
@@ -2644,7 +2644,7 @@
             "dist": {
                 "type": "path",
                 "url": "../packages/event-loop",
-                "reference": "e7b17e19ac652683ea1bfb36c57de35e78400812"
+                "reference": "07755d142446e507568fd67d0e9c32f71f5cb574"
             },
             "require": {
                 "php": "^8.6"
@@ -2661,7 +2661,7 @@
                 }
             },
             "license": [
-                "proprietary"
+                "MIT"
             ],
             "description": "Renesans event loop built on the PHP 8.6 Polling API",
             "transport-options": {

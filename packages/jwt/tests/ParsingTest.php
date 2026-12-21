@@ -15,10 +15,14 @@ use Renesans\Jwt\Key\HmacKey;
 
 final class ParsingTest extends TestCase
 {
+    private const SECRET = '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
+
+    private const EXP = 4_000_000_000;
+
     #[Test]
     public function rejectsMalformedTokenStructure(): void
     {
-        $manager = new JwtManager(new HmacKey('secret'));
+        $manager = new JwtManager(new HmacKey(self::SECRET));
         $tokens = [
             '',
             'abc',
@@ -47,7 +51,7 @@ final class ParsingTest extends TestCase
     #[Test]
     public function rejectsInvalidJsonAndNonObjectSegments(): void
     {
-        $manager = new JwtManager(new HmacKey('secret'));
+        $manager = new JwtManager(new HmacKey(self::SECRET));
         $header = Base64Url::encode('{"alg":"HS256"}');
         $payload = Base64Url::encode('{"sub":"u"}');
         $signature = Base64Url::encode('sig');
@@ -74,7 +78,7 @@ final class ParsingTest extends TestCase
     #[Test]
     public function rejectsHeaderWithoutAlgOrWithInvalidTypes(): void
     {
-        $manager = new JwtManager(new HmacKey('secret'));
+        $manager = new JwtManager(new HmacKey(self::SECRET));
         $payload = Base64Url::encode('{"sub":"u"}');
         $signature = Base64Url::encode('sig');
 
@@ -101,7 +105,7 @@ final class ParsingTest extends TestCase
     #[Test]
     public function rejectsUnknownAndNoneAlgorithms(): void
     {
-        $manager = new JwtManager(new HmacKey('secret'));
+        $manager = new JwtManager(new HmacKey(self::SECRET));
         $payload = Base64Url::encode('{"sub":"u"}');
         $signature = Base64Url::encode('sig');
 
@@ -136,7 +140,7 @@ final class ParsingTest extends TestCase
     #[Test]
     public function decodeUnverifiedReturnsClaimsWithoutVerification(): void
     {
-        $manager = new JwtManager(new HmacKey('secret'), new JwtOptions(clock: static fn(): int => 1_000));
+        $manager = new JwtManager(new HmacKey(self::SECRET), new JwtOptions(clock: static fn (): int => 1_000));
         $token = $manager->issue(['sub' => 'alice', 'exp' => 1_001]);
         $parts = explode('.', $token);
         $parts[1] = Base64Url::encode('{"sub":"tampered","exp":1}');
@@ -169,9 +173,9 @@ final class ParsingTest extends TestCase
     #[Test]
     public function issueUsesAlgorithmFromOptionsWhenNotPassed(): void
     {
-        $options = new JwtOptions(algorithm: \Renesans\Jwt\Algorithm::HS512, typ: 'JWT', clock: static fn(): int => 1_000);
-        $manager = new JwtManager(new HmacKey('secret'), $options);
-        $jwt = $manager->validate($manager->issue(['sub' => 'u']));
+        $options = new JwtOptions(algorithm: \Renesans\Jwt\Algorithm::HS512, typ: 'JWT', clock: static fn (): int => 1_000);
+        $manager = new JwtManager(new HmacKey(self::SECRET), $options);
+        $jwt = $manager->validate($manager->issue(['sub' => 'u', 'exp' => self::EXP]));
 
         self::assertSame('HS512', $jwt->getHeader()['alg']);
     }
@@ -180,6 +184,6 @@ final class ParsingTest extends TestCase
     public function issueRejectsUnsupportedAlgorithmString(): void
     {
         $this->expectException(UnsupportedAlgorithmException::class);
-        (new JwtManager(new HmacKey('secret')))->issue(['sub' => 'u'], null, 'none');
+        (new JwtManager(new HmacKey(self::SECRET)))->issue(['sub' => 'u', 'exp' => self::EXP], null, 'none');
     }
 }

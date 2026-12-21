@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use Renesans\AuthStorage\AuthSchema;
+use Renesans\Database\ConnectionInterface;
 use Renesans\Migrations\AbstractMigration;
 
 return new class extends AbstractMigration {
@@ -11,6 +12,16 @@ return new class extends AbstractMigration {
     public function getDescription(): string
     {
         return 'Create auth storage tables';
+    }
+
+    public function up(ConnectionInterface $connection): void
+    {
+        (new AuthSchema(self::TABLE_PREFIX))->create($connection);
+    }
+
+    public function down(ConnectionInterface $connection): void
+    {
+        (new AuthSchema(self::TABLE_PREFIX))->drop($connection);
     }
 
     public function upSql(): array

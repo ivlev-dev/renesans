@@ -328,12 +328,6 @@ final class ClientIpResolver
 
     private function baseScheme(ServerRequestInterface $request): string
     {
-        $uriScheme = strtolower($request->getUri()->getScheme());
-
-        if ($uriScheme === 'http' || $uriScheme === 'https') {
-            return $uriScheme;
-        }
-
         $params = $request->getServerParams();
         $https = $params['HTTPS'] ?? null;
 
@@ -345,6 +339,14 @@ final class ClientIpResolver
             return 'https';
         }
 
+        if (
+            $https === false
+            || $https === 0
+            || (is_string($https) && in_array(strtolower(trim($https)), ['off', '0'], true))
+        ) {
+            return 'http';
+        }
+
         $requestScheme = $params['REQUEST_SCHEME'] ?? null;
 
         if (is_string($requestScheme)) {
@@ -353,6 +355,12 @@ final class ClientIpResolver
             if ($normalized === 'http' || $normalized === 'https') {
                 return $normalized;
             }
+        }
+
+        $uriScheme = strtolower($request->getUri()->getScheme());
+
+        if ($uriScheme === 'http' || $uriScheme === 'https') {
+            return $uriScheme;
         }
 
         return 'http';

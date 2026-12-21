@@ -36,6 +36,8 @@ final class Http2Stream
 
     public int $receivedBodyBytes = 0;
 
+    public int $pendingReceiveCredit = 0;
+
     public float $requestTime = 0.0;
 
     public function __construct(

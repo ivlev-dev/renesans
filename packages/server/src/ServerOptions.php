@@ -9,12 +9,12 @@ final class ServerOptions
     public function __construct(
         public readonly int $backlog = 511,
         public readonly int $maxConnections = 10000,
-        public readonly float $readTimeout = 0.0,
-        public readonly float $writeTimeout = 0.0,
+        public readonly float $readTimeout = 15.0,
+        public readonly float $writeTimeout = 30.0,
         public readonly int $readChunkSize = 65536,
         public readonly bool $reusePort = false,
         public readonly ?TlsOptions $tls = null,
-        public readonly float $idleTimeout = 0.0,
+        public readonly float $idleTimeout = 60.0,
     ) {
         if ($this->backlog < 0) {
             throw new \InvalidArgumentException('Backlog must be greater than or equal to zero');

@@ -11,6 +11,7 @@ use Renesans\Http\HttpServerOptions;
 use Renesans\Http\Message\ServerRequest;
 use Renesans\Http\Message\Stream;
 use Renesans\Http\Message\Uri;
+use Renesans\Http\Multipart\MultipartParser;
 use Renesans\Server\Connection;
 use Renesans\Server\Exception\TimeoutException;
 
@@ -41,29 +42,49 @@ final class HttpRequestParser
     public function parse(ConnectionReader $reader, Connection $connection): ?ServerRequestInterface
     {
         $requestTime = \microtime(true);
-        $idleTimeout = $this->options->keepAliveTimeout > 0.0 && $reader->bufferedLength() === 0
-            ? $this->options->keepAliveTimeout
-            : 0.0;
+
+        if ($reader->bufferedLength() === 0) {
+            try {
+                if (!$reader->waitForData($this->options->keepAliveTimeout)) {
+                    return null;
+                }
+            } catch (TimeoutException) {
+                return null;
+            }
+        }
+
+        $requestDeadline = self::deadlineAfter($this->options->requestBodyTimeout);
+        $headerDeadline = self::earlierDeadline(
+            self::deadlineAfter($this->options->requestHeaderTimeout),
+            $requestDeadline,
+        );
 
         try {
-            $requestLine = $reader->readLine(
-                $this->options->maxRequestLineBytes,
-                414,
-                $idleTimeout,
-            );
+            $emptyLines = 0;
 
-            while ($requestLine === '') {
+            while (true) {
                 $requestLine = $reader->readLine(
                     $this->options->maxRequestLineBytes,
                     414,
                     0.0,
+                    $headerDeadline,
                 );
+
+                if ($requestLine === null) {
+                    return null;
+                }
+
+                if ($requestLine !== '') {
+                    break;
+                }
+
+                $emptyLines++;
+
+                if ($emptyLines > $this->options->maxLeadingEmptyLines) {
+                    throw new HttpException(400, 'Too many empty lines before request line');
+                }
             }
         } catch (TimeoutException) {
-            return null;
-        }
-
-        if ($requestLine === null) {
             return null;
         }
 
@@ -115,13 +136,18 @@ final class HttpRequestParser
             $this->options->maxHeaderBytes,
             431,
             0.0,
+            $headerDeadline,
         );
         $headers = $this->parseHeaderBlock($headerBlock);
         $hostAuthority = $this->resolveHost($headers, $protocolVersion, $connection->getLocalAddress());
-        [$uri, $requestUri] = $this->buildUri($method, $target, $hostAuthority);
+        // HTTP/1 URI scheme is derived from the actual TLS state of the connection.
+        // HTTP/2 :scheme validation lives in Http2RequestBuilder and is intentionally not handled here.
+        $requestScheme = $connection->isTls() ? 'https' : 'http';
+        [$uri, $requestUri] = $this->buildUri($method, $target, $hostAuthority, $requestScheme);
 
-        $hasContentType = isset($headers['content-type']);
-        $isFormContentType = $hasContentType && $this->isFormContentType($headers);
+        $contentTypeHeader = $headers['content-type']['values'][0] ?? '';
+        $isFormContentType = $this->isFormContentType($contentTypeHeader);
+        $isMultipart = MultipartParser::isMultipartFormData($contentTypeHeader);
 
         if (!isset($headers['transfer-encoding']) && !isset($headers['content-length'])) {
             $body = new EmptyStream();
@@ -146,9 +172,10 @@ final class HttpRequestParser
                     $chunked,
                     $contentLength,
                     $this->options->maxBodyBytes,
+                    $requestDeadline,
                 );
 
-                if ($isFormContentType) {
+                if ($isFormContentType || $isMultipart) {
                     $rawBody = $streamingBody->getContents();
                     $body = new Stream($rawBody);
                 } else {
@@ -168,6 +195,7 @@ final class HttpRequestParser
             'SERVER_PROTOCOL' => $protocolVersion === '1.1' ? 'HTTP/1.1' : 'HTTP/1.0',
             'SERVER_ADDR' => $localAddress,
             'SERVER_PORT' => $localPort,
+            'HTTPS' => $connection->isTls() ? 'on' : 'off',
         ];
 
         $request = ServerRequest::fromTrustedParts(
@@ -189,18 +217,15 @@ final class HttpRequestParser
 
         if ($isFormContentType) {
             $request = $this->applyParsedBody($request, $body);
+        } elseif ($isMultipart) {
+            $request = $this->applyMultipart($request, $body, $contentTypeHeader);
         }
 
         return $request;
     }
 
-    /**
-     * @param array<string, array{name: string, values: list<string>}> $headers
-     */
-    private function isFormContentType(array $headers): bool
+    private function isFormContentType(string $contentType): bool
     {
-        $contentType = $headers['content-type']['values'][0] ?? '';
-
         if ($contentType === '') {
             return false;
         }
@@ -410,14 +435,14 @@ final class HttpRequestParser
     /**
      * @return array{Uri, string}
      */
-    private function buildUri(string $method, string $target, string $hostAuthority): array
+    private function buildUri(string $method, string $target, string $hostAuthority, string $scheme): array
     {
         if ($target === '' || \strcspn($target, self::TARGET_FORBIDDEN) !== \strlen($target)) {
             throw new HttpException(400, 'Invalid request target');
         }
 
         if ($target === '/') {
-            return [Uri::fromTrustedHttpRequest($hostAuthority, '/', ''), '/'];
+            return [Uri::fromTrustedHttpRequest($hostAuthority, '/', '', $scheme), '/'];
         }
 
         if ($target === '*') {
@@ -425,7 +450,7 @@ final class HttpRequestParser
                 throw new HttpException(400, 'Asterisk target is only allowed for OPTIONS');
             }
 
-            $uri = new Uri('http://' . $hostAuthority);
+            $uri = new Uri($scheme . '://' . $hostAuthority);
             $uri = $uri->withPath('*');
 
             return [$uri, '*'];
@@ -443,7 +468,7 @@ final class HttpRequestParser
             }
 
             try {
-                $uri = Uri::fromTrustedHttpRequest($hostAuthority, $path, $queryPart);
+                $uri = Uri::fromTrustedHttpRequest($hostAuthority, $path, $queryPart, $scheme);
             } catch (InvalidArgumentException) {
                 throw new HttpException(400, 'Invalid request target');
             }
@@ -458,7 +483,10 @@ final class HttpRequestParser
             return [$uri, $requestUri];
         }
 
-        if (\strncasecmp($target, 'http://', 7) !== 0) {
+        if (
+            \strncasecmp($target, 'http://', 7) !== 0
+            && \strncasecmp($target, 'https://', 8) !== 0
+        ) {
             throw new HttpException(400, 'Unsupported request target');
         }
 
@@ -468,8 +496,14 @@ final class HttpRequestParser
             throw new HttpException(400, 'Invalid absolute request target');
         }
 
-        if ($uri->getScheme() !== 'http' || $uri->getHost() === '') {
+        $targetScheme = $uri->getScheme();
+
+        if (($targetScheme !== 'http' && $targetScheme !== 'https') || $uri->getHost() === '') {
             throw new HttpException(400, 'Invalid absolute request target');
+        }
+
+        if ($targetScheme !== $scheme) {
+            $uri = $uri->withScheme($scheme);
         }
 
         if ($uri->getPath() === '') {
@@ -484,6 +518,28 @@ final class HttpRequestParser
         }
 
         return [$uri, $requestUri];
+    }
+
+    private static function deadlineAfter(float $seconds): ?int
+    {
+        if ($seconds === 0.0) {
+            return null;
+        }
+
+        return \hrtime(true) + (int) ($seconds * 1_000_000_000);
+    }
+
+    private static function earlierDeadline(?int $first, ?int $second): ?int
+    {
+        if ($first === null) {
+            return $second;
+        }
+
+        if ($second === null) {
+            return $first;
+        }
+
+        return \min($first, $second);
     }
 
     /**
@@ -658,6 +714,35 @@ final class HttpRequestParser
         }
 
         return $request->withParsedBody($parsed);
+    }
+
+    private function applyMultipart(
+        ServerRequestInterface $request,
+        StreamInterface $body,
+        string $contentType,
+    ): ServerRequestInterface {
+        $raw = (string) $body;
+
+        if ($body->isSeekable()) {
+            $body->rewind();
+        }
+
+        $maxFileBytes = $this->options->maxBodyBytes > 0 ? $this->options->maxBodyBytes : null;
+
+        try {
+            $result = (new MultipartParser(maxFileBytes: $maxFileBytes))->parse($contentType, $raw);
+        } catch (\Renesans\Http\Exception\HttpException $error) {
+            throw new HttpException($error->getStatusCode(), $error->getMessage());
+        }
+
+        $request = $request->withParsedBody($result->getFields());
+        $files = $result->getFiles();
+
+        if ($files !== []) {
+            $request = $request->withUploadedFiles($files);
+        }
+
+        return $request;
     }
 
     private static function exceedsMaximum(string $digits, string $maximum): bool

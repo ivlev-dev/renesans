@@ -107,6 +107,54 @@ final class HandshakeTest extends TestCase
     }
 
     #[Test]
+    public function buildsSslRequestAndNegotiatesTlsCapability(): void
+    {
+        $capabilities = Protocol::CLIENT_LONG_PASSWORD
+            | Protocol::CLIENT_PROTOCOL_41
+            | Protocol::CLIENT_SECURE_CONNECTION
+            | Protocol::CLIENT_PLUGIN_AUTH
+            | Protocol::CLIENT_SSL
+            | Protocol::CLIENT_CONNECT_WITH_DB;
+        $handshake = Handshake::parseServerHandshake($this->buildHandshakePayload($capabilities));
+
+        $sslRequest = Handshake::buildSslRequest($handshake, 'renesans', 45);
+        $payload = $sslRequest['payload'];
+
+        self::assertSame(32, \strlen($payload));
+        self::assertSame($sslRequest['capabilities'], \unpack('V', \substr($payload, 0, 4))[1]);
+        self::assertNotSame(0, $sslRequest['capabilities'] & Protocol::CLIENT_SSL);
+        self::assertSame(0x01000000, \unpack('V', \substr($payload, 4, 4))[1]);
+        self::assertSame(45, \ord($payload[8]));
+        self::assertSame(\str_repeat("\x00", 23), \substr($payload, 9, 23));
+
+        $response = Handshake::buildHandshakeResponse(
+            $handshake,
+            'app',
+            'secret',
+            'renesans',
+            45,
+            true,
+        );
+        self::assertSame($sslRequest['capabilities'], $response['capabilities']);
+        self::assertNotSame(0, $response['capabilities'] & Protocol::CLIENT_SSL);
+    }
+
+    #[Test]
+    public function rejectsSslRequestWhenServerDoesNotAdvertiseTls(): void
+    {
+        $capabilities = Protocol::CLIENT_LONG_PASSWORD
+            | Protocol::CLIENT_PROTOCOL_41
+            | Protocol::CLIENT_SECURE_CONNECTION
+            | Protocol::CLIENT_PLUGIN_AUTH;
+        $handshake = Handshake::parseServerHandshake($this->buildHandshakePayload($capabilities));
+
+        $this->expectException(ProtocolException::class);
+        $this->expectExceptionMessage('does not support TLS');
+
+        Handshake::buildSslRequest($handshake, 'renesans');
+    }
+
+    #[Test]
     public function omitsDatabaseWhenNotRequested(): void
     {
         $capabilities = Protocol::CLIENT_PROTOCOL_41

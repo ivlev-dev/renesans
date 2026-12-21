@@ -335,8 +335,14 @@ $resetProvider = new InMemoryUserProvider();
 $resetProvider->add(new GenericUser('u-1', null, ['user'], []), ['email' => 'alice@example.com']);
 
 $redisHost = getenv('REDIS_HOST') ?: 'redis';
+$redisPassword = getenv('REDIS_PASSWORD');
+$redisSkipReason = !is_string($redisHost) || $redisHost === ''
+    ? 'REDIS_HOST is not configured; Redis auth stores are network-bound'
+    : (!is_string($redisPassword) || $redisPassword === ''
+        ? 'REDIS_PASSWORD is not configured; Redis requires AUTH (set it in .env)'
+        : null);
 
-if (!is_string($redisHost) || $redisHost === '') {
+if ($redisSkipReason !== null) {
     foreach ([
         'redis_remember_save',
         'redis_remember_find',
@@ -359,7 +365,7 @@ if (!is_string($redisHost) || $redisHost === '') {
             'benchmark' => $name,
             'package' => 'auth',
             'skipped' => true,
-            'reason' => 'REDIS_HOST is not configured; Redis auth stores are network-bound',
+            'reason' => $redisSkipReason,
             'notes' => 'Run inside benchmarks compose network to measure real Redis round-trips',
         ]);
     }
@@ -369,7 +375,7 @@ if (!is_string($redisHost) || $redisHost === '') {
     $client = new RedisClient(new RedisOptions(
         host: $redisHost,
         port: (int) (getenv('REDIS_PORT') ?: 6379),
-        password: (string) (getenv('REDIS_PASSWORD') ?: ''),
+        password: (string) $redisPassword,
         database: (int) (getenv('REDIS_DB') ?: 15),
         clientName: 'renesans-auth-production-bench',
     ), null, $loop);

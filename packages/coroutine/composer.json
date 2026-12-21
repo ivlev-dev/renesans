@@ -2,8 +2,7 @@
     "name": "renesans/coroutine",
     "description": "Renesans coroutine runtime on top of PHP Fibers and the Renesans event loop",
     "type": "library",
-    "license": "proprietary",
-    "version": "0.1.0",
+    "license": "MIT",
     "require": {
         "php": "^8.6",
         "renesans/event-loop": "^0.1.0"

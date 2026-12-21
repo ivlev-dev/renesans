@@ -1,332 +1,183 @@
 # Renesans
 
-Renesans — асинхронный backend-фреймворк на **PHP 8.6**. Это монорепозиторий Composer-пакетов
-(`packages/*`), из которых собраны ядро рантайма и собственные сетевые серверы.
+**Renesans** — асинхронный backend-фреймворк для **PHP 8.6**: монорепозиторий Composer-пакетов
+`renesans/*`, собственный event loop и корутины, собственные сетевые серверы и клиенты,
+ORM, миграции, очереди, планировщик, полноценный auth/security-стек, наблюдаемость и готовый
+каркас приложения.
 
-Три технические опоры:
+- **Лицензия:** [MIT](LICENSE).
+- **Позиционирование:** **API-only** — фреймворк для JSON/HTTP API, WebSocket и фоновых задач.
+  Шаблонизатор и HTML-слой не входят в ядро (в планах — отдельный асинхронный шаблонизатор).
+- **Деплой:** поддерживается собственный runtime [`renesans/runtime`](packages/runtime/README.md)
+  (PHP CLI-процессы, graceful shutdown/reload, TLS-reload). Адаптеров PHP-FPM/RoadRunner и
+  аналогов нет.
+- **Текущая версия пакетов:** `0.1.0` (см. [`CHANGELOG.md`](CHANGELOG.md)).
+- **Документация:** [`docs/`](docs/index.md) (MkDocs-сайт), [`README.en.md`](README.en.md)
+  (English overview), [`docs/en/`](docs/en/index.md) (English guides).
 
-- **Нативный Polling API PHP 8.6** (`Io\Poll\Context`, `Io\Poll\Watcher`, `Io\Poll\Event`,
-  `Io\Poll\Backend`) — event loop построен прямо поверх него, без C-расширений и без
-  `stream_select()`-циклов.
-- **Fiber-корутины** — примитивы `async`/`await`/`Channel`/`Mutex`/`TaskGroup` поверх
-  собственного цикла.
-- **Собственные серверы** — TCP-транспорт, HTTP/1.1 и последующие протоколы пишутся в этом же
-  монорепозитории, а не оборачиваются вокруг стороннего рантайма.
+## Содержание
 
-Задержки и интервалы во всех API принимаются как `int` (секунды), `float` (доли секунды) или
-`Time\Duration` — типы из той же версии PHP.
-
-## Оглавление
-
+- [Ключевые возможности](#ключевые-возможности)
 - [Требования](#требования)
-- [Запуск окружения](#запуск-окружения)
-- [Команды Makefile](#команды-makefile)
-- [Пакеты](#пакеты)
+- [Установка и запуск](#установка-и-запуск)
 - [Быстрый старт](#быстрый-старт)
-  - [Event loop](#event-loop)
-  - [Корутины](#корутины)
-  - [Application и HttpKernel](#application-и-httpkernel)
-  - [HTTP-сервер: сжатие и кеширование](#http-сервер-сжатие-и-кеширование)
-  - [HTTP-клиент](#http-клиент)
-- [Каркас приложения](#каркас-приложения)
-- [Тесты](#тесты)
-- [Бенчмарки](#бенчмарки)
+- [Архитектура и жизненный цикл](#архитектура-и-жизненный-цикл)
+- [HTTP-сервер и прикладной HTTP-слой](#http-сервер-и-прикладной-http-слой)
+- [База данных, миграции, сиды и ORM](#база-данных-миграции-сиды-и-orm)
+- [Кэш, Redis и HTTP response cache](#кэш-redis-и-http-response-cache)
+- [Аутентификация, авторизация и безопасность](#аутентификация-авторизация-и-безопасность)
+- [Валидация, переводы, сериализация и OpenAPI](#валидация-переводы-сериализация-и-openapi)
+- [Почта, шаблоны и уведомления](#почта-шаблоны-и-уведомления)
+- [Очереди, планировщик и события](#очереди-планировщик-и-события)
+- [Наблюдаемость и отладка](#наблюдаемость-и-отладка)
+- [WebSocket и realtime](#websocket-и-realtime)
+- [Webhooks](#webhooks)
+- [Feature flags](#feature-flags)
+- [Файловые системы, WebDAV, поиск, шифрование и state machine](#файловые-системы-webdav-поиск-шифрование-и-state-machine)
+- [Консоль и DX](#консоль-и-dx)
+- [Каркас приложения (skeleton)](#каркас-приложения-skeleton)
+- [Тестирование, линтеры и CI](#тестирование-линтеры-и-ci)
+- [Бенчмарки и пороги](#бенчмарки-и-пороги)
+- [Production-чек-лист](#production-чек-лист)
+- [Ограничения и планы](#ограничения-и-планы)
+- [Пакеты](#пакеты)
 - [Структура репозитория](#структура-репозитория)
+
+## Ключевые возможности
+
+### Рантайм и сеть
+
+- **Нативный Polling API PHP 8.6** (`Io\Poll\Context`, `Watcher`, `Event`, `Backend`) — event loop
+  [`renesans/event-loop`](packages/event-loop/README.md) без C-расширений и без `stream_select()`.
+- **Fiber-корутины** [`renesans/coroutine`](packages/coroutine/README.md): `async`/`go`/`await`,
+  `Future`, `Deferred`, `Channel`, `Mutex`, `Semaphore`, `WaitGroup`, `TaskGroup`, отмена.
+- **TCP/TLS-сервер** [`renesans/server`](packages/server/README.md): non-blocking, backpressure,
+  таймауты, `reusePort`, TLS 1.2/1.3, ALPN.
+- **HTTP/1.1 и HTTP/2** [`renesans/http`](packages/http/README.md),
+  [`renesans/http2`](packages/http2/README.md): h2c, TLS/ALPN, server push, chunked/streaming,
+  сжатие `gzip`/`deflate`/`zstd`/`brotli`, Range/ETag, precompressed-статика, slowloris-защита.
+- **HTTP-клиент** [`renesans/http-client`](packages/http-client/README.md): PSR-18, HTTP/1.1 и
+  HTTP/2 (ALPN/h2c/Upgrade/push), асинхронный DNS с кешем и coalescing, пул соединений, лимиты
+  активных соединений, idle-sweep, streaming, редиректы, таймауты.
+- **DNS** [`renesans/dns`](packages/dns/README.md): wire-кодек и корутиновый UDP/TCP-клиент с
+  положительным/отрицательным кешем TTL, coalescing и переиспользованием сокетов.
+- **WebSocket** [`renesans/websocket`](packages/websocket/README.md): RFC 6455 сервер/клиент,
+  `ws://`/`wss://`, проверка `Origin` и аутентификация до `101`, комнаты/presence/broadcast,
+  pub/sub-мост для нескольких воркеров.
+
+### Приложение и API
+
+- **Application/DI/Config** [`application`](packages/application/README.md),
+  [`di`](packages/di/README.md), [`config`](packages/config/README.md): провайдеры, сервис-контейнер
+  PSR-11 с `singleton`/`scoped`/`transient` и async-фабриками, request scope на каждый
+  HTTP-запрос/HTTP-2 stream, конфиг-кэш `config:cache`/`config:clear`.
+- **PSR-15 pipeline:** middleware, error boundary внутри pipeline, Problem Details (RFC 9457),
+  request context, lifecycle-события.
+- **Router:** группы/префиксы, именованные маршруты и генерация URL, per-route middleware,
+  контроллеры `[Class::class, 'method']`, резолв аргументов (route/query, PSR-7, DI-сервисы,
+  DTO через `RequestMapper`, валидация).
+- **CORS, multipart/form-data** (включая файлы и вложенные имена), **content negotiation** и
+  автоматическая JSON-сериализация ответов.
+- **OpenAPI 3.1:** генерация из роутера/DTO/атрибутов, Swagger UI, **runtime-валидация запросов
+  и ответов**, версионирование API и заголовки депрекаций.
+- **Maintenance mode**, dev/prod error renderer, профайлер запросов и debug toolbar.
+- **Health/readiness**, метрики Prometheus, W3C tracing + OTLP, структурированные логи,
+  access log, инструментация БД/Redis/очередей/HTTP-клиента.
+
+### Данные
+
+- **Драйверы БД без PDO/ext-mongodb:** PostgreSQL, MySQL, SQLite (worker-процессы), MongoDB.
+  Пулы соединений, транзакции/savepoints, TLS (PostgreSQL/MySQL/Redis/MongoDB), SCRAM,
+  prepared statements с LRU-кешем.
+- **ORM** [`renesans/orm`](packages/orm/README.md): DataMapper, атрибуты/XML, `#[Embedded]`,
+  identity map, lazy-прокси/коллекции, батч-загрузка связей (устранение N+1), батчевый
+  multi-row INSERT, `QueryBuilder` SELECT/UPDATE/DELETE, критерии/операторы, пагинация,
+  кастомные репозитории, soft delete, оптимистичная блокировка.
+- **Миграции, сиды и фабрики:** `migrate`, `migrate:fresh`, `migrate:reset`, `migrate:refresh`,
+  `migrate:rollback`, `migrate:status`, `migrate:diff`, `db:seed`/`migrate:seed`, `make:seeder`;
+  `Factory<T>`, `Fake`, `FactoryRegistry` в `renesans/testing`.
+- **Кэш:** PSR-6/PSR-16, Memory/File/Redis, безопасная сериализация с allowlist классов,
+  батчевые операции (`MGET`/`MSET`/pipeline), теги, single-flight `getOrSet()`, Redis-backed
+  HTTP response cache.
+- **Feature flags:** allow/deny, детерминированный rollout, варианты; хранилища Array/Memory/
+  JSON-файл/Redis/БД и аудит мутаций.
+
+### Безопасность и auth
+
+- **Auth-стек:** сессии, cookie (HMAC-подпись, ротация), CSRF, rate limiting (fixed/sliding/
+  token bucket, in-memory/Redis/SQL), guards (session/JWT/API-token/remember-me + реестр
+  именованных и кастомных guard'ов), RBAC (иерархия ролей, wildcard, кэш, in-memory и БД-реестр),
+  audit log, API-токены, сброс пароля, подтверждение email, 2FA (TOTP/HOTP + recovery),
+  WebAuthn/passkeys, OAuth2 server/client, OIDC provider/relying party.
+- **Криптография:** Argon2id, AEAD XChaCha20-Poly1305 с ротацией ключей, JWT/JWS с whitelist
+  алгоритмов, JWKS, обязательным `exp` и минимальной длиной HMAC-секретов.
+- **Security-дефолты:** security headers/CSP/HSTS, доверенные прокси и корректный разбор
+  `X-Forwarded-For`, защита от SSRF (webhooks), path traversal, XXE, CL/TE smuggling, CRLF.
+- **Секреты:** обязательные пароли сервисов в Docker Compose, `requirepass` для Redis, TLS для
+  БД/Redis/MongoDB, маскирование секретов в логах и debug-выводе.
 
 ## Требования
 
-- Docker и Docker Compose (v2, плагин `docker compose`);
-- `make`;
-- PHP 8.6 — не нужен на хосте: весь код выполняется в контейнере `renesans/php:8.6`
-  (образ `php:8.6-cli`, ZTS; расширения `curl`, `zip`, `intl`, `exif`, `gd`, `mbstring`,
-  `pcntl`, `posix`, `openssl`, `inotify`, `imagick`; composer 2 и pie).
+- **PHP 8.6** (CLI, NTS в Docker-образе).
+- Расширения: `curl`, `zip`, `intl`, `exif`, `gd`, `mbstring`, `pcntl`, `posix`, `openssl`,
+  `sodium`, `gmp`, `sqlite3`, `pdo_sqlite`, `fileinfo`, `dom`, `libxml`, `xml`, `xmlreader`,
+  `xmlwriter`, `simplexml`, `zlib`, `bz2`; для production/тестов также `inotify` (dev-server),
+  `zstd`/`brotli` (сжатие), `imagick` (проверка окружения), `pcov` (coverage).
+- Для разработки в репозитории: Docker + Docker Compose v2, `make`.
 
-Пакеты подключены к корневому `composer.json` как path-репозиторий (`repositories: packages/*`),
-поэтому внутри монорепозитория они доступны по своим именам:
+## Установка и запуск
+
+### Docker (рекомендуется для разработки)
+
+Сервисы `docker-compose.yml`: `php`, `postgres`, `mysql`, `mongo`, `redis`, `qdrant`, `manticore`.
+Порты наружу не публикуются, сервисы доступны в сети `renesans`. **Пароли обязательны** —
+`docker-compose.yml` использует `${VAR:?}`, а Redis запускается с `--requirepass`:
 
 ```bash
-make composer ARGS="require renesans/coroutine"
+cp .env.example .env
+for key in POSTGRES_PASSWORD MYSQL_PASSWORD MYSQL_ROOT_PASSWORD MONGO_PASSWORD REDIS_PASSWORD; do
+  sed -i.bak "s|^${key}=.*|${key}=$(openssl rand -hex 32)|" .env && rm -f .env.bak
+done
+
+make up
+make composer ARGS="install"
+make test
 ```
 
-## Запуск окружения
+Проверить конфигурацию без запуска: `docker compose config -q`. Полезные цели:
 
 ```bash
-cp .env.example .env    # порты и креды postgres/redis/qdrant/manticore
-make up                 # собрать образы и поднять контейнеры
-make php                # интерактивный bash в контейнере php (рабочая директория /app)
-make ps                 # список контейнеров
-make logs SERVICE=php   # логи (SERVICE пустой — всех сервисов)
-make down               # остановить и удалить контейнеры (volumes сохраняются)
+make php                  # bash в контейнере php (/app)
+make logs SERVICE=php     # логи
+make test                 # PHPUnit (все пакеты)
+make test-skeleton        # PHPUnit skeleton
+make analyse              # PHPStan level 8
+make lint                 # php -l всех PHP-файлов
+make cs / make cs-fix     # PHP-CS-Fixer PSR-12
+make deps-check           # проверка зависимостей пакетов
+make docs-api             # перегенерация API Reference
 ```
 
-`make up` поднимает пять сервисов в сети `renesans`:
+### Автономный skeleton
 
-| Сервис      | Образ                              | Доступ из хоста                        |
-|-------------|------------------------------------|----------------------------------------|
-| `php`       | `renesans/php:8.6` (сборка)        | —                                      |
-| `postgres`  | `postgres:18-alpine`               | не публикуется, только сеть `renesans` |
-| `mysql`     | `mysql:8.4`                        | не публикуется, только сеть `renesans` |
-| `mongo`     | `mongo:8.0`                        | не публикуется, только сеть `renesans` |
-| `redis`     | `redis:8-alpine`                   | не публикуется, только сеть `renesans` |
-| `qdrant`    | `qdrant/qdrant:latest`             | не публикуется, только сеть `renesans` |
-| `manticore` | `manticoresearch/manticore:latest` | не публикуется, только сеть `renesans` |
+`skeleton/` — готовое приложение; `skeleton/composer.json` настроен на path-репозитории
+`../packages/*` и содержит все используемые пакеты:
 
-Порты сервисов наружу не публикуются: контейнеры доступны только из сети `renesans`
-(внутри PHP-контейнера — по именам `postgres`, `redis`, `qdrant`, `manticore` и стандартным портам).
+```bash
+cd skeleton
+composer install
+cp .env.example .env
+php bin/console list
+php bin/console migrate
+php bin/console serve
+```
 
-Контейнер `php` монтирует корень репозитория в `/app` и живёт на `sleep infinity`, так что
-изменения на хосте видны сразу, без пересборки.
-
-## Команды Makefile
-
-| Команда | Что делает |
-|---------|-----------|
-| `make up` | Собрать и запустить контейнеры |
-| `make down` | Остановить и удалить контейнеры (volumes сохраняются) |
-| `make build` | Собрать образы |
-| `make php` | Интерактивный bash в контейнере `php` |
-| `make logs` | Логи сервисов (`SERVICE=php` — одного) |
-| `make ps` | Список контейнеров |
-| `make composer ARGS="install"` | Выполнить composer внутри контейнера `php` |
-| `make test` | Запустить PHPUnit (`ARGS="--testsuite=DI"`, `ARGS="--filter=..."`) |
-| `make analyse` | Запустить PHPStan (`ARGS="packages/orm/src"`, `--memory-limit=1G`) |
-| `make bench-build` | Собрать benchmark-образ |
-| `make bench-deps` | Установить composer-зависимости для бенчмарков |
-| `make bench-up` / `make bench-down` | Запустить / остановить benchmark-контейнер |
-| `make bench` | Все микробенчмарки (event-loop, корутины) |
-| `make bench-quick` | Быстрый прогон микробенчмарков |
-| `make bench-servers` | Серверные бенчмарки: HTTP, WebSocket, raw TCP |
-| `make bench-servers-quick` | Быстрый прогон серверных бенчмарков |
-| `make bench-http-client` | Бенчмарк Renesans HTTP-клиента |
-| `make bench-http-client-quick` | Быстрый прогон бенчмарка HTTP-клиента |
-| `make bench-http2` | Бенчмарк HTTP/2 (h2c) сервера/клиента: sequential, concurrent, multiplex, push |
-| `make bench-http2-quick` | Быстрый прогон бенчмарка HTTP/2 (h2c) |
-| `make bench-http-features` | Бенчмарк сжатия gzip/zstd/brotli и серверного response cache |
-| `make bench-http-features-quick` | Быстрый прогон бенчмарка сжатия и response cache |
-| `make bench-packages` | Бенчмарки всех пакетов фреймворка |
-| `make bench-packages-quick` | Быстрый прогон бенчмарков пакетов |
-
-## Пакеты
-
-| Пакет | Namespace | Назначение | Код и тесты | Статус |
-|-------|-----------|-----------|-------------|--------|
-| [`renesans/event-loop`](packages/event-loop/composer.json) | `Renesans\EventLoop` | Event loop на Polling API PHP 8.6: [`EventLoop`](packages/event-loop/src/EventLoop.php), фасад [`Loop`](packages/event-loop/src/Loop.php), таймеры (`delay`/`repeat`), потоки (`onReadable`/`onWritable`/`onStream`), сигналы (`onSignal`), очереди колбэков (`defer`/`queue`) | [src](packages/event-loop/src) · [tests](packages/event-loop/tests) | реализован, покрыт тестами |
-| [`renesans/coroutine`](packages/coroutine/composer.json) | `Renesans\Coroutine` | Корутины на Fiber: [`async`/`go`/`await`/`delay`/`sleep`/`timeout`/`awaitReadable`/`awaitWritable`](packages/coroutine/src/functions.php), [`Future`](packages/coroutine/src/Future.php), [`Deferred`](packages/coroutine/src/Deferred.php), [`Channel`](packages/coroutine/src/Channel.php), [`Mutex`](packages/coroutine/src/Mutex.php), [`Semaphore`](packages/coroutine/src/Semaphore.php), [`WaitGroup`](packages/coroutine/src/WaitGroup.php), [`TaskGroup`](packages/coroutine/src/TaskGroup.php), отмена ([`CancellationSource`](packages/coroutine/src/CancellationSource.php)) | [src](packages/coroutine/src) · [tests](packages/coroutine/tests) | реализован, покрыт тестами |
-| [`renesans/reflection`](packages/reflection/composer.json) | `Renesans\Reflection` | [`ReflectionCache`](packages/reflection/src/ReflectionCache.php) и метаданные классов/методов/функций/свойств/параметров/типов/атрибутов; in-memory кэш плюс опциональный файловый | [src](packages/reflection/src) · [tests](packages/reflection/tests) | реализован, покрыт тестами |
-| [`renesans/di`](packages/di/composer.json) | `Renesans\DI` | Корутино-безопасный PSR-11 [`Container`](packages/di/src/Container.php): автовайринг, lifetime `singleton`/`scoped`/`transient`, async-фабрики, атрибуты [`#[Inject]`/`#[Singleton]`/`#[Scoped]`/`#[Transient]`](packages/di/src/Attribute), `withScope()`, `invoke()`, disposal | [src](packages/di/src) · [tests](packages/di/tests) | реализован, покрыт тестами |
-| [`renesans/config`](packages/config/composer.json) | `Renesans\Config` | Конфигурация с dot-нотацией ([`Config`](packages/config/src/Config.php)) и окружение ([`Env`](packages/config/src/Env.php), [`Dotenv`](packages/config/src/Dotenv.php)): загрузка `.env` и `config/*.php`, `get`/`has`/`set`/`with`, типизированные хелперы | [src](packages/config/src) · [tests](packages/config/tests) | реализован, покрыт тестами |
-| [`renesans/application`](packages/application/composer.json) | `Renesans\Application` | Каркас приложения: [`Application`](packages/application/src/Application.php) (загрузка `.env`/конфигов, DI, провайдеры, `boot`/`shutdown`), [`ServiceProviderInterface`](packages/application/src/ServiceProviderInterface.php), [`HttpKernel`](packages/application/src/HttpKernel.php) с HTTP-жизненным циклом и graceful shutdown по сигналам | [src](packages/application/src) · [tests](packages/application/tests) | реализован, покрыт тестами |
-| [`renesans/logger`](packages/logger/composer.json) | `Renesans\Logger` | PSR-3 логгер ([`Logger`](packages/logger/src/Logger.php), [`LineFormatter`](packages/logger/src/LineFormatter.php), [`StreamHandler`](packages/logger/src/StreamHandler.php), [`LoggerServiceProvider`](packages/logger/src/LoggerServiceProvider.php)): уровни, интерполяция контекста, каналы, stderr/stdout/файлы, интеграция с `Application` | [src](packages/logger/src) · [tests](packages/logger/tests) | реализован, покрыт тестами |
-| [`renesans/mailer`](packages/mailer/composer.json) | `Renesans\Mailer` | Почта: MIME-рендеринг ([`Message`](packages/mailer/src/Message.php), [`MessageBuilder`](packages/mailer/src/MessageBuilder.php), [`MessageRenderer`](packages/mailer/src/MessageRenderer.php)), вложения, DKIM ([`DkimSigner`](packages/mailer/src/Dkim/DkimSigner.php)), асинхронный [`SmtpTransport`](packages/mailer/src/Transport/SmtpTransport.php) с TLS/AUTH и транспорты [`MemoryTransport`](packages/mailer/src/Transport/MemoryTransport.php)/[`LogTransport`](packages/mailer/src/Transport/LogTransport.php)/[`NullTransport`](packages/mailer/src/Transport/NullTransport.php) | [src](packages/mailer/src) · [tests](packages/mailer/tests) | реализован, покрыт тестами |
-| [`renesans/observability`](packages/observability/composer.json) | `Renesans\Observability` | Наблюдаемость: health/readiness ([`HealthRegistry`](packages/observability/src/Health/HealthRegistry.php), [`LivenessHandler`](packages/observability/src/Health/LivenessHandler.php), [`ReadinessHandler`](packages/observability/src/Health/ReadinessHandler.php)), метрики Prometheus ([`MetricsRegistry`](packages/observability/src/Metrics/MetricsRegistry.php), [`MetricsMiddleware`](packages/observability/src/Metrics/MetricsMiddleware.php)), W3C tracing/OpenTelemetry-совместимые спаны и OTLP/HTTP ([`TracerProvider`](packages/observability/src/Tracing/TracerProvider.php), [`TracingMiddleware`](packages/observability/src/Tracing/TracingMiddleware.php), [`OtlpExporter`](packages/observability/src/Otlp/OtlpExporter.php)), access log ([`AccessLogMiddleware`](packages/observability/src/AccessLog/AccessLogMiddleware.php)) | [src](packages/observability/src) · [tests](packages/observability/tests) | реализован, покрыт тестами |
-| [`renesans/console`](packages/console/composer.json) | `Renesans\Console` | Artisan-подобная консоль: [`Console`](packages/console/src/Console.php), [`ConsoleKernel`](packages/console/src/ConsoleKernel.php), [`InputDefinition`](packages/console/src/InputDefinition.php), ANSI-[`Output`](packages/console/src/Output.php), [`Table`](packages/console/src/Table.php), [`ProgressBar`](packages/console/src/ProgressBar.php), [`Interaction`](packages/console/src/Interaction.php), глобальные опции, встроенные `list`/`help`, корневой [`bin/console`](bin/console) | [src](packages/console/src) · [tests](packages/console/tests) | реализован, покрыт тестами |
-| [`renesans/database`](packages/database/composer.json) | `Renesans\Database` | DBAL-ядро и пул соединений: [`ConnectionInterface`](packages/database/src/ConnectionInterface.php), [`ConnectionPool`](packages/database/src/ConnectionPool.php), [`Result`](packages/database/src/Result.php), [`CoroutineRunner`](packages/database/src/CoroutineRunner.php), компилятор параметров и исключения | [src](packages/database/src) · [tests](packages/database/tests) | реализован, покрыт тестами |
-| [`renesans/database-postgres`](packages/database-postgres/composer.json) | `Renesans\Database\Postgres` | Асинхронный драйвер PostgreSQL (wire protocol v3, SCRAM/MD5, extended query, типы, транзакции/savepoints) | [src](packages/database-postgres/src) · [tests](packages/database-postgres/tests) | реализован, покрыт тестами |
-| [`renesans/database-mysql`](packages/database-mysql/composer.json) | `Renesans\Database\Mysql` | Асинхронный драйвер MySQL (handshake v10, caching_sha2/mysql_native, COM_QUERY и prepared statements, типы, транзакции) | [src](packages/database-mysql/src) · [tests](packages/database-mysql/tests) | реализован, покрыт тестами |
-| [`renesans/database-sqlite`](packages/database-sqlite/composer.json) | `Renesans\Database\Sqlite` | Свой асинхронный драйвер SQLite: worker-процессы на `ext-sqlite3`, неблокирующие pipes, без PDO | [src](packages/database-sqlite/src) · [tests](packages/database-sqlite/tests) | реализован, покрыт тестами |
-| [`renesans/orm`](packages/orm/composer.json) | `Renesans\Orm` | DataMapper ORM: атрибуты и XML-маппинг метаданных, `EntityManager`, `UnitOfWork`, identity map, связи, lazy-прокси/коллекции, `QueryBuilder`, события, `SchemaTool`/`OrmServiceProvider`, команды `orm:schema:create`/`orm:schema:drop`/`make:entity` | [src](packages/orm/src) · [tests](packages/orm/tests) | реализован, покрыт тестами |
-| [`renesans/migrations`](packages/migrations/composer.json) | `Renesans\Migrations` | Миграции БД: журнал `migrations`, загрузка файлов, блокировки, `Migrator` (`migrate`/`rollback`/`status`/dry-run), ORM schema diff, команды `migrate*`/`make:migration`, `MigrationServiceProvider` | [src](packages/migrations/src) · [tests](packages/migrations/tests) | реализован, покрыт тестами |
-| [`renesans/mongodb`](packages/mongodb/composer.json) | `Renesans\MongoDb` | Асинхронный драйвер MongoDB без ext-mongodb: BSON-кодек, OP_MSG, SCRAM-SHA-256, CRUD/aggregate, курсоры | [src](packages/mongodb/src) · [tests](packages/mongodb/tests) | реализован, покрыт тестами |
-| [`renesans/mongodb-odm`](packages/mongodb-odm/composer.json) | `Renesans\MongoDb\Odm` | Базовый ODM: атрибуты `Document`/`Id`/`Field`/`Reference`, `DocumentManager`, identity map, flush/changeset, репозиторий | [src](packages/mongodb-odm/src) · [tests](packages/mongodb-odm/tests) | реализован, покрыт тестами |
-| [`renesans/redis`](packages/redis/composer.json) | `Renesans\Redis` | Корутиновый RESP3-клиент Redis с пулом соединений, pipeline, MULTI/EXEC, pub/sub | [src](packages/redis/src) · [tests](packages/redis/tests) | реализован, покрыт тестами |
-| [`renesans/qdrant`](packages/qdrant/composer.json) | `Renesans\Qdrant` | Клиент Qdrant поверх `renesans/http-client`: коллекции, точки, поиск, scroll, payload | [src](packages/qdrant/src) · [tests](packages/qdrant/tests) | реализован, покрыт тестами |
-| [`renesans/manticore`](packages/manticore/composer.json) | `Renesans\Manticore` | Клиент Manticore Search HTTP API поверх `renesans/http-client` | [src](packages/manticore/src) · [tests](packages/manticore/tests) | реализован, покрыт тестами |
-| [`renesans/cache`](packages/cache/composer.json) | `Renesans\Cache` | PSR-6 и PSR-16 кэш: `MemoryStore`, `FileStore`, `RedisStore`, `CacheItemPool`, `SimpleCache`, `CacheServiceProvider` | [src](packages/cache/src) · [tests](packages/cache/tests) | реализован, покрыт тестами |
-| [`renesans/filesystem`](packages/filesystem/composer.json) | `Renesans\Filesystem` | Файловые абстракции [`FilesystemInterface`](packages/filesystem/src/FilesystemInterface.php): локальный драйвер [`LocalFilesystem`](packages/filesystem/src/LocalFilesystem.php), S3/MinIO [`S3Filesystem`](packages/filesystem/src/S3/S3Filesystem.php) с AWS SigV4, подписанные URL ([`UrlSigner`](packages/filesystem/src/UrlSigner.php)), загрузки ([`UploadManager`](packages/filesystem/src/Upload/UploadManager.php)), безопасная работа с путями | [src](packages/filesystem/src) · [tests](packages/filesystem/tests) | реализован, покрыт тестами |
-| [`renesans/features`](packages/features/composer.json) | `Renesans\Features` | Feature flags: [`FeatureManager`](packages/features/src/FeatureManager.php), [`FeatureFlag`](packages/features/src/FeatureFlag.php), контекстные allow/deny-списки, детерминированный rollout и взвешенные варианты, хранилища [`InMemoryFeatureStore`](packages/features/src/InMemoryFeatureStore.php), [`ArrayFeatureStore`](packages/features/src/ArrayFeatureStore.php), [`JsonFileFeatureStore`](packages/features/src/JsonFileFeatureStore.php) | [src](packages/features/src) · [tests](packages/features/tests) | реализован, покрыт тестами |
-| [`renesans/translation`](packages/translation/composer.json) | `Renesans\Translation` | Переводы: [`Translator`](packages/translation/src/Translator.php), каталоги [`ArrayCatalog`](packages/translation/src/Catalogs/ArrayCatalog.php)/[`JsonFileCatalog`](packages/translation/src/Catalogs/JsonFileCatalog.php)/[`PhpFileCatalog`](packages/translation/src/Catalogs/PhpFileCatalog.php), fallback, плейсхолдеры, склонения ([`Pluralizer`](packages/translation/src/Pluralizer.php)), согласование `Accept-Language` ([`LocaleNegotiator`](packages/translation/src/LocaleNegotiator.php)) | [src](packages/translation/src) · [tests](packages/translation/tests) | реализован, покрыт тестами |
-| [`renesans/validation`](packages/validation/composer.json) | `Renesans\Validation` | Валидация классов по атрибутам: `Required`, `NotBlank`, `Length`, `Range`, `Email`, `Url`, `Regex`, `Choice`, `Integer`, `Numeric`, `Positive`, `Boolean`, `DateTime`, `Uuid`, `Count`, `Each`, `Valid`, `Groups`, кастомные `ConstraintInterface`, `Validator`, `ValidationResult`/`ValidationException` | [src](packages/validation/src) · [tests](packages/validation/tests) | реализован, покрыт тестами |
-| [`renesans/serializer`](packages/serializer/composer.json) | `Renesans\Serializer` | Автопарсинг JSON/XML в типизированные DTO: атрибуты `SerializedName`, `XmlAttribute`, `XmlValue`, `XmlList`, `XmlRoot`, `CollectionOf`, `DateTimeFormat`, `Ignore`; `Denormalizer`/`Normalizer`, `Json`/`Xml` сериализация, `RequestMapper` из PSR-7 `ServerRequest` с `Content-Type`, безопасный XML, интеграция с валидацией, потоковые декодеры `NdjsonDecoder`/`JsonStreamDecoder`/`XmlStreamDecoder` | [src](packages/serializer/src) · [tests](packages/serializer/tests) | реализован, покрыт тестами |
-| [`renesans/http-message`](packages/http-message/composer.json) | `Renesans\Http\Message` | PSR-7 и PSR-17: [`Request`](packages/http-message/src/Request.php), [`ServerRequest`](packages/http-message/src/ServerRequest.php), [`Response`](packages/http-message/src/Response.php), [`Uri`](packages/http-message/src/Uri.php), [`Stream`](packages/http-message/src/Stream.php), [`UploadedFile`](packages/http-message/src/UploadedFile.php) и фабрики | [src](packages/http-message/src) · [tests](packages/http-message/tests) | реализован, покрыт тестами |
-| [`renesans/server`](packages/server/composer.json) | `Renesans\Server` | Корутиновый TCP-транспорт: [`TcpServer`](packages/server/src/TcpServer.php), [`Connection`](packages/server/src/Connection.php) (`read`/`readExactly`/`readLine`/`write`), [`ServerOptions`](packages/server/src/ServerOptions.php) | [src](packages/server/src) · [tests](packages/server/tests) | реализован, покрыт тестами |
-| [`renesans/http`](packages/http/composer.json) | `Renesans\Http` | HTTP/1.1 и HTTP/2 сервер поверх `TcpServer`: h2c prior-knowledge/`Upgrade: h2c` и HTTPS с TLS/ALPN `h2`/`http/1.1` ([`TlsOptions`](packages/server/src/TlsOptions.php)), [`HttpServer`](packages/http/src/HttpServer.php), server push через [`PushRequest`](packages/http/src/PushRequest.php) и `setPushHandler()`, PSR-15 middleware ([`MiddlewareDispatcher`](packages/http/src/MiddlewareDispatcher.php)), [`Router`](packages/http/src/Router.php) с параметрами пути, [`StaticFileHandler`](packages/http/src/StaticFileHandler.php) с [`StaticFileHandlerOptions`](packages/http/src/StaticFileHandlerOptions.php) и precompressed-статикой, потоковые запросы/ответы и [`StreamingBody`](packages/http/src/StreamingBody.php), сжатие ответов `gzip`/`deflate`/`zstd`/`brotli` ([`CompressionOptions`](packages/http/src/Compression/CompressionOptions.php), [`ResponseCompressor`](packages/http/src/Compression/ResponseCompressor.php)), in-memory кеш ответов ([`ResponseCacheMiddleware`](packages/http/src/Cache/ResponseCacheMiddleware.php), [`ResponseCacheOptions`](packages/http/src/Cache/ResponseCacheOptions.php)), form-urlencoded и websocket upgrade | [src](packages/http/src) · [tests](packages/http/tests) | реализован, покрыт тестами |
-| [`renesans/http-client`](packages/http-client/composer.json) | `Renesans\Http\Client` | Корутиновый PSR-18 HTTP/1.1 и HTTP/2-клиент ([`HttpClient`](packages/http-client/src/HttpClient.php), [`HttpClientOptions`](packages/http-client/src/HttpClientOptions.php)): ALPN `h2`/fallback для HTTPS, h2c prior knowledge и `Upgrade: h2c` (`h2cUpgrade`, включая запросы с телом), клиентский server push (`http2Push`, `setPushHandler()`), мультиплексирование, keep-alive пул, редиректы, chunked/close-delimited, потоковые запросы и ленивые ответы, gzip/deflate/br/zstd, таймауты, лимиты, OpenSSL, PSR-18-исключения | [src](packages/http-client/src) · [tests](packages/http-client/tests) | реализован, покрыт тестами |
-| [`renesans/openapi`](packages/openapi/composer.json) | `Renesans\OpenApi` | OpenAPI 3.1 из маршрутов [`Router`](packages/http/src/Router.php), DTO и атрибутов сериализации/валидации: [`OpenApiGenerator`](packages/openapi/src/OpenApiGenerator.php), [`Document`](packages/openapi/src/Document.php), [`OpenApiHandler`](packages/openapi/src/OpenApiHandler.php), [`OpenApiValidator`](packages/openapi/src/OpenApiValidator.php), [`SwaggerUiHandler`](packages/openapi/src/SwaggerUiHandler.php), security-схемы и атрибуты [`ApiOperation`](packages/openapi/src/Attribute/ApiOperation.php)/`ApiResponse`/`ApiParam`/`ApiSchema` | [src](packages/openapi/src) · [tests](packages/openapi/tests) | реализован, покрыт тестами |
-| [`renesans/websocket`](packages/websocket/composer.json) | `Renesans\WebSocket` | WebSocket-сервер и клиент RFC 6455: [`WebSocketServer`](packages/websocket/src/WebSocketServer.php), [`WebSocketClient`](packages/websocket/src/WebSocketClient.php), [`WebSocketConnection`](packages/websocket/src/WebSocketConnection.php), фрагментация, ping/pong, close-коды, subprotocols, лимиты | [src](packages/websocket/src) · [tests](packages/websocket/tests) | реализован, покрыт тестами |
-| [`renesans/state-machine`](packages/state-machine/composer.json) | `Renesans\StateMachine` | Графовая событийная машина состояний: [`StateMachine`](packages/state-machine/src/StateMachine.php), [`StateMachineBuilder`](packages/state-machine/src/StateMachineBuilder.php), guard/action/onEnter/onExit на корутинах, очередь событий, экспорт в Mermaid/DOT | [src](packages/state-machine/src) · [tests](packages/state-machine/tests) | реализован, покрыт тестами |
-| [`renesans/events`](packages/events/composer.json) | `Renesans\Events` | Диспетчер событий в стиле PSR-14: [`EventDispatcher`](packages/events/src/EventDispatcher.php), [`NamedEvent`](packages/events/src/NamedEvent.php), приоритеты, wildcard-события, подписчики [`EventSubscriberInterface`](packages/events/src/EventSubscriberInterface.php), остановка распространения, строковые слушатели через резолвер, async-доставка на корутинах | [src](packages/events/src) · [tests](packages/events/tests) | реализован, покрыт тестами |
-| [`renesans/scheduler`](packages/scheduler/composer.json) | `Renesans\Scheduler` | Планировщик задач: [`CronExpression`](packages/scheduler/src/CronExpression.php) (5 полей, таймзоны/DST), [`Scheduler`](packages/scheduler/src/Scheduler.php) с `runDue()`, защитой от повторов и `withoutOverlapping`-блокировками, [`InMemorySchedulerStore`](packages/scheduler/src/InMemorySchedulerStore.php)/[`RedisSchedulerStore`](packages/scheduler/src/RedisSchedulerStore.php), демон [`SchedulerOptions`](packages/scheduler/src/SchedulerOptions.php) с `SIGINT`/`SIGTERM` | [src](packages/scheduler/src) · [tests](packages/scheduler/tests) | реализован, покрыт тестами |
-| [`renesans/queue`](packages/queue/composer.json) | `Renesans\Queue` | Очереди задач: драйверы [`InMemoryQueueDriver`](packages/queue/src/InMemoryQueueDriver.php)/[`RedisQueueDriver`](packages/queue/src/RedisQueueDriver.php)/[`DatabaseQueueDriver`](packages/queue/src/DatabaseQueueDriver.php), [`Queue`](packages/queue/src/Queue.php)/[`QueueManager`](packages/queue/src/QueueManager.php), [`Worker`](packages/queue/src/Worker.php) с повторами, экспоненциальным backoff, visibility timeout и dead-letter ([`QueueSchema`](packages/queue/src/QueueSchema.php)), JSON-сериализация без `unserialize` | [src](packages/queue/src) · [tests](packages/queue/tests) | реализован, покрыт тестами |
-| [`renesans/http2`](packages/http2/composer.json) | `Renesans\Http2` | HTTP/2 протокол: [`FrameParser`](packages/http2/src/FrameParser.php), [`FrameCodec`](packages/http2/src/FrameCodec.php), HPACK ([`HpackEncoder`](packages/http2/src/Hpack/HpackEncoder.php), [`HpackDecoder`](packages/http2/src/Hpack/HpackDecoder.php), Хаффман), SETTINGS/PING/GOAWAY/WINDOW_UPDATE/RST_STREAM, [`ConnectionPreface`](packages/http2/src/ConnectionPreface.php) и валидация серверных заголовков `Server\RequestHeaderValidator` | [src](packages/http2/src) · [tests](packages/http2/tests) | реализован, покрыт тестами |
-| [`renesans/dns`](packages/dns/composer.json) | `Renesans\Dns` | DNS wire-кодек ([`DnsCodec`](packages/dns/src/DnsCodec.php), [`Message`](packages/dns/src/Message.php), [`DnsName`](packages/dns/src/DnsName.php)) и корутиновый UDP/TCP клиент ([`DnsClient`](packages/dns/src/DnsClient.php)) с EDNS0 и TCP-fallback | [src](packages/dns/src) · [tests](packages/dns/tests) | реализован, покрыт тестами; DNS-сервер — следующий этап |
-| [`renesans/password`](packages/password/composer.json) | `Renesans\Password` | Хеширование и политики паролей: [`PasswordHasher`](packages/password/src/PasswordHasher.php) (Argon2id по умолчанию, Argon2i/bcrypt legacy, `verifyAndRehash`, `verifyDummy`), [`PasswordHasherOptions`](packages/password/src/PasswordHasherOptions.php), [`PasswordPolicy`](packages/password/src/PasswordPolicy.php), [`PasswordPolicyResult`](packages/password/src/PasswordPolicyResult.php), [`PasswordHashInfo`](packages/password/src/PasswordHashInfo.php) | [src](packages/password/src) · [tests](packages/password/tests) | реализован, покрыт тестами |
-| [`renesans/cookie`](packages/cookie/composer.json) | `Renesans\Cookie` | Cookies: [`Cookie`](packages/cookie/src/Cookie.php), [`SameSite`](packages/cookie/src/SameSite.php), [`CookieFormatter`](packages/cookie/src/CookieFormatter.php), [`CookieParser`](packages/cookie/src/CookieParser.php), [`CookieJar`](packages/cookie/src/CookieJar.php), [`CookieMiddleware`](packages/cookie/src/CookieMiddleware.php), [`CookieSigner`](packages/cookie/src/CookieSigner.php) (HMAC-SHA256, ротация ключей) | [src](packages/cookie/src) · [tests](packages/cookie/tests) | реализован, покрыт тестами |
-| [`renesans/session`](packages/session/composer.json) | `Renesans\Session` | Сессии: [`SessionManager`](packages/session/src/SessionManager.php), [`Session`](packages/session/src/Session.php), [`SessionOptions`](packages/session/src/SessionOptions.php), [`SessionMiddleware`](packages/session/src/SessionMiddleware.php), flash/CSRF/ротация ID/подписанные cookie, хранилища [`InMemorySessionStore`](packages/session/src/InMemorySessionStore.php), [`FileSessionStore`](packages/session/src/FileSessionStore.php), [`RedisSessionStore`](packages/session/src/RedisSessionStore.php) | [src](packages/session/src) · [tests](packages/session/tests) | реализован, покрыт тестами |
-| [`renesans/jwt`](packages/jwt/composer.json) | `Renesans\Jwt` | JWT/JWS по RFC 7515/7519: [`JwtManager`](packages/jwt/src/JwtManager.php), [`Jwt`](packages/jwt/src/Jwt.php), [`Algorithm`](packages/jwt/src/Algorithm.php) (HS*/RS*/ES*/EdDSA), ключи `HmacKey`/`RsaKey`/`EcKey`/`EdDsaKey`, [`KeySet`](packages/jwt/src/Key/KeySet.php), [`JwkSet`](packages/jwt/src/Key/JwkSet.php), валидация claims (`exp`/`nbf`/`iat`/`iss`/`aud`/required, leeway), [`InMemoryJwtRevocation`](packages/jwt/src/InMemoryJwtRevocation.php) | [src](packages/jwt/src) · [tests](packages/jwt/tests) | реализован, покрыт тестами |
-| [`renesans/encryption`](packages/encryption/composer.json) | `Renesans\Encryption` | AEAD-шифрование XChaCha20-Poly1305: [`Encrypter`](packages/encryption/src/Encrypter.php), [`EncryptedPayload`](packages/encryption/src/EncryptedPayload.php), [`Key`](packages/encryption/src/Key.php), [`KeyRing`](packages/encryption/src/KeyRing.php) с ротацией по `kid`, секреты [`EnvSecrets`](packages/encryption/src/EnvSecrets.php)/[`CompositeSecrets`](packages/encryption/src/CompositeSecrets.php)/[`JsonFileSecrets`](packages/encryption/src/JsonFileSecrets.php) | [src](packages/encryption/src) · [tests](packages/encryption/tests) | реализован, покрыт тестами |
-| [`renesans/auth`](packages/auth/composer.json) | `Renesans\Auth` | Аутентификация и авторизация: [`AuthManager`](packages/auth/src/AuthManager.php), [`AuthContext`](packages/auth/src/AuthContext.php), [`UserInterface`](packages/auth/src/UserInterface.php), [`GenericUser`](packages/auth/src/GenericUser.php), [`InMemoryUserProvider`](packages/auth/src/InMemoryUserProvider.php), [`PasswordAuthenticator`](packages/auth/src/PasswordAuthenticator.php), guards [`SessionGuard`](packages/auth/src/SessionGuard.php)/[`JwtGuard`](packages/auth/src/JwtGuard.php)/[`ApiTokenGuard`](packages/auth/src/ApiTokenGuard.php), remember-me [`RememberMeManager`](packages/auth/src/RememberMeManager.php), [`Gate`](packages/auth/src/Gate.php) (abilities/policies/роли/permissions), middleware [`AuthMiddleware`](packages/auth/src/AuthMiddleware.php), [`RequireAuthMiddleware`](packages/auth/src/RequireAuthMiddleware.php), [`RequireAbilityMiddleware`](packages/auth/src/RequireAbilityMiddleware.php), [`RequireRoleMiddleware`](packages/auth/src/RequireRoleMiddleware.php), API-токены [`ApiTokenManager`](packages/auth/src/ApiTokenManager.php), password reset [`PasswordResetManager`](packages/auth/src/PasswordResetManager.php), email verification [`EmailVerificationManager`](packages/auth/src/EmailVerificationManager.php), passkeys [`PasskeyLoginService`](packages/auth/src/PasskeyLoginService.php), Redis-хранилища токенов | [src](packages/auth/src) · [tests](packages/auth/tests) | реализован, покрыт тестами |
-| [`renesans/oauth2-server`](packages/oauth2-server/composer.json) | `Renesans\OAuth2\Server` | OAuth2 authorization server (RFC 6749/6750/7636/7009/7662): grants `authorization_code` + PKCE, `refresh_token` с ротацией, `client_credentials`, opaque и JWT access-токены, [`TokenEndpoint`](packages/oauth2-server/src/Endpoint/TokenEndpoint.php), [`AuthorizationEndpoint`](packages/oauth2-server/src/Authorization/AuthorizationEndpoint.php), [`RevocationEndpoint`](packages/oauth2-server/src/Endpoint/RevocationEndpoint.php), [`IntrospectionEndpoint`](packages/oauth2-server/src/Endpoint/IntrospectionEndpoint.php), [`BearerTokenMiddleware`](packages/oauth2-server/src/Middleware/BearerTokenMiddleware.php), [`OAuth2Server`](packages/oauth2-server/src/OAuth2Server.php), in-memory хранилища и pluggable интерфейсы | [src](packages/oauth2-server/src) · [tests](packages/oauth2-server/tests) | реализован, покрыт тестами |
-| [`renesans/oauth2-client`](packages/oauth2-client/composer.json) | `Renesans\OAuth2\Client` | PSR-18 OAuth2-клиент: [`OAuth2Client`](packages/oauth2-client/src/OAuth2Client.php), authorization code + PKCE/state, refresh с ротацией, client credentials, revoke/introspect, авторизованные запросы с auto-refresh, [`OAuth2Token`](packages/oauth2-client/src/OAuth2Token.php), [`Pkce`](packages/oauth2-client/src/Pkce.php), in-memory state/token stores | [src](packages/oauth2-client/src) · [tests](packages/oauth2-client/tests) | реализован, покрыт тестами |
-| [`renesans/oidc`](packages/oidc/composer.json) | `Renesans\Oidc` | OpenID Connect: relying party [`OidcClient`](packages/oidc/src/Client/OidcClient.php) (discovery+кеш, state/nonce/PKCE, валидация ID Token через JWKS, `at_hash`/`c_hash`, userinfo, refresh, end-session) и provider [`OidcProvider`](packages/oidc/src/Provider/OidcProvider.php) (`DiscoveryHandler`, `JwksHandler`, `UserInfoHandler`, [`IdTokenIssuer`](packages/oidc/src/Provider/IdTokenIssuer.php), hook в oauth2-server) | [src](packages/oidc/src) · [tests](packages/oidc/tests) | реализован, покрыт тестами |
-| [`renesans/webauthn`](packages/webauthn/composer.json) | `Renesans\WebAuthn` | WebAuthn/FIDO2/passkeys: [`WebAuthnManager`](packages/webauthn/src/WebAuthnManager.php)/[`PasskeyManager`](packages/webauthn/src/PasskeyManager.php), CBOR [`CborDecoder`](packages/webauthn/src/CborDecoder.php)/`CborEncoder`, [`CoseKey`](packages/webauthn/src/CoseKey.php) (ES256/384/512, EdDSA, RS256/384/512), registration/authentication ceremonies, attestation `none`/`packed`, challenge/credential stores, clone detection | [src](packages/webauthn/src) · [tests](packages/webauthn/tests) | реализован, покрыт тестами |
-| [`renesans/two-factor`](packages/two-factor/composer.json) | `Renesans\TwoFactor` | Двухфакторная аутентификация: TOTP RFC 6238 и HOTP RFC 4226 ([`Totp`](packages/two-factor/src/Totp.php), [`Hotp`](packages/two-factor/src/Hotp.php), [`Base32`](packages/two-factor/src/Base32.php)), provisioning URI, replay-защита, recovery-коды через `renesans/password`, [`TwoFactorManager`](packages/two-factor/src/TwoFactorManager.php), challenge-flow в сессии и [`TwoFactorLoginService`](packages/two-factor/src/TwoFactorLoginService.php) с `AuthManager` | [src](packages/two-factor/src) · [tests](packages/two-factor/tests) | реализован, покрыт тестами |
-| [`renesans/rate-limit`](packages/rate-limit/composer.json) | `Renesans\RateLimit` | Rate limiting: fixed window, sliding window, token bucket, [`RateLimiter`](packages/rate-limit/src/RateLimiter.php), [`InMemoryRateLimitStore`](packages/rate-limit/src/InMemoryRateLimitStore.php), [`RedisRateLimitStore`](packages/rate-limit/src/RedisRateLimitStore.php) (атомарные Lua-скрипты), SQL-хранилище в `auth-storage`, [`RateLimitMiddleware`](packages/rate-limit/src/RateLimitMiddleware.php) с `RateLimit-*`/`Retry-After`, `429` и резолверами ключей IP/пользователь/кастомный | [src](packages/rate-limit/src) · [tests](packages/rate-limit/tests) | реализован, покрыт тестами |
-| [`renesans/dev-server`](packages/dev-server/composer.json) | `Renesans\DevServer` | Dev-режим серверов: [`DevServer`](packages/dev-server/src/DevServer.php), [`InotifyWatcher`](packages/dev-server/src/InotifyWatcher.php) (рекурсивный inotify + debounce), [`ChildProcess`](packages/dev-server/src/ChildProcess.php), [`DevServerOptions`](packages/dev-server/src/DevServerOptions.php), автоперезапуск по изменениям, graceful stop/SIGKILL fallback, сигналы; команда `serve` в [`skeleton`](skeleton/src/Command/ServeCommand.php) | [src](packages/dev-server/src) · [tests](packages/dev-server/tests) | реализован, покрыт тестами |
-| [`renesans/runtime`](packages/runtime/composer.json) | `Renesans\Runtime` | Production process manager: [`Runtime`](packages/runtime/src/Runtime.php) (multi-worker через `SO_REUSEPORT`, IPC готовности, рестарты с backoff/лимитом, memory limit по RSS), [`RuntimeOptions`](packages/runtime/src/RuntimeOptions.php), [`WorkerInterface`](packages/runtime/src/WorkerInterface.php), [`HttpServerWorker`](packages/runtime/src/HttpServerWorker.php)/[`TcpServerWorker`](packages/runtime/src/TcpServerWorker.php), graceful stop `SIGTERM`/`SIGINT`, rolling reload `SIGHUP`, перезагрузка TLS `SIGUSR1`, примеры systemd/Docker в [`examples/`](packages/runtime/examples/README.md) | [src](packages/runtime/src) · [tests](packages/runtime/tests) | реализован, покрыт тестами |
-| [`renesans/csrf`](packages/csrf/composer.json) | `Renesans\Csrf` | CSRF-защита на базе сессионного токена: [`CsrfMiddleware`](packages/csrf/src/CsrfMiddleware.php) (PSR-15, `X-CSRF-Token`/`_token`, safe methods, `exceptPaths`/`skipWhen`, кастомный 403), [`CsrfTokenManager`](packages/csrf/src/CsrfTokenManager.php), [`CsrfOptions`](packages/csrf/src/CsrfOptions.php), [`CsrfToken`](packages/csrf/src/CsrfToken.php) | [src](packages/csrf/src) · [tests](packages/csrf/tests) | реализован, покрыт тестами |
-| [`renesans/security`](packages/security/composer.json) | `Renesans\Security` | Безопасные HTTP-заголовки: [`SecurityHeadersMiddleware`](packages/security/src/SecurityHeadersMiddleware.php), [`SecurityHeadersOptions`](packages/security/src/SecurityHeadersOptions.php), CSP [`CspBuilder`](packages/security/src/CspBuilder.php)/[`ContentSecurityPolicy`](packages/security/src/ContentSecurityPolicy.php) с nonce, [`PermissionsPolicy`](packages/security/src/PermissionsPolicy.php), HSTS; доверенные прокси [`TrustedProxies`](packages/security/src/TrustedProxies.php)/[`ClientIpResolver`](packages/security/src/ClientIpResolver.php)/`ForwardedHeader` и адаптер [`ClientIpRateLimitKeyResolver`](packages/security/src/ClientIpRateLimitKeyResolver.php), детерминированные fuzz/conformance-тесты парсеров | [src](packages/security/src) · [tests](packages/security/tests) | реализован, покрыт тестами |
-| [`renesans/auth-storage`](packages/auth-storage/composer.json) | `Renesans\AuthStorage` | SQL/ORM-хранилища и схема для OAuth2 (clients/codes/access/refresh), OIDC-кешей/состояний, WebAuthn (credentials/challenges), 2FA (secrets/recovery/time steps), remember/API/password-reset/email-verification токенов и rate-limit: [`AuthSchema`](packages/auth-storage/src/AuthSchema.php) (SQLite/PostgreSQL/MySQL, миграции, table prefix), `Database*Store` реализации всех интерфейсов, атомарные consume/revoke family/CAS | [src](packages/auth-storage/src) · [tests](packages/auth-storage/tests) | реализован, покрыт тестами |
-| [`renesans/webdav`](packages/webdav/composer.json) | `Renesans\WebDav` | WebDAV Class 2 сервер ([`DavServer`](packages/webdav/src/DavServer.php)): PSR-15 обработчик, `OPTIONS`, `PROPFIND`, `PROPPATCH`, `MKCOL`, `GET`/`HEAD`, `PUT`, `DELETE`, `COPY`, `MOVE`, `LOCK`/`UNLOCK`, `If`/`Depth`/`Overwrite`/`Destination`, подключаемые [`DavBackendInterface`](packages/webdav/src/DavBackendInterface.php), [`PropertyStoreInterface`](packages/webdav/src/PropertyStoreInterface.php) и [`LockStoreInterface`](packages/webdav/src/LockStoreInterface.php) с in-memory реализациями по умолчанию | [src](packages/webdav/src) · [tests](packages/webdav/tests) | реализован, покрыт тестами |
-| [`renesans/testing`](packages/testing/composer.json) | `Renesans\Testing` | Тестовые хелперы и фейки: [`TestClient`](packages/testing/src/TestClient.php)/[`TestResponse`](packages/testing/src/TestResponse.php) (in-process HTTP и middleware), [`AuthTestKit`](packages/testing/src/AuthTestKit.php), [`SessionTestHelper`](packages/testing/src/SessionTestHelper.php), [`MailerTester`](packages/testing/src/MailerTester.php)/[`FakeMailer`](packages/testing/src/FakeMailer.php), [`FakeHttpClient`](packages/testing/src/FakeHttpClient.php), [`TestClock`](packages/testing/src/TestClock.php), [`JwtTestHelper`](packages/testing/src/JwtTestHelper.php), [`ResponseAssertions`](packages/testing/src/ResponseAssertions.php) | [src](packages/testing/src) · [tests](packages/testing/tests) | реализован, покрыт тестами |
-
-Версии всех пакетов — `0.1.0`. У каждого пакета есть собственный `README.md` в `packages/<name>/`
-с примерами использования и описанием API; дополнительные примеры даёт каталог `tests/` каждого
-пакета, а готовый однопроцессный сервер на `renesans/event-loop` —
-[`benchmarks/bin/servers/renesans.php`](benchmarks/bin/servers/renesans.php).
-
-Пользовательская документация собрана в [`docs/`](docs/index.md) как MkDocs-сайт
-([`docs/mkdocs.yml`](docs/mkdocs.yml)): гайды по установке, HTTP/WebSocket, БД/ORM, Redis, сессиям,
-auth, 2FA/WebAuthn, OAuth2/OIDC, WebDAV, dev-режиму, production и тестированию, архитектурные
-обзоры и справочники пакетов, команд, окружения и бенчмарков. Production-возможности включают
-многопроцессный [`renesans/runtime`](packages/runtime/README.md) (graceful reload и TLS reload без
-рестарта), [`renesans/observability`](packages/observability/README.md), очереди/планировщик/события,
-почту, файловые хранилища S3/MinIO, шифрование и секреты, OpenAPI 3.1, feature flags, переводы и
-`renesans/testing` с in-process хелперами для тестов.
+Если запускаете вне Docker, нужен PHP 8.6 CLI с перечисленными расширениями и Composer 2.
+Каталог `vendor/` и `.env` не коммитятся.
 
 ## Быстрый старт
 
-Оба примера предполагают подключённый `vendor/autoload.php` и запуск внутри контейнера
-(`make php`, рабочая директория `/app`), а также `composer install` в монорепозитории. Если
-запускаете несколько независимых примеров в одном PHP-процессе — вызывайте `Loop::reset()`
-между ними, иначе второй пример унаследует дефолтный цикл первого со старыми таймерами и
-очередями.
-
-### Event loop
-
-`Loop` — статический фасад над дефолтным [`EventLoop`](packages/event-loop/src/EventLoop.php).
-`queue()` ставит колбэк в очередь микрозадач (дренируется до опроса I/O в текущем тике),
-`defer()` — в очередь конца тика.
-
-```php
-<?php
-
-declare(strict_types=1);
-
-use Renesans\EventLoop\Loop;
-
-Loop::queue(static function (): void {
-    echo "queue: микрозадача — исполняется раньше defer\n";
-});
-
-Loop::defer(static function (): void {
-    echo "defer: в конце текущего тика\n";
-});
-
-$ticks = 0;
-$repeat = null;
-
-$repeat = Loop::repeat(0.01, static function () use (&$ticks, &$repeat): void {
-    echo 'repeat: тик ' . (++$ticks) . "\n";
-
-    if ($ticks === 3) {
-        $repeat->cancel();
-    }
-});
-
-Loop::delay(0.05, static function (string $tag): void {
-    echo "delay: сработал через 50 мс (tag={$tag})\n";
-}, 'TIMER');
-
-Loop::run();
-
-echo "цикл завершился сам, когда работать стало нечего: тиков repeat — {$ticks}\n";
-```
-
-Вывод:
-
-```text
-queue: микрозадача — исполняется раньше defer
-defer: в конце текущего тика
-repeat: тик 1
-repeat: тик 2
-repeat: тик 3
-delay: сработал через 50 мс (tag=TIMER)
-цикл завершился сам, когда работать стало нечего: тиков repeat — 3
-```
-
-`Loop::run()` выходит, когда не осталось таймеров, потоков и колбэков; остановить цикл досрочно
-можно `Loop::stop()` (он прерывает цикл на следующей итерации, неотработавшие таймеры не
-срабатывают). `delay()` и `repeat()` возвращают объект `Timer` с `cancel()`/`isActive()`, а
-дополнительные аргументы, переданные после колбэка, приходят в сам колбэк — как `tag` выше. Для
-нескольких изолированных циклов создавайте `new Renesans\EventLoop\EventLoop()` и передавайте его
-в `Loop::set()` или напрямую.
-
-### Корутины
-
-`async()` возвращает `Future` и ставит старт корутины в очередь цикла, поэтому цикл нужно
-запустить; `await()` работает только внутри корутины.
-
-```php
-<?php
-
-declare(strict_types=1);
-
-use Renesans\Coroutine\Future;
-use Renesans\EventLoop\Loop;
-use function Renesans\Coroutine\{async, await, delay};
-
-async(static function (): void {
-    $user = async(static function (): string {
-        delay(0.03);
-        return 'иван';
-    });
-
-    $orders = async(static function (): int {
-        delay(0.01);
-        return 42;
-    });
-
-    $started = hrtime(true);
-
-    /** @var array{string, int} $both */
-    $both = await(Future::all([$user, $orders]));
-    $ms = (int) round((hrtime(true) - $started) / 1_000_000);
-
-    echo 'Future::all => ' . json_encode($both, JSON_UNESCAPED_UNICODE) . " за {$ms} мс\n";
-});
-
-Loop::run();
-echo "готово\n";
-```
-
-Вывод:
-
-```text
-Future::all => ["иван",42] за 30 мс
-готово
-```
-
-30 мс вместо 40 подтверждают, что вложенные корутины выполняются параллельно. `Future::all()`
-ждёт все `Future` и отдаёт массив значений в том же порядке, ошибочно завершившись на первом же
-отклонении; альтернативы — `Future::race()` и `Future::any()`.
-
-Про `async()` и `go()` — оба создают корутину и ставят её старт в очередь цикла, но:
-
-- `async(callable, ...$args): Future` — результат нужен вам: вы читаете его через `await()` или
-  `then()`/`map()`/`catch()`/`finally()`. Необработанная ошибка остаётся в `Future` и бросается
-  только при ожидании.
-- `go(callable, ...$args): Coroutine` — результат не нужен: ошибка, дошедшая до конца корутины,
-  пробрасывается в event loop (`forwardUnhandledErrorsToLoop()`) и уходит в его error handler
-  (`EventLoop::setErrorHandler()`), а не теряется. Объект `Coroutine` даёт `getId()`,
-  `isTerminated()` и `cancel()` для принудительной отмены, а `getFuture()` — если значение всё же
-  понадобилось.
-
-Всё остальное — в тестах пакетов: [`Channel`](packages/coroutine/tests/ChannelTest.php),
-[`TaskGroup` и `WaitGroup`](packages/coroutine/tests/TaskGroupTest.php),
-[`Mutex`/`Semaphore`](packages/coroutine/tests/MutexTest.php),
-[отмена и таймауты](packages/coroutine/tests/CancellationTest.php),
-[DI-контейнер](packages/di/tests/ContainerTest.php),
-[атрибуты и скоупы](packages/di/tests/ScopedTest.php),
-[`ReflectionCache`](packages/reflection/tests/ClassMetadataTest.php),
-[PSR-7 и фабрики](packages/http-message/tests/ResponseTest.php),
-[TCP-сервер](packages/server/tests/TcpServerLifecycleTest.php),
-[HTTP-сервер](packages/http/tests/HttpServerTest.php).
-
-### Application и HttpKernel
-
-`Application` сам читает `.env` и `config/*.php` из `basePath`, поднимает DI-контейнер и
-провайдеров из `app.providers`, а `HttpKernel` собирает `HttpServer` по секции `http.*` и
-корректно завершает приложение по `SIGTERM`/`SIGINT`.
+### Минимальное приложение
 
 ```php
 <?php
@@ -342,252 +193,795 @@ $app = new Application(__DIR__, new Config([
     'app' => ['env' => 'development'],
     'http' => [
         'address' => '127.0.0.1:8080',
-        'handler' => static fn ($request) => new Response(200, ['Content-Type' => 'text/plain'], 'OK'),
+        'handler' => static fn ($request) => new Response(
+            200,
+            ['Content-Type' => 'text/plain'],
+            'OK',
+        ),
         'middleware' => [],
         'options' => ['keep_alive_timeout' => 10.0],
     ],
 ]));
 
 $app->onShutdown(static function (): void {
-    echo "shutdown\n";
+    // освобождение ресурсов
 });
 
 (new HttpKernel($app))->run();
 ```
 
-Провайдер реализует `ServiceProviderInterface` (`register`/`boot`) или наследует
-`AbstractServiceProvider`; строки из `app.providers` резолвятся через контейнер. Подробности —
-в тестах [`Config`](packages/config/tests/ConfigTest.php),
-[`Env`/`Dotenv`](packages/config/tests/EnvTest.php),
-[`Application`](packages/application/tests/ApplicationTest.php) и
-[`HttpKernel`](packages/application/tests/HttpKernelTest.php).
+`Application` читает `.env` и `config/*.php` из `basePath`, поднимает DI-контейнер и
+провайдеров из `app.providers`, а `HttpKernel` собирает `HttpServer` по секции `http.*`,
+подключает request scope, error pipeline, lifecycle-события и корректно завершается по
+`SIGTERM`/`SIGINT`. Полный список ключей `http.options`/`http.server_options` — в
+[`packages/application/README.md`](packages/application/README.md) и
+[`docs/guides/http-server.md`](docs/guides/http-server.md).
 
-### HTTP-сервер: сжатие и кеширование
-
-Сервер сжимает ответы по умолчанию (`gzip`/`deflate`/`zstd`/`brotli`, согласование по
-`Accept-Encoding`, уровни, `minSize`, MIME-шаблоны, `Vary`, ослабление `ETag`, потоковые
-ответы); отключается через `new CompressionOptions(enabled: false)`. Статика умеет отдавать
-precompressed-сайдкары `.br`/`.zst`/`.gz` и настраиваемый `Cache-Control` через
-`StaticFileHandlerOptions`. `ResponseCacheMiddleware` — PSR-15 in-memory кеш ответов
-(`X-Cache: HIT/MISS/BYPASS`, TTL, `Cache-Control`, `Vary`, обход по `Authorization`/`Cookie`,
-`clear()`/`invalidate()`/`getStats()`); регистрируйте его первым, как внешний слой, — сжатие
-выполняется позже в сериализаторе ответа.
+### Роутер, группы, именованные маршруты и middleware
 
 ```php
-<?php
-
-declare(strict_types=1);
-
-use Psr\Http\Message\ResponseInterface;
-use Psr\Http\Message\ServerRequestInterface;
-use Renesans\Http\Cache\ResponseCacheMiddleware;
-use Renesans\Http\Cache\ResponseCacheOptions;
-use Renesans\Http\Compression\CompressionOptions;
-use Renesans\Http\HttpServer;
-use Renesans\Http\HttpServerOptions;
-use Renesans\Http\Message\Response;
 use Renesans\Http\Router;
-use Renesans\Http\StaticFileHandler;
-use Renesans\Http\StaticFileHandlerOptions;
-
-$server = new HttpServer(
-    '127.0.0.1:8080',
-    options: new HttpServerOptions(
-        compression: new CompressionOptions(
-            algorithms: ['br', 'zstd', 'gzip'],
-            minSize: 1024,
-            addVary: true,
-        ),
-    ),
-);
-
-$cache = new ResponseCacheMiddleware(new ResponseCacheOptions(
-    defaultTtl: 30,
-    maxEntries: 500,
-    maxBodyBytes: 512 * 1024,
-));
-$server->use($cache);
+use Renesans\Http\Message\Response;
 
 $router = new Router();
-$router->get('/health', static fn (): ResponseInterface => new Response(
-    200,
-    ['Content-Type' => 'application/json'],
-    '{"status":"ok"}',
-));
 
-$server->setHandler(new StaticFileHandler(
-    __DIR__ . '/public',
-    $router,
-    'index.html',
-    new StaticFileHandlerOptions(
-        maxAge: 3600,
-        servePrecompressed: true,
-        staleWhileRevalidate: 60,
-    ),
-));
+$router->group('/api', function (Router $r): void {
+    $r->get('/health', static fn (): array => ['status' => 'ok'])->name('health');
+    $r->get('/users/{id:\d+}', [UserController::class, 'show'])
+        ->name('users.show')
+        ->middleware($authMiddleware);
+}, [
+    'middleware' => [$requestIdMiddleware],
+    'namePrefix' => 'api.',
+]);
+
+$url = $router->route('api.users.show', ['id' => 42]); // /api/users/42
 ```
 
-Подробности — в [`packages/http/README.md`](packages/http/README.md).
+- Группы поддерживают вложенность, префикс пути, middleware и префикс имени.
+- Порядок middleware: глобальные `HttpServer::use()` → middleware групп (снаружи внутрь) →
+  per-route middleware → handler.
+- Контроллеры: `[ClassName::class, 'method']`, `[object, 'method']`, `'Class@method'`,
+  callable, PSR-15 handler.
+- Аргументы контроллера резолвятся по типам/именам: параметры маршрута/query (с приведением
+  типов), `ServerRequestInterface`, `UriInterface`, сервисы контейнера, DTO через `RequestMapper`
+  + валидатор (`#[Valid]`, `ValidationException` → `422` Problem Details).
+- Возврат массива/DTO/scalar/`null` сериализуется в JSON по `Accept`; XML подключается
+  `CallbackFormatter`/`XmlEncoder`, неподдерживаемый `Accept` → `406`.
+- `throwHttpExceptions()` превращает `404`/`405` в Problem Details; доступны
+  `setNotFoundHandler()`/`setMethodNotAllowedHandler()`.
+- `CorsMiddleware`/`CorsOptions`: точные origin, `*`, glob-паттерны, credentials, preflight.
+- `MultipartParser`: поля и файлы `multipart/form-data` в HTTP/1.1 и HTTP/2, вложенные имена,
+  лимиты, очистка `filename`; результаты в `getParsedBody()`/`getUploadedFiles()`.
 
-### HTTP-клиент
+### Обработка ошибок и Problem Details
 
-`HttpClient` реализует PSR-18 поверх `renesans/http-message` и корутин: пул keep-alive соединений,
-редиректы, chunked/close-delimited, gzip/deflate/br/zstd, таймауты и лимиты. Внутри корутины запрос
-работает конкурентно, вне корутины клиент сам прокручивает event loop до ответа.
+`ErrorHandlingHandler` находится **внутри** PSR-15 pipeline: исключение handler'а или middleware
+превращается в `Response` на соответствующий слой, поэтому внешние middleware (security headers,
+cookies, request-id, tracing) выполняют пост-обработку и на ошибках.
+
+- `ExceptionMapper` и `ProblemDetails` формируют `application/problem+json` (RFC 9457):
+  `ValidationException` → `422` (+ `errors`), `AuthenticationException` → `401`,
+  `AuthorizationException`/`ForbiddenException` → `403`, `NotFoundException` →
+  `404`, `MethodNotAllowedException` → `405` (+ `Allow`), `HttpException` → свой статус,
+  `UnsupportedMediaTypeException` → `415`, прочие → `500`.
+- В production generic `500` не раскрывает сообщение/стектрейс; `setErrorDebug(true)` /
+  `http.error_debug` / `app.debug` добавляет `trace` и `exception`.
+- Для браузерных запросов в debug доступен HTML error renderer (`Renesans\Http\Dev\HtmlErrorRenderer`),
+  в production — безопасная страница/JSON; секреты в request headers/context маскируются.
+- Lifecycle-события `RequestReceived`, `RequestFailed`, `RequestHandled` публикуются и для
+  HTTP/1.1, и для HTTP/2, включая pushed-потоки; для upgrade-handshake события не публикуются.
+
+### Versioning, OpenAPI и runtime-валидация
 
 ```php
-<?php
+use Renesans\Http\Versioning\ApiVersionMiddleware;
+use Renesans\Http\Versioning\ApiVersionMiddlewareOptions;
+use Renesans\OpenApi\OpenApiValidationMiddleware;
+use Renesans\OpenApi\OpenApiValidationOptions;
 
-declare(strict_types=1);
+$server->use(new ApiVersionMiddleware(new ApiVersionMiddlewareOptions(
+    supported: ['1', '2'],
+    deprecated: ['1' => '2027-01-01'],
+    default: '2',
+)));
 
-use Renesans\Http\Client\HttpClient;
-use Renesans\Http\Client\HttpClientOptions;
-use Renesans\Http\Message\Request;
-
-$client = new HttpClient(new HttpClientOptions(
-    connectTimeout: 2.0,
-    requestTimeout: 10.0,
-    verifyPeer: true,
-    verifyPeerName: true,
+$server->use(new OpenApiValidationMiddleware(
+    new \Renesans\OpenApi\OpenApiRequestValidator($openApiDocument),
+    new OpenApiValidationOptions(mode: 'enforce', validateResponse: true),
 ));
-
-$response = $client->sendRequest(new Request(
-    'POST',
-    'http://127.0.0.1:6333/collections',
-    ['Content-Type' => 'application/json'],
-    '{"name":"demo"}',
-));
-
-echo $response->getStatusCode() . ' ' . (string) $response->getBody() . "\n";
-$client->close();
 ```
 
-Для HTTPS проверка сертификата и `peer_name` включены по умолчанию; доступны `caFile`, `caPath`,
-`allowSelfSigned`, `verifyPeer`, `verifyPeerName`. При `http2: true` для HTTPS клиент предлагает
-ALPN `h2` и откатывается на HTTP/1.1, если сервер его не выбрал; для cleartext HTTP/2 включается
-опцией `h2c: true` (prior knowledge) или `h2cUpgrade: true` (HTTP/1.1 `Upgrade: h2c` с
-последующим переиспользованием соединения, в том числе для запросов с телом). Server push
-включается опцией `http2Push: true` и обрабатывается через `HttpClient::setPushHandler()`.
-Потоковые тела запросов и ленивое чтение ответов настраиваются опциями `bufferRequestBodies`
-и `responseBufferThreshold`. Ошибки приходят как PSR-18-исключения (`NetworkException`,
-`RequestException`, `TimeoutException`, `TooManyRedirectsException`). Тесты:
-[`HttpClientIntegrationTest`](packages/http-client/tests/HttpClientIntegrationTest.php),
-[`Http2IntegrationTest`](packages/http-client/tests/Http2IntegrationTest.php),
-[`H2cUpgradeIntegrationTest`](packages/http-client/tests/H2cUpgradeIntegrationTest.php),
-[`StreamingIntegrationTest`](packages/http-client/tests/StreamingIntegrationTest.php),
-[`RawHttpTest`](packages/http-client/tests/RawHttpTest.php),
-[`RedirectIntegrationTest`](packages/http-client/tests/RedirectIntegrationTest.php),
-[`HttpsTest`](packages/http-client/tests/HttpsTest.php), а также сквозные
-[`Http2ClientServerIntegrationTest`](tests/Http2ClientServerIntegrationTest.php) и
-[`Http2TlsUpgradeIntegrationTest`](tests/Http2TlsUpgradeIntegrationTest.php) и
-[`Http2PushIntegrationTest`](tests/Http2PushIntegrationTest.php).
+- `ApiVersionResolver` определяет версию из `X-API-Version`, параметра `version=` в `Accept`
+  или path-префикса `/api/v1`; `ApiVersionMiddleware` проверяет supported/deprecated, добавляет
+  `X-API-Version`, заголовки `Deprecation`/`Sunset`/`Link`/`Warning`, возвращает `406` Problem
+  Details для неподдерживаемой версии. `DeprecationMiddleware` задаёт депрекацию для отдельных
+  маршрутов/предикатов.
+- `OpenApiRequestValidator` проверяет path/query/header/cookie-параметры и JSON-тело по OpenAPI
+  3.1 (включая `$ref`, `allOf/oneOf/anyOf`, `nullable`, `additionalProperties`, форматы),
+  поддерживает `enforce`/`log`-режимы, `ignorePaths`, `validateResponse` и возвращает `400/422`
+  Problem Details. Подробности — в [`docs/guides/openapi.md`](docs/guides/openapi.md) и
+  [`packages/openapi/README.md`](packages/openapi/README.md).
 
-## Каркас приложения
+### Upgrade через middleware и maintenance mode
 
-Готовый шаблон приложения лежит в [`skeleton/`](skeleton/README.md): конфиги `config/*.php`,
-`bin/console` с командами фреймворка, миграции и ORM-сущность для SQLite, HTTP-сервер с
-маршрутом `/health`, middleware и PHPUnit-тесты. В шаблоне есть полный JSON API аутентификации на
-`renesans/auth`, `renesans/auth-storage` (SQL-таблицы SQLite через `AuthSchema` с префиксом `app_`),
-`renesans/session`, `renesans/cookie`, `renesans/csrf`, `renesans/rate-limit`, `renesans/two-factor`,
-`renesans/webauthn` и `renesans/mailer`: регистрация, вход с 2FA/passkeys, выход, `/auth/me`,
-подтверждение email, сброс пароля, API-токены (`/api-tokens`, `/api/me`), `/auth/csrf` и rate limit.
-Письма подтверждения/сброса отправляются через `AccountMailer` с транспортами `log` (по умолчанию),
-`memory` и `smtp`, настраиваемыми через `MAIL_*` в `skeleton/.env.example`. Команда `serve`
-(`php skeleton/bin/console serve`) запускает приложение в dev-режиме с inotify-перезапуском
-(`--no-watch`/`--prod`, `--watch=DIR`, `--address=HOST:PORT`). Быстрый запуск из монорепозитория:
+WebSocket/HTTP Upgrade проходит через тот же PSR-15 pipeline глобальных middleware, что и
+обычный запрос: `AuthMiddleware`, `SessionMiddleware`, `RateLimitMiddleware`, security headers,
+request-id, tracing. Middleware может отклонить handshake обычным ответом (`401`/`403`/`429`) —
+тогда `101` не отправляется. Для новых протоколов используйте `UpgradeHandlerInterface` и
+`UpgradeContext::afterUpgrade()`; legacy `onUpgrade(callable)` сохранён (подробности и примеры —
+в [`packages/http/README.md`](packages/http/README.md)).
 
-```bash
-docker compose exec -T php php skeleton/bin/console list
-docker compose exec -T php php skeleton/bin/console migrate
-docker compose exec -T php php skeleton/bin/console serve
-docker compose exec -T php php skeleton/public/index.php
-docker compose exec -T php ./vendor/bin/phpunit -c skeleton/phpunit.xml
+`MaintenanceMiddleware` + `MaintenanceMode` возвращают `503` с `Retry-After` (JSON или HTML),
+поддерживают bypass по IP/CIDR, trusted proxies, `exceptPaths` (по умолчанию `/health*`), секрет
+в header/query/cookie и файл-флаг/резолвер состояния. `ProfilerMiddleware` в debug-режиме
+собирает профиль запроса, добавляет `X-Debug-Token`, внедряет debug toolbar в HTML-ответы и
+отдаёт JSON профиля через `/_profiler/{token}` (в production — no-op).
+
+## Архитектура и жизненный цикл
+
+- **DI:** [`renesans/di`](packages/di/README.md) — PSR-11 `Container`, автовайринг, lifetime
+  `singleton`/`scoped`/`transient`, атрибуты `#[Inject]`/`#[Singleton]`/`#[Scoped]`/`#[Transient]`,
+  async-фабрики, `withScope()`, `isRegistered()`/`hasDefinition()`.
+- **Request scope:** `ContainerRequestScope`/`RequestScopeInterface` оборачивает каждый HTTP/1
+  keep-alive запрос, каждый HTTP/2 stream и upgrade-handshake; scoped-сервисы освобождаются
+  после запроса даже при исключении.
+- **Service providers:** `register()`/`boot()`; провайдеры есть у `cache`, `logger`, `migrations`,
+  `orm`, `queue`, `scheduler`, `events`, `session`, `csrf`, `security`, `rate-limit`,
+  `observability`, `mailer`, `filesystem`, `websocket`, `features` и др. Провайдеры ленивы,
+  читают конфиг и не перезаписывают явно зарегистрированные сервисы.
+- **События:** `renesans/events` совместим с PSR-14 (`EventDispatcherInterface`,
+  `ListenerProviderInterface`, `StoppableEventInterface`), поддерживает подписчиков, приоритеты,
+  wildcard, строковые/сервисные слушатели, async-доставку. `EventServiceProvider` читает секцию
+  `events.listeners/subscribers`. `Application` публикует `ApplicationBooting`,
+  `ApplicationBooted`, `ApplicationShuttingDown`, `ApplicationShutdown`.
+- **Конфигурация:** `Config` (dot-нотация), `Env`/`Dotenv`; `ConfigCache` компилирует итоговый
+  конфиг в PHP-файл с проверкой свежести по SHA-256 и отказом на замыканиях/ресурсах.
+- **Runtime:** [`renesans/runtime`](packages/runtime/README.md) — multi-worker через `SO_REUSEPORT`,
+  рестарты с backoff, memory limit по RSS, graceful stop, rolling reload по `SIGHUP`, перезагрузка
+  TLS по `SIGUSR1`; примеры systemd/Docker — в `packages/runtime/examples/`.
+
+Подробные архитектурные обзоры: [`docs/architecture/overview.md`](docs/architecture/overview.md),
+[`application-di.md`](docs/architecture/application-di.md),
+[`http-lifecycle.md`](docs/architecture/http-lifecycle.md),
+[`auth-stack.md`](docs/architecture/auth-stack.md),
+[`persistence.md`](docs/architecture/persistence.md).
+
+## HTTP-сервер и прикладной HTTP-слой
+
+### Сервер
+
+- HTTP/1.1 и HTTP/2: h2c (prior knowledge и `Upgrade: h2c`), HTTPS с TLS/ALPN `h2`/`http/1.1`,
+  server push через `PushRequest`/`setPushHandler()`, лимиты и таймауты заголовков/тела,
+  `maxLeadingEmptyLines`, защита от slowloris (абсолютный deadline запроса), backpressure на
+  приём тела HTTP/2 (`WINDOW_UPDATE` по мере потребления, watermark'и, инкрементальный парсер
+  кадров, frame/header timeouts, лимит CONTINUATION).
+- Сжатие ответов `gzip`/`deflate`/`zstd`/`brotli` (`CompressionOptions`), precompressed-статика
+  (`.br`/`.zst`/`.gz`), `StaticFileHandlerOptions` (`maxAge`, `staleWhileRevalidate`),
+  Range/conditional-запросы, streaming-запросы/ответы (`StreamingBody`).
+- `ResponseCacheMiddleware` — PSR-15 кеш ответов с `X-Cache`, TTL, `Vary`, обходом
+  `Authorization`/`Cookie`; in-memory LRU (`MemoryResponseCacheStore`) или Redis-backed
+  `RedisResponseCacheStore` (бакеты `Vary`, глобальный LRU, `clear`/`removeWhere`).
+- `HttpServerOptions`/`ServerOptions` пробрасываются через `HttpKernel` полностью: TLS, `reusePort`,
+  `maxConnections`, backlog, таймауты, HTTP/2-лимиты, compression. Поддерживаются `http.server`,
+  `http.server_factory`, сервис `HttpServer::class` в DI.
+- Безопасные дефолты: `readTimeout=15s`, `writeTimeout=30s`, `idleTimeout=60s`,
+  `keepAliveTimeout=30s`, `requestHeaderTimeout=10s`, `requestBodyTimeout=30s`; TLS-сервер
+  требует валидные цепочки/имена по умолчанию, минимальный TLS 1.2.
+
+### Middleware и статика
+
+`MiddlewareDispatcher` реализует PSR-15; middleware можно добавлять через `HttpServer::use()`
+или `HttpKernel`/конфиг. `StaticFileHandler` отдаёт статику с precompressed-сайдкарами и
+эффективными заголовками кеширования.
+
+## База данных, миграции, сиды и ORM
+
+### Подключение и драйверы
+
+```php
+use Renesans\Database\Postgres\PostgresDriver;
+use Renesans\Database\ConnectionPool;
+
+$pool = new ConnectionPool(
+    driver: new PostgresDriver(
+        host: 'postgres',
+        port: 5432,
+        database: 'renesans',
+        username: 'renesans',
+        password: getenv('POSTGRES_PASSWORD'),
+        sslMode: 'verify-full',
+        sslRootCert: '/etc/ssl/certs/db-ca.pem',
+    ),
+    maxConnections: 16,
+);
 ```
 
-Подробности об эндпоинтах, `.env` и ограничениях — в [`skeleton/README.md`](skeleton/README.md).
+- **PostgreSQL** (`database-postgres`): wire protocol v3, SCRAM/MD5, `sslmode` `disable/allow/
+  prefer/require/verify-ca/verify-full`, CA/сертификаты/ключи, именованные prepared statements
+  с LRU-кешем и безопасным retry при `cached plan`/`26000`.
+- **MySQL** (`database-mysql`): handshake v10, `caching_sha2`/native auth, TLS upgrade, те же
+  `sslmode`, LRU prepared statements с `COM_STMT_CLOSE` при вытеснении/закрытии.
+- **SQLite** (`database-sqlite`): отдельный worker-процесс на соединение, неблокирующие pipes,
+  безопасная десериализация протокола.
+- **MongoDB** (`mongodb`): BSON, OP_MSG, CRUD/aggregate, cursors, SCRAM-SHA-256, TLS
+  (`tls`, `tlsCAFile`, `tlsCertificateKeyFile`, `tlsAllowInvalidCertificates`, `tlsInsecure`,
+  SNI/peer_name), редактирование секретов в `__debugInfo()`.
+- `ConnectionPool`: ожидание соединения, `acquireTimeout`, `idleTimeout`, `maxLifetime`,
+  транзакции с закреплением за корутиной, вложенные savepoint'ы, `lastInsertId()` per-coroutine
+  (без гонок между корутинами), типизированные исключения (unique/FK/deadlock).
+- Ограничения: потоковых курсоров/стриминга `Result` пока нет — результат материализуется в
+  массив; составные FK связи в ORM пока не поддерживаются.
 
-## Тесты
+### Миграции, сиды, фабрики
 
 ```bash
-make composer ARGS="install"
-make test                                  # весь набор из phpunit.xml
-make test ARGS="--testsuite=Coroutine"     # один пакет
+php bin/console migrate
+php bin/console migrate:status
+php bin/console migrate:rollback --steps=1
+php bin/console migrate:fresh --force
+php bin/console migrate:reset --force
+php bin/console migrate:refresh --force
+php bin/console migrate:diff --name=add_posts --dry-run
+php bin/console make:migration add_posts_table
+php bin/console db:seed --class=DatabaseSeeder --force
+```
+
+- `Migrator`: `migrate`, `rollback`, `status`, `fresh`, `reset`, `refresh`, `install`, dry-run,
+  блокировки (PostgreSQL advisory/MySQL `GET_LOCK`/файл). `SchemaWiper` очищает схему для
+  SQLite/PostgreSQL/MySQL; destructive-команды в production требуют `--force`.
+- Сиды: `SeederInterface`/`Seeder`/`DatabaseSeeder`, `SeederRegistry`, `SeederRunner`
+  (топологический порядок зависимостей, защита от циклов, логирование), команды `db:seed`,
+  `migrate:seed`, `make:seeder`.
+- Фабрики (`renesans/testing`): `Factory<T>` с `make()/create()/count()/state()/sequence()`,
+  авто-заполнение `#[Column]` полей (включая embedded), `Fake` (seedable генератор без Faker),
+  `FactoryRegistry`.
+
+### ORM
+
+```php
+use Renesans\Orm\Attribute as ORM;
+
+#[ORM\Entity(table: 'posts')]
+final class Post
+{
+    #[ORM\Id, ORM\GeneratedValue, ORM\Column(type: 'integer')]
+    public ?int $id = null;
+
+    #[ORM\Column(length: 200)]
+    public string $title = '';
+
+    #[ORM\Embedded(prefix: 'author_')]
+    public Author $author;
+}
+
+$posts = $em->getRepository(Post::class)->paginate(
+    criteria: ['author.country' => ['IN' => ['RU', 'KZ']]],
+    page: 2,
+    perPage: 20,
+    orderBy: ['id' => 'DESC'],
+);
+```
+
+- `EntityManager`, `UnitOfWork`, identity map (`WeakReference` + амортизированная чистка),
+  lazy-прокси и коллекции.
+- **Устранение N+1:** коллекции `OneToMany`/`ManyToMany` догружаются одним `WHERE fk IN (...)`
+  для всех уже гидратированных владельцев; прокси to-one — батчем `WHERE id IN (...)`;
+  eager-коллекции и inverse `OneToOne` — на этапе батча гидрации.
+- **Запись:** multi-row INSERT для сущностей с явными id/одинаковыми колонками без зависимостей
+  и persist-слушателей; для generated id и связей — построчный путь с корректным `RETURNING`.
+- `#[Embedded]` разворачивает value-object в колонки с префиксом (включая вложенные embedded,
+  nullable), поддерживает DDL, гидрацию, частичный UPDATE и criteria по dotted-путям.
+- `QueryBuilder`: SELECT с join/group/having/order/limit/params; `whereCriteria` с операторами
+  (`=`, `!=`, `>`, `>=`, `<`, `<=`, `IN`, `NOT IN`, `LIKE`, `IS NULL`, `BETWEEN`), `withDeleted()`/
+  `onlyDeleted()`, а также `update()`/`delete()` (bulk DML не обновляет identity map — вызывайте
+  `clear()`/evict при необходимости).
+- **Пагинация:** `Paginator`/`PaginatorInterface` (`items`, `total`, `page`, `perPage`,
+  `lastPage`, `hasNextPage()`, `hasPreviousPage()`, URL-хелперы, `JsonSerializable`),
+  `EntityManager::paginate()`, `EntityRepository::paginate()`.
+- **Репозитории:** `EntityRepositoryInterface`, `EntityRepository`, `ServiceEntityRepository`,
+  кастомный `repositoryClass` у сущности; методы `find/findAll/findBy/findOneBy/count/save/remove/
+  paginate`.
+- **Soft delete:** `SoftDeletableInterface` + `SoftDeletableTrait` (`getDeletedAt/setDeletedAt/
+  isDeleted`), `EntityManager::restore()`, фильтрация в запросах `withDeleted/onlyDeleted`.
+- Ограничения: составные FK в связях, XML-embedded, second-level cache и потоковая гидратация
+  не реализованы; `orderDeletes()` использует heap (O(V+E+V log V)).
+
+## Кэш, Redis и HTTP response cache
+
+```php
+use Renesans\Cache\CacheItemPool;
+use Renesans\Cache\Store\RedisStore;
+use Renesans\Cache\TagAwareCacheItemPool;
+
+$pool = new CacheItemPool(new RedisStore($redisClient));
+$pool->setMultiple(['a' => 1, 'b' => 2], ttl: 60);
+$values = $pool->getMultiple(['a', 'b', 'c']); // MGET/батч
+
+$tags = new TagAwareCacheItemPool($pool);
+$tags->saveWithTags('posts:1', $post, ttl: 300, tags: ['posts', 'posts:1']);
+$tags->invalidateTag('posts');
+
+$value = $pool->getOrSet('expensive:key', fn () => compute(), ttl: 30); // single-flight
+```
+
+- **Безопасность:** `FileStore`/`RedisStore` по умолчанию разрешают только скаляры/массивы
+  (`allowedClasses = []`); объекты/enum — только через явный allowlist (`allowed_classes` в
+  конфиге). Повреждённые/недопустимые записи удаляются. Каталоги файлового кэша `0700`, файлы
+  `0600`.
+- **Батчи:** `BatchStoreInterface` (`getMany/setMany/deleteMany`); `MemoryStore`, `FileStore`,
+  `RedisStore` (MGET-чанки, MSET, pipeline для TTL, DEL-чанки); legacy-сторы работают через
+  последовательный fallback.
+- **Теги:** `TagAwareCacheItemPool` хранит обратный индекс тегов и очищает связи при
+  пересохранении/удалении.
+- **Response cache:** `ResponseCacheMiddleware` с заменяемым `ResponseCacheStoreInterface`;
+  `MemoryResponseCacheStore` — O(1) LRU, `RedisResponseCacheStore` — общий кеш для нескольких
+  воркеров (бакеты `Vary`, `SCAN`, лимит записей). Детали и ограничения — в
+  [`packages/http/README.md`](packages/http/README.md).
+
+### Redis
+
+- RESP2/RESP3, инкрементальный декодер (без повторного парсинга буфера), лимит размера ответа
+  `maxResponseBytes` (по умолчанию 64 MiB), pipeline/MULTI/EXEC, pub/sub.
+- **TLS/ACL:** DSN `redis://`, `rediss://`, `unix://`, `redis+unix://`; `RedisOptions`:
+  `tls`, `tlsCaFile`, `tlsCert`, `tlsKey`, `tlsPassphrase`, `tlsPeerName`, `tlsVerifyPeer`,
+  `tlsVerifyPeerName`, `tlsMinVersion` (1.2/1.3); `AUTH password` / `AUTH username password` /
+  ACL, `__debugInfo()` скрывает пароли. `RedisConnection` корректно обрабатывает `NOAUTH`/
+  `WRONGPASS`, `HELLO 3` с fallback на RESP2, `CLIENT SETNAME`.
+- Пул соединений, `RedisRateLimitStore` использует `EVALSHA` с fallback на `EVAL` при `NOSCRIPT`.
+
+## Аутентификация, авторизация и безопасность
+
+### Пароли, сессии, cookie, CSRF
+
+- `PasswordHasher` (Argon2id по умолчанию, bcrypt/Argon2i legacy, `verifyAndRehash`,
+  `verifyDummy` для выравнивания времени), `PasswordPolicy`.
+- Сессии: `SessionManager`/`Session`, TTL/idle/absolute, flash, ротация ID, подписанные cookie;
+  хранилища `InMemorySessionStore`, `FileSessionStore`, `RedisSessionStore`. Запись выполняется
+  только при изменении payload; при неизменённых данных обновляется TTL/activity через
+  `SessionStoreTouchInterface` (in-place 46-байтный заголовок для файла, Lua `SETRANGE`+`EXPIRE`
+  для Redis) с fallback на полную запись.
+- Cookie: `Cookie`/`CookieJar`/`CookieMiddleware`, HMAC-SHA256 `CookieSigner` с ротацией ключей,
+  `Secure`/`HttpOnly`/`SameSite`, сохранение атрибутов при удалении.
+- CSRF: `CsrfMiddleware` на сессионном токене, сравнение `hash_equals`, исключения/`skipWhen`,
+  кастомный обработчик 403.
+
+### Guards, RBAC и аудит
+
+- `AuthManager`: guard'ы `SessionGuard`, `JwtGuard`, `ApiTokenGuard`, `RememberMeGuard`;
+  `GuardRegistry` с именованными/кастомными guard'ами; `authenticate($request, ?string $guard)`,
+  `authenticateUsing()`, `authenticateChain()`, `guards()`, `guard(string $name)`.
+- **RBAC:** `AccessControlRegistryInterface`/`MutableAccessControlRegistryInterface`/
+  `RevisionAwareAccessControlRegistryInterface`; `InMemoryAccessControlRegistry` (иерархия
+  ролей, граф импликаций прав, wildcard `*`, `posts.*`, `reports.*.daily`, валидация циклов);
+  `DatabaseAccessControlRegistry` + `ConnectionAccessControlExecutor` + `RbacSchema` (таблицы
+  ролей, прав, связей, наследования и назначений пользователям; SQLite/PostgreSQL/MySQL),
+  `AccessControl` с кэшем и инвалидацией по ревизии. `Gate`/`AuthContext`/`RequireRoleMiddleware`/
+  `RequireAbilityMiddleware` учитывают реестр; без него сохраняется прежняя семантика.
+- **API-токены:** хранятся хеши, plain-токен показывается один раз; пустой список permissions
+  означает **deny-all**, а не wildcard; выпуск/управление API-токенами разрешены только из
+  интерактивной сессии (не по API-токену и не по remember-me); permissions нового токена
+  пересекаются с permissions текущего.
+- **Audit log:** `AuditEvent`, `AuditAction`, `AuditOutcome`, `AuditTrail`,
+  `AuditLogInterface` (`InMemoryAuditLog`, `PsrAuditLogger`, `CallableAuditLog`, `NullAuditLog`),
+  рекурсивное маскирование секретов. Пишутся события login success/failed, logout, session
+  invalidation, password change/reset, API-token issue/revoke/rotate, WebAuthn/2FA, RBAC mutaions;
+  без логгера — no-op. В `skeleton` таблицы RBAC создаются отдельной миграцией.
+- **JWT** (`renesans/jwt`): HS/RS/ES/EdDSA, `KeySet`/JWKS, whitelist алгоритмов, `hash_equals`,
+  `exp` обязателен по умолчанию (`requireExpiration=true`), минимальная длина HMAC-секрета
+  (≥32 байта HS256, ≥48 HS384, ≥64 HS512); `decodeUnverified()` помечен `@deprecated` как
+  debug-only.
+- **OAuth2/OIDC:** authorization code + PKCE (`S256` по умолчанию; `plain` только явным
+  `allowPlainPkce=true`), refresh rotation с отзывом семейства, client credentials, device grant с
+  обязательным аутентифицированным пользователем и fail-closed rate limiter, revocation,
+  introspection, DPoP, PAR/JAR/JARM; OIDC provider с discovery/JWKS/UserInfo/ID Token; OIDC
+  `InMemoryUserInfoProvider` фильтрует claims по scope.
+- **2FA/WebAuthn:** TOTP/HOTP, replay-защита, recovery-коды (Argon2, атомарное расходование),
+  лимит попыток; WebAuthn/passkeys (CBOR/COSE, challenge, origin/rpIdHash, signCount, clone
+  detection, attestation `none`/`packed`).
+
+### Rate limiting
+
+`RateLimiter` + `RateLimitMiddleware`: fixed window, sliding window, token bucket; хранилища
+`InMemoryRateLimitStore` (TTL/LRU-эвикция, O(1)-агрегация sliding window, лимит ключей),
+`RedisRateLimitStore` (`EVALSHA` + fallback, атомарные Lua), SQL-хранилище в `auth-storage`.
+Резолверы ключей: `ClientIpKeyResolver` (корректный разбор `X-Forwarded-For`/`Forwarded`
+справа налево с trusted proxies и валидацией IP), `UserOrIpKeyResolver`, callable. Заголовки
+`RateLimit-*`, `Retry-After`, кастомный `onExceeded`.
+
+### Заголовки, прокси и секреты
+
+- `SecurityHeadersMiddleware`: CSP (`CspBuilder`/nonce), `Permissions-Policy`, HSTS (только для
+  secure-запросов/по флагу), `X-Frame-Options`, `X-Content-Type-Options`, `Referrer-Policy`,
+  COOP/CORP, удаление `Server`/`X-Powered-By`; в `skeleton` включён по умолчанию со строгим CSP.
+- `TrustedProxies`/`ClientIpResolver`: разбор `Forwarded`/`X-Forwarded-For` справа налево,
+  корректное определение HTTPS-схемы по TLS-состоянию соединения (HSTS работает и за TLS-
+  терминацией фреймворка).
+- HTTP-парсеры защищены от CL/TE smuggling, дублей `Content-Length`, невалидных заголовков,
+  CRLF в reason-phrase/заголовках, path traversal, XXE (`LIBXML_NONET`, запрет DOCTYPE),
+  переполнения multipart; webhooks — `SafeWebhookUrlPolicy` против SSRF.
+- `docker-compose.yml` требует явные пароли БД/Mongo/Redis, Redis с `requirepass`; `.env.example`
+  содержит только пустые placeholders и команду генерации секретов. Подробности —
+  [`docs/guides/security.md`](docs/guides/security.md) и
+  [`docs/guides/production.md`](docs/guides/production.md).
+
+## Валидация, переводы, сериализация и OpenAPI
+
+### Валидация
+
+- Встроенные правила: `Required`, `NotBlank`, `Length`, `Range`, `Email`, `Url`, `Regex`,
+  `Choice`, `Integer`, `Numeric`, `Positive`, `Boolean`, `DateTime`, `Uuid`, `Count`, `Each`,
+  `Valid`, `Groups`, `Confirmed`, `Same`, `Different`, `RequiredIf`, `Nullable`, `In`, `NotIn`,
+  `Exists`, `Unique`, `File`, `Image`, `Mimes`, `MaxSize`, кастомные `ConstraintInterface`.
+- `Each`/`Valid` рекурсивно валидируют вложенные DTO/массивы (пути `items[0].name`, группы).
+- `DatabasePresenceChecker` (SQLite/PostgreSQL/MySQL): параметризованные `Exists`/`Unique`/
+  `count()`, строгая валидация идентификаторов, ignore-семантика, ошибки БД fail-closed;
+  `ValidationFactory` собирает `Validator` из конфига `validation`.
+- Сообщения переводятся через `MessageTranslatorInterface`/`ValidationTranslator`,
+  `ValidationResult::errors()`/`toArray()` и `ValidationException::errors()`/`toArray()` дают
+  `field => list<string>` для JSON. `MaxSize` fail-closed, если размер файла определить нельзя.
+- `#[Valid]` DTO в HTTP-контроллерах интегрируется с `RequestMapper` и Problem Details (`422`).
+
+### Переводы
+
+- `Translator` (каталоги Array/JsonFile/PhpFile/Database), fallback, плейсхолдеры, склонения
+  `Pluralizer`, `LocaleNegotiator`.
+- `LocaleMiddleware`: выбор локали (`query` → `cookie` → `Accept-Language`) и изоляция на
+  время запроса/корутины: `Translator::runWithLocale()`/`withLocale()` использует WeakMap по
+  текущей корутине (вне корутин — стек), поэтому параллельные корутины не перетирают локаль;
+  после запроса базовая локаль восстанавливается. `DatabaseCatalog` — каталог из БД/loader с
+  кешем и `clear()`. `ValidationTranslator` связывает переводы с валидацией.
+
+### Сериализация и OpenAPI
+
+- `renesans/serializer`: JSON/XML ↔ типизированные DTO, `RequestMapper`, потоковые декодеры
+  NDJSON/JSON/XML, безопасный XML.
+- `renesans/openapi`: `OpenApiGenerator` (роуты, DTO, атрибуты `ApiOperation`/`ApiParam`/
+  `ApiResponse`/`ApiSchema`/`ApiSecurity`), `OpenApiValidator`, `SwaggerUiHandler`,
+  `OpenApiRequestValidator`/`OpenApiValidationMiddleware` (runtime-валидация запросов/ответов),
+  `OpenApiValidationOptions` (`enforce`/`log`, `ignorePaths`, `validateResponse`, `failureHandler`).
+
+## Почта, шаблоны и уведомления
+
+- `Mailer` + `Message`/`MessageBuilder`/`MessageRenderer`: MIME multipart/alternative/mixed,
+  вложения (файлы/потоки/данные), DKIM (`DkimSigner`), транспорты `SmtpTransport` (TLS/AUTH),
+  `MemoryTransport`, `LogTransport` (по умолчанию **не** пишет тело письма; `includeBody: false`),
+  `NullTransport`.
+- **Шаблоны:** `StringTemplateRenderer` (`{{ path.to.value }}`, HTML-экранирование по умолчанию,
+  фильтры `| raw`, `| e`/`escape`), `PhpFileTemplateRenderer` (файлы относительно base-каталога,
+  layout, защита от path traversal/symlink-выхода, `$esc()`), `MailMessage` —
+  fluent-билдер (`to/cc/bcc/replyTo/subjectTemplate/htmlTemplate/textTemplate/data/attach/...`),
+  `Mailer::renderMessage()/sendTemplate()/newMailMessage()`.
+- **Уведомления:** `NotificationInterface`/`Notification`, `NotifiableInterface`/`Notifiable`/
+  `AnonymousNotifiable`, `NotificationManager` (`send/sendNow/sendLater/queue`), каналы
+  `MailChannel`, `MemoryChannel`/`ArrayChannel`, `DatabaseChannel` (через `NotificationStoreInterface`/
+  callable), маркер `ShouldQueue`; ошибки каналов логируются без PII и агрегируются в
+  `NotificationException::failures()`. Очередь подключается через `NotificationQueueInterface`/
+  `CallbackNotificationQueue` без жёсткой зависимости от `renesans/queue`.
+- `MailerServiceProvider` регистрирует шаблоны/уведомления/каналы из конфига `mailer` (совместим с
+  секцией `mail`).
+
+## Очереди, планировщик и события
+
+### Очереди
+
+- Драйверы: `InMemoryQueueDriver`, `RedisQueueDriver` (Lua-атомарность), `DatabaseQueueDriver`
+  (SQLite/PostgreSQL/MySQL, `QueueSchema`), JSON-сериализация без `unserialize`.
+- `Worker`: повторы, экспоненциальный backoff, visibility timeout, dead-letter queue,
+  `stopWhenEmpty`, `maxJobs`/`maxTime`/`maxMemory`, graceful `requestStop()`.
+- `QueueServiceProvider` + `RetryFailedInterface` во всех драйверах; CLI:
+  `queue:work` (`--connection`, `--queue`, `--once`, `--stop-when-empty`, `--max-jobs`, `--max-time`,
+  `--max-memory`, `--sleep`), `queue:failed`, `queue:retry <id|all>`, `queue:flush`.
+  Сигналы `SIGTERM`/`SIGINT` завершают текущую задачу и выходят с кодом `0`.
+
+### Планировщик
+
+- `CronExpression` (5 полей, таймзоны/DST), `Scheduler` (`runDue()`, `nextRunAt()`, `work()` —
+  сон до ближайшей due-минуты без busy-loop, `withoutOverlapping` с Redis/in-memory store).
+- `SchedulerServiceProvider`, CLI `schedule:run`, `schedule:work` (`--max-iterations`,
+  `--max-runtime`, `--no-immediate`), `schedule:list`; graceful остановка по сигналам.
+
+### События
+
+- `EventDispatcher` (PSR-14-совместимый), приоритеты, `listenOnce`, wildcard `user.*`/`*`,
+  подписчики `EventSubscriberInterface`, строковые/сервисные слушатели через `ContainerCallableResolver`,
+  async-доставка `dispatchAsync()`.
+- `EventServiceProvider` из конфига `events` (`listeners`, `subscribers`).
+- Lifecycle-события: `ApplicationBooting/Booted/ShuttingDown/Shutdown`;
+  HTTP `RequestReceived/RequestFailed/RequestHandled` (с request/response/route/requestId/error).
+
+Подробные гайды: [`queue-scheduler.md`](docs/guides/queue-scheduler.md),
+[`events.md`](docs/guides/events.md).
+
+## Наблюдаемость и отладка
+
+- **Логи:** PSR-3 `Logger`, каналы, интерполяция контекста; `ValueNormalizer` рекурсивно маскирует
+  чувствительные ключи (`password`, `token`, `authorization`, `cookie`, `secret`, `api_key`,
+  `credential`, `session_id`, `otp`, ...), `Logger::interpolate()` маскирует секретные
+  плейсхолдеры.
+- **Health:** `HealthRegistry`, `LivenessHandler`, `ReadinessHandler`; в `skeleton` реальные
+  проверки БД и файлового хранилища: `/health` (детали и `checks`), `/health/live`, `/health/ready`
+  (`503` при недоступности).
+- **Метрики Prometheus:** `MetricsRegistry` (Counter/Gauge/Histogram), `MetricsHandler`,
+  `MetricsMiddleware` (`http_requests_total`, duration); `AccessLogMiddleware` (json/logfmt,
+  request_id, trace_id, client_ip через trusted proxies).
+- **Трейсинг:** W3C `traceparent`/`tracestate`, `TracerProvider`/`Tracer`/`Span`, sampling,
+  `TracingMiddleware`, `OtlpExporter`/OTLP/HTTP JSON, flush на shutdown.
+- **Инструментация** (включается через `observability.instrumentation.*`):
+  - `InstrumentedConnection`: spans `db.query`, метрики `db_queries_total`,
+    `db_query_duration_seconds`, `db_errors_total`; SQL нормализуется, параметры не попадают.
+  - `InstrumentedQueueDriver`: spans `queue.process`, метрики `queue_jobs_total`,
+    `queue_job_duration_seconds`, `queue_jobs_failed_total`, `queue_job_lag_seconds`, `queue_size`.
+  - `InstrumentedHttpClient`: client spans, propagation `traceparent`/`tracestate`, метрики
+    `http_client_requests_total`, `http_client_request_duration_seconds`, `http_client_errors_total`.
+  - `InstrumentedRedisClient` + `RedisClient::setCommandWrapper()`: `redis.command` span,
+    `redis_commands_total`, `redis_command_duration_seconds`, `redis_errors_total` (без ключей/значений).
+- **Профайлер и dev-toolbar:** `Profiler`, `ProfilerMiddleware`, `ProfilerHandler`,
+  `RequestProfile`, `ProfileStoreInterface`/`InMemoryProfileStore`, `DebugToolbarRenderer`
+  (только debug; JSON/streaming получают только заголовки `X-Debug-Token`/`X-Request-Id`).
+  Коллекторы `ProfilerCollectorInterface` позволяют добавлять SQL/HTTP/queue/log-события.
+
+Подробнее — [`docs/guides/observability-logging.md`](docs/guides/observability-logging.md).
+
+## WebSocket и realtime
+
+- `WebSocketServer`/`WebSocketClient` RFC 6455: фрагментация, ping/pong, close-коды,
+  subprotocols, лимиты; `WebSocketServiceProvider`, `WebSocketClientFactory`.
+- **Безопасность:** проверка `Origin` (по умолчанию same-origin с `Host`; `allowedOrigins` —
+  точный allowlist, отклонение cross-origin/`null`/невалидных до `101`), pre-upgrade hook
+  `onHandshake()` для `401`/`403`, TLS-клиент `wss://` с проверкой сертификата/имени по
+  умолчанию (TLS 1.2+).
+- **Hub:** `WebSocketHub`/`RoomManager` — комнаты, `join/leave/leaveAll`, broadcast в комнату/
+  несколько комнат/всем (`except`), JSON-конверт `HubMessage` (`{"event","data"}`), лимиты
+  (`HubOptions`: комнат на соединение/участников/размер метаданных), authorizer fail-closed,
+  хуки enter/leave/presence/update, очистка при disconnect, изоляция ошибок доставки.
+- **Presence:** `PresenceStoreInterface`/`InMemoryPresenceStore` (snapshot, дедупликация,
+  события `presence.*`); для мульти-воркеров нужен shared store.
+- **Мульти-воркерный broadcast:** `PubSubBroadcastBridgeInterface`, `InMemoryBroadcastBroker/
+  Bridge`, `RedisBroadcastBridge` (callable publisher/subscriber, `origin`/`nodeId` подавляет
+  дубли, ошибки bridge изолируются).
+- Производительность: очередь кадров по индексу, блочное маскирование, инкрементальная
+  UTF-8-валидация.
+
+Подробнее — [`docs/guides/websocket.md`](docs/guides/websocket.md).
+
+## Webhooks
+
+Пакет [`renesans/webhooks`](packages/webhooks/README.md) (`Renesans\Webhooks`) — исходящие
+вебхуки с подписью, защитой от SSRF, ретраями и DLQ:
+
+- `WebhookEndpoint` (immutable, `http`/`https` без userinfo, secret ≥32 байт, wildcard-события
+  `order.*`/`*.paid`/`*`, запрет небезопасных заголовков), `WebhookSigner` (HMAC-SHA256
+  `"{timestamp}.{raw_body}"`, `v1=<hex>`, `hash_equals`, ротация нескольких секретов,
+  `WebhookConsumerVerifier` с tolerance/replay-защитой).
+- `SafeWebhookUrlPolicy`: fail-closed блокировка private/loopback/link-local/metadata IPv4/IPv6,
+  `localhost`/`.local`, DNS-резолв всех адресов, `allowedHosts`, `allowPrivate` только для dev;
+  редиректы запрещены (`3xx` — ошибка).
+- `WebhookDispatcher::dispatch(event, data, options)` с `WebhookDeliveryPolicy` (экспоненциальный
+  backoff + jitter, `maxAttempts`, таймауты, лимит чтения ответа); `WebhookDeliveryStoreInterface`
+  (`InMemory`/`JsonFile` с правами `0600`), `retryFailed()`, DLQ, автоотключение при `410 Gone`.
+- `WebhookQueueInterface`/`WebhookQueue`, `WebhookDeliveryJob`/`WebhookDeliveryJobHandler` для
+  очереди, `WebhookEventBridge` для событий; `WebhooksServiceProvider` (конфиг `webhooks`) с
+  `HttpClient` без редиректов и закрытием на shutdown.
+
+Примеры и ограничения — [`docs/guides/webhooks.md`](docs/guides/webhooks.md).
+
+## Feature flags
+
+- `FeatureManager`/`FeatureFlag`/`FeatureContext`: allow/deny-списки, детерминированный
+  rollout по `crc32b("name:bucketKey") % 100`, взвешенные варианты; `isEnabled()`, `variant()`,
+  `define/set/forget/all/active`.
+- Хранилища: `InMemoryFeatureStore`, `ArrayFeatureStore`, `JsonFileFeatureStore`,
+  `RedisFeatureStore` (ключи `prefix:flag:<sha256(name)>`, TTL, SCAN+pipeline, ошибки →
+  `FeatureStoreException`), `DatabaseFeatureStore` (SQLite/PostgreSQL/MySQL, parameterized
+  upsert, in-memory TTL-кеш и инвалидация, `ensureSchema()`/`schemaSql()`).
+- Аудит мутаций: `FeatureAuditLogInterface` (`CallableFeatureAuditLog`, `InMemoryFeatureAuditLog`)
+  с безопасной сводкой (`feature.created/updated/deleted`).
+- `FeaturesServiceProvider`: драйверы `array/memory/json_file/redis/database/db`, audit,
+  `services`/override.
+
+Подробнее — [`docs/guides/features.md`](docs/guides/features.md).
+
+## Файловые системы, WebDAV, поиск, шифрование и state machine
+
+- **Filesystem:** `FilesystemInterface`, `LocalFilesystem` (безопасные пути, запрет выхода за
+  root), `S3Filesystem`/MinIO (AWS SigV4, подписанные URL), `UploadManager` (безопасные имена,
+  MIME/расширения, лимиты), `FilesystemServiceProvider`.
+- **WebDAV:** `DavServer` (Class 2: `OPTIONS/PROPFIND/PROPPATCH/MKCOL/GET/HEAD/PUT/DELETE/COPY/
+  MOVE/LOCK/UNLOCK`), подключаемые `DavBackendInterface`/`PropertyStoreInterface`/
+  `LockStoreInterface` (in-memory по умолчанию, без штатного S3/local backend из коробки).
+- **Поиск:** HTTP-клиенты `renesans/qdrant` и `renesans/manticore` (коллекции/точки/поиск/scroll/
+  payload; Manticore HTTP API). Автоматической индексации/синхронизации с ORM нет.
+- **Шифрование:** `Encrypter` (XChaCha20-Poly1305 AEAD, случайный nonce, AAD), `KeyRing` с
+  ротацией по `kid`/перешифровкой, секреты `EnvSecrets`/`JsonFileSecrets`/`CompositeSecrets`.
+- **State machine:** `StateMachine`/`StateMachineBuilder` — графовое событийное FSM с
+  корутиновыми guard/action/onEnter/onExit, очередью событий, экспортом в Mermaid/DOT.
+- **MongoDB ODM:** `Document`, `Id`, `Field`, `Reference`, `DocumentManager`, identity map,
+  flush/changeset, репозиторий.
+
+## Консоль и DX
+
+`renesans/console` — Artisan-подобная консоль (аргументы/опции, ANSI, таблицы, прогресс-бар,
+интерактивный ввод, `list`/`help`). Команды подключаются через `config/console.php`.
+
+| Команда | Назначение |
+|---|---|
+| `migrate`, `migrate:rollback`, `migrate:status`, `migrate:diff`, `migrate:fresh`, `migrate:reset`, `migrate:refresh`, `migrate:install` | Миграции и schema diff |
+| `make:migration <name>`, `make:seeder <Name>`, `orm:schema:create`, `orm:schema:drop`, `make:entity <Class>` | Генерация кода и схемы |
+| `db:seed`, `migrate:seed` | Сиды (`--class`, `--force`) |
+| `queue:work`, `queue:failed`, `queue:retry <id\|all>`, `queue:flush` | Очереди и failed jobs |
+| `schedule:run`, `schedule:work`, `schedule:list` | Планировщик |
+| `about` | PHP/SAPI/ОС, окружение, версия Renesans, пакеты, провайдеры, расширения, статус config-кэша (без секретов) |
+| `route:list` | Таблица маршрутов (фильтры `--method`, `--path`, `--name`) |
+| `config:cache`, `config:clear` | Компиляция/очистка кэша конфигурации |
+| `make:controller`, `make:provider`, `make:middleware`, `make:test`, `make:request`, `make:command` | Генераторы со stub-шаблонами (`--force`, `--dry-run`, `--path`, `--namespace`) |
+| `serve` (skeleton) | Dev-сервер с inotify-перезапуском (`--no-watch`, `--prod`, `--watch=DIR`, `--address=HOST:PORT`) |
+
+`ConfigCache` компилирует `config/*.php` + `.env` в `storage/cache/config.php`, проверяет
+актуальность по SHA-256 и атомарно записывает; замыкания/ресурсы отклоняются с указанием ключа.
+
+## Каркас приложения (skeleton)
+
+[`skeleton/`](skeleton/README.md) — эталонное API-only приложение:
+
+- `skeleton/config/*.php`: `app`, `auth`, `console`, `csrf`, `database` (SQLite/PostgreSQL/MySQL),
+  `http`, `mail`, `observability`, `security`, `session`; `.env.example`.
+- Провайдеры: `LoggerServiceProvider`, `SessionServiceProvider`, `SecurityServiceProvider`,
+  `CsrfServiceProvider`, `RateLimitServiceProvider`, `MailerServiceProvider`,
+  `ObservabilityServiceProvider`, `OrmServiceProvider`, `MigrationServiceProvider`,
+  `AppServiceProvider` (доменные сервисы, маршруты, auth/2FA/WebAuthn).
+- JSON API auth: регистрация, вход (пароль/2FA/passkey), выход, `/auth/me`, подтверждение email,
+  сброс пароля, API-токены (`/api-tokens`, `/api/me`, только интерактивная выдача), `/auth/csrf`,
+  rate limiting, security headers/CSP/HSTS.
+- Health: `/health` (проверки БД и хранилища), `/health/live`, `/health/ready`.
+- Миграции `users` и auth-таблиц с драйвер-специфичным DDL для SQLite/PostgreSQL/MySQL
+  (`UsersTableSchema`, `AuthSchema`) и RBAC-таблиц; `migrate`/`migrate:status`/`rollback`.
+- Команды `serve`, `about`, `route:list`, `config:cache/clear`, `make:*`, `app:hello`.
+- Тесты: `phpunit -c skeleton/phpunit.xml` (включая auth-flow, health/security headers,
+  API-токены, CLI, миграции; интеграционные PG/MySQL корректно skip без серверов).
+
+## Тестирование, линтеры и CI
+
+```bash
+make test                                      # весь phpunit.xml (пакеты + корневые tests)
+make test ARGS="--testsuite=Http"              # один пакет
 make test ARGS="--filter=itAutowiresNestedDependencies"
-make analyse                               # статический анализ PHPStan (level 8)
-composer analyse
+make test-skeleton                             # skeleton/phpunit.xml
+make analyse                                   # PHPStan level 8
+make lint                                      # php -l
+make cs / make cs-fix                          # PHP-CS-Fixer (PSR-12)
+make deps-check                                # зависимости пакетов
 ```
 
-`phpunit.xml` описывает наборы `Root` (корневые `tests/`, включая проверку версии PHP и списка
-обязательных расширений) и по одному набору на пакет. Флаги `failOnWarning` и `failOnRisky`
-включены. PHPStan настроен в [`phpstan.neon`](phpstan.neon) на уровень 8 без baseline. Для тестов
-приложений без сокетов и сети используйте [`renesans/testing`](packages/testing/README.md):
-`TestClient`/`TestResponse`, `AuthTestKit`, `SessionTestHelper`, `MailerTester`/`FakeMailer`,
-`FakeHttpClient`, `TestClock`, `JwtTestHelper`, `ResponseAssertions`.
-CI для GitHub Actions описан в [`.github/workflows/ci.yml`](.github/workflows/ci.yml) и включает
-валидацию composer/синтаксиса, PHPUnit с сервисами, статический анализ, job `thresholds-check`
-(проверка порогов по сохранённым отчётам `benchmarks/results/*-latest.json`) и опциональный job
-`benchmarks` с quick-прогонами и проверкой порогов.
+- Пакет `renesans/testing`: `TestClient`/`TestResponse` (in-process HTTP + middleware),
+  `AuthTestKit`, `SessionTestHelper`, `MailerTester`/`FakeMailer`, `FakeHttpClient`, `TestClock`,
+  `JwtTestHelper`, `ResponseAssertions`, `Factory<T>`/`Fake`, `FactoryRegistry`.
+- `phpunit.xml`: корневой набор + набор на каждый пакет (включая `Webhooks`), `failOnWarning`/
+  `failOnRisky`. Тесты Redis/PostgreSQL/MySQL/MongoDB корректно помечаются skipped, если сервис
+  недоступен.
+- CI (`.github/workflows/ci.yml`): `composer validate --strict` по root/skeleton/всем пакетам/
+  benchmarks, `composer audit --locked`, `php -l`, PHPUnit с PCOV coverage, отдельный прогон
+  skeleton, PHPStan level 8, PHP-CS-Fixer, `deps:check`, а также job `thresholds-check` с
+  генерацией свежих quick-бенчмарков и проверкой порогов. В CI создаётся `.env` с
+  `openssl rand -hex 32` для обязательных паролей.
+- `.github/dependabot.yml` обновляет Composer, GitHub Actions и Docker-образы.
+- PHPStan настроен на level 8 без baseline; `scripts/check-package-dependencies.php` сверяет
+  импорты `Renesans\...` с манифестами, `ext-*`, циклами и запрещает новые зависимости на
+  `application`/`console` (текущие слои-исключения зафиксированы в baseline).
 
-## Бенчмарки
+## Бенчмарки и пороги
 
-Подробности — в [`benchmarks/README.md`](benchmarks/README.md). Методика: один и тот же
-PHP 8.6 (CLI, ZTS, OPcache с tracing JIT 128M) в одном контейнере: микробенчмарки — четыре
-рантайма (`renesans/event-loop`/`renesans/coroutine`, `revolt/event-loop` 1.1.x,
-`workerman/workerman` 5.2.x, `openswoole/ext-openswoole` 26.11.1); серверные — плюс
-`amphp/http-server`/`amphp/websocket-server`, `react/http`/`react/socket`, RoadRunner 3.5.0 и
-FrankenPHP 1.14.1; одинаковое число операций и задержки, замеры через `hrtime(true)`, HTTP-нагрузка через `wrk`.
+`benchmarks/` сравнивает Renesans с Revolt/ReactPHP/Amp/Workerman/OpenSwoole/RoadRunner/
+FrankenPHP на одинаковом PHP 8.6 (CLI NTS, OPcache + JIT): микробенчмарки event loop/корутин,
+HTTP/WebSocket/raw TCP серверы, HTTP/1.1 и HTTP/2 клиент, сжатие и response cache, пакетные
+сценарии (БД, ORM, Redis, auth/OAuth2/WebAuthn/2FA, rate-limit, search, validation, filesystem,
+mailer, observability, features и др.).
 
 ```bash
 make bench-up
-make bench        # полный прогон микробенчмарков
-make bench-quick  # быстрый прогон микробенчмарков
-make bench-servers        # полный прогон серверов (HTTP, WebSocket, raw TCP)
-make bench-servers-quick  # быстрый прогон серверов
-make bench-http-client        # бенчмарк HTTP-клиента
-make bench-http-client-quick  # быстрый прогон бенчмарка HTTP-клиента
-make bench-http2-client       # бенчмарк HTTP/2 (h2c) клиента
-make bench-http2-client-quick # быстрый прогон HTTP/2 (h2c) бенчмарка
-make bench-http2              # HTTP/2 (h2c) сервер/клиент: sequential, concurrent, multiplex, push
-make bench-http2-quick        # быстрый прогон бенчмарка HTTP/2 (h2c)
-make bench-http-features      # сжатие gzip/zstd/brotli и серверный response cache
-make bench-http-features-quick # быстрый прогон бенчмарка сжатия и response cache
-make bench-packages           # бенчмарки всех пакетов фреймворка
-make bench-packages-quick     # быстрый прогон бенчмарков пакетов
-make bench-down
+make bench                                   # микробенчмарки (или make bench-quick)
+make bench-servers / make bench-servers-quick
+make bench-http-client / make bench-http2 / make bench-http-features
+make bench-packages / make bench-packages-quick
+php benchmarks/bin/check-thresholds.php --quick
 ```
 
-Результаты:
-- микробенчмарки — `benchmarks/results/latest.json` (плюс копия с меткой времени): `timer`, `timer_cancel`, `defer`, `coroutine`, `tcp_echo`, `pingpong`;
-- серверы — `benchmarks/results/servers-latest.json`: `http_basic`, `http_framework` (Renesans, OpenSwoole, Workerman, raw Revolt, Amp, ReactPHP, RoadRunner, FrankenPHP), `ws_echo_openswoole`/`ws_echo_renesans` (Renesans, OpenSwoole, Workerman, Amp), `tcp_raw` (Renesans, Revolt, Workerman, OpenSwoole, Amp, ReactPHP);
-- HTTP-клиент — `benchmarks/results/http-client-latest.json`: `http_client_sequential`, `http_client_blocking`, `http_client_concurrent` (req/s и RTT avg/p50/p99);
-- HTTP/2 — `benchmarks/results/http2-latest.json`: `http2_sequential`, `http2_concurrent`, `http2_multiplex`, `http2_push` (req/s, RTT avg/p50/p99, `max_streams_at_start`, число доставленных push-ответов);
-- HTTP-функции — `benchmarks/results/http-features-latest.json`: `compression_identity`, `compression_gzip`, `compression_zstd`, `compression_brotli` (req/s, `ratio`, `compressed_bytes`), `cache_miss`/`cache_hit` (req/s, RTT, методика в `methodology`);
-- пакеты — `benchmarks/results/packages-latest.json`: группы `core`, `database`, `orm`, `mongodb`, `redis_cache`, `search`, `validation_serializer`, `webdav`, `auth`, `auth_production`, `auth_storage`, `csrf`, `oauth2`, `oauth2_redis`, `oauth2_advanced`, `webauthn`, `webauthn_redis`, `two_factor`, `two_factor_redis`, `rate_limit`, `dev_server`, `event_loop`, `runtime_dev_server`, `observability`, `security`, `events`, `scheduler`, `queue`, `filesystem`, `encryption`, `translation`, `features`, `mailer`, `openapi`, `testing` (ops/sec, latency, memory peak).
-Недоступный рантайм помечается `skipped` с причиной и не портит остальные строки; после каждого сервера runner проверяет отсутствие оставшихся процессов.
+Пороги заданы в `benchmarks/thresholds.json`, методика — в `benchmarks/THRESHOLDS.md`.
+Скрипты бенчмарков требуют `POSTGRES_PASSWORD`/`MYSQL_PASSWORD`/`MONGO_PASSWORD`/`REDIS_PASSWORD`
+(и `REDIS_DB`) и корректно помечают сценарии `skipped` при отсутствии сервиса/переменных.
 
-Пороговые проверки описаны в [`benchmarks/THRESHOLDS.md`](benchmarks/THRESHOLDS.md): минимальные
-значения ключевых бенчмарков заданы в [`benchmarks/thresholds.json`](benchmarks/thresholds.json),
-проверяются скриптом [`benchmarks/bin/check-thresholds.php`](benchmarks/bin/check-thresholds.php)
-(`php benchmarks/bin/check-thresholds.php [--quick] [--file=...] [--json]`). В CI job
-`thresholds-check` проверяет сохранённые отчёты на каждый push/PR, а job `benchmarks` — свежие
-quick-отчёты по `workflow_dispatch` и push в `main`.
+## Production-чек-лист
+
+- [ ] `APP_ENV=production`, `APP_DEBUG=false`; `.env` не коммитится, секреты уникальные
+  (`openssl rand -hex 32`), не переиспользуются из dev.
+- [ ] PostgreSQL/MySQL: TLS (`sslmode=require/verify-full` + CA/сертификаты), strong пароли;
+  MongoDB: TLS + SCRAM-SHA-256; Redis: `requirepass`/ACL, TLS (`rediss://`) для межхостовых
+  подключений, порт не публикуется наружу.
+- [ ] `SecurityHeadersMiddleware` включён (CSP, HSTS, COOP/CORP, X-Frame-Options и т.д.),
+  `TrustedProxies` настроены, rate limiting на login/2FA/password-reset/API.
+- [ ] Healthchecks/readiness (`/health/live`, `/health/ready`) подключены к оркестратору;
+  queue/scheduler-воркеры запущены под systemd/supervisor с graceful stop.
+- [ ] Включены audit log, structured JSON-логи с маскированием секретов, метрики/трейсинг
+  (OTLP) и алерты; dev-профайлер/toolbar в production выключены (no-op автоматически).
+- [ ] Миграции/бэкапы/восстановление проверены; destructive-команды требуют `--force`.
+- [ ] Webhooks: `SafeWebhookUrlPolicy` (без `allowPrivate`), egress-фильтрация, HTTPS,
+  ротация секретов, мониторинг DLQ (`retryFailed()` из cron/scheduler).
+- [ ] CI зелёный: `composer validate`, `composer audit`, PHPStan, PHPUnit, skeleton, бенчмарк-
+  пороги.
+- [ ] TLS на сервере (`TlsOptions`/HTTPS), минимальный TLS 1.2; за reverse proxy — корректные
+  `trusted_proxies` и `X-Forwarded-*`.
+
+## Ограничения и планы
+
+- **API-only:** шаблонизатор/HTML-слой не входят; в планах — собственный асинхронный
+  шаблонизатор (вне текущего ядра).
+- **Только собственный runtime:** нет PHP-FPM/RoadRunner/Swoole/FrankenPHP адаптеров.
+- **Данные:** результат SQL-запросов материализуется в память (нет cursor/stream API); ORM не
+  поддерживает составные FK в связях, XML-embedded, second-level cache; `orderDeletes`
+  использует heap; soft delete требует `SoftDeletableInterface`.
+- **БД/кэш:** Redis-клиент не реализует Cluster/Sentinel; MongoDB — только SCRAM-SHA-256,
+  один хост (без `mongodb+srv`/нескольких хостов/ретраев выбора сервера); PostgreSQL/MySQL
+  integration-тесты требуют живых серверов; `DatabaseFeatureStore`/`TagAwareCacheItemPool`
+  используют локальные read-modify-write индексы (без распределённых транзакций).
+- **Auth/RBAC:** RBAC DB-реестр не имеет UI/админки; audit log — интерфейсы и адаптеры (нужен
+  ваш sink/БД для долгосрочного хранения); роли пользователя в skeleton по-прежнему строки в
+  `users` (RBAC-реестр доступен отдельно).
+- **Webhooks:** SSRF DNS-проверка не защищает от DNS rebinding (нужен egress-контроль/pinning);
+  ретраи синхронные/по расписанию через `retryFailed()` (фоновый воркер не обязателен); JSON-
+  хранилища не шифруют секреты (только права `0600`); редиректы не поддерживаются.
+- **Observability:** instrumentation-декораторы включаются опционально и не покрывают все
+  возможные операции (например, Redis pipeline — одна операция); профиль запроса хранится
+  in-memory (ограниченный LRU).
+- **WebSocket:** broadcast/presence в нескольких воркерах требуют shared store/bridge
+  (Redis); нет встроенного SSE.
+- **Экосистема:** нет GraphQL/gRPC, multi-tenancy, платежей/SMS/push, админ-панели, встроенной
+  обработки изображений; есть HTTP-клиенты Qdrant/Manticore без индексатора.
+- **Пакетные границы:** ряд пакетов (`cache`, `logger`, `migrations`, `orm`, `queue`,
+  `scheduler`, `console`, `testing` и новые провайдеры) содержит интеграционные провайдеры/
+  команды и зависит от `application`/`console`; `deps:check` фиксирует это как известный
+  baseline до выноса в отдельный интеграционный пакет.
+
+## Пакеты
+
+Всего **59** пакетов (версия `0.1.0`); у каждого есть `packages/<name>/README.md` и тесты.
+Корневой `composer.json` подключает `packages/*` как path-репозитории, поэтому в монорепо они
+доступны по именам. Полный справочник — [`docs/reference/packages.md`](docs/reference/packages.md).
+
+| Зона | Пакеты |
+|---|---|
+| Ядро и рантайм | `application`, `di`, `config`, `event-loop`, `coroutine`, `server`, `runtime`, `console`, `events`, `reflection`, `dev-server` |
+| HTTP и API | `http`, `http2`, `http-message`, `http-client`, `openapi`, `websocket`, `webhooks`, `dns` |
+| Данные | `database`, `database-postgres`, `database-mysql`, `database-sqlite`, `orm`, `migrations`, `mongodb`, `mongodb-odm`, `redis`, `cache` |
+| Auth и security | `auth`, `auth-storage`, `session`, `cookie`, `csrf`, `security`, `password`, `encryption`, `jwt`, `two-factor`, `webauthn`, `oauth2-server`, `oauth2-client`, `oidc`, `rate-limit` |
+| Фоновые задачи и коммуникации | `queue`, `scheduler`, `mailer`, `translation` |
+| Валидация, сериализация, утилиты | `validation`, `serializer`, `filesystem`, `webdav`, `state-machine`, `features`, `observability`, `logger`, `manticore`, `qdrant`, `testing` |
 
 ## Структура репозитория
 
 ```text
 .
-├── .github/                 # CI workflow GitHub Actions
-├── Makefile                 # цели для разработки, тестов и бенчмарков
-├── bin/console              # корневая Artisan-подобная консоль
-├── config/                  # конфигурация корневого приложения (команды консоли)
-├── composer.json            # корневой проект + path-репозиторий packages/*
-├── docker-compose.yml       # php, postgres, mysql, mongo, redis, qdrant, manticore
-├── docker/php/              # Dockerfile и php.ini для образа renesans/php:8.6
-├── docs/                    # MkDocs-сайт: гайды, архитектура, справочники (mkdocs.yml)
-├── packages/                # Composer-пакеты фреймворка (src/ + tests/ + README.md)
-├── phpstan.neon             # статический анализ (PHPStan level 8)
-├── skeleton/                # шаблон приложения: консоль, миграции, HTTP и auth API, serve
-├── benchmarks/              # сравнение с Revolt/Workerman/OpenSwoole, пороги thresholds.json
-├── src/                     # код корневого приложения (пока пусто)
-└── tests/                   # корневые тесты окружения и сквозные интеграционные тесты
+├── .github/                 # CI, Dependabot, шаблоны issue/PR
+├── LICENSE                  # MIT
+├── CHANGELOG.md / SECURITY.md / CONTRIBUTING.md / CODE_OF_CONDUCT.md
+├── Makefile                 # цели разработки, тестов, анализа, бенчмарков, docs-api
+├── bin/console              # корневая консоль
+├── config/                  # конфигурация корневого приложения/команд
+├── composer.json            # path-репозитории packages/* и скрипты
+├── docker-compose.yml       # php, postgres, mysql, mongo, redis, qdrant, manticore (секреты обязательны)
+├── docker/php/              # Dockerfile образа renesans/php:8.6 (расширения, PCOV, Composer, PIE)
+├── docs/                    # MkDocs: guides, architecture, reference, en, API Reference
+├── packages/                # 59 пакетов: src, tests, README, composer.json
+├── benchmarks/              # бенчмарки, пороги, Docker-стенд
+├── scripts/                 # generate-api-reference.php, check-package-dependencies.php
+├── skeleton/                # эталонное приложение (auth API, health, миграции, CLI, тесты)
+├── tests/                   # корневые интеграционные тесты окружения/HTTP/HTTP2
+├── phpstan.neon             # PHPStan level 8
+├── phpunit.xml              # наборы пакетов + корень
+└── .php-cs-fixer.dist.php   # PSR-12
 ```
+
+## Лицензия
+
+[MIT](LICENSE) © 2026 Renesans contributors. Условия использования, сообщение об уязвимостях и
+правила участия — в [`SECURITY.md`](SECURITY.md), [`CONTRIBUTING.md`](CONTRIBUTING.md) и
+[`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md).

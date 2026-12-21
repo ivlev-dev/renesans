@@ -555,6 +555,8 @@ final class Http2ServerTest extends HttpTestCase
             $this->assertSame(503, $error->status);
             $this->assertSame('error:/boom', $error->body);
             $this->assertSame('yes', $error->getHeader('x-error'));
+            $this->assertSame('yes', $error->getHeader('x-middleware'));
+            $this->assertFalse($error->hasHeader('x-reneans-error-response'));
         });
 
         $this->assertSame('2.0', $captured['version']);
@@ -660,6 +662,83 @@ final class Http2ServerTest extends HttpTestCase
             $client->sendRequest($errorId, 'GET', '/error');
             $reset = $this->readUntilType($client, FrameType::RST_STREAM, $errorId);
             $this->assertSame(ErrorCode::INTERNAL_ERROR->value, RstStream::decode($reset));
+        });
+    }
+
+    #[Test]
+    public function schemeMismatchWithCleartextConnectionIsRejected(): void
+    {
+        $server = $this->createEchoServer();
+
+        $this->inCoroutine(function () use ($server): void {
+            $client = $this->connectClient($server);
+            $client->open();
+            $streamId = $client->nextStreamId();
+            $client->sendHeaders($streamId, [
+                [':method', 'GET'],
+                [':scheme', 'https'],
+                [':authority', $server->getHost() . ':' . $server->getPort()],
+                [':path', '/'],
+            ], true);
+            $rst = $this->readUntilType($client, FrameType::RST_STREAM, $streamId);
+            $this->assertSame(ErrorCode::PROTOCOL_ERROR->value, RstStream::decode($rst));
+
+            $validId = $client->nextStreamId();
+            $client->sendRequest($validId, 'GET', '/ok');
+            $response = $client->readResponse($validId);
+            $this->assertSame(200, $response->status);
+        });
+    }
+
+    #[Test]
+    public function tooManyContinuationFramesEndsConnection(): void
+    {
+        $server = $this->startHttpServer();
+        $server->setHandler(static fn (): ResponseInterface => new Response(200, [], 'ok'));
+
+        $this->inCoroutine(function () use ($server): void {
+            $client = $this->connectClient($server);
+            $client->open();
+            $streamId = $client->nextStreamId();
+            $client->sendFrame(new Frame(FrameType::HEADERS->value, 0, $streamId, ''));
+
+            for ($index = 0; $index < 40; $index++) {
+                $client->sendFrame(new Frame(FrameType::CONTINUATION->value, 0, $streamId, ''));
+            }
+
+            $goAway = $this->readUntilType($client, FrameType::GOAWAY);
+            $this->assertSame(ErrorCode::ENHANCE_YOUR_CALM->value, GoAway::decode($goAway)['errorCode']);
+        });
+    }
+
+    #[Test]
+    public function incompleteFrameTimesOutAndSendsGoAway(): void
+    {
+        $server = $this->startHttpServer(new HttpServerOptions(keepAliveTimeout: 0.05));
+        $server->setHandler(static fn (): ResponseInterface => new Response(200, [], 'ok'));
+
+        $this->inCoroutine(function () use ($server): void {
+            $client = $this->connectClient($server);
+            $client->open();
+            $client->getTransport()->write("\x00\x00\x10\x00\x00");
+            $goAway = $this->readUntilType($client, FrameType::GOAWAY);
+            $this->assertSame(ErrorCode::ENHANCE_YOUR_CALM->value, GoAway::decode($goAway)['errorCode']);
+        });
+    }
+
+    #[Test]
+    public function incompleteContinuationHeaderBlockTimesOutAndSendsGoAway(): void
+    {
+        $server = $this->startHttpServer(new HttpServerOptions(keepAliveTimeout: 0.05));
+        $server->setHandler(static fn (): ResponseInterface => new Response(200, [], 'ok'));
+
+        $this->inCoroutine(function () use ($server): void {
+            $client = $this->connectClient($server);
+            $client->open();
+            $streamId = $client->nextStreamId();
+            $client->sendFrame(new Frame(FrameType::HEADERS->value, 0, $streamId, ''));
+            $goAway = $this->readUntilType($client, FrameType::GOAWAY);
+            $this->assertSame(ErrorCode::ENHANCE_YOUR_CALM->value, GoAway::decode($goAway)['errorCode']);
         });
     }
 }

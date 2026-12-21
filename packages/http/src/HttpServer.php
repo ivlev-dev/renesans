@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Renesans\Http;
 
 use InvalidArgumentException;
+use Psr\EventDispatcher\EventDispatcherInterface as PsrEventDispatcherInterface;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
 use Psr\Http\Server\MiddlewareInterface;
@@ -12,13 +13,22 @@ use Psr\Http\Server\RequestHandlerInterface;
 use Renesans\Coroutine\Future;
 use Renesans\EventLoop\EventLoop;
 use Renesans\EventLoop\Loop;
+use Renesans\Http\Internal\CallableHandler;
+use Renesans\Http\Internal\CallableMiddleware;
 use Renesans\Http\Internal\ConnectionReader;
+use Renesans\Http\Internal\ErrorHandlingHandler;
 use Renesans\Http\Internal\Http1BodyStream;
 use Renesans\Http\Internal\Http2Connection;
 use Renesans\Http\Internal\HttpException;
 use Renesans\Http\Internal\HttpRequestParser;
-use Renesans\Http\Internal\ResponseResolver;
+use Renesans\Http\Internal\MiddlewareHandler;
+use Renesans\Http\Internal\RequestContext;
 use Renesans\Http\Internal\ResponseSerializer;
+use Renesans\Http\Dev\ErrorRendererInterface;
+use Renesans\Http\Events\RequestFailed;
+use Renesans\Http\Events\RequestHandled;
+use Renesans\Http\Error\ExceptionMapper;
+use Renesans\Http\Events\RequestReceived;
 use Renesans\Http\Message\ReasonPhrases;
 use Renesans\Http\Message\Response;
 use Renesans\Http\Message\ServerRequest;
@@ -39,10 +49,15 @@ use Renesans\Server\ServerOptions;
 use Renesans\Server\TcpServer;
 use Renesans\Server\TlsOptions;
 use Throwable;
+
 use function Renesans\Coroutine\await;
 
 final class HttpServer
 {
+    private const string ERROR_RESPONSE_HEADER = 'X-Renesans-Error-Response';
+
+    private const string UPGRADE_CONTINUE_HEADER = 'X-Renesans-Upgrade-Continue';
+
     private readonly TcpServer $server;
 
     private readonly HttpServerOptions $options;
@@ -53,26 +68,106 @@ final class HttpServer
     /** @var list<MiddlewareInterface|callable> */
     private array $middlewares = [];
 
-    private ?MiddlewareDispatcher $dispatcher = null;
+    private ?RequestHandlerInterface $dispatcher = null;
 
     /** @var callable(Throwable, ?ServerRequestInterface): mixed|null */
     private mixed $errorHandler = null;
 
-    /** @var array<string, callable(UpgradeContext): void> */
+    private ?RequestScopeInterface $requestScope;
+
+    /** @var array<string, callable(UpgradeContext): void|UpgradeHandlerInterface> */
     private array $upgradeHandlers = [];
 
     /** @var (callable(ServerRequestInterface): iterable<PushRequest>)|null */
     private mixed $pushHandler = null;
+
+    private ?PsrEventDispatcherInterface $eventDispatcher;
+
+    /** @var \WeakMap<RequestContext, Throwable>|null */
+    private ?\WeakMap $requestErrors = null;
+
+    private bool $problemDetails = false;
+
+    private bool $errorDebug = false;
+
+    private ?ErrorRendererInterface $errorRenderer = null;
+
+    private readonly ExceptionMapper $exceptionMapper;
 
     public function __construct(
         string $address = '127.0.0.1:0',
         ?ServerOptions $serverOptions = null,
         ?EventLoop $loop = null,
         ?HttpServerOptions $options = null,
+        ?RequestScopeInterface $requestScope = null,
+        ?PsrEventDispatcherInterface $eventDispatcher = null,
     ) {
         $this->options = $options ?? new HttpServerOptions();
+        $this->requestScope = $requestScope;
+        $this->eventDispatcher = $eventDispatcher;
+        $this->exceptionMapper = new ExceptionMapper();
         $this->server = new TcpServer($address, $serverOptions, $loop ?? Loop::get());
         $this->server->onConnection($this->handleConnection(...));
+    }
+
+    public function setProblemDetails(bool $enabled = true): self
+    {
+        $this->problemDetails = $enabled;
+
+        return $this;
+    }
+
+    public function isProblemDetailsEnabled(): bool
+    {
+        return $this->problemDetails;
+    }
+
+    public function setErrorDebug(bool $enabled = true): self
+    {
+        $this->errorDebug = $enabled;
+
+        return $this;
+    }
+
+    public function isErrorDebugEnabled(): bool
+    {
+        return $this->errorDebug;
+    }
+
+    public function setErrorRenderer(?ErrorRendererInterface $renderer): self
+    {
+        $this->errorRenderer = $renderer;
+
+        return $this;
+    }
+
+    public function getErrorRenderer(): ?ErrorRendererInterface
+    {
+        return $this->errorRenderer;
+    }
+
+    public function setEventDispatcher(?PsrEventDispatcherInterface $eventDispatcher): self
+    {
+        $this->eventDispatcher = $eventDispatcher;
+
+        return $this;
+    }
+
+    public function getEventDispatcher(): ?PsrEventDispatcherInterface
+    {
+        return $this->eventDispatcher;
+    }
+
+    public function setRequestScope(?RequestScopeInterface $requestScope): self
+    {
+        $this->requestScope = $requestScope;
+
+        return $this;
+    }
+
+    public function getRequestScope(): ?RequestScopeInterface
+    {
+        return $this->requestScope;
     }
 
     public function setHandler(callable|RequestHandlerInterface $handler): self
@@ -116,7 +211,7 @@ final class HttpServer
         return $this->setPushHandler($handler);
     }
 
-    public function onUpgrade(string $protocol, callable $handler): self
+    public function onUpgrade(string $protocol, callable|UpgradeHandlerInterface $handler): self
     {
         $normalized = \strtolower(\trim($protocol));
 
@@ -221,7 +316,7 @@ final class HttpServer
                     try {
                         $preface = $reader->peekPrefix(
                             ConnectionPreface::BYTES,
-                            $this->options->keepAliveTimeout > 0.0 ? $this->options->keepAliveTimeout : 0.0,
+                            $this->prefaceTimeout(),
                         );
                     } catch (ConnectionClosedException | TimeoutException | LimitExceededException) {
                         return;
@@ -282,17 +377,21 @@ final class HttpServer
                 return;
             }
 
-            $response = $this->dispatch($request);
-
             try {
-                $close = ResponseSerializer::send(
-                    $response,
-                    $this->options,
-                    $connection,
-                    $request->getMethod(),
-                    $request->getProtocolVersion(),
-                    $requestConnectionTokens,
-                    $request,
+                $close = (bool) $this->runInRequestScope(
+                    function () use ($request, $connection, $requestConnectionTokens): bool {
+                        $response = $this->dispatch($request);
+
+                        return ResponseSerializer::send(
+                            $response,
+                            $this->options,
+                            $connection,
+                            $request->getMethod(),
+                            $request->getProtocolVersion(),
+                            $requestConnectionTokens,
+                            $request,
+                        );
+                    },
                 );
             } catch (ConnectionClosedException | TimeoutException | LimitExceededException) {
                 return;
@@ -306,14 +405,25 @@ final class HttpServer
 
             $requestBody = $request->getBody();
 
-            if ($requestBody instanceof Http1BodyStream) {
-                try {
-                    $requestBody->drain();
-                } catch (Throwable) {
-                    return;
-                }
+            if ($requestBody instanceof Http1BodyStream && !$requestBody->eof()) {
+                // Never drain an unfinished request body indefinitely: close the connection instead.
+                $connection->close();
+
+                return;
             }
         }
+    }
+
+    private function prefaceTimeout(): float
+    {
+        $keepAlive = $this->options->keepAliveTimeout;
+        $header = $this->options->requestHeaderTimeout;
+
+        if ($keepAlive > 0.0 && $header > 0.0) {
+            return \min($keepAlive, $header);
+        }
+
+        return $keepAlive > 0.0 ? $keepAlive : $header;
     }
 
     private function handleTlsHttp2(Connection $connection, ConnectionReader $reader): void
@@ -321,7 +431,7 @@ final class HttpServer
         try {
             $isPreface = $reader->peekPrefix(
                 ConnectionPreface::BYTES,
-                $this->options->keepAliveTimeout > 0.0 ? $this->options->keepAliveTimeout : 0.0,
+                $this->prefaceTimeout(),
             );
         } catch (ConnectionClosedException | TimeoutException | LimitExceededException) {
             return;
@@ -374,6 +484,7 @@ final class HttpServer
             $this->options,
             fn (ServerRequestInterface $request): ResponseInterface => $this->dispatch($request),
             $pushHandler,
+            requestScope: $this->requestScope,
         );
         $http2->run($buffered, $prefaceExpected, $settingsPayload, $upgradeRequest);
     }
@@ -509,28 +620,164 @@ final class HttpServer
             $http2Request = $http2Request->withParsedBody($request->getParsedBody());
         }
 
+        if ($request->getUploadedFiles() !== []) {
+            $http2Request = $http2Request->withUploadedFiles($request->getUploadedFiles());
+        }
+
         return $http2Request;
     }
 
     private function dispatch(ServerRequestInterface $request): ResponseInterface
     {
+        $incoming = $request;
+        $context = new RequestContext($request);
+        $request = $request->withAttribute(RequestContext::class, $context);
+
+        $this->publishLifecycleEvent(new RequestReceived($incoming));
+
         try {
-            if ($this->dispatcher === null && $this->middlewares === []) {
-                $handler = $this->handler;
+            $response = $this->getDispatcher()->handle($request);
+        } catch (Throwable $error) {
+            $this->recordRequestError($context, $error);
+            $response = $this->resolvePipelineError($error, $context->getRequest());
+        }
 
-                if ($handler === null) {
-                    return new Response(404, ['Content-Type' => 'text/plain'], 'Not Found');
-                }
+        if ($response->hasHeader(self::ERROR_RESPONSE_HEADER)) {
+            $response = $response->withoutHeader(self::ERROR_RESPONSE_HEADER);
+        }
 
-                if ($handler instanceof RequestHandlerInterface) {
-                    return $handler->handle($request);
-                }
+        $eventRequest = $context->getRequest();
 
-                return ResponseResolver::resolve($handler($request));
-            }
+        if ($eventRequest->getAttribute(RequestContext::class) !== null) {
+            $eventRequest = $eventRequest->withoutAttribute(RequestContext::class);
+        }
 
-            return $this->getDispatcher()->handle($request);
-        } catch (HttpException $error) {
+        $error = $this->takeRequestError($context);
+
+        if ($error !== null) {
+            $this->publishLifecycleEvent(new RequestFailed($eventRequest, $error, $response));
+        }
+
+        $this->publishLifecycleEvent(new RequestHandled($eventRequest, $response));
+
+        return $response;
+    }
+
+    private function publishLifecycleEvent(object $event): void
+    {
+        if ($this->eventDispatcher === null) {
+            return;
+        }
+
+        try {
+            $this->eventDispatcher->dispatch($event);
+        } catch (Throwable) {
+        }
+    }
+
+    private function recordRequestError(RequestContext $context, Throwable $error): void
+    {
+        $this->requestErrors ??= new \WeakMap();
+        $this->requestErrors[$context] = $error;
+    }
+
+    private function takeRequestError(RequestContext $context): ?Throwable
+    {
+        if ($this->requestErrors === null || !isset($this->requestErrors[$context])) {
+            return null;
+        }
+
+        $error = $this->requestErrors[$context];
+        unset($this->requestErrors[$context]);
+
+        return $error;
+    }
+
+    private function getDispatcher(): RequestHandlerInterface
+    {
+        if ($this->dispatcher !== null) {
+            return $this->dispatcher;
+        }
+
+        $handler = $this->handler;
+
+        if ($handler instanceof RequestHandlerInterface) {
+            $pipeline = $handler;
+        } elseif ($handler !== null) {
+            $pipeline = new CallableHandler($handler);
+        } else {
+            $pipeline = new CallableHandler(
+                static fn (): ResponseInterface => new Response(
+                    404,
+                    ['Content-Type' => 'text/plain'],
+                    'Not Found',
+                ),
+            );
+        }
+
+        $this->dispatcher = $this->wrapPipeline($pipeline);
+
+        return $this->dispatcher;
+    }
+
+    /**
+     * Wraps a terminal handler with the configured middleware and per-layer
+     * error boundaries. Used by regular HTTP dispatch and by upgrade
+     * handshakes, so middleware post-processing also sees upgrade responses.
+     */
+    private function wrapPipeline(RequestHandlerInterface $handler): RequestHandlerInterface
+    {
+        $resolver = fn (Throwable $error, ServerRequestInterface $request): ResponseInterface => $this->resolvePipelineError(
+            $error,
+            $request,
+        );
+        $pipeline = new ErrorHandlingHandler($handler, $resolver);
+
+        for ($index = \count($this->middlewares) - 1; $index >= 0; $index--) {
+            $middleware = $this->middlewares[$index];
+            $normalized = $middleware instanceof MiddlewareInterface
+                ? $middleware
+                : new CallableMiddleware($middleware);
+
+            $pipeline = new ErrorHandlingHandler(
+                new MiddlewareHandler($normalized, $pipeline),
+                $resolver,
+            );
+        }
+
+        return $pipeline;
+    }
+
+    private function resolvePipelineError(Throwable $error, ServerRequestInterface $request): ResponseInterface
+    {
+        $context = $request->getAttribute(RequestContext::class);
+
+        if ($context instanceof RequestContext) {
+            $this->recordRequestError($context, $error);
+            $request = $context->getRequest();
+        }
+
+        $request = $request->withoutAttribute(RequestContext::class);
+
+        $response = $this->resolveErrorResponse($error, $request);
+
+        return $response->withHeader(self::ERROR_RESPONSE_HEADER, '1');
+    }
+
+    private function runInRequestScope(callable $callback): mixed
+    {
+        $scope = $this->requestScope;
+
+        if ($scope === null) {
+            return $callback();
+        }
+
+        return $scope->run($callback);
+    }
+
+    private function resolveErrorResponse(Throwable $error, ?ServerRequestInterface $request): ResponseInterface
+    {
+        if ($error instanceof HttpException) {
             $status = $error->getStatusCode();
 
             return new Response(
@@ -538,36 +785,8 @@ final class HttpServer
                 ['Content-Type' => 'text/plain', 'Connection' => 'close'],
                 ReasonPhrases::get($status),
             );
-        } catch (Throwable $error) {
-            return $this->resolveErrorResponse($error, $request);
-        }
-    }
-
-    private function getDispatcher(): MiddlewareDispatcher
-    {
-        if ($this->dispatcher !== null) {
-            return $this->dispatcher;
         }
 
-        $base = $this->handler ?? static fn (): ResponseInterface => new Response(
-            404,
-            ['Content-Type' => 'text/plain'],
-            'Not Found',
-        );
-
-        $dispatcher = new MiddlewareDispatcher($base);
-
-        if ($this->middlewares !== []) {
-            $dispatcher = $dispatcher->withMiddleware(...$this->middlewares);
-        }
-
-        $this->dispatcher = $dispatcher;
-
-        return $dispatcher;
-    }
-
-    private function resolveErrorResponse(Throwable $error, ?ServerRequestInterface $request): ResponseInterface
-    {
         $handler = $this->errorHandler;
 
         if ($handler !== null) {
@@ -583,16 +802,63 @@ final class HttpServer
                 }
             } catch (Throwable) {
             }
+
+            if ($this->errorRenderer !== null) {
+                return $this->errorRenderer->render($error, $request, $this->errorDebug);
+            }
+
+            if ($this->shouldUseProblemDetails($error, $request)) {
+                return $this->exceptionMapper->toResponse($error, $this->errorDebug);
+            }
+
+            return new Response(500, ['Content-Type' => 'text/plain'], 'Internal Server Error');
+        }
+
+        if ($this->errorRenderer !== null) {
+            return $this->errorRenderer->render($error, $request, $this->errorDebug);
+        }
+
+        if ($this->shouldUseProblemDetails($error, $request)) {
+            return $this->exceptionMapper->toResponse($error, $this->errorDebug);
         }
 
         return new Response(500, ['Content-Type' => 'text/plain'], 'Internal Server Error');
     }
 
+    private function shouldUseProblemDetails(Throwable $error, ?ServerRequestInterface $request): bool
+    {
+        if ($this->problemDetails) {
+            return true;
+        }
+
+        if ($error instanceof \Renesans\Http\Exception\HttpException) {
+            return true;
+        }
+
+        if ($this->exceptionMapper->statusFor($error) !== 500) {
+            return true;
+        }
+
+        if ($request !== null) {
+            $accept = \strtolower($request->getHeaderLine('Accept'));
+
+            if (
+                \str_contains($accept, 'application/problem+json')
+                || \str_contains($accept, 'application/json')
+                || \str_contains($accept, '+json')
+            ) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     /**
      * @param list<string> $connectionTokens
-     * @return callable(UpgradeContext): void|null
+     * @return callable(UpgradeContext): void|UpgradeHandlerInterface|null
      */
-    private function resolveUpgrade(ServerRequestInterface $request, array $connectionTokens): ?callable
+    private function resolveUpgrade(ServerRequestInterface $request, array $connectionTokens): callable|UpgradeHandlerInterface|null
     {
         $upgradeHeaders = $request->getHeader('Upgrade');
 
@@ -618,41 +884,185 @@ final class HttpServer
     }
 
     /**
-     * @param callable(UpgradeContext): void $handler
+     * @param callable(UpgradeContext): void|UpgradeHandlerInterface $handler
      */
     private function handleUpgrade(
         ServerRequestInterface $request,
         Connection $connection,
         string $bufferedData,
-        callable $handler,
+        callable|UpgradeHandlerInterface $handler,
     ): void {
-        $context = new UpgradeContext(
-            $request,
-            $connection,
-            $bufferedData,
-            $this->options->includeDateHeader,
-        );
+        $legacyContext = null;
+        $upgradeContext = null;
+        $responseSent = false;
 
         try {
-            $handler($context);
+            $this->runInRequestScope(function () use (
+                $request,
+                $connection,
+                $bufferedData,
+                $handler,
+                &$legacyContext,
+                &$upgradeContext,
+                &$responseSent,
+            ): void {
+                if ($handler instanceof UpgradeHandlerInterface) {
+                    $terminator = new CallableHandler(function (ServerRequestInterface $pipelineRequest) use (
+                        $handler,
+                        $connection,
+                        $bufferedData,
+                        &$upgradeContext,
+                    ): ResponseInterface {
+                        $upgradeContext = new UpgradeContext(
+                            $pipelineRequest,
+                            $connection,
+                            $bufferedData,
+                            $this->options->includeDateHeader,
+                        );
+
+                        return $handler->handleUpgrade($pipelineRequest, $upgradeContext);
+                    });
+
+                    [$response] = $this->runUpgradePipeline($request, $terminator);
+                    $response = $response->withoutHeader(self::ERROR_RESPONSE_HEADER);
+
+                    if ($response->getStatusCode() === 101) {
+                        $responseSent = true;
+                        $this->sendUpgradeResponse($response, $request, $connection);
+
+                        if ($upgradeContext !== null) {
+                            foreach ($upgradeContext->takeAfterUpgradeHandlers() as $callback) {
+                                $callback($connection);
+                            }
+                        }
+
+                        return;
+                    }
+
+                    $responseSent = true;
+                    $this->sendUpgradeResponse(
+                        $response->withHeader('Connection', 'close'),
+                        $request,
+                        $connection,
+                    );
+
+                    return;
+                }
+
+                $sentinel = new Response(101, [self::UPGRADE_CONTINUE_HEADER => '1']);
+                $terminator = new CallableHandler(
+                    static fn (ServerRequestInterface $pipelineRequest): ResponseInterface => $sentinel,
+                );
+                [$response, $finalRequest] = $this->runUpgradePipeline($request, $terminator);
+
+                if (!$response->hasHeader(self::UPGRADE_CONTINUE_HEADER)) {
+                    $response = $response->withoutHeader(self::ERROR_RESPONSE_HEADER);
+                    $responseSent = true;
+                    $this->sendUpgradeResponse(
+                        $response->withHeader('Connection', 'close'),
+                        $request,
+                        $connection,
+                    );
+
+                    return;
+                }
+
+                $decorated = $response
+                    ->withoutHeader(self::UPGRADE_CONTINUE_HEADER)
+                    ->withoutHeader(self::ERROR_RESPONSE_HEADER);
+                $legacyContext = new UpgradeContext(
+                    $finalRequest,
+                    $connection,
+                    $bufferedData,
+                    $this->options->includeDateHeader,
+                    $decorated,
+                );
+
+                $handler($legacyContext);
+
+                if ($legacyContext->isAccepted()) {
+                    $responseSent = true;
+                }
+            });
         } catch (Throwable $error) {
+            if ($legacyContext !== null) {
+                $response = $this->resolveErrorResponse($error, $legacyContext->getRequest());
+
+                if (!$legacyContext->isAccepted() && !$connection->isClosed()) {
+                    try {
+                        $this->sendUpgradeResponse(
+                            $legacyContext->applyMiddlewareHeaders($response),
+                            $legacyContext->getRequest(),
+                            $connection,
+                        );
+                    } catch (Throwable) {
+                    }
+                }
+
+                return;
+            }
+
+            if ($responseSent || $connection->isClosed()) {
+                return;
+            }
+
             $response = $this->resolveErrorResponse($error, $request);
 
-            if (!$context->isAccepted() && !$connection->isClosed()) {
-                try {
-                    ResponseSerializer::send(
-                        $response,
-                        $this->options,
-                        $connection,
-                        $request->getMethod(),
-                        $request->getProtocolVersion(),
-                        self::connectionTokens($request),
-                        $request,
-                    );
-                } catch (Throwable) {
-                }
+            try {
+                $this->sendUpgradeResponse(
+                    $response->withHeader('Connection', 'close'),
+                    $request,
+                    $connection,
+                );
+            } catch (Throwable) {
             }
         }
+    }
+
+    /**
+     * Runs the configured middleware around a terminal upgrade handler.
+     *
+     * @return array{ResponseInterface, ServerRequestInterface} response and the
+     *         request as last seen inside the pipeline (with middleware attributes/headers)
+     */
+    private function runUpgradePipeline(
+        ServerRequestInterface $request,
+        RequestHandlerInterface $terminator,
+    ): array {
+        $context = new RequestContext($request);
+        $pipelineRequest = $request->withAttribute(RequestContext::class, $context);
+
+        try {
+            $response = $this->wrapPipeline($terminator)->handle($pipelineRequest);
+        } catch (Throwable $error) {
+            $response = $this->resolvePipelineError($error, $context->getRequest());
+        }
+
+        $finalRequest = $context->getRequest();
+
+        if ($finalRequest->getAttribute(RequestContext::class) !== null) {
+            $finalRequest = $finalRequest->withoutAttribute(RequestContext::class);
+        }
+
+        $this->takeRequestError($context);
+
+        return [$response, $finalRequest];
+    }
+
+    private function sendUpgradeResponse(
+        ResponseInterface $response,
+        ServerRequestInterface $request,
+        Connection $connection,
+    ): void {
+        ResponseSerializer::send(
+            $response,
+            $this->options,
+            $connection,
+            $request->getMethod(),
+            $request->getProtocolVersion(),
+            self::connectionTokens($request),
+            $request,
+        );
     }
 
     private function sendParserError(Connection $connection, HttpException $error): void

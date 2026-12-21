@@ -495,7 +495,7 @@ final class IdTokenValidationTest extends OidcTestCase
             'nonce' => 'nonce-1',
         ];
 
-        $hmacKey = new HmacKey('super-secret', 'rsa-1', Algorithm::HS256);
+        $hmacKey = new HmacKey('0123456789abcdef0123456789abcdef', 'rsa-1', Algorithm::HS256);
         $hmacToken = (new JwtManager(new KeySet([$hmacKey]), new JwtOptions(algorithm: Algorithm::HS256, clock: $this->clock())))
             ->issue($claims, algorithm: 'HS256');
 

@@ -2,10 +2,10 @@
     "name": "renesans/database-mysql",
     "description": "Renesans coroutine-aware MySQL wire protocol driver",
     "type": "library",
-    "license": "proprietary",
-    "version": "0.1.0",
+    "license": "MIT",
     "require": {
         "php": "^8.6",
+        "ext-openssl": "*",
         "renesans/coroutine": "^0.1.0",
         "renesans/database": "^0.1.0",
         "renesans/event-loop": "^0.1.0"

@@ -8,6 +8,7 @@ use InvalidArgumentException;
 use PHPUnit\Framework\TestCase;
 use Renesans\Cookie\Cookie;
 use Renesans\Cookie\CookieJar;
+use Renesans\Cookie\SameSite;
 use Renesans\Http\Message\Response;
 
 final class CookieJarTest extends TestCase
@@ -95,6 +96,37 @@ final class CookieJarTest extends TestCase
         self::assertStringContainsString('__Host-id=;', $header);
         self::assertStringContainsString('Secure', $header);
         self::assertStringContainsString('Path=/', $header);
+    }
+
+    public function testRemovePreservesSecureAndAttributesOfExistingCookie(): void
+    {
+        $jar = new CookieJar();
+        $jar->set(new Cookie(
+            'session',
+            'abc',
+            path: '/app',
+            domain: 'example.com',
+            secure: true,
+            httpOnly: false,
+            sameSite: SameSite::Strict,
+            partitioned: true,
+        ));
+        $jar->remove('session', '/app', 'example.com');
+
+        $header = $jar->applyTo(new Response())->getHeaderLine('Set-Cookie');
+        self::assertStringStartsWith('session=; Expires=Thu, 01 Jan 1970 00:00:00 GMT; Max-Age=0; Path=/app; Domain=example.com; Secure; SameSite=Strict; Partitioned', $header);
+        self::assertStringNotContainsString('HttpOnly', $header);
+    }
+
+    public function testRemovePreservesSecureForExistingRegularCookie(): void
+    {
+        $jar = new CookieJar();
+        $jar->set(new Cookie('session', 'abc', secure: true));
+        $jar->remove('session');
+
+        $header = $jar->applyTo(new Response())->getHeaderLine('Set-Cookie');
+        self::assertStringContainsString('; Secure;', $header);
+        self::assertStringContainsString('HttpOnly', $header);
     }
 
     public function testSetAfterRemoveCancelsDeletion(): void

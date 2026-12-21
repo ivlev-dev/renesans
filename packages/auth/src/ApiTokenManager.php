@@ -5,6 +5,10 @@ declare(strict_types=1);
 namespace Renesans\Auth;
 
 use InvalidArgumentException;
+use Renesans\Auth\Audit\AuditAction;
+use Renesans\Auth\Audit\AuditLogInterface;
+use Renesans\Auth\Audit\AuditOutcome;
+use Renesans\Auth\Audit\AuditTrail;
 
 final class ApiTokenManager
 {
@@ -21,15 +25,19 @@ final class ApiTokenManager
 
     private readonly int $secretLength;
 
+    private readonly AuditTrail $audit;
+
     public function __construct(
         private readonly ApiTokenStoreInterface $store,
         private readonly ApiTokenOptions $options = new ApiTokenOptions(),
         ?\Closure $clock = null,
+        AuditLogInterface|AuditTrail|null $audit = null,
     ) {
         $this->clock = $clock ?? static fn (): int => time();
         $this->prefixLength = strlen($this->options->prefix);
         $this->selectorLength = intdiv($this->options->selectorBytes * 8 + 5, 6);
         $this->secretLength = intdiv($this->options->tokenBytes * 8 + 5, 6);
+        $this->audit = AuditTrail::resolve($audit, $this->clock);
     }
 
     /**
@@ -85,6 +93,21 @@ final class ApiTokenManager
         }
 
         $this->store->save($token);
+        $this->audit->record(
+            AuditAction::API_TOKEN_ISSUED,
+            AuditOutcome::SUCCESS,
+            actorId: $userId,
+            actorType: AuditAction::ACTOR_USER,
+            resource: 'api_token:' . $token->id,
+            metadata: [
+                'token_id' => $token->id,
+                'user_id' => $userId,
+                'name' => $name,
+                'permissions' => $token->permissions,
+                'fingerprint' => $token->fingerprint,
+                'expires_at' => $resolvedExpiresAt,
+            ],
+        );
 
         return new IssuedApiToken($token, $plainToken);
     }
@@ -132,7 +155,17 @@ final class ApiTokenManager
             return null;
         }
 
-        return $this->store->revoke($id, $this->now());
+        $token = $this->store->revoke($id, $this->now());
+        $this->audit->record(
+            AuditAction::API_TOKEN_REVOKED,
+            $token !== null ? AuditOutcome::SUCCESS : AuditOutcome::FAILURE,
+            actorId: $token?->userId,
+            actorType: $token !== null ? AuditAction::ACTOR_USER : AuditAction::ACTOR_SYSTEM,
+            resource: 'api_token:' . $id,
+            metadata: ['token_id' => $id, 'user_id' => $token?->userId, 'reason' => $token !== null ? null : 'not_found'],
+        );
+
+        return $token;
     }
 
     public function revokeAllForUser(string $userId): int
@@ -141,7 +174,17 @@ final class ApiTokenManager
             return 0;
         }
 
-        return $this->store->revokeAllForUser($userId, $this->now());
+        $count = $this->store->revokeAllForUser($userId, $this->now());
+        $this->audit->record(
+            AuditAction::API_TOKEN_REVOKED_ALL,
+            AuditOutcome::SUCCESS,
+            actorId: $userId,
+            actorType: AuditAction::ACTOR_USER,
+            resource: 'user:' . $userId,
+            metadata: ['user_id' => $userId, 'count' => $count],
+        );
+
+        return $count;
     }
 
     /**
@@ -185,6 +228,19 @@ final class ApiTokenManager
         if (!$token->isRevoked()) {
             $this->store->revoke($token->id, $now);
         }
+
+        $this->audit->record(
+            AuditAction::API_TOKEN_ROTATED,
+            AuditOutcome::SUCCESS,
+            actorId: $token->userId,
+            actorType: AuditAction::ACTOR_USER,
+            resource: 'api_token:' . $issued->token->id,
+            metadata: [
+                'old_token_id' => $token->id,
+                'new_token_id' => $issued->token->id,
+                'fingerprint' => $issued->token->fingerprint,
+            ],
+        );
 
         return $issued;
     }

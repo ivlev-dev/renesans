@@ -158,12 +158,12 @@ Handler можно передать и через фасад: `$server->authoriz
 
 ### AuthorizationEndpoint (`GET /authorize`)
 
-Параметры: `response_type=code`, `client_id`, `redirect_uri`, `scope`, `state`, `code_challenge`, `code_challenge_method` (`S256`/`plain`), `nonce`, `prompt`.
+Параметры: `response_type=code`, `client_id`, `redirect_uri`, `scope`, `state`, `code_challenge`, `code_challenge_method` (`S256`/`plain`), `nonce`, `prompt`. Если передан `code_challenge`, параметр `code_challenge_method` обязателен и должен быть указан явно (автоподстановка `plain` не выполняется).
 
 - Ошибки с `client_id`/`redirect_uri` (неизвестный клиент, незарегистрированный или неточный redirect URI) — JSON 400 без редиректа.
 - Ошибки после валидации redirect URI (`unsupported_response_type`, `invalid_request`, `invalid_scope`, `access_denied`) — redirect 302 на зарегистрированный URI с `error`, `error_description`, `state`.
 - Успех — redirect 302 с `code` и `state`; в хранилище сохраняется только sha256-хеш кода.
-- Для public-клиентов PKCE обязателен; `plain` можно запретить опцией `allowPlainPkce: false`.
+- Для public-клиентов PKCE обязателен; `code_challenge_method` требуется явно. По умолчанию разрешён только `S256`, метод `plain` отклоняется с `invalid_request`, пока не включена опция `allowPlainPkce: true`.
 
 ### RevocationEndpoint (`POST /revoke`, RFC 7009)
 
@@ -181,7 +181,7 @@ Handler можно передать и через фасад: `$server->authoriz
 
 ## Grants и PKCE
 
-- `authorization_code`: обязательный `redirect_uri` (exact string match), привязка кода к клиенту, одноразовость через `consume()`, проверка срока по `authorizationCodeTtl`, проверка PKCE (`S256`/`plain`, verifier 43–128 символов `[A-Za-z0-9\-._~]`, constant-time сравнение). Для public-клиентов PKCE обязателен и на authorization, и на token endpoint. Неудачная проверка verifier не сжигает код.
+- `authorization_code`: обязательный `redirect_uri` (exact string match), привязка кода к клиенту, одноразовость через `consume()`, проверка срока по `authorizationCodeTtl`, проверка PKCE (`S256`/`plain`, verifier 43–128 символов `[A-Za-z0-9\-._~]`, constant-time сравнение; `code_challenge_method` обязателен при наличии `code_challenge`, `plain` по умолчанию запрещён и разрешается только явной опцией `allowPlainPkce: true`). Для public-клиентов PKCE обязателен и на authorization, и на token endpoint. Неудачная проверка verifier не сжигает код.
 - `refresh_token`: ротация по умолчанию (`enableRefreshRotation: true`) — старый токен отзывается, новый получает `parentTokenHash` и тот же `familyId`. Повторное использование отозванного токена отклоняется и отзывает всё семейство (refresh и access). Scope можно сужать, расширять относительно исходного grant или scope клиента нельзя (`invalid_scope`). При `enableRefreshRotation: false` старый refresh остаётся валидным.
 - `client_credentials`: только confidential-клиенты; scopes ограничены scopes клиента; refresh-токен не выдаётся.
 - Неподдерживаемый grant — `unsupported_grant_type`; grant не разрешён клиенту — `unauthorized_client`.
@@ -200,7 +200,7 @@ Handler можно передать и через фасад: `$server->authoriz
 
 Raw-коды и raw-токены наружу отдаются только один раз (в redirect/JSON-ответе), в хранилище попадают только их sha256-хеши. Поиск выполняется по хешу от предъявленного значения.
 
-`ServerOptions` (наследник `OAuth2Options`) — readonly: `issuer`, `accessTokenTtl` (3600), `refreshTokenTtl` (2592000), `authorizationCodeTtl` (600), `enableRefreshRotation` (true), `allowedScopes`, `clock` (`Closure(): int`), `allowPlainPkce` (true), `jwtManager`, `jwtAlgorithm`, `introspectionClients`, `requiredScopes`. Метод `now()`; невалидные TTL/issuer/scopes отклоняются `InvalidArgumentException`.
+`ServerOptions` (наследник `OAuth2Options`) — readonly: `issuer`, `accessTokenTtl` (3600), `refreshTokenTtl` (2592000), `authorizationCodeTtl` (600), `enableRefreshRotation` (true), `allowedScopes`, `clock` (`Closure(): int`), `allowPlainPkce` (false), `jwtManager`, `jwtAlgorithm`, `introspectionClients`, `requiredScopes`. Метод `now()`; невалидные TTL/issuer/scopes отклоняются `InvalidArgumentException`.
 
 ## Redis-хранилища
 
@@ -311,7 +311,8 @@ $options = new ServerOptions(
 ## Безопасность
 
 - Redirect URI проверяется точным сравнением строк с зарегистрированным списком клиента; open redirect исключён, при ошибке до валидации redirect редиректа нет.
-- Public-клиенты не имеют секрета и обязаны использовать PKCE; секреты confidential-клиентов хранятся только как sha256-хеш и сравниваются через `hash_equals`.
+- Public-клиенты не имеют секрета и обязаны использовать PKCE; `code_challenge_method` обязателен явно, `plain` по умолчанию запрещён (`allowPlainPkce: false`); секреты confidential-клиентов хранятся только как sha256-хеш и сравниваются через `hash_equals`.
+- Device verification принимает userId только из доверенного атрибута запроса, требует настроенный rate limiter (fail-closed) и не доверяет `user_id` из тела/query; аутентификация и CSRF-защита браузерной формы — на стороне приложения.
 - Basic-credentials декодируются через url-decode; одновременно Basic и form-credentials запрещены.
 - Authorization-коды одноразовые (`consume`), с TTL; refresh-токены ротируются по умолчанию, при replay отзывается всё семейство.
 - Токены генерируются через `random_bytes(32)` и base64url (`Security\TokenGenerator`); наружу raw-значение отдаётся один раз, в хранилищах только хеши.
@@ -337,15 +338,15 @@ docker compose exec -T php ./vendor/bin/phpstan analyse --memory-limit=1G packag
 - `Model\DeviceAuthorization` — хранимая запись: `deviceCodeHash`, `userCode`, `clientId`, `scopes`, `expiresAt`, `createdAt`, статус `pending/approved/denied`, `userId`, `approvedScopes`, `interval`, `lastPolledAt`, `denyError`; методы `approve()`, `deny()`, `recordPoll()`, `increaseInterval()`, `formattedUserCode()`.
 - `Model\DeviceCode` — ответ создания: raw `deviceCode`, `userCode`, `authorization`, `expiresIn`, `interval`, `verificationUri`, `verificationUriComplete`, `toArray()`.
 - `Device\DeviceAuthorizationService` — `createAuthorization(Client, ScopeSet)`, `poll(Client, rawDeviceCode)`, `consumeApproved()`, `findByUserCode()`, `approve()`, `deny()`, `normalizeUserCode()` (нормализация регистра/пробелов/дефиса, алфавит без похожих символов).
-- `Device\DeviceUserCodeRateLimiterInterface` + `InMemoryDeviceUserCodeRateLimiter` — hook ограничения попыток подтверждения (по умолчанию 10 попыток за 900 секунд), возвращает 429 при превышении.
+- `Device\DeviceUserCodeRateLimiterInterface` + `InMemoryDeviceUserCodeRateLimiter` — обязательный ограничитель попыток подтверждения (в in-memory реализации по умолчанию 10 попыток за 900 секунд), возвращает 429 при превышении. Endpoint работает fail-closed: без сконфигурированного rate limiter запросы отклоняются с `500 server_error`.
 - `Endpoint\DeviceAuthorizationEndpoint` — `POST` form `client_id`/`scope` с аутентификацией клиента; 200 JSON `device_code`, `user_code`, `verification_uri`, `verification_uri_complete`, `expires_in`, `interval`. Raw `device_code` наружу отдаётся один раз, в store хранится только sha256-хеш.
-- `Endpoint\DeviceVerificationEndpoint` — `GET ?user_code=...` возвращает `client_id`, `scope`, `status`, `expires_in`; `POST` form `user_code`, `action=approve|deny`, `user_id` (или атрибут запроса `userId`) подтверждает/отклоняет. Неизвестный/истёкший код — `invalid_request`, лимит — 429.
+- `Endpoint\DeviceVerificationEndpoint` — `GET ?user_code=...` возвращает минимум: `client_id`, `scope`, `status`, `expires_in`; `POST` form `user_code`, `action=approve|deny` подтверждает/отклоняет. Пользователь должен быть аутентифицирован на уровне приложения: userId берётся только из доверенного атрибута запроса `userId` (или `user_id`), установленного вашим auth-middleware; `user_id` из query/body игнорируется. Без атрибута `POST` возвращает `401 invalid_request`. Endpoint stateless и не реализует CSRF-защиту: для браузерных сценариев приложение обязано само проверять сессию/CSRF-токен (или SameSite/Origin) до вызова endpoint-а. Неизвестный/истёкший код — `invalid_request`, превышение лимита — 429, отсутствие rate limiter — `500 server_error` (fail-closed).
 - `TokenEndpoint` grant `urn:ietf:params:oauth:grant-type:device_code`: `authorization_pending`, `slow_down` (интервал увеличивается на 5 секунд и сохраняется), `access_denied`, `expired_token`, `invalid_grant`; после approval одноразово выдаёт access/refresh (refresh — если разрешён клиенту). Коды ошибок также доступны как `AuthorizationPendingException`, `SlowDownException`, `ExpiredTokenException`, `AccessDeniedException`.
 - `Store\DeviceCodeStoreInterface` + `InMemoryDeviceCodeStore` / `Redis\RedisDeviceCodeStore` (`save`, `findByDeviceCodeHash`, `findByUserCode`, `consumeByDeviceCodeHash`, `deleteByDeviceCodeHash`, `deleteByUserCode`, `purge`, `count`; ключи Redis `device:<hash>` и `device_user:<userCode>`).
 
 ```php
 $deviceEndpoint = $server->deviceAuthorizationEndpoint();
-$verification = $server->deviceVerificationEndpoint(new InMemoryDeviceUserCodeRateLimiter());
+$verification = $server->deviceVerificationEndpoint(new InMemoryDeviceUserCodeRateLimiter()); // обязателен, иначе fail-closed 500
 $service = $server->deviceAuthorizationService();
 $deviceCodes = $server->deviceCodes();
 ```

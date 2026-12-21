@@ -2,17 +2,19 @@
     "name": "renesans/observability",
     "description": "Renesans observability: Prometheus metrics, OpenTelemetry tracing, access logs and health endpoints",
     "type": "library",
-    "license": "proprietary",
-    "version": "0.1.0",
+    "license": "MIT",
     "require": {
         "php": "^8.6",
+        "psr/http-client": "^1.0",
         "psr/http-message": "^2.0",
         "psr/http-server-handler": "^1.0",
         "psr/http-server-middleware": "^1.0",
         "psr/log": "^3.0",
         "renesans/http-client": "^0.1.0",
         "renesans/http-message": "^0.1.0",
-        "renesans/logger": "^0.1.0"
+        "renesans/database": "^0.1.0",
+        "renesans/queue": "^0.1.0",
+        "renesans/redis": "^0.1.0"
     },
     "autoload": {
         "psr-4": {
@@ -23,5 +25,8 @@
         "psr-4": {
             "Renesans\\Observability\\Tests\\": "tests/"
         }
+    },
+    "suggest": {
+        "renesans/application": "ObservabilityServiceProvider — опциональная интеграция с Application/ServiceProviderInterface"
     }
 }

@@ -100,7 +100,7 @@ final class TlsHttpServerTest extends HttpTestCase
             $client = new Http2TestClient($transport, $server->getHost() . ':' . $server->getPort());
             $client->open();
             $streamId = $client->nextStreamId();
-            $client->sendRequest($streamId, 'GET', '/tls');
+            $client->sendRequest($streamId, 'GET', '/tls', [], '', true, 'https');
             $response = $client->readResponse($streamId);
 
             $this->assertSame(200, $response->status);
@@ -124,6 +124,37 @@ final class TlsHttpServerTest extends HttpTestCase
             $this->assertSame(200, $response->status);
             $this->assertSame('1.1:GET:/plain:', $response->body);
         });
+    }
+
+    #[Test]
+    public function tlsHttp11RequestUriAndServerParamsUseHttpsScheme(): void
+    {
+        $server = $this->startTlsServer(['http/1.1']);
+        $captured = [];
+        $host = '';
+        $server->setHandler(static function (ServerRequestInterface $request) use (&$captured): ResponseInterface {
+            $captured = [
+                'scheme' => $request->getUri()->getScheme(),
+                'uri' => (string) $request->getUri(),
+                'https' => $request->getServerParams()['HTTPS'] ?? null,
+            ];
+
+            return new Response(200, ['Content-Type' => 'text/plain'], 'ok');
+        });
+
+        $this->inCoroutine(function () use ($server, &$host): void {
+            $client = $this->connectTlsClient($server, 'http/1.1');
+            $host = $server->getHost() . ':' . $server->getPort();
+            $client->write("GET /secure?x=1 HTTP/1.1\r\nHost: $host\r\nConnection: close\r\n\r\n");
+            $response = $client->readResponse();
+            $this->assertSame(200, $response->status);
+        });
+
+        $this->assertSame('https', $captured['scheme']);
+        $this->assertStringStartsWith('https://', $captured['uri']);
+        $this->assertStringEndsWith('/secure?x=1', $captured['uri']);
+        $this->assertStringContainsString($host, $captured['uri']);
+        $this->assertSame('on', $captured['https']);
     }
 
     #[Test]
@@ -269,8 +300,8 @@ final class TlsHttpServerTest extends HttpTestCase
             $client->open();
             $slowId = $client->nextStreamId();
             $fastId = $client->nextStreamId();
-            $client->sendRequest($slowId, 'GET', '/slow');
-            $client->sendRequest($fastId, 'GET', '/fast');
+            $client->sendRequest($slowId, 'GET', '/slow', [], '', true, 'https');
+            $client->sendRequest($fastId, 'GET', '/fast', [], '', true, 'https');
             $responses = $client->readResponses([$slowId, $fastId]);
 
             $this->assertSame('body:/slow', $responses[$slowId]->body);

@@ -2,10 +2,11 @@
     "name": "renesans/oauth2-server",
     "description": "Renesans OAuth2 authorization server with PKCE, refresh rotation, introspection and revocation",
     "type": "library",
-    "license": "proprietary",
-    "version": "0.1.0",
+    "license": "MIT",
     "require": {
         "php": "^8.6",
+        "ext-openssl": "*",
+        "ext-sodium": "*",
         "psr/http-message": "^2.0",
         "psr/http-server-handler": "^1.0",
         "psr/http-server-middleware": "^1.0",

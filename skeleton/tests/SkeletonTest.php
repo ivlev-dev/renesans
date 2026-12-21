@@ -132,9 +132,10 @@ final class SkeletonTest extends TestCase
             $migrator = $app->get(Migrator::class);
             self::assertInstanceOf(Migrator::class, $migrator);
             $records = $migrator->migrate();
-            self::assertCount(2, $records);
-            self::assertSame('migrated', $records[0]['status']);
-            self::assertSame('migrated', $records[1]['status']);
+            self::assertCount(3, $records);
+            foreach ($records as $record) {
+                self::assertSame('migrated', $record['status']);
+            }
 
             $sqlite = new SQLite3($database);
             $result = $sqlite->query("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'users'");

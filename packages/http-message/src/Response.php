@@ -29,6 +29,8 @@ final class Response implements ResponseInterface
         if ($status < 100 || $status > 599) {
             throw new InvalidArgumentException('HTTP status code must be between 100 and 599');
         }
+
+        self::assertValidReasonPhrase($reason);
         $this->statusCode = $status;
         $this->reasonPhrase = $reason !== '' ? $reason : ReasonPhrases::get($status);
         $this->initializeMessage($headers, $body, $version);
@@ -44,6 +46,8 @@ final class Response implements ResponseInterface
         if ($code < 100 || $code > 599) {
             throw new InvalidArgumentException('HTTP status code must be between 100 and 599');
         }
+
+        self::assertValidReasonPhrase($reasonPhrase);
         $phrase = $reasonPhrase !== '' ? $reasonPhrase : ReasonPhrases::get($code);
 
         if ($code === $this->statusCode && $phrase === $this->reasonPhrase) {
@@ -59,5 +63,12 @@ final class Response implements ResponseInterface
     public function getReasonPhrase(): string
     {
         return $this->reasonPhrase;
+    }
+
+    private static function assertValidReasonPhrase(string $reason): void
+    {
+        if (\preg_match('/[\x00-\x1F\x7F]/', $reason) === 1) {
+            throw new InvalidArgumentException('HTTP reason phrase must not contain control characters');
+        }
     }
 }

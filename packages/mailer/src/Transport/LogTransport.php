@@ -40,6 +40,7 @@ final class LogTransport implements TransportInterface
         ?callable $context = null,
         private readonly string $level = LogLevel::INFO,
         private readonly ?int $maxBodyBytes = null,
+        private readonly bool $includeBody = false,
     ) {
         if (!isset(self::LEVELS[$level])) {
             throw new InvalidArgumentException('Invalid log level: ' . $level);
@@ -80,9 +81,13 @@ final class LogTransport implements TransportInterface
             'cc' => $cc,
             'subject' => $message->subject,
             'message_id' => $message->messageId,
-            'body' => $body,
             'mime_bytes' => strlen($rendered),
         ];
+
+        if ($this->includeBody) {
+            $context['body'] = $body;
+            $context['body_bytes'] = strlen($message->textBody ?? $message->htmlBody ?? '');
+        }
 
         if ($this->context !== null) {
             $context = array_merge($context, ($this->context)($message, $rendered));

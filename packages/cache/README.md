@@ -38,7 +38,7 @@ $pool->save($item);
 [`SimpleCache`](src/SimpleCache.php) реализует `Psr\SimpleCache\CacheInterface`; конструктор `new SimpleCache(StoreInterface $store, string $namespace = '')`.
 
 - `get($key, $default = null)`, `set($key, $value, $ttl = null): bool`, `delete($key): bool`, `clear(): bool`, `has($key): bool`.
-- `getMultiple(iterable $keys, $default = null): iterable`, `setMultiple(iterable $values, $ttl = null): bool`, `deleteMultiple(iterable $keys): bool`.
+- `getMultiple(iterable $keys, $default = null): iterable`, `setMultiple(iterable $values, $ttl = null): bool`, `deleteMultiple(iterable $keys): bool`. Для store, реализующих `BatchStoreInterface`, выполняются одним батч-вызовом (`getMany`/`setMany`/`deleteMany`), иначе используется последовательный fallback.
 - `$ttl` — `int` (секунды), `DateInterval` или `null` (бессрочно). Нулевой/отрицательный TTL удаляет ключ и возвращает `true`.
 - Ключ должен быть непустой строкой и не содержать зарезервированные символы `{}()/\@:` (пробелы и Unicode допустимы). Нарушение — `Renesans\Cache\Exception\InvalidArgumentException`.
 - Пространство имён — префикс `namespace:` к ключу хранилища.
@@ -47,10 +47,13 @@ $pool->save($item);
 
 [`CacheItemPool`](src/CacheItemPool.php) реализует `Psr\Cache\CacheItemPoolInterface`; конструктор `new CacheItemPool(StoreInterface $store, string $namespace = '')`.
 
-- `getItem($key)`, `getItems(array $keys = [])` (ассоциативный массив по ключам), `hasItem($key)`, `clear()`, `deleteItem($key)`, `deleteItems(array $keys)`.
+- `getItem($key)`, `getItems(array $keys = [])` (ассоциативный массив по ключам), `hasItem($key)`, `clear()`, `deleteItem($key)`, `deleteItems(array $keys)`. `getItems`, `deleteItems` и `commit()` используют батч-операции store (`getMany`/`setMany`/`deleteMany`), включая удаление просроченных записей одним вызовом.
 - `save($item)`: принимает только [`CacheItem`](src/CacheItem.php) (чужие реализации — `InvalidArgumentException`). Просроченный элемент удаляется и возвращает `true`.
-- `saveDeferred($item)` и `commit()`: отложенные сохранения применяются в `commit()`; повторное отложенное сохранение того же ключа перезаписывает предыдущее; `clear()` очищает и очередь deferred.
+- `saveDeferred($item)` и `commit()`: отложенные сохранения применяются в `commit()` одним батчем; повторное отложенное сохранение того же ключа перезаписывает предыдущее; `clear()` очищает и очередь deferred.
+- `getOrSet(string $key, callable $factory, int|DateInterval|null $ttl = null)`: возвращает значение из кеша или вычисляет и сохраняет его. Опциональная in-process single-flight защита: конкурентные корутины с тем же ключом ждут результат первой фабрики (ошибка фабрики пробрасывается всем ожидающим и снимает блокировку; рекурсивный вызов того же ключа даёт `LogicException`). Защита действует в пределах одного процесса/воркера, не распределённая.
 - Ключи PSR-6 строже PSR-16: непустая строка только из `A-Za-z0-9_.`.
+
+[`TagAwareCacheItemPool`](src/TagAwareCacheItemPool.php) — PSR-6 декоратор с групповой инвалидацией: `saveWithTags(CacheItemInterface $item, array $tags): bool`, `invalidateTag(string $tag): bool`, `invalidateTags(array $tags): bool`. Индексы тегов и обратный индекс ключа хранятся в том же пуле под служебным префиксом (`renesans_tag_` по умолчанию, только `A-Za-z0-9_.`). Повторное сохранение/удаление ключа очищает старые связи, `invalidateTags` удаляет связанные ключи и индекс тега. Ограничения: обновление индексов — read-modify-write (при конкурентной записи в одном процессе/между воркерами действует last-writer-wins), deferred-элементы тегов не несут.
 
 [`CacheItem`](src/CacheItem.php):
 
@@ -61,9 +64,11 @@ $pool->save($item);
 
 Все реализуют [`StoreInterface`](src/Store/StoreInterface.php): `get(string $key): ?CacheEntry`, `set(string $key, mixed $value, ?float $expiresAt)`, `delete(string $key): bool`, `clear(): bool`, `has(string $key): bool`. [`CacheEntry`](src/Store/CacheEntry.php) — `readonly`-объект с `mixed $value` и `?float $expiresAt`.
 
-- [`MemoryStore`](src/Store/MemoryStore.php) — массив в памяти процесса; просроченные записи удаляются лениво при обращении. Принимает любые ключи на уровне store.
-- [`FileStore`](src/Store/FileStore.php) — конструктор `new FileStore(string $directory, string $namespace = 'renesans', string $extension = '.cache')`. Каталог создаётся автоматически и проверяется на запись; файлы именуются хешами `sha256(namespace) + '_' + sha256(key) + extension`, поэтому ключи любой формы безопасны. Значения сериализуются PHP `serialize()` (включая объекты; `allowed_classes => true`), запись атомарная через временный файл + `rename()`. `clear()` удаляет только файлы своего namespace. Повреждённые файлы удаляются и считаются промахом; ошибки ввода-вывода/сериализации — `CacheException`.
-- [`RedisStore`](src/Store/RedisStore.php) — конструктор `new RedisStore(RedisClient $redis, string $prefix = 'renesans:cache:')`. Ключ Redis — `prefix . sha256(key)`, значение — PHP `serialize()`; TTL задаётся через `SET ... PX` (миллисекунды, минимум 1), `clear()` использует `SCAN MATCH` по префиксу с пакетным `DEL` (лимит итераций 1 000 000). Ошибки Redis оборачиваются в `RedisStoreException`. Операции выполняются в корутине (как и команды `RedisClient`).
+Опциональное расширение [`BatchStoreInterface`](src/Store/BatchStoreInterface.php) (наследует `StoreInterface`) добавляет `getMany(list<string> $keys): array<string, CacheEntry>`, `setMany(array<string, CacheEntry> $entries): void`, `deleteMany(list<string> $keys): bool`. Интерфейс вынесен отдельно, чтобы не ломать сторонние реализации `StoreInterface`: `CacheItemPool`/`SimpleCache` используют батчи для реализаций `BatchStoreInterface`, а для остальных применяют адаптер [`StoreBatchOperations`](src/Internal/StoreBatchOperations.php) с последовательным fallback.
+
+- [`MemoryStore`](src/Store/MemoryStore.php) — массив в памяти процесса; просроченные записи удаляются лениво при обращении. Принимает любые ключи на уровне store. Реализует батч-операции напрямую.
+- [`FileStore`](src/Store/FileStore.php) — конструктор `new FileStore(string $directory, string $namespace = 'renesans', string $extension = '.cache', array $allowedClasses = [])`. Каталог создаётся автоматически (новые каталоги — `0700`, существующие не переразмечаются) и проверяется на запись; файлы создаются с правами `0600`. Файлы именуются хешами `sha256(namespace) + '_' + sha256(key) + extension`, поэтому ключи любой формы безопасны. Значения сериализуются PHP `serialize()`, но при чтении `unserialize()` получает только явный `allowed_classes` (по умолчанию `[]`); поддерживаются скаляры и массивы, объекты/`enum` — только если их классы перечислены в `$allowedClasses`. Запись объекта не из списка отклоняется с `CacheException`; файл со значением недопустимого класса считается повреждённым, удаляется и возвращает промах без инстанцирования объекта. Запись атомарная через временный файл (с правами `0600`) + `rename()`. `clear()` удаляет только файлы своего namespace. Повреждённые файлы удаляются и считаются промахом; ошибки ввода-вывода/сериализации — `CacheException`. Батч-методы выполняют файловые операции циклом по записям.
+- [`RedisStore`](src/Store/RedisStore.php) — конструктор `new RedisStore(RedisClient $redis, string $prefix = 'renesans:cache:', array $allowedClasses = [])`. Ключ Redis — `prefix . sha256(key)`, значение — PHP `serialize()` с тем же правилом `allowed_classes`: по умолчанию только скаляры и массивы, объекты/`enum` — только из явного списка классов; недопустимое значение при записи даёт `RedisStoreException`, при чтении — считается повреждённым (ключ удаляется, возвращается промах). TTL задаётся через `SET ... PX` (миллисекунды, минимум 1), `clear()` использует `SCAN MATCH` по префиксу с пакетным `DEL` (лимит итераций 1 000 000). Батчи: `getMany` — `MGET` чанками по 256, `setMany` без TTL — `MSET`, с TTL — `pipeline` из `SET ... PX`, `deleteMany` — `DEL` чанками; повреждённые значения в `MGET` удаляются одним `DEL`. Ошибки Redis оборачиваются в `RedisStoreException`. Операции выполняются в корутине (как и команды `RedisClient`).
 
 ## Сервис-провайдер
 
@@ -104,8 +109,8 @@ $cache->set('key', 'value', 10);
 
 - `cache.default` — имя хранилища по умолчанию (по умолчанию `default`); должно присутствовать в `cache.stores`.
 - `cache.prefix` — префикс (по умолчанию `renesans:`): для `file` становится namespace по умолчанию, для `redis` — префиксом ключей. Переопределяется полями `namespace` (file) / `prefix` (redis).
-- `cache.stores.<name>` — `driver`: `memory`, `file` (`path` обязателен), `redis`.
-- Redis-хранилище берёт `connection` (массив опций или имя соединения из `redis.connections.<name>` / `redis.<name>`), иначе зарегистрированный в контейнере `RedisClient`, иначе корневую секцию `redis`. Поддерживается `connection.pool` (`max_connections`, `min_connections`, `max_idle`, `idle_timeout`, `acquire_timeout`). Созданные провайдером клиенты закрываются при `Application::shutdown()`; переданный из контейнера клиент не закрывается.
+- `cache.stores.<name>` — `driver`: `memory`, `file` (`path` обязателен), `redis`. Для `file` и `redis` поддерживается `allowed_classes` — список классов, объекты которых разрешено сериализовать в это хранилище (по умолчанию `[]`, только скаляры и массивы).
+- Redis-хранилище берёт `connection` (массив опций или имя соединения из `redis.connections.<name>` / `redis.<name>`), иначе явно зарегистрированный в контейнере `RedisClient` (`Container::isRegistered()`, а не автовайринг класса), иначе корневую секцию `redis`. Поддерживается `connection.pool` (`max_connections`, `min_connections`, `max_idle`, `idle_timeout`, `acquire_timeout`). Созданные провайдером клиенты закрываются при `Application::shutdown()`; переданный из контейнера клиент не закрывается.
 - Провайдер регистрирует `StoreInterface::class` (хранилище по умолчанию), `CacheItemPoolInterface::class`, `CacheInterface::class`, `CacheItemPool::class`, `SimpleCache::class`, а также сервисы `cache.store.<name>`. Некорректная конфигурация — `CacheException`.
 
 ## Интеграция

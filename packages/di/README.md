@@ -73,7 +73,7 @@ var_dump($container instanceof ContainerInterface);
 - Атрибуты классов `#[Singleton]`, `#[Scoped]`, `#[Transient]` задают время жизни при автовайринге (явная регистрация имеет приоритет).
 - [`#[Inject(?string $id = null)]`](src/Attribute/Inject.php) на параметре или свойстве: по типу или по явному идентификатору сервиса из контейнера.
 - `invoke(callable|array|string $callable, array $overrides = []): mixed` — вызов callable с автовайрингом. `$overrides` ключуются по имени параметра и передаются как есть; внутри корутины результат-`Future` ожидается автоматически. Вне корутины асинхронные зависимости или возврат `Future` дают `CoroutineRequiredException`.
-- `has(string $id): bool` проверяет значения, определения, псевдонимы и инстанцируемые классы. `get(string $id): mixed` — PSR-11; отсутствие — `NotFoundException`, неразрешимый параметр — `UnresolvableParameterException`, цикл — `CircularDependencyException` (с `getChain()`).
+- `has(string $id): bool` проверяет значения, определения, псевдонимы и инстанцируемые классы. `isRegistered(string $id): bool` (и alias `hasDefinition()`) возвращает `true` только для явно зарегистрированных значений/определений (с учётом псевдонимов) и `false` для классов, доступных лишь через автовайринг. `get(string $id): mixed` — PSR-11; отсутствие — `NotFoundException`, неразрешимый параметр — `UnresolvableParameterException`, цикл — `CircularDependencyException` (с `getChain()`).
 
 ## Асинхронность и области видимости
 

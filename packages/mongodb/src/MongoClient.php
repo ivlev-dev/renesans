@@ -12,6 +12,7 @@ use Renesans\MongoDb\Exception\MongoException;
 use Renesans\MongoDb\Internal\Connection;
 use Renesans\MongoDb\Internal\MessageCodec;
 use Renesans\MongoDb\Internal\Scram;
+use Renesans\MongoDb\Internal\TlsConfig;
 
 final class MongoClient
 {
@@ -151,7 +152,8 @@ final class MongoClient
         $connection = Connection::connect(
             $this->options->host,
             $this->options->port,
-            $this->options->connectTimeout,
+            \min($this->options->connectTimeout, $this->options->serverSelectionTimeout),
+            TlsConfig::fromOptions($this->options),
         );
 
         try {

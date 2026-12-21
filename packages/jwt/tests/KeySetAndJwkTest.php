@@ -20,11 +20,15 @@ use Renesans\Jwt\Tests\Support\KeyFixtures;
 
 final class KeySetAndJwkTest extends TestCase
 {
+    private const SECRET = '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
+
+    private const EXP = 4_000_000_000;
+
     #[Test]
     public function resolvesKeysByKid(): void
     {
-        $keyA = new \Renesans\Jwt\Key\HmacKey('secret-a', 'a');
-        $keyB = new \Renesans\Jwt\Key\HmacKey('secret-b', 'b');
+        $keyA = new \Renesans\Jwt\Key\HmacKey(self::SECRET . '-a', 'a');
+        $keyB = new \Renesans\Jwt\Key\HmacKey(self::SECRET . '-b', 'b');
         $set = new KeySet([$keyA, $keyB]);
 
         self::assertSame($keyA, $set->resolve('a', 'HS256'));
@@ -36,7 +40,7 @@ final class KeySetAndJwkTest extends TestCase
     #[Test]
     public function resolvesSingleCompatibleKeyWithoutKid(): void
     {
-        $key = new \Renesans\Jwt\Key\HmacKey('secret', 'a');
+        $key = new \Renesans\Jwt\Key\HmacKey(self::SECRET, 'a');
         $set = new KeySet([$key]);
         self::assertSame($key, $set->resolve(null, 'HS256'));
         self::assertSame($key, $set->resolve('', 'HS256'));
@@ -46,8 +50,8 @@ final class KeySetAndJwkTest extends TestCase
     public function rejectsAmbiguousSelectionWithoutKid(): void
     {
         $set = new KeySet([
-            new \Renesans\Jwt\Key\HmacKey('secret-a', 'a'),
-            new \Renesans\Jwt\Key\HmacKey('secret-b', 'b'),
+            new \Renesans\Jwt\Key\HmacKey(self::SECRET . '-a', 'a'),
+            new \Renesans\Jwt\Key\HmacKey(self::SECRET . '-b', 'b'),
         ]);
 
         $this->expectException(KeyNotFoundException::class);
@@ -58,7 +62,7 @@ final class KeySetAndJwkTest extends TestCase
     public function rejectsMissingKidAndIncompatibleKey(): void
     {
         $set = new KeySet([
-            new \Renesans\Jwt\Key\HmacKey('secret-a', 'a'),
+            new \Renesans\Jwt\Key\HmacKey(self::SECRET . '-a', 'a'),
             new RsaKey(KeyFixtures::rsaPublicPem(), 'rsa'),
         ]);
 
@@ -87,11 +91,11 @@ final class KeySetAndJwkTest extends TestCase
     #[Test]
     public function addingKeyInvalidatesCachedResolution(): void
     {
-        $first = new \Renesans\Jwt\Key\HmacKey('secret-a', 'dup');
+        $first = new \Renesans\Jwt\Key\HmacKey(self::SECRET . '-a', 'dup');
         $set = new KeySet([$first]);
 
         self::assertSame($first, $set->resolve('dup', 'HS256'));
-        $set->add(new \Renesans\Jwt\Key\HmacKey('secret-b', 'dup'));
+        $set->add(new \Renesans\Jwt\Key\HmacKey(self::SECRET . '-b', 'dup'));
 
         $this->expectException(KeyNotFoundException::class);
         $set->resolve('dup', 'HS256');
@@ -100,7 +104,7 @@ final class KeySetAndJwkTest extends TestCase
     #[Test]
     public function rejectsUnknownAlgorithmString(): void
     {
-        $set = new KeySet([new \Renesans\Jwt\Key\HmacKey('secret', 'a')]);
+        $set = new KeySet([new \Renesans\Jwt\Key\HmacKey(self::SECRET, 'a')]);
         $this->expectException(UnsupportedAlgorithmException::class);
         $set->resolve('a', 'none');
     }
@@ -108,11 +112,11 @@ final class KeySetAndJwkTest extends TestCase
     #[Test]
     public function issuesWithSelectedKeyFromKeySet(): void
     {
-        $keyA = new \Renesans\Jwt\Key\HmacKey('secret-a', 'a');
-        $keyB = new \Renesans\Jwt\Key\HmacKey('secret-b', 'b');
+        $keyA = new \Renesans\Jwt\Key\HmacKey(self::SECRET . '-a', 'a');
+        $keyB = new \Renesans\Jwt\Key\HmacKey(self::SECRET . '-b', 'b');
         $manager = new JwtManager(new KeySet([$keyA, $keyB]));
 
-        $token = $manager->issue(['sub' => 'u'], 'b');
+        $token = $manager->issue(['sub' => 'u', 'exp' => self::EXP], 'b');
         $jwt = $manager->validate($token);
 
         self::assertSame('b', $jwt->getKeyId());
@@ -122,7 +126,7 @@ final class KeySetAndJwkTest extends TestCase
     #[Test]
     public function acceptsCustomResolver(): void
     {
-        $key = new \Renesans\Jwt\Key\HmacKey('secret', 'custom');
+        $key = new \Renesans\Jwt\Key\HmacKey(self::SECRET, 'custom');
         $resolver = new class ($key) implements KeyResolverInterface {
             public function __construct(private readonly KeyInterface $key)
             {
@@ -135,7 +139,7 @@ final class KeySetAndJwkTest extends TestCase
         };
 
         $manager = new JwtManager($resolver);
-        self::assertSame('u', $manager->validate($manager->issue(['sub' => 'u']))->getSubject());
+        self::assertSame('u', $manager->validate($manager->issue(['sub' => 'u', 'exp' => self::EXP]))->getSubject());
     }
 
     #[Test]
@@ -146,11 +150,11 @@ final class KeySetAndJwkTest extends TestCase
 
         $originalIssuer = new JwtManager(new RsaKey(KeyFixtures::rsaPrivatePem(), 'rsa-1'));
         $importedValidator = new JwtManager($publicSet->toKeySet());
-        $token = $originalIssuer->issue(['sub' => 'from-original'], algorithm: 'RS256');
+        $token = $originalIssuer->issue(['sub' => 'from-original', 'exp' => self::EXP], algorithm: 'RS256');
         self::assertSame('from-original', $importedValidator->validate($token)->getSubject());
 
         $importedIssuer = new JwtManager($privateSet->toKeySet());
-        $token2 = $importedIssuer->issue(['sub' => 'from-imported'], algorithm: 'RS512');
+        $token2 = $importedIssuer->issue(['sub' => 'from-imported', 'exp' => self::EXP], algorithm: 'RS512');
         $originalValidator = new JwtManager(new RsaKey(KeyFixtures::rsaPublicPem(), 'rsa-1'));
         self::assertSame('from-imported', $originalValidator->validate($token2)->getSubject());
     }
@@ -167,11 +171,11 @@ final class KeySetAndJwkTest extends TestCase
 
             $originalIssuer = new JwtManager(new \Renesans\Jwt\Key\EcKey(KeyFixtures::ecPrivatePem($curve), 'ec-1'));
             $importedValidator = new JwtManager($publicSet);
-            $token = $originalIssuer->issue(['sub' => $curve], algorithm: $algorithm);
+            $token = $originalIssuer->issue(['sub' => $curve, 'exp' => self::EXP], algorithm: $algorithm);
             self::assertSame($curve, $importedValidator->validate($token)->getSubject());
 
             $importedIssuer = new JwtManager($privateSet);
-            $token2 = $importedIssuer->issue(['sub' => $curve . '-private'], algorithm: $algorithm);
+            $token2 = $importedIssuer->issue(['sub' => $curve . '-private', 'exp' => self::EXP], algorithm: $algorithm);
             $originalValidator = new JwtManager(new \Renesans\Jwt\Key\EcKey(KeyFixtures::ecPublicPem($curve), 'ec-1'));
             self::assertSame($curve . '-private', $originalValidator->validate($token2)->getSubject());
         }
@@ -185,11 +189,11 @@ final class KeySetAndJwkTest extends TestCase
 
         $originalIssuer = new JwtManager(new \Renesans\Jwt\Key\EdDsaKey(KeyFixtures::edSecretKey(), 'ed-1'));
         $importedValidator = new JwtManager($publicSet);
-        $token = $originalIssuer->issue(['sub' => 'ed-original'], algorithm: 'EdDSA');
+        $token = $originalIssuer->issue(['sub' => 'ed-original', 'exp' => self::EXP], algorithm: 'EdDSA');
         self::assertSame('ed-original', $importedValidator->validate($token)->getSubject());
 
         $importedIssuer = new JwtManager($privateSet);
-        $token2 = $importedIssuer->issue(['sub' => 'ed-imported'], algorithm: 'EdDSA');
+        $token2 = $importedIssuer->issue(['sub' => 'ed-imported', 'exp' => self::EXP], algorithm: 'EdDSA');
         $originalValidator = new JwtManager(new \Renesans\Jwt\Key\EdDsaKey(KeyFixtures::edPublicKey(), 'ed-1'));
         self::assertSame('ed-imported', $originalValidator->validate($token2)->getSubject());
     }

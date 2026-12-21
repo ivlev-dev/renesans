@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace Renesans\Auth;
 
 use Closure;
+use Renesans\Auth\Rbac\AccessControl;
+use Renesans\Auth\Rbac\AccessControlRegistryInterface;
 
 final class Gate
 {
@@ -17,6 +19,31 @@ final class Gate
      * @var array<string, object>
      */
     private array $policies = [];
+
+    private ?AccessControl $accessControl = null;
+
+    public function __construct(AccessControlRegistryInterface|AccessControl|null $accessControl = null)
+    {
+        if ($accessControl !== null) {
+            $this->useAccessControl($accessControl);
+        }
+    }
+
+    public function useAccessControl(AccessControlRegistryInterface|AccessControl|null $accessControl): self
+    {
+        $this->accessControl = match (true) {
+            $accessControl === null => null,
+            $accessControl instanceof AccessControl => $accessControl,
+            default => new AccessControl($accessControl),
+        };
+
+        return $this;
+    }
+
+    public function accessControl(): ?AccessControl
+    {
+        return $this->accessControl;
+    }
 
     public function define(string $ability, callable $callback): self
     {
@@ -68,10 +95,8 @@ final class Gate
             return false;
         }
 
-        foreach ($user->getPermissions() as $permission) {
-            if ($permission === $ability || $permission === '*') {
-                return true;
-            }
+        if ($this->allowsPermission($user, $ability)) {
+            return true;
         }
 
         $abilityCallback = $this->abilities[$ability] ?? null;
@@ -109,6 +134,38 @@ final class Gate
         return false;
     }
 
+    public function allowsRole(?UserInterface $user, string $role): bool
+    {
+        if ($user === null || $role === '') {
+            return false;
+        }
+
+        if ($this->accessControl !== null) {
+            return $this->accessControl->allowsRoleForUser($user, $role);
+        }
+
+        return in_array($role, $user->getRoles(), true);
+    }
+
+    public function allowsPermission(?UserInterface $user, string $permission): bool
+    {
+        if ($user === null || $permission === '') {
+            return false;
+        }
+
+        if ($this->accessControl !== null) {
+            return $this->accessControl->allowsPermissionForUser($user, $permission);
+        }
+
+        foreach ($user->getPermissions() as $userPermission) {
+            if ($userPermission === $permission || $userPermission === '*') {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     public function denies(?UserInterface $user, string $ability, mixed ...$arguments): bool
     {
         return !$this->allows($user, $ability, ...$arguments);
@@ -132,12 +189,19 @@ final class Gate
     }
 
     /**
+     * An API token with an empty permission list is denied every ability.
+     * Only a null permission list (non-token authentication) means unrestricted.
+     *
      * @param list<string>|null $apiTokenPermissions
      */
     private function tokenPermissionsAllow(?array $apiTokenPermissions, string $ability): bool
     {
-        if ($apiTokenPermissions === null || $apiTokenPermissions === []) {
+        if ($apiTokenPermissions === null) {
             return true;
+        }
+
+        if ($apiTokenPermissions === []) {
+            return false;
         }
 
         if (in_array('*', $apiTokenPermissions, true)) {

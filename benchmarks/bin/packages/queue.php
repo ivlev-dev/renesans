@@ -32,6 +32,17 @@ error_reporting(E_ALL);
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
 require dirname(__DIR__, 3) . '/vendor/autoload.php';
 
+function benchmarkRequiredEnv(string $name): string
+{
+    $value = getenv($name);
+
+    if (!is_string($value) || $value === '') {
+        throw new RuntimeException($name . ' is not configured; set it in .env (openssl rand -hex 32)');
+    }
+
+    return $value;
+}
+
 $quick = in_array('--quick', $argv, true);
 $budget = $quick ? 0.12 : 0.4;
 $warmup = 100;
@@ -209,13 +220,6 @@ $runBench('queue_worker_inmemory', 'queue', 'ops=cycles; push 8 jobs then Worker
 });
 
 $redisPrefix = 'renesans:bench:queue:' . bin2hex(random_bytes(8)) . ':';
-$redisOptions = RedisOptions::fromArray([
-    'host' => getenv('REDIS_HOST') ?: 'redis',
-    'port' => (int) (getenv('REDIS_PORT') ?: 6379),
-    'password' => getenv('REDIS_PASSWORD') ?: '',
-    'database' => (int) (getenv('REDIS_DB') ?: 15),
-    'client_name' => 'renesans-bench-queue',
-]);
 $redisNames = [
     'queue_redis_push_reserve_ack',
     'queue_redis_release_retry',
@@ -227,6 +231,13 @@ $redisConfigured = false;
 try {
     $redisLoop = new EventLoop();
     Loop::set($redisLoop);
+    $redisOptions = RedisOptions::fromArray([
+        'host' => getenv('REDIS_HOST') ?: 'redis',
+        'port' => (int) (getenv('REDIS_PORT') ?: 6379),
+        'password' => benchmarkRequiredEnv('REDIS_PASSWORD'),
+        'database' => (int) (getenv('REDIS_DB') ?: 15),
+        'client_name' => 'renesans-bench-queue',
+    ]);
     $redisClient = new RedisClient($redisOptions, new RedisPoolOptions(maxConnections: 4, acquireTimeout: 3.0), $redisLoop);
     $redisConfigured = true;
     $redisSeq = 0;
@@ -365,7 +376,7 @@ $databaseScenarios = [
                     (int) (getenv('POSTGRES_PORT') ?: 5432),
                     getenv('POSTGRES_DB') ?: 'renesans',
                     getenv('POSTGRES_USER') ?: 'renesans',
-                    getenv('POSTGRES_PASSWORD') ?: 'renesans',
+                    benchmarkRequiredEnv('POSTGRES_PASSWORD'),
                     [
                         'connect_timeout' => 2.0,
                         'request_timeout' => 5.0,
@@ -387,7 +398,7 @@ $databaseScenarios = [
                     (int) (getenv('MYSQL_PORT') ?: 3306),
                     getenv('MYSQL_DATABASE') ?: 'renesans',
                     getenv('MYSQL_USER') ?: 'renesans',
-                    getenv('MYSQL_PASSWORD') ?: 'renesans',
+                    benchmarkRequiredEnv('MYSQL_PASSWORD'),
                     [
                         'connect_timeout' => 2.0,
                         'request_timeout' => 5.0,

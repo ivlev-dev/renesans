@@ -4,14 +4,22 @@ declare(strict_types=1);
 
 namespace Renesans\Auth;
 
+use Renesans\Auth\Audit\AuditAction;
+use Renesans\Auth\Audit\AuditLogInterface;
+use Renesans\Auth\Audit\AuditOutcome;
+use Renesans\Auth\Audit\AuditTrail;
 use Renesans\Password\PasswordHasher;
 
 final class PasswordAuthenticator
 {
+    private readonly AuditTrail $audit;
+
     public function __construct(
         private readonly UserProviderInterface $provider,
         private readonly PasswordHasher $hasher,
+        AuditLogInterface|AuditTrail|null $audit = null,
     ) {
+        $this->audit = AuditTrail::resolve($audit);
     }
 
     /**
@@ -52,6 +60,15 @@ final class PasswordAuthenticator
 
         $newHash = $this->hasher->hash($password);
         $this->provider->updatePassword($user, $newHash);
+        $userId = $user->getAuthIdentifier();
+        $this->audit->record(
+            AuditAction::PASSWORD_CHANGED,
+            AuditOutcome::SUCCESS,
+            actorId: $userId,
+            actorType: AuditAction::ACTOR_USER,
+            resource: 'user:' . $userId,
+            metadata: ['reason' => 'rehash'],
+        );
 
         return $user->withPassword($newHash);
     }

@@ -3,7 +3,18 @@ parameters:
 	paths:
 		- src
 		- packages
+		- skeleton/src
+		- tests
+		- benchmarks/src
 	tmpDir: .phpstan.cache
 	excludePaths:
 		- vendor
+		- skeleton/vendor (?)
+		- benchmarks/vendor (?)
 		- packages/*/tests
+
+	ignoreErrors:
+		# ORM гидратирует generated-id через reflection; тип ?int корректен для сущности.
+		-
+			identifier: property.unusedType
+			path: skeleton/src/Entity/User.php

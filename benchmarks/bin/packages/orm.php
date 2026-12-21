@@ -389,6 +389,17 @@ function envValue(string $name, string $default): string
     return $value === false || $value === '' ? $default : $value;
 }
 
+function requiredEnv(string $name): string
+{
+    $value = getenv($name);
+
+    if (!is_string($value) || $value === '') {
+        throw new RuntimeException($name . ' is not configured; set it in .env (openssl rand -hex 32)');
+    }
+
+    return $value;
+}
+
 function seedItemsRaw(ConnectionInterface $connection, string $driver, int $count): array
 {
     $table = SqlHelper::quoteTable('bench_orm_items', $driver);
@@ -805,7 +816,7 @@ function networkDriverBenchmarks(
     int $port,
     string $database,
     string $username,
-    string $password,
+    ?string $password,
     bool $quick,
     EventLoop $loop,
 ): void {
@@ -817,6 +828,8 @@ function networkDriverBenchmarks(
     $emitted = [];
 
     try {
+        $password ??= requiredEnv($label === 'postgres' ? 'POSTGRES_PASSWORD' : 'MYSQL_PASSWORD');
+
         $driver = new $driverClass();
 
         if (!$driver instanceof \Renesans\Database\DriverInterface) {
@@ -1028,7 +1041,7 @@ try {
             (int) envValue('POSTGRES_PORT', '5432'),
             envValue('POSTGRES_DB', 'renesans'),
             envValue('POSTGRES_USER', 'renesans'),
-            envValue('POSTGRES_PASSWORD', 'renesans'),
+            null,
             $quick,
             $loop,
         );
@@ -1040,7 +1053,7 @@ try {
             (int) envValue('MYSQL_PORT', '3306'),
             envValue('MYSQL_DATABASE', 'renesans'),
             envValue('MYSQL_USER', 'renesans'),
-            envValue('MYSQL_PASSWORD', 'renesans'),
+            null,
             $quick,
             $loop,
         );

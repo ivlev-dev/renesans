@@ -716,12 +716,21 @@ final class Connection
 
     private function effectiveReadTimeout(): float
     {
-        return $this->options->readTimeout !== 0.0 ? $this->options->readTimeout : $this->options->idleTimeout;
+        return self::smallestPositive($this->options->readTimeout, $this->options->idleTimeout);
     }
 
     private function effectiveWriteTimeout(): float
     {
-        return $this->options->writeTimeout !== 0.0 ? $this->options->writeTimeout : $this->options->idleTimeout;
+        return self::smallestPositive($this->options->writeTimeout, $this->options->idleTimeout);
+    }
+
+    private static function smallestPositive(float $primary, float $fallback): float
+    {
+        if ($primary > 0.0 && $fallback > 0.0) {
+            return \min($primary, $fallback);
+        }
+
+        return $primary > 0.0 ? $primary : $fallback;
     }
 
     private function resolveDeadline(?float $timeout, float $defaultTimeout): ?int

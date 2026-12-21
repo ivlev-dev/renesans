@@ -49,20 +49,27 @@ flowchart TD
 |------|--------|------------|
 | Рантайм | `event-loop`, `coroutine`, `reflection` | Event loop на Polling API, корутины/Future/каналы, кэш рефлексии |
 | Каркас | `config`, `di`, `application`, `console`, `logger` | Конфигурация/`.env`, PSR-11 DI, жизненный цикл приложения, CLI, PSR-3 |
-| Транспорт и протоколы | `server`, `http-message`, `http2`, `http`, `http-client`, `websocket`, `dns` | TCP/TLS, PSR-7/17, HTTP/2 framing/HPACK, HTTP-сервер и клиент, WebSocket, DNS |
+| Транспорт и протоколы | `server`, `http-message`, `http2`, `http`, `http-client`, `websocket`, `webhooks`, `dns` | TCP/TLS, PSR-7/17, HTTP/2 framing/HPACK, HTTP-сервер и клиент, WebSocket, исходящие вебхуки, DNS |
 | Хранилища | `database`, `database-postgres`, `database-mysql`, `database-sqlite`, `mongodb`, `mongodb-odm`, `redis`, `cache`, `migrations` | Пул соединений, драйверы БД, ORM/ODM, Redis-клиент, PSR-6/16, миграции |
 | Прикладные сервисы | `http-client`-базированные `qdrant`, `manticore`, `mailer`, `filesystem`, `scheduler`, `queue`, `events`, `state-machine`, `validation`, `serializer`, `translation`, `features`, `encryption` | Поиск, почта, файлы, планировщик/очереди, события, валидация, сериализация, i18n, флаги, шифрование |
 | Безопасность и auth | `password`, `jwt`, `cookie`, `session`, `csrf`, `auth`, `auth-storage`, `oauth2-server`, `oauth2-client`, `oidc`, `webauthn`, `two-factor`, `rate-limit`, `security` | Пароли, JWT, cookies/сессии/CSRF, guards/Gate/API-токены, OAuth2/OIDC, passkeys, 2FA, лимиты, security-заголовки |
-| Прочее | `webdav`, `dev-server`, `runtime`, `testing`, `observability`, `openapi` | WebDAV Class 2, dev-супервизор, production process manager, тестовые хелперы, метрики/трассировка/health, OpenAPI |
+| Прочее | `webdav`, `dev-server`, `runtime`, `testing`, `observability`, `openapi`, `webhooks` | WebDAV Class 2, dev-супервизор, production process manager, тестовые хелперы/фабрики, метрики/трассировка/health/профайлер, OpenAPI 3.1, вебхуки |
 
 Полная таблица с namespace и ссылками на README — в [справочнике пакетов](../reference/packages.md).
-У всех 58 пакетов есть собственный `README.md` с примерами и описанием публичного API; справочник
+У всех 59 пакетов есть собственный `README.md` с примерами и описанием публичного API; справочник
 пакетов и эта страница синхронизированы с актуальным составом `packages/*`.
 
 Сквозные возможности поверх пакетов: `renesans/observability` (health/readiness, Prometheus,
-W3C tracing/OTLP, access log), `renesans/openapi` (генерация OpenAPI 3.1 из `Router`/DTO),
-`renesans/events`/`scheduler`/`queue` (фоновая обработка и cron), `renesans/mailer` (MIME/SMTP/DKIM),
-`renesans/testing` (in-process `TestClient` и фейки) и `renesans/security` (заголовки, CSP, прокси).
+W3C tracing/OTLP, access log, `InstrumentedConnection`/`InstrumentedQueueDriver`/
+`InstrumentedHttpClient`/`InstrumentedRedisClient`, dev-профайлер и debug toolbar),
+`renesans/openapi` (генерация OpenAPI 3.1 из `Router`/DTO, runtime-валидация запросов/ответов),
+`renesans/http` (Router с группами/именами, CORS, multipart, Problem Details, версионирование,
+upgrade через middleware, maintenance mode), `renesans/events`/`scheduler`/`queue` (PSR-14,
+lifecycle-события, фоновая обработка и cron), `renesans/mailer` (MIME/SMTP/DKIM, шаблоны писем и
+уведомления), `renesans/webhooks` (подписи, SSRF-политика, ретраи/DLQ), `renesans/auth` (реестр
+guard'ов, RBAC in-memory/БД, audit log), `renesans/features` (feature flags с Redis/БД
+хранилищами), `renesans/webdav`, `renesans/testing` (in-process `TestClient`, фабрики/фейки) и
+`renesans/security` (заголовки, CSP, прокси).
 
 ## Жизненный цикл приложения
 
@@ -94,14 +101,44 @@ sequenceDiagram
 - **Один процесс — один event loop.** Серверы не потокобезопасны; масштабирование достигается
   запуском нескольких воркеров через `renesans/runtime` с `SO_REUSEPORT`.
 - **Корутино-безопасный DI.** `Scoped`-сервисы изолированы по корутинам; async-фабрики возвращают
-  `Future`, `withScope()` освобождает ресурсы после завершения запроса/задачи.
+  `Future`, `withScope()` освобождает ресурсы после завершения запроса/задачи. `HttpServer` вызывает
+  `RequestScopeInterface::run()` на каждый HTTP/1.1-запрос (включая keep-alive) и каждый
+  HTTP/2-поток; `HttpKernel` по умолчанию подключает `ContainerRequestScope` поверх
+  `Container::withScope()`.
 - **Только хеши секретов в хранилищах.** Пароли — Argon2id/bcrypt, OAuth2/API/remember/reset-токены —
   SHA-256, JWT проверяются криптографически и при необходимости отзываются.
 - **Production-хранилища взаимозаменяемы.** Для сессий, кэша, rate-limit, OAuth2/OIDC, WebAuthn и 2FA
   есть in-memory (тесты), Redis и SQL (`renesans/auth-storage`) реализации с атомарными операциями.
 - **Наблюдаемость и пороги.** `renesans/observability` даёт health/readiness, метрики Prometheus,
   W3C tracing с OTLP/HTTP и access log; `benchmarks/thresholds.json` фиксирует минимальные значения
-  ключевых бенчмарков, а CI проверяет их на сохранённых и свежих quick-отчётах.
+  ключевых бенчмарков, а CI проверяет их на свежих quick-отчётах (job `thresholds-check`).
 - **Безопасность по умолчанию.** `renesans/security` добавляет CSP/nonce, HSTS и Permissions
   Policy; `TrustedProxies`/`ClientIpResolver` используются rate-limit и access log; парсеры
   покрываются детерминированными fuzz/conformance-тестами.
+
+## Дисциплина зависимостей пакетов
+
+Манифесты `packages/*/composer.json` проверяются автоматически скриптом
+[`scripts/check-package-dependencies.php`](../../scripts/check-package-dependencies.php)
+(`composer deps:check`, `make deps-check`, CI job `composer-validate`):
+
+- каждый `use Renesans\...`, FQCN и строковая ссылка на класс в `packages/<pkg>/src` должен
+  ссылаться на пакет из `require` (кроме самого пакета); опциональные/динамические ссылки
+  перечислены в allowlist скрипта с обоснованием и продублированы в `suggest` манифеста;
+- для критичных расширений (`pcntl`, `posix`, `inotify`, `openssl`, `sodium`, `mbstring`, `dom`,
+  `libxml`, `xml`, `sqlite3`, `fileinfo`) использование в `src` требует `ext-*` в `require` либо
+  в `suggest` + guard (`function_exists`/`defined`/`class_exists`/`extension_loaded`);
+- в графе `require` между пакетами не должно быть прямых циклов;
+- новые зависимости пакетов на прикладной слой (`renesans/application`, `renesans/console`)
+  запрещены: ServiceProvider/Command исторически живут внутри пакетов, поэтому существующие
+  связи зафиксированы как baseline и выводятся как известные нарушения. Предложение по
+  развязке — вынести провайдеры и команды в отдельный интеграционный пакет (например,
+  `renesans/framework-integrations`) и оставить в библиотеках только предметные классы; это
+  отдельная задача, baseline не даёт появиться новым связям.
+
+Текущие известные нарушения слоёв (baseline): `cache`, `console`, `logger`, `migrations`,
+`orm`, `queue`, `scheduler`, `testing` зависят от `application` и/или `console`.
+
+`renesans/testing` осознанно держит `phpunit/phpunit` в `require`: assertion-хелперы и
+`TestResponse`/`ResponseAssertions` используют PHPUnit API в рантайме, а не только в тестах
+самого пакета.

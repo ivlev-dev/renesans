@@ -18,28 +18,43 @@ env:
 
 jobs:
   composer-validate:
-    name: Валидация composer и синтаксиса
+    name: Валидация composer, синтаксиса и аудит
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - name: Получить репозиторий
         uses: actions/checkout@v4
 
-      - name: Проверить composer.json и composer.lock
-        run: docker run --rm -v "$GITHUB_WORKSPACE:/app" -w /app composer:2 validate --strict --no-interaction
+      - name: Проверить composer.json всех манифестов
+        run: |
+          docker run --rm -v "$GITHUB_WORKSPACE:/app" -w /app composer:2 sh -c '
+            set -e
+            for manifest in composer.json skeleton/composer.json packages/*/composer.json benchmarks/composer.json; do
+              echo "== $manifest"
+              composer validate --strict --no-interaction "$manifest"
+            done
+          '
+
+      - name: Проверить зависимости пакетов (require, расширения, циклы, слои)
+        run: docker run --rm -v "$GITHUB_WORKSPACE:/app" -w /app php:8.6-cli php scripts/check-package-dependencies.php
+
+      - name: Проверить composer.lock на уязвимости
+        run: |
+          docker run --rm -v "$GITHUB_WORKSPACE:/app" -w /app composer:2 audit --locked --no-interaction
+          docker run --rm -v "$GITHUB_WORKSPACE:/app" -w /app composer:2 audit --locked --no-interaction --working-dir=benchmarks
 
       - name: Проверить синтаксис PHP
         run: |
           docker run --rm -v "$GITHUB_WORKSPACE:/app" -w /app php:8.6-cli sh -c '
             set -e
-            files=$(find src packages tests benchmarks/src -type f -name "*.php" -not -path "*/vendor/*")
+            files=$(find src packages skeleton/src skeleton/tests tests benchmarks -type f -name "*.php" -not -path "*/vendor/*")
             printf "%s\n" "$files" | xargs -r -n1 -P"$(nproc)" sh -c '\''
               php -l "$1" >/dev/null || { echo "Ошибка синтаксиса: $1"; php -l "$1"; exit 255; }
             '\'' _
           '
 
   tests:
-    name: Тесты (PHPUnit)
+    name: Тесты (PHPUnit) и покрытие
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
@@ -67,6 +82,16 @@ jobs:
             GROUP_ID=${{ env.LOCAL_GID }}
           cache-from: type=gha,scope=php-image
           cache-to: type=gha,scope=php-image,mode=max
+
+      - name: Подготовить .env с обязательными секретами
+        run: |
+          cp .env.example .env
+          for key in POSTGRES_PASSWORD MYSQL_PASSWORD MYSQL_ROOT_PASSWORD MONGO_PASSWORD REDIS_PASSWORD; do
+            secret="$(openssl rand -hex 32)"
+            sed -i "s|^${key}=.*|${key}=${secret}|" .env
+          done
+          chmod 600 .env
+          echo "Создан .env с уникальными паролями для POSTGRES/MYSQL/MONGO/REDIS"
 
       - name: Подготовить ядро для Manticore
         run: sudo sysctl -w vm.max_map_count=262144 || true
@@ -115,8 +140,19 @@ jobs:
       - name: Установить зависимости composer
         run: docker compose exec -T php composer install --no-interaction --prefer-dist --no-progress
 
-      - name: Запустить PHPUnit
-        run: docker compose exec -T php ./vendor/bin/phpunit --colors=never
+      - name: Запустить PHPUnit с покрытием (PCOV)
+        run: docker compose exec -T php php -d pcov.enabled=1 -d pcov.directory=/app ./vendor/bin/phpunit --colors=never --coverage-clover=coverage.xml
+
+      - name: Запустить тесты skeleton
+        run: docker compose exec -T php ./vendor/bin/phpunit -c skeleton/phpunit.xml --colors=never
+
+      - name: Загрузить отчёт о покрытии
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-xml
+          path: coverage.xml
+          if-no-files-found: error
 
       - name: Показать логи при ошибке
         if: failure()
@@ -125,7 +161,7 @@ jobs:
           docker compose logs --tail=200
 
   static-analysis:
-    name: Статический анализ (PHPStan)
+    name: Статический анализ (PHPStan) и стиль
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -169,27 +205,14 @@ jobs:
       - name: Запустить PHPStan
         run: docker run --rm -v "$GITHUB_WORKSPACE:/app" -w /app "$PHP_IMAGE" ./vendor/bin/phpstan analyse --memory-limit=1G --no-progress
 
-  thresholds-check:
-    name: Пороги производительности (отчёты)
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - name: Получить репозиторий
-        uses: actions/checkout@v4
-
-      - name: Проверить синтаксис чекера порогов
-        run: docker run --rm -v "$GITHUB_WORKSPACE:/app" -w /app php:8.6-cli php -l benchmarks/bin/check-thresholds.php
-
-      - name: Проверить пороги по сохранённым отчётам
+      - name: Проверить стиль кода (PHP-CS-Fixer, PSR-12)
         run: >
-          docker run --rm -v "$GITHUB_WORKSPACE:/app" -w /app php:8.6-cli
-          php benchmarks/bin/check-thresholds.php
-          --thresholds=benchmarks/thresholds.json
-          --report-dir=benchmarks/results
+          docker run --rm -v "$GITHUB_WORKSPACE:/app" -w /app "$PHP_IMAGE"
+          ./vendor/bin/php-cs-fixer fix --config=.php-cs-fixer.dist.php
+          --dry-run --diff --path-mode=intersection skeleton/src benchmarks/src
 
-  benchmarks:
-    name: Бенчмарки и пороги (quick)
-    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+  thresholds-check:
+    name: Пороги производительности (свежие quick-отчёты)
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
@@ -217,6 +240,16 @@ jobs:
             GROUP_ID=${{ env.LOCAL_GID }}
           cache-from: type=gha,scope=php-image
           cache-to: type=gha,scope=php-image,mode=max
+
+      - name: Подготовить .env с обязательными секретами
+        run: |
+          cp .env.example .env
+          for key in POSTGRES_PASSWORD MYSQL_PASSWORD MYSQL_ROOT_PASSWORD MONGO_PASSWORD REDIS_PASSWORD; do
+            secret="$(openssl rand -hex 32)"
+            sed -i "s|^${key}=.*|${key}=${secret}|" .env
+          done
+          chmod 600 .env
+          echo "Создан .env с уникальными паролями для POSTGRES/MYSQL/MONGO/REDIS"
 
       - name: Подготовить ядро для Manticore
         run: sudo sysctl -w vm.max_map_count=262144 || true
@@ -279,6 +312,14 @@ jobs:
 
       - name: Проверить пороги производительности
         run: docker compose -f benchmarks/docker-compose.yml run --rm bench php bin/check-thresholds.php --quick
+
+      - name: Сохранить отчёты бенчмарков
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: benchmark-reports
+          path: benchmarks/results/
+          if-no-files-found: ignore
 
       - name: Показать логи при ошибке
         if: failure()

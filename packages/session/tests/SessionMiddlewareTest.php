@@ -336,6 +336,36 @@ final class SessionMiddlewareTest extends TestCase
     }
 
     #[Test]
+    public function itDoesNotSaveSessionForErrorBoundaryResponseAndStripsMarker(): void
+    {
+        $now = 1000;
+        $store = new InMemorySessionStore($this->clock($now));
+        $manager = new SessionManager($store, new SessionOptions(gcProbability: 0), $this->clock($now));
+        $middleware = new SessionMiddleware($manager);
+
+        $response = $middleware->process(
+            new ServerRequest('GET', 'https://example.com/'),
+            $this->handler(function (ServerRequestInterface $request): ResponseInterface {
+                $session = SessionMiddleware::sessionFromRequest($request);
+                self::assertNotNull($session);
+                $session->set('partial', 'value');
+
+                return new Response(
+                    500,
+                    ['X-Renesans-Error-Response' => '1', 'X-Error' => 'yes'],
+                    'failed',
+                );
+            }),
+        );
+
+        self::assertSame(500, $response->getStatusCode());
+        self::assertSame('yes', $response->getHeaderLine('X-Error'));
+        self::assertFalse($response->hasHeader('X-Renesans-Error-Response'));
+        self::assertSame([], $response->getHeader('Set-Cookie'));
+        self::assertSame(0, $store->count());
+    }
+
+    #[Test]
     public function itReturnsNullFromSessionFromRequestForMissingOrInvalidAttribute(): void
     {
         self::assertNull(SessionMiddleware::sessionFromRequest(new ServerRequest('GET', 'https://example.com/')));

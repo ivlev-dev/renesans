@@ -91,6 +91,7 @@ docker compose exec -T php php benchmarks/bin/check-thresholds.php
 СУБД.
 
 Пороги подобраны с запасом 40–60% от текущих quick-результатов; при обновлении ориентируйтесь на
-`benchmarks/THRESHOLDS.md`. В CI `.github/workflows/ci.yml` job `thresholds-check` проверяет
-`check-thresholds.php` по сохранённым отчётам на каждый push/PR, а job `benchmarks` (по
-`workflow_dispatch`/push в `main`) выполняет quick-прогоны всех групп и `check-thresholds.php --quick`.
+`benchmarks/THRESHOLDS.md`. В CI `.github/workflows/ci.yml` job `thresholds-check` на каждый
+push/PR и `workflow_dispatch` поднимает сервисы и benchmark-образ, выполняет quick-прогоны всех
+групп и проверяет `check-thresholds.php --quick` по свежим отчётам; отчёты сохраняются артефактом
+`benchmark-reports`.

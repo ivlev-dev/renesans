@@ -21,6 +21,7 @@ use Renesans\Http\Client\Exception\TimeoutException;
 use Renesans\Http\Client\Exception\TooManyRedirectsException;
 use Renesans\Http\Client\Internal\Connection;
 use Renesans\Http\Client\Internal\ConnectionPool;
+use Renesans\Http\Client\Internal\HostResolver;
 use Renesans\Http\Client\Internal\Http1ResponseHead;
 use Renesans\Http\Client\Internal\Http1ResponseReader;
 use Renesans\Http\Client\Internal\Http1ResponseSource;
@@ -60,7 +61,12 @@ final class HttpClient implements ClientInterface
 
     private readonly TimeoutManager $timeouts;
 
+    private readonly HostResolver $resolver;
+
     private readonly Http1ResponseReader $reader;
+
+    /** @var array<int, array{connection: Http2Connection, origin: Origin}> */
+    private array $http2Slots = [];
 
     /** @var (\Closure(RequestInterface, ResponseInterface): void)|null */
     private ?\Closure $pushHandler = null;
@@ -77,8 +83,9 @@ final class HttpClient implements ClientInterface
     {
         $this->options = $options ?? new HttpClientOptions();
         $this->loop = $loop ?? Loop::get();
-        $this->pool = new ConnectionPool($this->options);
+        $this->pool = new ConnectionPool($this->options, $this->loop);
         $this->http2Pool = new Http2ConnectionPool($this->options);
+        $this->resolver = new HostResolver($this->options, $this->loop);
         $this->timeouts = new TimeoutManager($this->loop);
         $this->reader = new Http1ResponseReader($this->options);
         $this->syncResult = new SyncResult();
@@ -120,13 +127,53 @@ final class HttpClient implements ClientInterface
 
     public function close(): void
     {
+        $this->closeHttp2Pool();
         $this->pool->close();
-        $this->http2Pool->close();
+        $this->resolver->close();
         $this->timeouts->close();
 
         if ($this->syncChannel !== null) {
             $this->syncChannel->close();
             $this->syncChannel = null;
+        }
+    }
+
+    private function closeHttp2Pool(): void
+    {
+        foreach ($this->http2Slots as $id => $entry) {
+            unset($this->http2Slots[$id]);
+            $this->pool->releaseReservation($entry['origin']);
+        }
+
+        $this->http2Pool->close();
+    }
+
+    private function registerHttp2(Origin $origin, Http2Connection $connection): void
+    {
+        $this->http2Pool->register($origin, $connection);
+        $this->http2Slots[spl_object_id($connection)] = ['connection' => $connection, 'origin' => $origin];
+    }
+
+    private function discardHttp2(Origin $origin, Http2Connection $connection): void
+    {
+        $id = spl_object_id($connection);
+
+        if (isset($this->http2Slots[$id])) {
+            $entry = $this->http2Slots[$id];
+            unset($this->http2Slots[$id]);
+            $this->pool->releaseReservation($entry['origin']);
+        }
+
+        $this->http2Pool->discard($origin, $connection);
+    }
+
+    private function reconcileHttp2Slots(): void
+    {
+        foreach ($this->http2Slots as $id => $entry) {
+            if ($entry['connection']->isClosed()) {
+                unset($this->http2Slots[$id]);
+                $this->pool->releaseReservation($entry['origin']);
+            }
         }
     }
 
@@ -322,6 +369,7 @@ final class HttpClient implements ClientInterface
         Origin $origin,
         ?int $deadline,
         ?Connection $presetConnection = null,
+        bool $presetReused = false,
     ): ResponseInterface {
         $length = $body->getLength();
         $chunked = $length === null;
@@ -334,21 +382,46 @@ final class HttpClient implements ClientInterface
             if ($provided !== null) {
                 $connection = $provided;
                 $provided = null;
-                $isReused = false;
+                $isReused = $presetReused;
+                $presetReused = false;
             } else {
                 $connection = $this->pool->acquire($origin);
                 $isReused = $connection !== null;
 
                 if ($connection === null) {
                     try {
-                        $connection = Connection::connect(
-                            $origin,
-                            $this->options,
-                            $this->connectDeadline($deadline),
-                            $this->loop,
-                            $this->timeouts,
-                        );
-                        $this->pool->track($connection);
+                        while (true) {
+                            $this->reconcileHttp2Slots();
+
+                            if ($this->pool->tryReserve($origin)) {
+                                try {
+                                    $connection = Connection::connect(
+                                        $origin,
+                                        $this->options,
+                                        $this->connectDeadline($deadline),
+                                        $this->loop,
+                                        $this->timeouts,
+                                        [],
+                                        $this->resolver,
+                                    );
+                                } catch (\Throwable $error) {
+                                    $this->pool->releaseReservation($origin);
+                                    throw $error;
+                                }
+
+                                $this->pool->trackReserved($connection, $origin);
+                                break;
+                            }
+
+                            $this->pool->waitForAvailability($origin, $deadline);
+                            $this->reconcileHttp2Slots();
+                            $connection = $this->pool->acquire($origin);
+
+                            if ($connection !== null) {
+                                $isReused = true;
+                                break;
+                            }
+                        }
                     } catch (TransportException $error) {
                         throw $this->mapTransportException($error, $request);
                     }
@@ -424,12 +497,13 @@ final class HttpClient implements ClientInterface
 
         while (true) {
             $h2 = $this->http2Pool->acquire($origin);
+            $this->reconcileHttp2Slots();
 
             if ($h2 !== null) {
                 try {
                     return $this->sendHttp2Attempt($request, $body, $origin, $h2, $deadline);
                 } catch (TransportException $error) {
-                    $this->http2Pool->discard($origin, $h2);
+                    $this->discardHttp2($origin, $h2);
 
                     if (
                         !$retried
@@ -444,7 +518,7 @@ final class HttpClient implements ClientInterface
 
                     throw $this->mapTransportException($error, $request);
                 } catch (ProtocolException $error) {
-                    $this->http2Pool->discard($origin, $h2);
+                    $this->discardHttp2($origin, $h2);
 
                     throw new HttpClientException($error->getMessage(), 0, $error);
                 }
@@ -453,7 +527,7 @@ final class HttpClient implements ClientInterface
             $connection = $this->pool->acquire($origin);
 
             if ($connection !== null) {
-                return $this->sendHttp1Once($request, $body, $origin, $deadline, $connection);
+                return $this->sendHttp1Once($request, $body, $origin, $deadline, $connection, true);
             }
 
             $key = $origin->getKey();
@@ -472,40 +546,79 @@ final class HttpClient implements ClientInterface
 
             $pending = new Deferred($this->loop);
             $this->pendingConnections[$key] = $pending;
-            $connectDeadline = $this->connectDeadline($deadline);
+            $slotReserved = false;
+            $reusedConnection = false;
             $connection = null;
             $h2 = null;
 
             try {
-                $connection = Connection::connect(
-                    $origin,
-                    $this->options,
-                    $connectDeadline,
-                    $this->loop,
-                    $this->timeouts,
-                    ['h2', 'http/1.1'],
-                );
+                while (true) {
+                    $this->reconcileHttp2Slots();
 
-                if ($connection->getAlpnProtocol() === 'h2') {
-                    $h2 = new Http2Connection(
-                        $connection,
-                        $this->options,
-                        $this->loop,
-                        $this->dispatchPush(...),
-                        $origin,
-                    );
-                    $h2->start($connectDeadline);
-                    $this->http2Pool->register($origin, $h2);
-                } else {
-                    $this->pool->track($connection);
+                    if ($this->pool->tryReserve($origin)) {
+                        $slotReserved = true;
+                        break;
+                    }
+
+                    $this->pool->waitForAvailability($origin, $deadline);
+                    $this->reconcileHttp2Slots();
+                    $connection = $this->pool->acquire($origin);
+
+                    if ($connection !== null) {
+                        $reusedConnection = true;
+                        break;
+                    }
+                }
+
+                if ($slotReserved) {
+                    $connectDeadline = $this->connectDeadline($deadline);
+
+                    try {
+                        $connection = Connection::connect(
+                            $origin,
+                            $this->options,
+                            $connectDeadline,
+                            $this->loop,
+                            $this->timeouts,
+                            ['h2', 'http/1.1'],
+                            $this->resolver,
+                        );
+                    } catch (\Throwable $error) {
+                        $slotReserved = false;
+                        $this->pool->releaseReservation($origin);
+
+                        throw $error;
+                    }
+
+                    if ($connection->getAlpnProtocol() === 'h2') {
+                        $h2 = new Http2Connection(
+                            $connection,
+                            $this->options,
+                            $this->loop,
+                            $this->dispatchPush(...),
+                            $origin,
+                        );
+                        $h2->start($connectDeadline);
+                        $this->registerHttp2($origin, $h2);
+                        $slotReserved = false;
+                    } else {
+                        $this->pool->trackReserved($connection, $origin);
+                        $slotReserved = false;
+                    }
                 }
 
                 if (!$pending->isSettled()) {
                     $pending->resolve(null);
                 }
             } catch (\Throwable $error) {
+                if ($slotReserved) {
+                    $this->pool->releaseReservation($origin);
+                    $slotReserved = false;
+                }
+
                 if ($connection !== null) {
                     $connection->close();
+                    $this->pool->discard($origin, $connection);
                 }
 
                 if (!$pending->isSettled()) {
@@ -521,17 +634,17 @@ final class HttpClient implements ClientInterface
                 try {
                     return $this->sendHttp2Attempt($request, $body, $origin, $h2, $deadline);
                 } catch (TransportException $error) {
-                    $this->http2Pool->discard($origin, $h2);
+                    $this->discardHttp2($origin, $h2);
 
                     throw $this->mapTransportException($error, $request);
                 } catch (ProtocolException $error) {
-                    $this->http2Pool->discard($origin, $h2);
+                    $this->discardHttp2($origin, $h2);
 
                     throw new HttpClientException($error->getMessage(), 0, $error);
                 }
             }
 
-            return $this->sendHttp1Once($request, $body, $origin, $deadline, $connection);
+            return $this->sendHttp1Once($request, $body, $origin, $deadline, $connection, $reusedConnection);
         }
     }
 
@@ -546,6 +659,7 @@ final class HttpClient implements ClientInterface
 
         while (true) {
             $h2 = $this->http2Pool->acquire($origin);
+            $this->reconcileHttp2Slots();
             $isReused = $h2 !== null;
 
             if ($h2 === null) {
@@ -565,17 +679,41 @@ final class HttpClient implements ClientInterface
 
                 $pending = new Deferred($this->loop);
                 $this->pendingConnections[$key] = $pending;
-                $connectDeadline = $this->connectDeadline($deadline);
                 $connection = null;
+                $slotReserved = false;
 
                 try {
-                    $connection = Connection::connect(
-                        $origin,
-                        $this->options,
-                        $connectDeadline,
-                        $this->loop,
-                        $this->timeouts,
-                    );
+                    while (true) {
+                        $this->reconcileHttp2Slots();
+
+                        if ($this->pool->tryReserve($origin)) {
+                            $slotReserved = true;
+                            break;
+                        }
+
+                        $this->pool->waitForAvailability($origin, $deadline);
+                        $this->reconcileHttp2Slots();
+                    }
+
+                    $connectDeadline = $this->connectDeadline($deadline);
+
+                    try {
+                        $connection = Connection::connect(
+                            $origin,
+                            $this->options,
+                            $connectDeadline,
+                            $this->loop,
+                            $this->timeouts,
+                            [],
+                            $this->resolver,
+                        );
+                    } catch (\Throwable $error) {
+                        $slotReserved = false;
+                        $this->pool->releaseReservation($origin);
+
+                        throw $error;
+                    }
+
                     $h2 = new Http2Connection(
                         $connection,
                         $this->options,
@@ -584,14 +722,21 @@ final class HttpClient implements ClientInterface
                         $origin,
                     );
                     $h2->start($connectDeadline);
-                    $this->http2Pool->register($origin, $h2);
+                    $this->registerHttp2($origin, $h2);
+                    $slotReserved = false;
 
                     if (!$pending->isSettled()) {
                         $pending->resolve(null);
                     }
                 } catch (\Throwable $error) {
+                    if ($slotReserved) {
+                        $this->pool->releaseReservation($origin);
+                        $slotReserved = false;
+                    }
+
                     if ($connection !== null) {
                         $connection->close();
+                        $this->pool->discard($origin, $connection);
                     }
 
                     if (!$pending->isSettled()) {
@@ -607,7 +752,7 @@ final class HttpClient implements ClientInterface
             try {
                 return $this->sendHttp2Attempt($request, $body, $origin, $h2, $deadline);
             } catch (TransportException $error) {
-                $this->http2Pool->discard($origin, $h2);
+                $this->discardHttp2($origin, $h2);
 
                 if (
                     $isReused
@@ -623,7 +768,7 @@ final class HttpClient implements ClientInterface
 
                 throw $this->mapTransportException($error, $request);
             } catch (ProtocolException $error) {
-                $this->http2Pool->discard($origin, $h2);
+                $this->discardHttp2($origin, $h2);
 
                 throw new HttpClientException($error->getMessage(), 0, $error);
             }
@@ -641,12 +786,13 @@ final class HttpClient implements ClientInterface
 
         while (true) {
             $h2 = $this->http2Pool->acquire($origin);
+            $this->reconcileHttp2Slots();
 
             if ($h2 !== null) {
                 try {
                     return $this->sendHttp2Attempt($request, $body, $origin, $h2, $deadline);
                 } catch (TransportException $error) {
-                    $this->http2Pool->discard($origin, $h2);
+                    $this->discardHttp2($origin, $h2);
 
                     if (
                         !$retried
@@ -661,7 +807,7 @@ final class HttpClient implements ClientInterface
 
                     throw $this->mapTransportException($error, $request);
                 } catch (ProtocolException $error) {
-                    $this->http2Pool->discard($origin, $h2);
+                    $this->discardHttp2($origin, $h2);
 
                     throw new HttpClientException($error->getMessage(), 0, $error);
                 }
@@ -670,7 +816,7 @@ final class HttpClient implements ClientInterface
             $connection = $this->pool->acquire($origin);
 
             if ($connection !== null) {
-                return $this->sendHttp1Once($request, $body, $origin, $deadline, $connection);
+                return $this->sendHttp1Once($request, $body, $origin, $deadline, $connection, true);
             }
 
             $key = $origin->getKey();
@@ -689,94 +835,139 @@ final class HttpClient implements ClientInterface
 
             $pending = new Deferred($this->loop);
             $this->pendingConnections[$key] = $pending;
-            $connectDeadline = $this->connectDeadline($deadline);
             $connection = null;
             $h2 = null;
+            $slotReserved = false;
+            $reusedConnection = false;
+            $source = null;
 
             try {
-                $connection = Connection::connect(
-                    $origin,
-                    $this->options,
-                    $connectDeadline,
-                    $this->loop,
-                    $this->timeouts,
-                );
-                $connection->setHoldOpen(true);
-                $settingsPayload = Http2Connection::createLocalSettings($this->options)->toFrame()->payload;
-                $encodedSettings = rtrim(strtr(base64_encode($settingsPayload), '+/', '-_'), '=');
-                $length = $body->getLength();
-                $chunked = $length === null;
-                $serialized = RequestSerializer::buildHead(
-                    $request,
-                    $this->options,
-                    $length,
-                    $chunked,
-                    'Upgrade, HTTP2-Settings',
-                    'h2c',
-                    $encodedSettings,
-                    $origin,
-                );
-                $connection->writeAll($serialized->data, $deadline);
-                [$head, $bodyWritten] = $this->exchangeH2cUpgradeHead(
-                    $request,
-                    $connection,
-                    $body,
-                    $length,
-                    $chunked,
-                    $method,
-                    $deadline,
-                );
+                while (true) {
+                    $this->reconcileHttp2Slots();
 
-                if ($head->status === 101) {
-                    if (!$bodyWritten) {
-                        throw new ProtocolException('Server switched protocols before request body was fully sent');
+                    if ($this->pool->tryReserve($origin)) {
+                        $slotReserved = true;
+                        break;
                     }
 
-                    if (
-                        $head->version !== '1.1'
-                        || !self::hasHeaderToken($head->headers, 'upgrade', 'h2c')
-                        || !self::hasHeaderToken($head->headers, 'connection', 'upgrade')
-                    ) {
-                        throw new ProtocolException('Invalid HTTP/1.1 101 response for h2c upgrade');
+                    $this->pool->waitForAvailability($origin, $deadline);
+                    $this->reconcileHttp2Slots();
+                    $connection = $this->pool->acquire($origin);
+
+                    if ($connection !== null) {
+                        $reusedConnection = true;
+                        break;
+                    }
+                }
+
+                if ($reusedConnection) {
+                    if (!$pending->isSettled()) {
+                        $pending->resolve(null);
+                    }
+                } else {
+                    $connectDeadline = $this->connectDeadline($deadline);
+
+                    try {
+                        $connection = Connection::connect(
+                            $origin,
+                            $this->options,
+                            $connectDeadline,
+                            $this->loop,
+                            $this->timeouts,
+                            [],
+                            $this->resolver,
+                        );
+                    } catch (\Throwable $error) {
+                        $slotReserved = false;
+                        $this->pool->releaseReservation($origin);
+
+                        throw $error;
                     }
 
-                    $h2 = new Http2Connection(
-                        $connection,
+                    $connection->setHoldOpen(true);
+                    $settingsPayload = Http2Connection::createLocalSettings($this->options)->toFrame()->payload;
+                    $encodedSettings = rtrim(strtr(base64_encode($settingsPayload), '+/', '-_'), '=');
+                    $length = $body->getLength();
+                    $chunked = $length === null;
+                    $serialized = RequestSerializer::buildHead(
+                        $request,
                         $this->options,
-                        $this->loop,
-                        $this->dispatchPush(...),
+                        $length,
+                        $chunked,
+                        'Upgrade, HTTP2-Settings',
+                        'h2c',
+                        $encodedSettings,
                         $origin,
                     );
-                    $upgradeStream = $h2->beginUpgrade($request, $connectDeadline);
-                    $this->http2Pool->register($origin, $h2);
+                    $connection->writeAll($serialized->data, $deadline);
+                    [$head, $bodyWritten] = $this->exchangeH2cUpgradeHead(
+                        $request,
+                        $connection,
+                        $body,
+                        $length,
+                        $chunked,
+                        $method,
+                        $deadline,
+                    );
+
+                    if ($head->status === 101) {
+                        if (!$bodyWritten) {
+                            throw new ProtocolException('Server switched protocols before request body was fully sent');
+                        }
+
+                        if (
+                            $head->version !== '1.1'
+                            || !self::hasHeaderToken($head->headers, 'upgrade', 'h2c')
+                            || !self::hasHeaderToken($head->headers, 'connection', 'upgrade')
+                        ) {
+                            throw new ProtocolException('Invalid HTTP/1.1 101 response for h2c upgrade');
+                        }
+
+                        $h2 = new Http2Connection(
+                            $connection,
+                            $this->options,
+                            $this->loop,
+                            $this->dispatchPush(...),
+                            $origin,
+                        );
+                        $upgradeStream = $h2->beginUpgrade($request, $connectDeadline);
+                        $this->registerHttp2($origin, $h2);
+                        $slotReserved = false;
+
+                        if (!$pending->isSettled()) {
+                            $pending->resolve(null);
+                        }
+
+                        unset($this->pendingConnections[$key]);
+                        $response = $h2->awaitUpgradedResponse($upgradeStream, $deadline);
+
+                        return $this->buildHttp2Response($request, $origin, $h2, $response, $deadline);
+                    }
+
+                    $this->pool->trackReserved($connection, $origin);
+                    $slotReserved = false;
+                    $baseReusable = $bodyWritten && $this->canReuseHttp1Base($serialized, $head);
+                    $source = new Http1ResponseSource(
+                        $connection,
+                        $head,
+                        $this->options,
+                        $baseReusable,
+                        $this->pool,
+                        $origin,
+                    );
 
                     if (!$pending->isSettled()) {
                         $pending->resolve(null);
                     }
-
-                    unset($this->pendingConnections[$key]);
-                    $response = $h2->awaitUpgradedResponse($upgradeStream, $deadline);
-
-                    return $this->buildHttp2Response($request, $origin, $h2, $response, $deadline);
-                }
-
-                $this->pool->track($connection);
-                $baseReusable = $bodyWritten && $this->canReuseHttp1Base($serialized, $head);
-                $source = new Http1ResponseSource(
-                    $connection,
-                    $head,
-                    $this->options,
-                    $baseReusable,
-                    $this->pool,
-                    $origin,
-                );
-
-                if (!$pending->isSettled()) {
-                    $pending->resolve(null);
                 }
             } catch (\Throwable $error) {
+                if ($slotReserved) {
+                    $this->pool->releaseReservation($origin);
+                    $slotReserved = false;
+                }
+
                 if ($h2 !== null) {
-                    $this->http2Pool->discard($origin, $h2);
+                    $this->discardHttp2($origin, $h2);
                 } elseif ($connection !== null) {
                     $connection->close();
                     $this->pool->discard($origin, $connection);
@@ -789,6 +980,10 @@ final class HttpClient implements ClientInterface
                 $this->throwMappedConnectionError($error, $request);
             } finally {
                 unset($this->pendingConnections[$key]);
+            }
+
+            if ($reusedConnection) {
+                return $this->sendHttp1Once($request, $body, $origin, $deadline, $connection, true);
             }
 
             return $this->buildResponseFromSource(
@@ -918,7 +1113,7 @@ final class HttpClient implements ClientInterface
                 $deadline,
             );
         } catch (\Throwable $error) {
-            $this->http2Pool->discard($origin, $connection);
+            $this->discardHttp2($origin, $connection);
 
             throw $error;
         }
@@ -931,18 +1126,18 @@ final class HttpClient implements ClientInterface
                     $result = $result->withBody(new Stream($bodyStream->getContents()));
                 }
             } catch (\Throwable $error) {
-                $this->http2Pool->discard($origin, $connection);
+                $this->discardHttp2($origin, $connection);
 
                 throw $error;
             }
 
-            $this->http2Pool->discard($origin, $connection);
+            $this->discardHttp2($origin, $connection);
 
             return $result;
         }
 
         if ($connection->isClosed()) {
-            $this->http2Pool->discard($origin, $connection);
+            $this->discardHttp2($origin, $connection);
         } else {
             $this->http2Pool->touch($origin, $connection);
         }

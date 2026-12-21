@@ -27,7 +27,7 @@ readonly class OAuth2Options
         public bool $enableRefreshRotation = true,
         public ?array $allowedScopes = null,
         ?Closure $clock = null,
-        public bool $allowPlainPkce = true,
+        public bool $allowPlainPkce = false,
         public ?JwtManager $jwtManager = null,
         public ?string $jwtAlgorithm = null,
         public ?array $introspectionClients = null,

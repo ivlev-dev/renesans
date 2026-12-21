@@ -76,7 +76,8 @@ final class SessionManager
             return $this->createSession($now);
         }
 
-        $idleExpired = $now - $session->getLastActivityAt() >= $this->options->idleTimeout;
+        $idleExpired = !$this->store instanceof SessionStoreTouchInterface
+            && $now - $session->getLastActivityAt() >= $this->options->idleTimeout;
         $absoluteExpired = $now - $session->getCreatedAt() >= $this->options->absoluteTimeout;
 
         if ($idleExpired || $absoluteExpired) {
@@ -126,10 +127,32 @@ final class SessionManager
         }
 
         $needsCookie = $session->requiresCookie();
-        $session->ageFlash();
-        $session->touch($now);
         $ttl = max(1, min($this->options->idleTimeout, $absoluteRemaining));
-        $this->store->write($session->id(), $session->toStorage(), $ttl);
+        $payloadChanged = $session->isNew() || $session->isDirty();
+        $session->ageFlash();
+        $payloadChanged = $payloadChanged || $session->isDirty();
+        $session->touchActivity($now);
+
+        if (!$payloadChanged && $this->store instanceof SessionStoreTouchInterface) {
+            $touched = $this->store->touch($session->id(), $ttl, $now);
+
+            if ($touched) {
+                $session->markPersisted($now);
+
+                if (!$needsCookie) {
+                    return null;
+                }
+
+                return $this->buildSessionCookie($session->id(), $now);
+            }
+
+            $payloadChanged = true;
+        }
+
+        if ($payloadChanged || !$this->store instanceof SessionStoreTouchInterface) {
+            $this->store->write($session->id(), $session->toStorage(), $ttl);
+        }
+
         $session->markPersisted($now);
 
         if (!$needsCookie) {

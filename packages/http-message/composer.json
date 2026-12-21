@@ -2,8 +2,7 @@
     "name": "renesans/http-message",
     "description": "Renesans PSR-7 and PSR-17 HTTP message implementation",
     "type": "library",
-    "license": "proprietary",
-    "version": "0.1.0",
+    "license": "MIT",
     "require": {
         "php": "^8.6",
         "psr/http-factory": "^1.1",

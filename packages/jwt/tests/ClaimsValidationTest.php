@@ -16,11 +16,13 @@ use Renesans\Jwt\Key\HmacKey;
 final class ClaimsValidationTest extends TestCase
 {
     private const NOW = 1_700_000_000;
+    private const EXP = self::NOW + 3600;
+    private const SECRET = '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
 
     #[Test]
     public function rejectsInvalidAudienceListEvenWhenExpectedAudienceIsString(): void
     {
-        $token = $this->manager()->issue(['sub' => 'u', 'aud' => ['api-a', 123]]);
+        $token = $this->manager()->issue(['sub' => 'u', 'aud' => ['api-a', 123], 'exp' => self::EXP]);
         $expected = $this->manager(self::NOW, new JwtOptions(audience: 'api-a'));
 
         $this->expectException(InvalidClaimException::class);
@@ -28,11 +30,25 @@ final class ClaimsValidationTest extends TestCase
     }
 
     #[Test]
-    public function acceptsTokenWithoutExpirationByDefault(): void
+    public function rejectsTokenWithoutExpirationByDefault(): void
     {
         $manager = $this->manager();
-        $jwt = $manager->validate($manager->issue(['sub' => 'u']));
-        self::assertSame('u', $jwt->getSubject());
+        $token = $manager->issue(['sub' => 'u']);
+
+        $this->expectException(InvalidClaimException::class);
+        $manager->validate($token);
+    }
+
+    #[Test]
+    public function allowsMissingExpirationOnlyWhenExplicitlyDisabled(): void
+    {
+        $token = $this->manager()->issue(['sub' => 'u']);
+
+        $allowedByOptions = $this->manager(self::NOW, new JwtOptions(requireExpiration: false));
+        self::assertSame('u', $allowedByOptions->validate($token)->getSubject());
+
+        $allowedPerCall = $this->manager()->validate($token, new JwtValidationOptions(requireExpiration: false));
+        self::assertSame('u', $allowedPerCall->getSubject());
     }
 
     #[Test]
@@ -67,7 +83,7 @@ final class ClaimsValidationTest extends TestCase
     #[Test]
     public function rejectsNotBeforeInFuture(): void
     {
-        $token = $this->manager()->issue(['sub' => 'u', 'nbf' => self::NOW + 10]);
+        $token = $this->manager()->issue(['sub' => 'u', 'nbf' => self::NOW + 10, 'exp' => self::EXP]);
 
         $this->expectException(InvalidClaimException::class);
         $this->manager(self::NOW + 9)->validate($token);
@@ -76,7 +92,7 @@ final class ClaimsValidationTest extends TestCase
     #[Test]
     public function acceptsNotBeforeWithLeewayAndAtBoundary(): void
     {
-        $token = $this->manager()->issue(['sub' => 'u', 'nbf' => self::NOW + 10]);
+        $token = $this->manager()->issue(['sub' => 'u', 'nbf' => self::NOW + 10, 'exp' => self::EXP]);
 
         self::assertSame('u', $this->manager(self::NOW + 10)->validate($token)->getSubject());
         self::assertSame('u', $this->manager(self::NOW + 5, new JwtOptions(leeway: 5))->validate($token)->getSubject());
@@ -85,7 +101,7 @@ final class ClaimsValidationTest extends TestCase
     #[Test]
     public function rejectsIssuedAtInFuture(): void
     {
-        $token = $this->manager()->issue(['sub' => 'u', 'iat' => self::NOW + 10]);
+        $token = $this->manager()->issue(['sub' => 'u', 'iat' => self::NOW + 10, 'exp' => self::EXP]);
 
         $this->expectException(InvalidClaimException::class);
         $this->manager(self::NOW + 9)->validate($token);
@@ -94,7 +110,7 @@ final class ClaimsValidationTest extends TestCase
     #[Test]
     public function acceptsIssuedAtWithLeewayAndAllowsDisablingCheck(): void
     {
-        $token = $this->manager()->issue(['sub' => 'u', 'iat' => self::NOW + 10]);
+        $token = $this->manager()->issue(['sub' => 'u', 'iat' => self::NOW + 10, 'exp' => self::EXP]);
 
         self::assertSame('u', $this->manager(self::NOW + 5, new JwtOptions(leeway: 5))->validate($token)->getSubject());
         self::assertSame('u', $this->manager(self::NOW)->validate($token, new JwtValidationOptions(validateIat: false))->getSubject());
@@ -104,7 +120,8 @@ final class ClaimsValidationTest extends TestCase
     public function rejectsNonIntegerTimeClaims(): void
     {
         foreach (['exp' => 'tomorrow', 'nbf' => 'now', 'iat' => 1.5] as $claim => $value) {
-            $token = $this->manager()->issue(['sub' => 'u', $claim => $value]);
+            $claims = ['sub' => 'u', 'exp' => self::EXP, $claim => $value];
+            $token = $this->manager()->issue($claims);
 
             try {
                 $this->manager()->validate($token);
@@ -118,7 +135,7 @@ final class ClaimsValidationTest extends TestCase
     #[Test]
     public function validatesIssuerAgainstStringAndList(): void
     {
-        $token = $this->manager()->issue(['sub' => 'u', 'iss' => 'issuer-a']);
+        $token = $this->manager()->issue(['sub' => 'u', 'iss' => 'issuer-a', 'exp' => self::EXP]);
 
         self::assertSame('u', $this->manager(self::NOW, new JwtOptions(issuer: 'issuer-a'))->validate($token)->getSubject());
         self::assertSame('u', $this->manager(self::NOW, new JwtOptions(issuer: ['issuer-a', 'issuer-b']))->validate($token)->getSubject());
@@ -134,14 +151,14 @@ final class ClaimsValidationTest extends TestCase
         $manager = $this->manager(self::NOW, new JwtOptions(issuer: 'issuer-a'));
 
         try {
-            $manager->validate($this->manager()->issue(['sub' => 'u']));
+            $manager->validate($this->manager()->issue(['sub' => 'u', 'exp' => self::EXP]));
             self::fail('Expected missing issuer rejection');
         } catch (InvalidClaimException) {
             self::addToAssertionCount(1);
         }
 
         try {
-            $manager->validate($this->manager()->issue(['sub' => 'u', 'iss' => 123]));
+            $manager->validate($this->manager()->issue(['sub' => 'u', 'iss' => 123, 'exp' => self::EXP]));
             self::fail('Expected non-string issuer rejection');
         } catch (InvalidClaimException) {
             self::addToAssertionCount(1);
@@ -151,8 +168,8 @@ final class ClaimsValidationTest extends TestCase
     #[Test]
     public function validatesAudienceStringAndListIntersection(): void
     {
-        $stringToken = $this->manager()->issue(['sub' => 'u', 'aud' => 'api-a']);
-        $listToken = $this->manager()->issue(['sub' => 'u', 'aud' => ['api-a', 'api-b']]);
+        $stringToken = $this->manager()->issue(['sub' => 'u', 'aud' => 'api-a', 'exp' => self::EXP]);
+        $listToken = $this->manager()->issue(['sub' => 'u', 'aud' => ['api-a', 'api-b'], 'exp' => self::EXP]);
 
         self::assertSame(['api-a'], $this->manager()->validate($stringToken)->getAudience());
         self::assertSame(['api-a', 'api-b'], $this->manager()->validate($listToken)->getAudience());
@@ -165,7 +182,7 @@ final class ClaimsValidationTest extends TestCase
     public function rejectsInvalidAudience(): void
     {
         $manager = $this->manager(self::NOW, new JwtOptions(audience: 'api-a'));
-        $token = $this->manager()->issue(['sub' => 'u', 'aud' => 'api-b']);
+        $token = $this->manager()->issue(['sub' => 'u', 'aud' => 'api-b', 'exp' => self::EXP]);
 
         try {
             $manager->validate($token);
@@ -175,21 +192,21 @@ final class ClaimsValidationTest extends TestCase
         }
 
         try {
-            $manager->validate($this->manager()->issue(['sub' => 'u']));
+            $manager->validate($this->manager()->issue(['sub' => 'u', 'exp' => self::EXP]));
             self::fail('Expected missing audience');
         } catch (InvalidClaimException) {
             self::addToAssertionCount(1);
         }
 
         try {
-            $this->manager()->validate($this->manager()->issue(['sub' => 'u', 'aud' => 100]));
+            $this->manager()->validate($this->manager()->issue(['sub' => 'u', 'aud' => 100, 'exp' => self::EXP]));
             self::fail('Expected invalid audience type');
         } catch (InvalidClaimException) {
             self::addToAssertionCount(1);
         }
 
         try {
-            $this->manager()->validate($this->manager()->issue(['sub' => 'u', 'aud' => ['ok', 5]]));
+            $this->manager()->validate($this->manager()->issue(['sub' => 'u', 'aud' => ['ok', 5], 'exp' => self::EXP]));
             self::fail('Expected invalid audience list item');
         } catch (InvalidClaimException) {
             self::addToAssertionCount(1);
@@ -200,7 +217,7 @@ final class ClaimsValidationTest extends TestCase
     public function validatesSubAndJtiTypes(): void
     {
         foreach (['sub' => 123, 'jti' => ['id']] as $claim => $value) {
-            $token = $this->manager()->issue(['sub' => 'u', $claim => $value]);
+            $token = $this->manager()->issue(['sub' => 'u', 'exp' => self::EXP, $claim => $value]);
 
             try {
                 $this->manager()->validate($token);
@@ -215,23 +232,26 @@ final class ClaimsValidationTest extends TestCase
     public function validatesRequiredClaims(): void
     {
         $manager = $this->manager(self::NOW, new JwtOptions(requiredClaims: ['sub', 'jti']));
-        $complete = $this->manager()->issue(['sub' => 'u', 'jti' => 'id-1']);
+        $complete = $this->manager()->issue(['sub' => 'u', 'jti' => 'id-1', 'exp' => self::EXP]);
         self::assertSame('id-1', $manager->validate($complete)->getId());
 
         try {
-            $manager->validate($this->manager()->issue(['sub' => 'u']));
+            $manager->validate($this->manager()->issue(['sub' => 'u', 'exp' => self::EXP]));
             self::fail('Expected missing required claim');
         } catch (InvalidClaimException) {
             self::addToAssertionCount(1);
         }
 
-        self::assertSame('u', $this->manager()->validate($this->manager()->issue(['sub' => 'u']), new JwtValidationOptions(requiredClaims: ['sub']))->getSubject());
+        self::assertSame('u', $this->manager()->validate(
+            $this->manager()->issue(['sub' => 'u', 'exp' => self::EXP]),
+            new JwtValidationOptions(requiredClaims: ['sub']),
+        )->getSubject());
     }
 
     #[Test]
     public function perCallOptionsOverrideIssuerAndAudience(): void
     {
-        $token = $this->manager()->issue(['sub' => 'u', 'iss' => 'iss-b', 'aud' => 'aud-b']);
+        $token = $this->manager()->issue(['sub' => 'u', 'iss' => 'iss-b', 'aud' => 'aud-b', 'exp' => self::EXP]);
         $manager = $this->manager(self::NOW, new JwtOptions(issuer: 'iss-a', audience: 'aud-a'));
 
         $jwt = $manager->validate($token, new JwtValidationOptions(issuer: 'iss-b', audience: 'aud-b'));
@@ -257,7 +277,7 @@ final class ClaimsValidationTest extends TestCase
 
     private function manager(int $now = self::NOW, ?JwtOptions $options = null): JwtManager
     {
-        $options ??= new JwtOptions(clock: static fn(): int => $now);
+        $options ??= new JwtOptions(clock: static fn (): int => $now);
         $options = new JwtOptions(
             leeway: $options->leeway,
             issuer: $options->issuer,
@@ -265,9 +285,10 @@ final class ClaimsValidationTest extends TestCase
             requiredClaims: $options->requiredClaims,
             algorithm: $options->algorithm,
             typ: $options->typ,
-            clock: static fn(): int => $now,
+            clock: static fn (): int => $now,
+            requireExpiration: $options->requireExpiration,
         );
 
-        return new JwtManager(new HmacKey('secret', 'kid-1'), $options);
+        return new JwtManager(new HmacKey(self::SECRET, 'kid-1'), $options);
     }
 }

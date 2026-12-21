@@ -2,8 +2,7 @@
     "name": "renesans/http",
     "description": "Renesans coroutine HTTP/1.1 server with PSR-15 middleware, router and static files",
     "type": "library",
-    "license": "proprietary",
-    "version": "0.1.0",
+    "license": "MIT",
     "require": {
         "php": "^8.6",
         "psr/http-message": "^2.0",
@@ -13,6 +12,7 @@
         "renesans/event-loop": "^0.1.0",
         "renesans/http-message": "^0.1.0",
         "renesans/http2": "^0.1.0",
+        "renesans/redis": "^0.1.0",
         "renesans/server": "^0.1.0"
     },
     "autoload": {
@@ -24,5 +24,8 @@
         "psr-4": {
             "Renesans\\Http\\Tests\\": "tests/"
         }
+    },
+    "suggest": {
+        "renesans/observability": "HtmlErrorRenderer извлекает trace_id из атрибутов Span/SpanContext по строковым именам классов (опционально)"
     }
 }

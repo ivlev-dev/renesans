@@ -20,10 +20,10 @@ use Renesans\OAuth2\Server\Tests\Support\RecordingHandler;
 
 final class JwtAccessTokenTest extends OAuthTestCase
 {
-    private function jwtOptions(?string $secret = 'jwt-secret'): ServerOptions
+    private function jwtOptions(?string $secret = 'jwt-access-token-secret-0123456789abcdef'): ServerOptions
     {
         $manager = new JwtManager(
-            new HmacKey($secret ?? 'jwt-secret'),
+            new HmacKey($secret ?? 'jwt-access-token-secret-0123456789abcdef'),
             new JwtOptions(clock: $this->clock(), issuer: 'https://auth.example.com'),
         );
 
@@ -117,7 +117,7 @@ final class JwtAccessTokenTest extends OAuthTestCase
         self::assertSame('invalid_token', $this->decodeJson($tamperedResponse)['error']);
 
         $foreign = new JwtManager(
-            new HmacKey('other-secret'),
+            new HmacKey('foreign-access-token-secret-0123456789abcdef'),
             new JwtOptions(clock: $this->clock(), issuer: 'https://auth.example.com'),
         );
         $foreignToken = $foreign->issue([

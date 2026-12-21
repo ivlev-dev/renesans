@@ -7,6 +7,7 @@ namespace Renesans\Database\Tests;
 require_once __DIR__ . '/DatabaseTestCase.php';
 
 use PHPUnit\Framework\Attributes\Test;
+use Renesans\Coroutine\Deferred;
 use Renesans\Coroutine\Future;
 use Renesans\Database\ConnectionOptions;
 use Renesans\Database\ConnectionPool;
@@ -87,6 +88,72 @@ final class ConnectionPoolTest extends DatabaseTestCase
         self::assertSame('id-1', $pool->lastInsertId());
         self::assertSame('id-1', $result->lastInsertId());
         self::assertSame('fake', $pool->getDriverName());
+    }
+
+    #[Test]
+    public function itIsolatesLastInsertIdPerCoroutine(): void
+    {
+        $pool = $this->createPool(new PoolOptions(maxConnections: 2));
+        $firstStarted = new Deferred($this->loop);
+        $secondExecuted = new Deferred($this->loop);
+
+        $this->driver->onConnection = static function (FakeConnection $connection) use (
+            $firstStarted,
+            $secondExecuted,
+        ): void {
+            $connection->onExecute = static function (FakeConnection $conn, string $sql) use (
+                $firstStarted,
+                $secondExecuted,
+            ): void {
+                if ($sql !== 'insert into a values (1)') {
+                    $secondExecuted->resolve();
+
+                    return;
+                }
+
+                $firstStarted->resolve();
+                $secondExecuted->getFuture()->await();
+            };
+        };
+
+        $first = async(static function () use ($pool): array {
+            $result = $pool->execute('insert into a values (1)');
+
+            return [$result->lastInsertId(), $pool->lastInsertId()];
+        });
+        $second = async(static function () use ($pool, $firstStarted): array {
+            $firstStarted->getFuture()->await();
+
+            $result = $pool->execute('insert into b values (2)');
+
+            return [$result->lastInsertId(), $pool->lastInsertId()];
+        });
+
+        [$firstIds, $secondIds] = $this->awaitFuture(Future::all([$first, $second]));
+
+        self::assertSame(['id-1', 'id-1'], $firstIds);
+        self::assertSame(['id-2', 'id-2'], $secondIds);
+        self::assertSame(2, $this->driver->connectCalls);
+        self::assertSame(2, $pool->stats()['idle']);
+    }
+
+    #[Test]
+    public function itDoesNotLeakLastInsertIdBetweenCoroutinesAndKeepsOutsideFallback(): void
+    {
+        $pool = $this->createPool();
+
+        $this->runInCoroutine(static function () use ($pool): void {
+            $result = $pool->execute('insert into t values (1)');
+
+            self::assertSame('id-1', $result->lastInsertId());
+            self::assertSame('id-1', $pool->lastInsertId());
+        });
+
+        self::assertSame('id-1', $pool->lastInsertId());
+
+        $this->runInCoroutine(static function () use ($pool): void {
+            self::assertNull($pool->lastInsertId());
+        });
     }
 
     #[Test]

@@ -6,7 +6,6 @@ namespace Renesans\Validation\Attribute;
 
 use Attribute;
 use Renesans\Validation\ConstraintInterface;
-use Renesans\Validation\Internal\MessageFormatter;
 use Renesans\Validation\ValidationContext;
 
 #[Attribute(Attribute::TARGET_PROPERTY | Attribute::IS_REPEATABLE)]
@@ -41,9 +40,13 @@ final readonly class Email implements ConstraintInterface
             }
         }
 
-        $message = MessageFormatter::format($this->message ?? 'This value is not a valid email address.', [
-            'value' => $value,
-        ]);
+        $message = $context->message(
+            'email',
+            $this->message,
+            'This value is not a valid email address.',
+            ['value' => $value],
+            $path,
+        );
         $context->addViolation($path, $message, 'email', $value, self::class);
     }
 }

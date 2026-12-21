@@ -11,6 +11,8 @@ use Throwable;
 
 final class ValueNormalizer
 {
+    public const REDACTED = '[REDACTED]';
+
     private const MAX_DEPTH = 64;
 
     /**
@@ -33,6 +35,12 @@ final class ValueNormalizer
             $result = [];
 
             foreach ($value as $key => $item) {
+                if (is_string($key) && self::isSensitiveKey($key)) {
+                    $result[$key] = self::REDACTED;
+
+                    continue;
+                }
+
                 $result[$key] = self::normalize($item, $seen, $depth + 1);
             }
 
@@ -80,15 +88,6 @@ final class ValueNormalizer
 
     public static function encode(mixed $value): string
     {
-        if (self::canEncodeDirectly($value)) {
-            $encoded = json_encode(
-                $value,
-                JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_PARTIAL_OUTPUT_ON_ERROR,
-            );
-
-            return $encoded === false ? '' : $encoded;
-        }
-
         $seen = [];
         $normalized = self::normalize($value, $seen);
         $encoded = json_encode(
@@ -103,22 +102,63 @@ final class ValueNormalizer
         return $encoded;
     }
 
-    private static function canEncodeDirectly(mixed $value, int $depth = 0): bool
+    public static function isSensitiveKey(string $key): bool
     {
-        if ($depth > self::MAX_DEPTH) {
+        $normalized = strtolower(str_replace(['-', ' '], '_', $key));
+
+        if ($normalized === '') {
             return false;
         }
 
-        if (is_array($value)) {
-            foreach ($value as $item) {
-                if (!self::canEncodeDirectly($item, $depth + 1)) {
-                    return false;
-                }
+        foreach ([
+            'password',
+            'passwd',
+            'passphrase',
+            'passcode',
+            'secret',
+            'token',
+            'authorization',
+            'cookie',
+            'credential',
+            'apikey',
+            'private_key',
+            'privatekey',
+            'access_key',
+            'accesskey',
+            'session_id',
+            'sessionid',
+            'client_key',
+            'signing_key',
+            'encryption_key',
+            'master_key',
+        ] as $sensitive) {
+            if (str_contains($normalized, $sensitive)) {
+                return true;
             }
+        }
 
+        if (in_array($normalized, [
+            'pwd',
+            'pass',
+            'auth',
+            'key',
+            'jwt',
+            'bearer',
+            'pin',
+            'cvv',
+            'cvc',
+        ], true)) {
             return true;
         }
 
-        return !is_object($value) && !is_resource($value);
+        if (preg_match('/(?:^|_)(?:api|access|secret|private|signing|session|master|encryption|auth|hmac|client|app|consumer)_?key(?:$|_)/', $normalized) === 1) {
+            return true;
+        }
+
+        if (preg_match('/(?:^|_)(?:pwd|pass|auth)(?:$|_)/', $normalized) === 1) {
+            return true;
+        }
+
+        return false;
     }
 }

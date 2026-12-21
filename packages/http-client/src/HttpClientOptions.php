@@ -44,10 +44,33 @@ final class HttpClientOptions
         public readonly int $responseBufferThreshold = 8192,
         public readonly bool $http2Push = false,
         public readonly ?string $acceptEncoding = null,
+        public readonly int $maxConnectionsPerOrigin = 64,
+        public readonly int $maxConnectionsTotal = 256,
+        public readonly float $idleSweepInterval = 10.0,
+        public readonly bool $asyncDns = true,
+        public readonly ?string $dnsNameserver = null,
+        public readonly float $dnsTimeout = 2.0,
     ) {
         self::validateTimeout($this->connectTimeout, 'Connect timeout');
         self::validateTimeout($this->requestTimeout, 'Request timeout');
         self::validateTimeout($this->idleTimeout, 'Idle timeout');
+        self::validateTimeout($this->idleSweepInterval, 'Idle sweep interval');
+
+        if (($this->dnsTimeout <= 0.0) || !is_finite($this->dnsTimeout)) {
+            throw new InvalidArgumentException('DNS timeout must be a positive finite number');
+        }
+
+        if ($this->dnsNameserver !== null && trim($this->dnsNameserver) === '') {
+            throw new InvalidArgumentException('DNS nameserver must not be empty');
+        }
+
+        if ($this->maxConnectionsPerOrigin < 0) {
+            throw new InvalidArgumentException('Max connections per origin must not be negative');
+        }
+
+        if ($this->maxConnectionsTotal < 0) {
+            throw new InvalidArgumentException('Max total connections must not be negative');
+        }
 
         if ($this->maxRedirects < 0) {
             throw new InvalidArgumentException('Max redirects must not be negative');

@@ -7,7 +7,7 @@ namespace Renesans\Validation\Attribute;
 use Attribute;
 use InvalidArgumentException;
 use Renesans\Validation\ConstraintInterface;
-use Renesans\Validation\Internal\MessageFormatter;
+use Renesans\Validation\Internal\Path;
 use Renesans\Validation\ValidationContext;
 
 #[Attribute(Attribute::TARGET_PROPERTY | Attribute::IS_REPEATABLE)]
@@ -15,6 +15,8 @@ final readonly class Each implements ConstraintInterface
 {
     /** @var list<ConstraintInterface> */
     private array $activeConstraints;
+
+    private bool $validateNested;
 
     /**
      * @param array<int, mixed> $constraints
@@ -28,18 +30,24 @@ final readonly class Each implements ConstraintInterface
         }
 
         $active = [];
+        $validateNested = false;
 
         foreach ($constraints as $constraint) {
             if (!$constraint instanceof ConstraintInterface) {
                 throw new InvalidArgumentException('Each constraints must implement ConstraintInterface');
             }
 
-            if (!$constraint instanceof Valid) {
-                $active[] = $constraint;
+            if ($constraint instanceof Valid) {
+                $validateNested = true;
+
+                continue;
             }
+
+            $active[] = $constraint;
         }
 
         $this->activeConstraints = $active;
+        $this->validateNested = $validateNested;
     }
 
     public function validate(mixed $value, string $path, ValidationContext $context): void
@@ -49,18 +57,26 @@ final readonly class Each implements ConstraintInterface
         }
 
         if (!is_iterable($value)) {
-            $message = MessageFormatter::format($this->message ?? 'This value must be iterable.', [
-                'value' => $value,
-            ]);
+            $message = $context->message(
+                'each',
+                $this->message,
+                'This value must be iterable.',
+                ['value' => $value],
+                $path,
+            );
             $context->addViolation($path, $message, 'each', $value, self::class);
 
             return;
         }
 
         foreach ($value as $key => $item) {
-            $elementPath = $path . '[' . (is_scalar($key) ? (string) $key : '') . ']';
+            $elementPath = Path::append($path, $key);
             foreach ($this->activeConstraints as $constraint) {
                 $constraint->validate($item, $elementPath, $context);
+            }
+
+            if ($this->validateNested) {
+                $context->validateNested($item, $elementPath);
             }
         }
     }

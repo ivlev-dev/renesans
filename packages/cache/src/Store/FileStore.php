@@ -5,24 +5,35 @@ declare(strict_types=1);
 namespace Renesans\Cache\Store;
 
 use Renesans\Cache\Exception\CacheException;
+use Renesans\Cache\Internal\ValueSerializer;
 
-final class FileStore implements StoreInterface
+final class FileStore implements BatchStoreInterface
 {
+    private const DIRECTORY_MODE = 0700;
+
+    private const FILE_MODE = 0600;
+
     private readonly string $directory;
 
     private readonly string $namespaceHash;
 
     private readonly string $extension;
 
+    private readonly ValueSerializer $serializer;
+
     private const MAX_CACHED_PATHS = 512;
 
     /** @var array<string, string> */
     private array $paths = [];
 
+    /**
+     * @param array<array-key, mixed> $allowedClasses
+     */
     public function __construct(
         string $directory,
         string $namespace = 'renesans',
         string $extension = '.cache',
+        array $allowedClasses = [],
     ) {
         $normalized = rtrim($directory, '/\\');
 
@@ -33,6 +44,7 @@ final class FileStore implements StoreInterface
         $this->directory = $normalized;
         $this->namespaceHash = hash('sha256', $namespace);
         $this->extension = $extension;
+        $this->serializer = new ValueSerializer($allowedClasses);
 
         $this->ensureDirectory();
     }
@@ -50,9 +62,10 @@ final class FileStore implements StoreInterface
             throw new CacheException(sprintf('Unable to read cache file: %s', $path));
         }
 
-        $data = @unserialize($contents, ['allowed_classes' => true]);
+        $decoded = $this->serializer->decode($contents);
+        $data = $decoded['value'];
 
-        if (!self::isValidPayload($data)) {
+        if (!$decoded['valid'] || !self::isValidPayload($data)) {
             @unlink($path);
 
             return null;
@@ -82,10 +95,12 @@ final class FileStore implements StoreInterface
         }
 
         try {
-            $contents = serialize([
+            $contents = $this->serializer->encode([
                 'expiresAt' => $expiresAt,
                 'value' => $value,
             ]);
+        } catch (CacheException $error) {
+            throw $error;
         } catch (\Throwable $error) {
             throw new CacheException('Unable to serialize cache value', 0, $error);
         }
@@ -97,6 +112,8 @@ final class FileStore implements StoreInterface
             if (@file_put_contents($temporary, $contents) !== strlen($contents)) {
                 throw new CacheException(sprintf('Unable to write cache file: %s', $temporary));
             }
+
+            @chmod($temporary, self::FILE_MODE);
 
             if (!@rename($temporary, $path)) {
                 throw new CacheException(sprintf('Unable to move cache file into place: %s', $path));
@@ -127,6 +144,51 @@ final class FileStore implements StoreInterface
         }
 
         return true;
+    }
+
+    /**
+     * @param list<string> $keys
+     * @return array<string, CacheEntry>
+     */
+    public function getMany(array $keys): array
+    {
+        $entries = [];
+
+        foreach ($keys as $key) {
+            $entry = $this->get($key);
+
+            if ($entry !== null) {
+                $entries[$key] = $entry;
+            }
+        }
+
+        return $entries;
+    }
+
+    /**
+     * @param array<string, CacheEntry> $entries
+     */
+    public function setMany(array $entries): void
+    {
+        foreach ($entries as $key => $entry) {
+            $this->set($key, $entry->value, $entry->expiresAt);
+        }
+    }
+
+    /**
+     * @param list<string> $keys
+     */
+    public function deleteMany(array $keys): bool
+    {
+        $success = true;
+
+        foreach ($keys as $key) {
+            if (!$this->delete($key)) {
+                $success = false;
+            }
+        }
+
+        return $success;
     }
 
     public function clear(): bool
@@ -182,7 +244,7 @@ final class FileStore implements StoreInterface
     private function ensureDirectory(bool $validateWritable = true): void
     {
         if (!is_dir($this->directory)) {
-            if (!@mkdir($this->directory, 0777, true) && !is_dir($this->directory)) {
+            if (!@mkdir($this->directory, self::DIRECTORY_MODE, true) && !is_dir($this->directory)) {
                 throw new CacheException(sprintf('Unable to create cache directory: %s', $this->directory));
             }
         }
@@ -202,6 +264,9 @@ final class FileStore implements StoreInterface
         }
     }
 
+    /**
+     * @phpstan-assert-if-true array{expiresAt: float|int|null, value: mixed} $data
+     */
     private static function isValidPayload(mixed $data): bool
     {
         if (!is_array($data)) {

@@ -8,7 +8,11 @@ use InvalidArgumentException;
 
 final class SessionCodec
 {
+    public const int ENVELOPE_HEADER_LENGTH = 46;
+
     private const int MAX_DEPTH = 64;
+
+    private const string ENVELOPE_PREFIX = 'v2:';
 
     public static function assertSerializable(mixed $value, int $depth = 0): void
     {
@@ -110,21 +114,73 @@ final class SessionCodec
      */
     public static function encodeEnvelope(array $data, int $expiresAt): string
     {
-        $normalized = self::normalize([
-            'expiresAt' => $expiresAt,
-            'data' => $data,
-        ], 0);
+        $activity = $data['lastActivityAt'] ?? null;
+        $hasLastActivity = is_int($activity);
+        $encoded = self::encode($data);
 
-        try {
-            $json = json_encode(
-                $normalized,
-                JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE,
-            );
-        } catch (\JsonException $error) {
-            throw new InvalidArgumentException('Unable to encode session data', 0, $error);
+        return self::buildEnvelopeHeader(
+            $expiresAt,
+            $hasLastActivity,
+            $hasLastActivity ? $activity : 0,
+        ) . $encoded;
+    }
+
+    public static function buildEnvelopeHeader(int $expiresAt, bool $hasLastActivity, int $lastActivityAt): string
+    {
+        return self::ENVELOPE_PREFIX
+            . sprintf('%020d', $expiresAt)
+            . ':'
+            . ($hasLastActivity ? '1' : '0')
+            . sprintf('%020d', $lastActivityAt)
+            . ':';
+    }
+
+    /**
+     * @return array{expiresAt: int, hasLastActivity: bool, lastActivityAt: int}|null
+     */
+    public static function parseEnvelopeHeader(string $header): ?array
+    {
+        if (
+            strlen($header) !== self::ENVELOPE_HEADER_LENGTH
+            || !str_starts_with($header, self::ENVELOPE_PREFIX)
+            || $header[23] !== ':'
+            || $header[45] !== ':'
+        ) {
+            return null;
         }
 
-        return base64_encode($json);
+        $expiresRaw = substr($header, 3, 20);
+        $flag = $header[24];
+        $activityRaw = substr($header, 25, 20);
+
+        if (
+            ($flag !== '0' && $flag !== '1')
+            || preg_match('/^\d{20}$/', $expiresRaw) !== 1
+            || preg_match('/^\d{20}$/', $activityRaw) !== 1
+        ) {
+            return null;
+        }
+
+        return [
+            'expiresAt' => (int) $expiresRaw,
+            'hasLastActivity' => $flag === '1',
+            'lastActivityAt' => (int) $activityRaw,
+        ];
+    }
+
+    public static function updateEnvelopeHeader(string $header, int $expiresAt, ?int $lastActivityAt): ?string
+    {
+        $meta = self::parseEnvelopeHeader($header);
+
+        if ($meta === null) {
+            return null;
+        }
+
+        $activity = $meta['hasLastActivity']
+            ? ($lastActivityAt ?? $meta['lastActivityAt'])
+            : $meta['lastActivityAt'];
+
+        return self::buildEnvelopeHeader($expiresAt, $meta['hasLastActivity'], $activity);
     }
 
     /**
@@ -136,14 +192,41 @@ final class SessionCodec
             return null;
         }
 
-        $json = base64_decode($encoded, true);
+        if (str_starts_with($encoded, self::ENVELOPE_PREFIX)) {
+            if (strlen($encoded) < self::ENVELOPE_HEADER_LENGTH) {
+                return null;
+            }
 
-        if ($json === false || $json === '') {
+            $meta = self::parseEnvelopeHeader(substr($encoded, 0, self::ENVELOPE_HEADER_LENGTH));
+
+            if ($meta === null) {
+                return null;
+            }
+
+            $data = self::decode(substr($encoded, self::ENVELOPE_HEADER_LENGTH));
+
+            if ($data === null) {
+                return null;
+            }
+
+            if ($meta['hasLastActivity']) {
+                $data['lastActivityAt'] = $meta['lastActivityAt'];
+            }
+
+            return [
+                'expiresAt' => $meta['expiresAt'],
+                'data' => $data,
+            ];
+        }
+
+        $encoded = base64_decode($encoded, true);
+
+        if ($encoded === false || $encoded === '') {
             return null;
         }
 
         try {
-            $decoded = json_decode($json, true, 512, JSON_THROW_ON_ERROR);
+            $decoded = json_decode($encoded, true, 512, JSON_THROW_ON_ERROR);
 
             if (!is_array($decoded)) {
                 return null;

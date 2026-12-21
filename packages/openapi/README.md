@@ -308,8 +308,86 @@ foreach ($result->warnings() as $warning) {
 
 `ValidationResult` содержит `errors(): list<string>`, `warnings(): list<string>`, `isValid()`, `hasWarnings()` и публичные свойства `$errors`/`$warnings`.
 
+## Runtime-валидация запросов и ответов
+
+`OpenApiRequestValidator` валидирует входящие PSR-7 запросы (и опционально ответы) по OpenAPI 3.1 документу. Источником может быть `Document`, `OpenApi`, `OpenApiGenerator`, массив документа, JSON-строка или путь к JSON-файлу:
+
+```php
+use Renesans\OpenApi\OpenApiRequestValidator;
+
+$validator = new OpenApiRequestValidator($document); // Document|OpenApi|OpenApiGenerator|array|string
+$validator = OpenApiRequestValidator::fromJsonFile('/path/openapi.json', '/tmp/openapi-cache');
+$validator = OpenApiRequestValidator::fromRouter($router); // генерация через OpenApiGenerator::fromRouter()
+
+$result = $validator->validate($request);
+
+if (!$result->isValid()) {
+    foreach ($result->errors() as $error) {
+        // $error->location (path|query|header|cookie|body|response)
+        // $error->pointer  (JSON Pointer, например /body/address/city)
+        // $error->field    (dotted, например body.address.city)
+        // $error->message
+    }
+
+    $errorsByField = $result->errorsByField(); // ['body.email' => ['Value "bad" ...']]
+}
+```
+
+Что поддерживается:
+
+- сопоставление path+method с шаблонами `{param}` (статические пути приоритетнее шаблонов, для `HEAD` допускается `GET`-операция);
+- path/query/header/cookie параметры: `required`, `type` (скаляр/массив), `format`, `enum`, `minimum`/`maximum`, `exclusiveMinimum`/`exclusiveMaximum`, `minLength`/`maxLength`, `pattern`, `minItems`/`maxItems`, `uniqueItems`; query/header/path массивы `form`/`simple` (включая `explode` и `spaceDelimited`/`pipeDelimited`), cookie из `getCookieParams()` или заголовка `Cookie`;
+- JSON body: `requestBody.required`, media type `application/json` и `application/*+json`, `$ref` (`#/components/schemas/...`), `type` (включая массивы типов и `nullable`), `properties`/`required`/`additionalProperties`/`items`, `enum`/`const`, `oneOf`/`anyOf`/`allOf`/`not`, форматы `email`/`uuid`/`date`/`date-time`/`uri`/`ipv4`/`ipv6`/`hostname`;
+- чтение тела запроса не ломает поток: для seekable-потока позиция восстанавливается, для не-seekable тело пересоздаётся и возвращается в `$result->request`;
+- `validateResponse($request, $response)` проверяет статус (точный код, `2XX`-диапазон, `default`) и JSON-схему ответа; не-JSON (`text/event-stream`, `application/octet-stream`, изображения) и non-seekable streaming-ответы пропускаются без чтения;
+- если маршрут/метод отсутствует в документе, результат имеет `matched=false` и `isValid()=true` (middleware пропускает запрос дальше);
+- для JSON-файла можно указать `compiledCacheDirectory`: распарсенный документ кешируется в PHP-файл и переиспользуется, пока исходник не изменился.
+
+### OpenApiValidationMiddleware
+
+```php
+use Psr\Log\LoggerInterface;
+use Renesans\OpenApi\OpenApiValidationMiddleware;
+use Renesans\OpenApi\OpenApiValidationOptions;
+
+$middleware = new OpenApiValidationMiddleware(
+    document: $document, // или OpenApiRequestValidator/Document/OpenApiGenerator/array/JSON-файл
+    options: new OpenApiValidationOptions(
+        mode: OpenApiValidationOptions::MODE_ENFORCE, // 'enforce' | 'log'
+        validateResponse: true,
+        ignorePaths: ['/health', '/docs*'],
+        ignoreMethods: ['OPTIONS'],
+        statusCode: 400, // можно 422
+        failureHandler: static function ($result, $request) use ($problemDetails): ResponseInterface {
+            return $problemDetails->create(422, 'Validation failed', $result->errorsByField());
+        },
+        compiledCacheDirectory: '/tmp/openapi-cache',
+    ),
+    logger: $psr3Logger, // Psr\Log\LoggerInterface|null
+);
+
+$server->use($middleware);
+// или опции массивом:
+$middleware = new OpenApiValidationMiddleware($document, [
+    'mode' => 'log',
+    'validate_response' => true,
+    'ignore_paths' => ['/health*'],
+    'ignore_methods' => ['OPTIONS'],
+]);
+```
+
+Поведение:
+
+- `enforce`: при ошибке запроса возвращает `400` (или настроенный `statusCode`) с `Content-Type: application/problem+json` (`Renesans\Http\Error\ProblemDetails`), поля ошибок — в `errors`; `failureHandler($result, $request)` может вернуть свой `ResponseInterface`; при ошибке валидации ответа возвращается `500` Problem Details.
+- `log`: пишет `warning` в логгер (если передан) с контекстом `errors` и пропускает запрос/ответ дальше без изменений.
+- `ignorePaths` поддерживает `*` (например `/docs*`), `ignoreMethods` регистронезависимы.
+- `OpenApiValidationMiddleware::validator()`/`options()` дают доступ к скомпилированному валидатору и опциям; валидатор компилирует таблицу путей один раз при создании, а готовый `OpenApiRequestValidator` можно переиспользовать между запросами.
+
 ## Ограничения
 
+- Runtime-валидация тел поддерживает только JSON-медиатипы; `multipart/form-data`, `application/x-www-form-urlencoded` и иные тела пропускаются (параметры path/query/header/cookie валидируются всегда).
+- Query/header/path массивы поддерживают стили `form`/`simple` (и `spaceDelimited`/`pipeDelimited`); `deepObject`-объекты в query не разворачиваются.
+- `OpenApiValidationMiddleware` требует `psr/log` для типизированного логгера (`Psr\Log\LoggerInterface`); без логгера логирование отключено.
 - Генерация маршрутов из `Renesans\Http\Router` использует рефлексию приватного свойства `routes`; при изменении внутреннего устройства роутера потребуется обновить `RouteRegistry`. Публичный API роутера не изменяется.
 - `nullable` представлен ключом `nullable: true` (совместимо с большинством инструментов; в OpenAPI 3.1 также допустимы `type: [T, null]`/`oneOf`).
 - Unit-enum не поддерживаются (используйте backed enum).

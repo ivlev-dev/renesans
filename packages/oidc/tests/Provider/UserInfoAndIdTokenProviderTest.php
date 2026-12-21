@@ -79,11 +79,44 @@ final class UserInfoAndIdTokenProviderTest extends OidcTestCase
     }
 
     #[Test]
+    public function userInfoHandlerFiltersClaimsByTokenScopes(): void
+    {
+        $store = new InMemoryAccessTokenStore($this->clock());
+        $provider = new InMemoryUserInfoProvider([
+            'user-1' => ['name' => 'Alice', 'email' => 'alice@example.com', 'email_verified' => true],
+        ]);
+        $handler = new UserInfoHandler($store, new ServerOptions(clock: $this->clock()), $provider);
+        $url = 'https://op.example.com/userinfo';
+
+        $profileToken = $this->issueToken($store, ['openid', 'profile']);
+        $profileResponse = $handler->handle(new ServerRequest('GET', $url, ['Authorization' => 'Bearer ' . $profileToken]));
+        $profileClaims = json_decode((string) $profileResponse->getBody(), true, 512, JSON_THROW_ON_ERROR);
+        self::assertSame('user-1', $profileClaims['sub']);
+        self::assertSame('Alice', $profileClaims['name']);
+        self::assertArrayNotHasKey('email', $profileClaims);
+
+        $emailToken = $this->issueToken($store, ['openid', 'email']);
+        $emailResponse = $handler->handle(new ServerRequest('GET', $url, ['Authorization' => 'Bearer ' . $emailToken]));
+        $emailClaims = json_decode((string) $emailResponse->getBody(), true, 512, JSON_THROW_ON_ERROR);
+        self::assertSame('user-1', $emailClaims['sub']);
+        self::assertSame('alice@example.com', $emailClaims['email']);
+        self::assertTrue($emailClaims['email_verified']);
+        self::assertArrayNotHasKey('name', $emailClaims);
+
+        $openIdToken = $this->issueToken($store, ['openid']);
+        $openIdResponse = $handler->handle(new ServerRequest('GET', $url, ['Authorization' => 'Bearer ' . $openIdToken]));
+        self::assertSame(
+            ['sub' => 'user-1'],
+            json_decode((string) $openIdResponse->getBody(), true, 512, JSON_THROW_ON_ERROR),
+        );
+    }
+
+    #[Test]
     public function userInfoHandlerPassesSubjectScopesAndContextToProvider(): void
     {
         $store = new InMemoryAccessTokenStore($this->clock());
         $token = $this->issueToken($store, ['openid', 'profile'], 'user-7', 'client-3');
-        $provider = new class implements UserInfoProviderInterface {
+        $provider = new class () implements UserInfoProviderInterface {
             /** @var list<string> */
             public array $scopes = [];
 

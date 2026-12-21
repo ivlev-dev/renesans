@@ -13,6 +13,12 @@ use Renesans\Cookie\CookieMiddleware;
 
 final class SessionMiddleware implements MiddlewareInterface
 {
+    /**
+     * Marker set by the HTTP error boundary when an exception was converted into
+     * a response. Sessions are intentionally not persisted on failed requests.
+     */
+    private const string ERROR_RESPONSE_HEADER = 'X-Renesans-Error-Response';
+
     private readonly CookieFormatter $formatter;
 
     public function __construct(private readonly SessionManager $manager)
@@ -25,6 +31,11 @@ final class SessionMiddleware implements MiddlewareInterface
         $session = $this->manager->start($request);
         $request = $request->withAttribute(Session::class, $session);
         $response = $handler->handle($request);
+
+        if ($response->hasHeader(self::ERROR_RESPONSE_HEADER)) {
+            return $response->withoutHeader(self::ERROR_RESPONSE_HEADER);
+        }
+
         $cookie = $this->manager->save($session);
 
         if ($cookie === null) {

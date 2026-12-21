@@ -94,7 +94,8 @@ echo $container->get(Greeter::class)->greet() . "\n";
 
 `Scoped`-сервисы изолированы по корутинам и освобождаются после `withScope()` или завершения
 корутины. Объекты, реализующие `DisposableInterface` / `AsyncDisposableInterface`, освобождаются
-контейнером в обратном порядке создания.
+контейнером в обратном порядке создания. `has()` считает доступным и автовайрингуемый класс, а
+`isRegistered()`/`hasDefinition()` — только явно зарегистрированные значения/определения.
 
 ## Application
 
@@ -145,8 +146,11 @@ $app->shutdown();
 
 ## HttpKernel
 
-`HttpKernel` собирает `HttpServer` из секции `http.*` и обеспечивает graceful shutdown по
-`SIGTERM`/`SIGINT`:
+`HttpKernel` собирает `HttpServer` из секции `http.*` (полные `http.options` для
+`HttpServerOptions`, `http.server_options` для `ServerOptions`/TLS, `http.server`/`http.server_factory`
+для готового сервера или фабрики, `http.request_scope` для границы request scope; по умолчанию
+`ContainerRequestScope` вызывает `Container::withScope()` на каждый HTTP-запрос и HTTP/2-поток) и
+обеспечивает graceful shutdown по `SIGTERM`/`SIGINT`:
 
 ```php
 <?php

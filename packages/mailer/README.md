@@ -1,6 +1,6 @@
 # renesans/mailer
 
-Пакет для формирования MIME-писем, асинхронной отправки через SMTP (с TLS и AUTH), DKIM-подписи и тестовых транспортов.
+Пакет для формирования MIME-писем, шаблонов писем (inline и PHP-файлы), уведомлений с каналами `mail`/`memory`/`database` и опциональной очередью, асинхронной отправки через SMTP (с TLS и AUTH), DKIM-подписи и тестовых транспортов.
 
 ## Установка
 
@@ -16,6 +16,11 @@
 PSR-4: `Renesans\Mailer\` -> `packages/mailer/src/`, тесты `Renesans\Mailer\Tests\` -> `packages/mailer/tests/`.
 
 Пакет не использует `mb_*`, поэтому работает и без `ext-mbstring`.
+
+Опциональные интеграции (в `packages/mailer/composer.json` не объявлены):
+
+- `renesans/application` — для `MailerServiceProvider` (сейчас провайдер уже опирается на `Application`/`ServiceProviderInterface`; для standalone-подключения провайдера пакет нужно добавить в `require` или `suggest`);
+- `renesans/queue` — для фоновой доставки уведомлений через `Queue`/`Worker`; пакет mailer зависит только от абстракций `NotificationQueueInterface`/`CallbackNotificationQueue`, поэтому зависимость нужна приложению, которое передаёт queue-адаптер.
 
 ## Быстрый старт
 
@@ -107,7 +112,7 @@ interface TransportInterface
 
 - `MemoryTransport`: хранит письма и MIME. API: `messages(): list<Message>`, `rendered(): list<string>`, `last(): ?Message`, `lastRendered(): ?string`, `count()`, `clear()`.
 - `NullTransport`: ничего не делает.
-- `LogTransport`: PSR-3 `LoggerInterface`. Конструктор: `(LoggerInterface $logger, ?MessageRenderer $renderer = null, ?callable $context = null, string $level = LogLevel::INFO, ?int $maxBodyBytes = null)`. Логирует `from`, `to`, `cc`, `subject`, `message_id`, `body` (текст или HTML), `mime_bytes`; `bcc` в контекст не попадает. `maxBodyBytes` ограничивает тело в байтах с сохранением валидного UTF-8. `context` — callback `(Message $message, string $mime): array`, результат добавляется в контекст. Уровень можно передать явно (`LogLevel::DEBUG`, `LogLevel::INFO` и т.д.).
+- `LogTransport`: PSR-3 `LoggerInterface`. Конструктор: `(LoggerInterface $logger, ?MessageRenderer $renderer = null, ?callable $context = null, string $level = LogLevel::INFO, ?int $maxBodyBytes = null, bool $includeBody = false)`. Логирует `from`, `to`, `cc`, `subject`, `message_id`, `mime_bytes`; тело письма (`body`) по умолчанию **не логируется**, чтобы не раскрывать токены сброса пароля/подтверждения в логах. Явное `includeBody: true` включает `body` (текст или HTML) и `body_bytes`; `maxBodyBytes` ограничивает `body` в байтах с сохранением валидного UTF-8. `bcc` в контекст не попадает. `context` — callback `(Message $message, string $mime): array`, результат добавляется в контекст. Уровень можно передать явно (`LogLevel::DEBUG`, `LogLevel::INFO` и т.д.).
 - `SmtpTransport`: асинхронный корутиновый SMTP-клиент (см. ниже).
 
 ### SMTP
@@ -208,12 +213,233 @@ $mailer = new Mailer($transport, new Address('noreply@example.com'), $signer);
 
 Чтобы отправить подписанное письмо, передайте `DkimSigner` в `Mailer`; `Mailer::render()` вернёт подписанный MIME, который попадёт в транспорт.
 
+## Шаблоны писем
+
+Контракт рендерера:
+
+```php
+use Renesans\Mailer\Template\TemplateRendererInterface;
+
+interface TemplateRendererInterface
+{
+    /**
+     * @param array<string, mixed> $data
+     */
+    public function render(string $template, array $data = [], bool $escape = true): string;
+}
+```
+
+### Строковые шаблоны
+
+`Renesans\Mailer\Template\StringTemplateRenderer` подставляет `{{ path.to.value }}`:
+
+- путь — вложенные ключи массива, публичные свойства объекта, `ArrayAccess` (`user.profile.name`, `items.0.title`);
+- по умолчанию значения экранируются для HTML: `htmlspecialchars(..., ENT_QUOTES | ENT_SUBSTITUTE | ENT_HTML5, 'UTF-8')`;
+- `{{ value | raw }}` выводит значение без экранирования; `{{ value | e }}` / `escape` включает экранирование явно;
+- `render($template, $data, escape: false)` отключает экранирование для всего шаблона;
+- `null`, `false` -> пустая строка, `true` -> `1`, числа и `Stringable` приводятся к строке;
+- отсутствующая переменная, незакрытый `{{`, некорректное выражение, неизвестный фильтр и непреобразуемое значение (массив/объект) выбрасывают `TemplateRenderException extends MailerException` с понятным сообщением.
+
+```php
+use Renesans\Mailer\Template\StringTemplateRenderer;
+
+$renderer = new StringTemplateRenderer();
+$renderer->render(
+    '<p>Привет, {{ user.name }}!</p>{{ banner | raw }}',
+    ['user' => ['name' => '<Иван & Co>'], 'banner' => '<hr>'],
+);
+// <p>Привет, &lt;Иван &amp; Co&gt;!</p><hr>
+```
+
+### PHP-файловые шаблоны
+
+`Renesans\Mailer\Template\PhpFileTemplateRenderer(string $baseDirectory, ?string $layout = null)`:
+
+- `$template` — относительный путь к `.php`-файлу внутри `$baseDirectory` (например, `emails/welcome.php`);
+- запрещены абсолютные пути, `..`, `.`/пустые сегменты, `\`, null-байты, не-`.php` расширение и symlink-выход за пределы каталога (проверка через `realpath`);
+- шаблон выполняется в изолированном замыкании: доступны `$data` (массив), извлечённые ключи данных (через `extract(..., EXTR_SKIP)`), хелпер `$esc($value)` для HTML-экранирования; можно как `echo`, так и `return` строки;
+- опциональный `$layout`: дочерний шаблон рендерится первым и передаётся в layout как `$content` (данные тоже доступны), например:
+  `layout.php`: `<html><body><?= $content ?></body></html>`;
+- если строка не похожа на путь (нет `/`, `\`, не начинается с `.` и не заканчивается на `.php`), она рендерится как inline-шаблон через `StringTemplateRenderer` — это позволяет использовать `subjectTemplate('Заказ {{ order.id }}')` вместе с файловыми HTML/text-шаблонами. Inline-шаблоны layout не оборачивает.
+
+PHP-шаблоны — доверенный код приложения; пользовательские данные передавайте через `$esc()` или `{{ ... }}`, а не вставляйте в PHP-код.
+
+### MailMessage и отправка шаблонов
+
+`Renesans\Mailer\MailMessage` — fluent-описание письма: `from()`, `sender()`, `to()`, `cc()`, `bcc()`, `replyTo()`, `subjectTemplate()`, `htmlTemplate()`, `textTemplate()`, `data(array)`, `with(key, value)`, `attach()`, `attachFile()`, `attachData()`, `header()`, `messageId()`, `date()`, `withMailer()`, `hasRecipients()`.
+
+```php
+use Renesans\Mailer\Address;
+use Renesans\Mailer\Mailer;
+use Renesans\Mailer\Transport\MemoryTransport;
+
+$transport = new MemoryTransport();
+$mailer = new Mailer(
+    $transport,
+    new Address('no-reply@example.com', 'Renesans'),
+);
+
+// Без отправки: MailMessage -> Message
+$message = $mailer->renderMessage(
+    $mailer->template()
+        ->to('user@example.com', 'Пользователь')
+        ->subjectTemplate('Заказ №{{ order.id }}')
+        ->htmlTemplate('<p>Здравствуйте, {{ user.name }}!</p>{{ details | raw }}')
+        ->textTemplate('Здравствуйте, {{ user.name }}!')
+        ->data([
+            'order' => ['id' => 42],
+            'user' => ['name' => '<Иван>'],
+            'details' => '<p>Детали заказа</p>',
+        ])
+        ->attachData('PDF', 'invoice.pdf', 'application/pdf'),
+);
+
+// Рендер + отправка; возвращает итоговый Message
+$sent = $mailer->sendTemplate(
+    (new \Renesans\Mailer\MailMessage())
+        ->to('user@example.com')
+        ->htmlTemplate('emails/welcome.php')
+        ->textTemplate('Здравствуйте, {{ user.name }}')
+        ->with('user', ['name' => 'Иван']),
+);
+
+// Альтернативно через mailer
+$mailer->newMailMessage()
+    ->to('user@example.com')
+    ->htmlTemplate('emails/welcome.php')
+    ->with('user', ['name' => 'Иван'])
+    ->withMailer($mailer)
+    ->send();
+```
+
+Правила рендеринга в `MailMessage`:
+
+- `htmlTemplate` рендерится с включённым HTML-экранированием (`escape: true`);
+- `textTemplate` и `subjectTemplate` — без HTML-экранирования (raw-текст);
+- обязательны `from` (или `from` у `Mailer`) и хотя бы один из `textTemplate`/`htmlTemplate`;
+- при наличии обоих формируется `multipart/alternative` (вместе с вложениями — `multipart/mixed`), MIME-сборка остаётся в `MessageRenderer`;
+- ошибка рендера оборачивается в `TemplateRenderException extends MailerException` с контекстом поля: `Failed to render HTML template: Template variable "user.email" is missing`;
+- `Mailer::getTemplateRenderer()` возвращает используемый рендерер (по умолчанию `StringTemplateRenderer`), его можно передать в конструктор `Mailer(..., templateRenderer: $renderer)`.
+
+## Уведомления
+
+Минимальный контракт уведомления:
+
+```php
+use Renesans\Mailer\MailMessage;
+use Renesans\Mailer\Notification\Notification;
+
+final class OrderShipped extends Notification
+{
+    public function __construct(private readonly int $orderId)
+    {
+    }
+
+    /** @return list<string> каналы доставки */
+    public function via(object $notifiable): array
+    {
+        return ['mail', 'database'];
+    }
+
+    public function toMail(object $notifiable): MailMessage
+    {
+        return MailMessage::make()
+            ->subjectTemplate('Заказ №{{ id }} отправлен')
+            ->htmlTemplate('<p>Заказ №{{ id }} в пути</p>')
+            ->textTemplate('Заказ №{{ id }} в пути')
+            ->with('id', $this->orderId);
+        // адресата MailChannel возьмёт из routeNotificationFor('mail'), если to не задан
+    }
+
+    /** @return array<string, mixed> payload для БД/логов/тестов */
+    public function toArray(object $notifiable): array
+    {
+        return ['type' => 'order_shipped', 'order_id' => $this->orderId];
+    }
+}
+```
+
+`NotificationInterface` содержит `via(object $notifiable): array`, `toMail(object $notifiable): MailMessage`, `toArray(object $notifiable): array`. Базовый абстрактный `Notification` даёт `via() => ['mail']`, пустой `toArray()`, `maxAttempts() => 3` и `toMail()`, бросающий `NotificationException`, если не переопределён.
+
+Маршрутизация получателя:
+
+- `NotifiableInterface::routeNotificationFor(string $channel, ?NotificationInterface $notification = null): mixed`;
+- trait `Notifiable` с `routeNotificationForMail()` / `notificationRoute()`;
+- `AnonymousNotifiable` для разовых отправок: `(new AnonymousNotifiable())->route('mail', 'user@example.com')`;
+- `MailChannel` использует заданных в `MailMessage` получателей, иначе спрашивает `routeNotificationFor('mail')`, затем `routeNotificationFor('email')` (строка, `Address`, список строк/`Address`). Без получателей — `NotificationException`.
+
+`NotificationManager`:
+
+```php
+use Renesans\Mailer\Notification\Channel\DatabaseChannel;
+use Renesans\Mailer\Notification\Channel\MailChannel;
+use Renesans\Mailer\Notification\Channel\MemoryChannel;
+use Renesans\Mailer\Notification\NotificationManager;
+
+$memory = new MemoryChannel();
+$database = new DatabaseChannel(function (object $notifiable, $notification, array $data): void {
+    // сохранить $data в своей таблице/БД; жёсткой зависимости от БД нет
+});
+
+$manager = new NotificationManager(
+    channels: [
+        'mail' => new MailChannel($mailer),
+        'memory' => $memory,
+        'database' => $database,
+    ],
+    queueAdapter: $queueAdapter,   // см. ниже, опционально
+    logger: $logger,               // PSR-3, опционально
+);
+
+$manager->send($notifiable, new OrderShipped(42));        // синхронно (или в очередь при ShouldQueue)
+$manager->send($notifiable, $notification, queue: true);  // принудительно в очередь
+$manager->sendNow($notifiable, $notification);            // синхронно, игнорируя ShouldQueue
+$manager->sendLater($notifiable, $notification, delay: 60); // в очередь с задержкой
+$manager->queue($notifiable, $notification, delay: 60);   // синоним sendLater
+```
+
+Каналы: `MailChannel` (рендерит `MailMessage` и отправляет через `Mailer`), `MemoryChannel` и его алиас `ArrayChannel` (in-memory записи `{notifiable, notification, data}` для тестов/логов), `DatabaseChannel(NotificationStoreInterface|callable)` (заготовка без БД-зависимости; `store(object $notifiable, NotificationInterface $notification, array $data)` для `NotificationStoreInterface`, либо callable с той же сигнатурой). Регистрация: `registerChannel($name, $channel)`, `hasChannel()`, `channel()`, `channels()`, `queueAdapter()`.
+
+Контракт ошибок каналов:
+
+- менеджер вызывает **все** каналы из `via()`, даже если предыдущий упал;
+- ошибка или незарегистрированное имя канала логируются (`Notification channel failed`, контекст: `channel`, `notification`, `exception`, `message`; персональные данные и notifiable в лог не попадают) и собираются;
+- после обработки всех каналов бросается один `NotificationException` с сообщением по каналам; все ошибки доступны через `failures(): array<string, Throwable>`, первая — в `getPrevious()`;
+- если все каналы успешны, исключения нет; ошибки queue-адаптера пробрасываются как есть.
+
+### Очередь и ретраи
+
+Пакет не зависит от `renesans/queue` жёстко. Адаптер очереди — `NotificationQueueInterface::enqueue(object $notifiable, NotificationInterface $notification, ?int $delay = null, int $maxAttempts = 3): void`. Есть готовый `CallbackNotificationQueue(callable $callback)`; в приложении с `renesans/queue` достаточно передать колбэк, который кладёт job в `Queue`:
+
+```php
+use Renesans\Mailer\Notification\CallbackNotificationQueue;
+use Renesans\Mailer\Notification\NotificationManager;
+
+$queueAdapter = new CallbackNotificationQueue(
+    function (object $notifiable, $notification, ?int $delay, int $maxAttempts) use ($queue): void {
+        // job должен уметь сериализовать/восстановить $notifiable и $notification;
+        // в handle() он вызывает $manager->sendNow($notifiable, $notification)
+        $queue->push(
+            new SendNotificationJob($notifiable, $notification),
+            delaySeconds: $delay ?? 0,
+            maxAttempts: $maxAttempts,
+        );
+    },
+);
+```
+
+Для интеграции с `renesans/queue` приложению нужна зависимость `renesans/queue` (в `packages/mailer/composer.json` она не объявлена намеренно). Повторные попытки выполняет существующий `Worker`: `sendLater()`/`queue()` передаёт `$delay` и `$maxAttempts` (из `Notification::maxAttempts()`, по умолчанию 3), а job в `handle()` вызывает `sendNow()`; менеджер сам не делает retry и не держит блокировки.
+
+Маркер очереди: `Renesans\Mailer\Notification\ShouldQueue` либо любой реализованный интерфейс с коротким именем `ShouldQueue` (включая `Renesans\Queue\ShouldQueue`) — определяется без ссылки на классы queue-пакета. `send()` с таким уведомлением идёт в `sendLater()`, `sendNow()` доставляет синхронно.
+
 ## Исключения
 
 Все исключения наследуются от `Renesans\Mailer\Exception\MailerException extends RuntimeException`:
 
 - `InvalidMessageException` — некорректное письмо/заголовки/вложение;
 - `InvalidAddressException extends InvalidMessageException` — некорректный email или имя;
+- `TemplateRenderException` — ошибка рендеринга шаблона (переменная не найдена, некорректное выражение, путь вне каталога, ошибка PHP-шаблона);
+- `NotificationException` — ошибка канала/маршрута/конфигурации уведомлений, очередь недоступна и т.п.; `failures()` возвращает ошибки каналов;
 - `TransportException` — транспортные ошибки, есть `getStage()`;
 - `SmtpException extends TransportException` — ошибки SMTP, есть `getResponseCode()` и `getStage()`;
 - `DkimException` — ошибки DKIM.
@@ -225,7 +451,135 @@ $mailer = new Mailer($transport, new Address('noreply@example.com'), $signer);
 - Текстовая/HTML-часть не проверяется на допустимость байтов UTF-8; кодируется как есть (quoted-printable/base64).
 - Нет проверки подписи DKIM (только подпись) и нет автоматического обновления DNS-записей.
 - Автоматического повторного подключения/retry при 4xx нет — исключение возвращается вызывающему коду.
-- `LogTransport` не логирует `bcc` и полный MIME по умолчанию.
+- `LogTransport` не логирует `bcc`, полный MIME и тело письма по умолчанию (только при явном `includeBody: true`).
+- Шаблоны: строковый рендерер поддерживает только подстановку `{{ path | raw|e }}` без циклов/условий/наследования; Markdown-шаблонов нет; PHP-шаблоны — доверенный код (экранируйте данные через `$esc()`); layout поддерживается только в `PhpFileTemplateRenderer`, секций нет.
+- Уведомления: нет собственного транспорта/БД-хранилища — `DatabaseChannel` работает через `NotificationStoreInterface`/callable, файловый/Redis-лог и т.п. подключаются своими каналами; очередь только через `NotificationQueueInterface` (пакет `renesans/queue` опционален, retry/задержки выполняет его worker); ошибки каналов изолируются и агрегируются, но синхронная доставка не повторяется автоматически.
+- `MailChannel` не имеет шаблонов уведомлений по умолчанию и не добавляет вложения автоматически — всё задаётся в `Notification::toMail()`.
+
+## Сервис-провайдер (Application)
+
+[`MailerServiceProvider`](src/MailerServiceProvider.php) собирает `Mailer`, транспорт,
+`MessageRenderer` и опциональный `DkimSigner` из секции `mailer` (для совместимости со старым
+`config/mail.php` поддерживается также секция `mail`, если секции `mailer` нет):
+
+```php
+<?php
+
+declare(strict_types=1);
+
+use Renesans\Application\Application;
+use Renesans\Config\Config;
+use Renesans\Config\Env;
+use Renesans\Mailer\Mailer;
+use Renesans\Mailer\MailerServiceProvider;
+
+$app = new Application(__DIR__, new Config([
+    'mailer' => [
+        'driver' => 'smtp', // smtp | log | memory | array | null
+        'from' => [
+            'address' => 'no-reply@example.com',
+            'name' => 'My App',
+        ],
+        'smtp' => [
+            'host' => 'smtp.example.com',
+            'port' => 587,
+            'encryption' => 'starttls', // none | starttls | tls
+            'auth_method' => 'auto',    // auto | plain | login | none
+            'username' => 'smtp-user',
+            'password' => 'smtp-password',
+            'timeout' => 10.0,
+            'helo_domain' => 'example.com',
+            'max_response_line_bytes' => 4096,
+            'max_message_bytes' => null,
+            'tls' => [
+                'verify_peer' => true,
+                'verify_peer_name' => true,
+                'ca_file' => null,
+                'peer_name' => null,
+                'allow_self_signed' => false,
+            ],
+        ],
+        'log' => [
+            'level' => 'info',
+            'max_body_bytes' => null,
+            'include_body' => false,
+            // 'logger' => LoggerInterface instance or service id,
+        ],
+        'dkim' => [
+            'domain' => 'example.com',
+            'selector' => 'mail',
+            'private_key' => '/run/secrets/dkim-private.pem', // PEM-строка, путь или RSA-ключ
+            'headers' => ['From', 'To', 'Subject', 'Date', 'Message-ID', 'MIME-Version', 'Content-Type'],
+            'header_canonicalization' => 'relaxed', // simple | relaxed
+            'body_canonicalization' => 'relaxed',
+            'body_length' => false,
+            'timestamp' => null,
+            'expiration' => null,
+        ],
+        'templates' => [
+            'driver' => 'string', // string (inline) | php (file templates)
+            // 'path' => 'templates', // для php: каталог относительно basePath или абсолютный
+            // 'layout' => 'layout.php', // опциональный layout для php-шаблонов
+        ],
+        'notifications' => [
+            'mail' => true,   // канал mail (по умолчанию true); false отключает, можно ChannelInterface/id
+            'memory' => true, // MemoryChannel 'memory'
+            'array' => true,  // ArrayChannel 'array'
+            'database' => [
+                'enabled' => true,
+                // store: NotificationStoreInterface | callable | id сервиса
+                'store' => 'app.notification_store',
+            ],
+            'channels' => [
+                // 'sms' => SmsChannel instance or service id,
+            ],
+            // 'queue' => NotificationQueueInterface instance | callable | service id,
+            // 'logger' => LoggerInterface instance | service id,
+        ],
+    ],
+]), new Env());
+
+$app->register(new MailerServiceProvider());
+$app->boot();
+
+$mailer = $app->get(Mailer::class);
+$mailer->message()->to('user@example.com')->subject('Hi')->text('Body')->send();
+```
+
+- `driver` (также `default` или строковый `mailer`) — `smtp`, `log`, `memory`/`array` (оба создают
+  `MemoryTransport`), `null`; по умолчанию `log`. Для `log` без зарегистрированного
+  `LoggerInterface` используется `NullLogger`.
+- `transport` — готовый `TransportInterface` или id сервиса в контейнере; имеет приоритет над
+  `driver`. Транспорт также можно переопределить, заранее зарегистрировав
+  `TransportInterface::class` в DI (как и `Mailer`, `MessageRenderer`, `MemoryTransport`,
+  `DkimSigner`). Предварительно зарегистрированный `DkimSigner` подключается автоматически, если
+  `dkim` не задан; `dkim: false` отключает подпись.
+- `from` — массив `address`/`name`, строка или `Address`; по умолчанию `no-reply@example.com`.
+- `smtp` — опции `SmtpOptions`; TLS-опции можно задавать как `smtp.tls.verify_peer` или плоско
+  `smtp.verify_peer` (аналогично `verify_peer_name`, `ca_file`, `peer_name`, `allow_self_signed`).
+- `log` — `level`, `max_body_bytes` (`null` без лимита), `include_body` (по умолчанию `false`),
+  `logger` (инстанс или id сервиса; иначе `LoggerInterface` из контейнера/`NullLogger`).
+- `dkim` — опции `DkimOptions`; также принимает `DkimSigner`-инстанс или `false`.
+- `templates` — `driver` `string`/`inline` (по умолчанию `StringTemplateRenderer`) или
+  `php`/`file`/`files` (`PhpFileTemplateRenderer`; обязателен `path`, опционально `layout`);
+  также принимает готовый `TemplateRendererInterface`. Регистрируется как
+  `TemplateRendererInterface::class` и передаётся в `Mailer`; заранее зарегистрированный сервис не
+  перезаписывается.
+- `notifications` — конфигурация `NotificationManager` (регистрируется всегда, по умолчанию с
+  каналом `mail`): `mail` (`true`/`false`/`ChannelInterface`/id сервиса), `memory` и `array`
+  (булевы флаги включения), `database` (`true` + `NotificationStoreInterface` в контейнере, либо
+  `ChannelInterface`, `NotificationStoreInterface`, либо массив `enabled`/`store` где `store` —
+  `NotificationStoreInterface`, callable или id сервиса), `channels` (map имя => `ChannelInterface`
+  или id сервиса), `queue` (`NotificationQueueInterface`, callable или id сервиса — callable
+  оборачивается в `CallbackNotificationQueue`), `logger` (`LoggerInterface`/id сервиса; иначе
+  `LoggerInterface` из контейнера или `NullLogger`). Заранее зарегистрированный
+  `NotificationManager::class` не перезаписывается.
+
+Провайдер ленивый, не создаёт транспорт до первого разрешения `TransportInterface`/`Mailer` и
+бросает `Renesans\Mailer\Exception\MailerException` при некорректной конфигурации. Для
+самостоятельного подключения пакету нужна зависимость `renesans/application`; интеграция с
+`renesans/queue` опциональна (адаптер `NotificationQueueInterface`/`CallbackNotificationQueue`,
+сам пакет queue в `require` не входит).
 
 ## Тесты
 

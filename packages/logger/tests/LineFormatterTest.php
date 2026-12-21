@@ -107,6 +107,27 @@ final class LineFormatterTest extends TestCase
     }
 
     #[Test]
+    public function itMasksSensitiveContextValuesInFormatter(): void
+    {
+        $formatter = new LineFormatter('{context}');
+        $record = $this->record('', [
+            'user' => 'alice',
+            'password' => 'hunter2',
+            'nested' => ['Authorization' => 'Bearer abc', 'token' => 't', 'ok' => true],
+        ]);
+
+        $encoded = $formatter->format($record);
+        $decoded = json_decode($encoded, true, 512, JSON_THROW_ON_ERROR);
+
+        self::assertSame('[REDACTED]', $decoded['password']);
+        self::assertSame('[REDACTED]', $decoded['nested']['Authorization']);
+        self::assertSame('[REDACTED]', $decoded['nested']['token']);
+        self::assertTrue($decoded['nested']['ok']);
+        self::assertStringNotContainsString('hunter2', $encoded);
+        self::assertStringNotContainsString('Bearer abc', $encoded);
+    }
+
+    #[Test]
     public function itKeepsUnknownPlaceholdersAndSupportsCustomFormat(): void
     {
         $formatter = new LineFormatter('{unknown} {message} {level}');

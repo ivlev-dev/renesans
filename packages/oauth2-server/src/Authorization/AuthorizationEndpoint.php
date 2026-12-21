@@ -156,7 +156,11 @@ final class AuthorizationEndpoint implements RequestHandlerInterface
                     throw new InvalidRequestException('Invalid code_challenge');
                 }
 
-                $method = $methodParam ?? Pkce::METHOD_PLAIN;
+                if ($methodParam === null) {
+                    throw new InvalidRequestException('code_challenge_method is required');
+                }
+
+                $method = $methodParam;
 
                 if (!Pkce::isValidMethod($method)) {
                     throw new InvalidRequestException('Unsupported code_challenge_method');

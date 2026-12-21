@@ -22,7 +22,7 @@ use Renesans\Jwt\JwtOptions;
 use Renesans\Jwt\Key\HmacKey;
 
 $manager = new JwtManager(
-    new HmacKey('super-secret', 'main'),
+    new HmacKey('0123456789abcdef0123456789abcdef', 'main'),
     new JwtOptions(
         leeway: 30,
         issuer: 'https://auth.example.com',
@@ -50,7 +50,7 @@ echo $jwt->getClaim('missing', 0); // 0
 
 `validate()` возвращает `Jwt` (`getHeader()`, `getClaims()`/`getPayload()`, `getClaim()`, `hasClaim()`, `getSubject()`, `getIssuer()`, `getAudience()`, `getExpiration()`, `getNotBefore()`, `getIssuedAt()`, `getId()`, `getAlgorithm()`, `getKeyId()`, `getSignature()`, `raw()`/`getToken()`).
 
-`decodeUnverified(string $token)` разбирает токен **без проверки подписи и claims** — использовать только для диагностики и никогда для авторизации.
+`decodeUnverified(string $token)` помечен `@deprecated` и разбирает токен **без проверки подписи и claims** — использовать только для диагностики и никогда для авторизации; в новом коде применяйте `validate()`.
 
 ## Алгоритмы и ключи
 
@@ -58,7 +58,7 @@ echo $jwt->getClaim('missing', 0); // 0
 
 Ключи (`Renesans\Jwt\Key`):
 
-- `HmacKey(string $secret, ?string $kid = null, ?Algorithm $algorithm = null)` — только `HS*`; пустой секрет и PEM-ключ отклоняются.
+- `HmacKey(string $secret, ?string $kid = null, ?Algorithm $algorithm = null)` — только `HS*`; пустой секрет и PEM-ключ отклоняются. Минимальная длина секрета: 32 байта для HS256 (и ключа без закреплённого алгоритма), 48 байт для HS384, 64 байта для HS512; более короткие ключи отклоняются при создании (`JwtException`), а ключ без закреплённого алгоритма не может использоваться с алгоритмом, для которого его длины недостаточно.
 - `RsaKey(OpenSSLAsymmetricKey|string $key, ?string $kid = null, ?Algorithm $algorithm = null)` — приватный или публичный PEM/ключ OpenSSL, только `RS*`.
 - `EcKey(OpenSSLAsymmetricKey|string $key, ?string $kid = null, ?Algorithm $algorithm = null, ?string $curve = null)` — только `ES*` и строго соответствующая кривая (`P-256`/`P-384`/`P-521`).
 - `EdDsaKey(OpenSSLAsymmetricKey|string $key, ?string $kid = null, ?Algorithm $algorithm = null)` — сырые ключи sodium (64 байта secret, 32 байта public), PEM/OpenSSL Ed25519, а также `fromSeed()`, `fromKeyPair()`, `fromPublic()`, `fromPem()`.
@@ -81,9 +81,9 @@ $jwt = $verifier->validate($token);
 
 ## Валидация claims
 
-`JwtOptions` (readonly): `leeway` (секунды, по умолчанию 0), `issuer`, `audience`, `requiredClaims`, `algorithm` (алгоритм по умолчанию для `issue`), `typ` (по умолчанию `JWT`), `clock` (`?Closure`, `callable(): int`; для удобства есть `JwtOptions::withClock()`).
+`JwtOptions` (readonly): `leeway` (секунды, по умолчанию 0), `issuer`, `audience`, `requiredClaims`, `algorithm` (алгоритм по умолчанию для `issue`), `typ` (по умолчанию `JWT`), `clock` (`?Closure`, `callable(): int`; для удобства есть `JwtOptions::withClock()`), `requireExpiration` (по умолчанию `true`).
 
-`JwtValidationOptions` (readonly) переопределяет параметры на один вызов `validate()`: `leeway`, `issuer`, `audience`, `requiredClaims`, `validateIat`. Флага отключения проверки `exp` нет.
+`JwtValidationOptions` (readonly) переопределяет параметры на один вызов `validate()`: `leeway`, `issuer`, `audience`, `requiredClaims`, `validateIat`, `requireExpiration`. По умолчанию `exp` обязателен: подписанный токен без `exp` отклоняется `InvalidClaimException` (ослабление возможно только явным `requireExpiration: false` в `JwtOptions` или `JwtValidationOptions`). Если заданы `issuer`/`audience`, соответствующие claims обязательны и проверяются.
 
 Проверяется:
 
@@ -91,7 +91,7 @@ $jwt = $verifier->validate($token);
 - `alg` в заголовке: только известный из `Algorithm`; `none` и любые неизвестные значения отклоняются (`UnsupportedAlgorithmException`);
 - подпись ключом, выбранным по `kid` и совместимым с алгоритмом;
 - типы `sub`, `jti`, `iss` (строки), `aud` (строка или список строк), `exp`/`nbf`/`iat` (целые числа);
-- `exp`: истёк, если `exp <= now - leeway` (`ExpiredTokenException`);
+- `exp`: обязателен по умолчанию (`requireExpiration: true`), иначе `InvalidClaimException`; истёк, если `exp <= now - leeway` (`ExpiredTokenException`);
 - `nbf`: ещё не валиден, если `nbf > now + leeway` (`InvalidClaimException`);
 - `iat`: в будущем, если `iat > now + leeway`, если не передан `validateIat: false`;
 - `iss`: ожидаемая строка или список строк, точное вхождение;
@@ -113,7 +113,7 @@ $clock = static function () use (&$now): int {
 };
 
 $revocation = new InMemoryJwtRevocation($clock, defaultTtl: 3600);
-$manager = new JwtManager(new HmacKey('secret'), new JwtOptions(clock: $clock), $revocation);
+$manager = new JwtManager(new HmacKey('0123456789abcdef0123456789abcdef'), new JwtOptions(clock: $clock), $revocation);
 
 $jwt = $manager->validate($token);
 $manager->revoke($jwt, ttl: 300);

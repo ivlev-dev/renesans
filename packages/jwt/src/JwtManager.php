@@ -153,6 +153,12 @@ final class JwtManager
         return $jwt;
     }
 
+    /**
+     * Parses a token without verifying its signature or claims.
+     *
+     * @deprecated Debug-only API. Never use the result for authorization or any security decision;
+     *             use validate() instead.
+     */
     public function decodeUnverified(string $token): Jwt
     {
         $parsed = $this->parse($token);
@@ -449,6 +455,13 @@ final class JwtManager
 
         $hasAudience = array_key_exists('aud', $claims);
         $tokenAudience = $hasAudience ? $this->normalizeAudience($claims['aud']) : null;
+        $requireExpiration = $validation !== null
+            ? ($validation->requireExpiration ?? $this->options->requireExpiration)
+            : $this->options->requireExpiration;
+
+        if ($requireExpiration && !array_key_exists('exp', $claims)) {
+            throw new InvalidClaimException('Claim "exp" is required');
+        }
 
         if (array_key_exists('exp', $claims)) {
             $exp = $claims['exp'];

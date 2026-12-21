@@ -8,6 +8,10 @@ use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
+use Renesans\Auth\Audit\AuditAction;
+use Renesans\Auth\Audit\AuditOutcome;
+use Renesans\Auth\Audit\AuditQuery;
+use Renesans\Auth\Audit\InMemoryAuditLog;
 use Renesans\Auth\AuthContext;
 use Renesans\Auth\AuthManager;
 use Renesans\Auth\AuthMiddleware;
@@ -59,6 +63,8 @@ final class PasskeyWebAuthnTest extends TestCase
 
     private PasskeyLoginService $service;
 
+    private InMemoryAuditLog $audit;
+
     protected function setUp(): void
     {
         $clock = static fn (): int => 1700000000;
@@ -77,12 +83,17 @@ final class PasskeyWebAuthnTest extends TestCase
             new RememberMeOptions(lifetime: 3600, secure: false),
             $clock,
         );
+        $this->audit = new InMemoryAuditLog();
         $this->authManager = new AuthManager(
             new SessionGuard($this->provider),
             new PasswordAuthenticator($this->provider, $hasher),
             null,
             $this->rememberMe,
             new Gate(),
+            null,
+            null,
+            null,
+            $this->audit,
         );
         $options = new WebAuthnOptions(
             rpId: 'example.com',
@@ -92,7 +103,14 @@ final class PasskeyWebAuthnTest extends TestCase
             clock: $clock,
         );
         $this->webauthn = new PasskeyManager($options, $this->credentialStore, $this->challengeStore);
-        $this->service = new PasskeyLoginService($this->webauthn, $this->provider, $this->authManager, $clock);
+        $this->service = new PasskeyLoginService(
+            $this->webauthn,
+            $this->provider,
+            $this->authManager,
+            $clock,
+            $this->credentialStore,
+            $this->audit,
+        );
     }
 
     #[Test]
@@ -300,6 +318,88 @@ final class PasskeyWebAuthnTest extends TestCase
             (new ServerRequest('POST', 'https://example.com/'))->withAttribute(Session::class, new Session('sess')),
             AuthenticationResponse::fromArray($badHandle),
         );
+    }
+
+    #[Test]
+    public function itAuditsRegistrationAuthenticationAndRemoval(): void
+    {
+        $this->registerCredential('u-1', 'cred-audit');
+        $credentialId = Base64Url::encode('cred-audit');
+
+        $registered = $this->audit->find(new AuditQuery(action: AuditAction::WEBAUTHN_REGISTERED));
+        self::assertCount(1, $registered);
+        self::assertSame('u-1', $registered[0]->actorId);
+        self::assertSame($credentialId, $registered[0]->metadata['credential_id'] ?? null);
+
+        $key = Authenticator::key(-7);
+        $badOptions = $this->service->beginRegistration('u-1', 'alice', 'Alice');
+        $badClientData = Authenticator::clientData('webauthn.create', Base64Url::encode('wrong-challenge'));
+        $badRegistration = Authenticator::registrationResponse(
+            'cred-bad',
+            $badClientData,
+            Authenticator::noneAttestation(Authenticator::authDataRegistration($key, 'example.com', 'cred-bad', 0x5d, 0)),
+        );
+
+        try {
+            $this->service->finishRegistration(RegistrationResponse::fromArray($badRegistration));
+            self::fail('Expected challenge failure.');
+        } catch (ChallengeException) {
+            self::addToAssertionCount(1);
+        }
+
+        self::assertSame(
+            AuditOutcome::FAILURE,
+            $this->audit->find(new AuditQuery(action: AuditAction::WEBAUTHN_REGISTRATION_FAILED))[0]->outcome ?? null,
+        );
+        self::assertNotNull($badOptions->challenge);
+
+        $authOptions = $this->service->beginAuthentication('u-1');
+        $authResponse = $this->authenticationResponse($authOptions->challenge, 'cred-audit', $key, 6, 'u-1');
+        $result = $this->service->finishAuthentication(
+            (new ServerRequest('POST', 'https://example.com/'))->withAttribute(Session::class, new Session('sess')),
+            $authResponse,
+        );
+        self::assertSame('u-1', $result->userId());
+        self::assertCount(1, $this->audit->find(new AuditQuery(action: AuditAction::WEBAUTHN_AUTHENTICATED)));
+        $loginEvents = $this->audit->find(new AuditQuery(action: AuditAction::AUTH_LOGIN_SUCCESS));
+        self::assertSame('passkey', $loginEvents[0]->metadata['method'] ?? null);
+
+        $authOptions = $this->service->beginAuthentication('u-1');
+        $badAuthClientData = Authenticator::clientData('webauthn.get', Base64Url::encode('wrong-challenge'));
+        $badAuthData = Authenticator::authDataAuthentication('example.com', 0x1d, 7);
+        $badPayload = Authenticator::authenticationResponse('cred-audit', $badAuthClientData, $badAuthData, $key, 'u-1');
+
+        try {
+            $this->service->finishAuthentication(
+                (new ServerRequest('POST', 'https://example.com/'))->withAttribute(Session::class, new Session('sess')),
+                AuthenticationResponse::fromArray($badPayload),
+            );
+            self::fail('Expected challenge failure.');
+        } catch (ChallengeException) {
+            self::addToAssertionCount(1);
+        }
+
+        $authFailed = $this->audit->find(new AuditQuery(action: AuditAction::WEBAUTHN_AUTH_FAILED));
+        self::assertCount(1, $authFailed);
+        self::assertSame(AuditOutcome::FAILURE, $authFailed[0]->outcome);
+        self::assertSame('anonymous', $authFailed[0]->actorType);
+        self::assertArrayHasKey('reason', $authFailed[0]->metadata);
+
+        self::assertFalse($this->service->removePasskey($credentialId, 'u-2'));
+        $removeFailed = $this->audit->find(new AuditQuery(action: AuditAction::WEBAUTHN_REMOVE_FAILED));
+        self::assertCount(1, $removeFailed);
+        self::assertSame(AuditOutcome::DENIED, $removeFailed[0]->outcome);
+        self::assertNotNull($this->credentialStore->findByCredentialId($credentialId));
+
+        self::assertTrue($this->service->removePasskey($credentialId, 'u-1'));
+        self::assertNull($this->credentialStore->findByCredentialId($credentialId));
+        $removed = $this->audit->find(new AuditQuery(action: AuditAction::WEBAUTHN_REMOVED));
+        self::assertCount(1, $removed);
+        self::assertSame('u-1', $removed[0]->actorId);
+        self::assertSame($credentialId, $removed[0]->metadata['credential_id'] ?? null);
+
+        self::assertFalse($this->service->removePasskey($credentialId, 'u-1'));
+        self::assertCount(2, $this->audit->find(new AuditQuery(action: AuditAction::WEBAUTHN_REMOVE_FAILED)));
     }
 
     private function registerCredential(string $userId, string $credentialId): void

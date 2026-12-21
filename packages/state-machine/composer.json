@@ -2,8 +2,7 @@
     "name": "renesans/state-machine",
     "description": "Renesans graph-based event-driven state machine with coroutine actions",
     "type": "library",
-    "license": "proprietary",
-    "version": "0.1.0",
+    "license": "MIT",
     "require": {
         "php": "^8.6",
         "renesans/coroutine": "^0.1.0",

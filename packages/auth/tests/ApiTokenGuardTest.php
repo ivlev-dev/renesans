@@ -182,12 +182,14 @@ final class ApiTokenGuardTest extends TestCase
         self::assertFalse($deleteContext->can('posts.update'));
         self::assertSame('api', $deleteContext->guard());
 
-        $emptyScoped = $this->tokenManager->issue('u-1', 'Full via empty');
+        $emptyScoped = $this->tokenManager->issue('u-1', 'No permissions');
         $emptyContext = $this->manager->authenticate(
             (new ServerRequest('GET', 'https://example.com/'))->withHeader('Authorization', 'Bearer ' . $emptyScoped->plainToken),
         );
-        self::assertTrue($emptyContext->can('posts.delete'));
-        self::assertTrue($emptyContext->can('posts.publish'));
+        self::assertFalse($emptyContext->can('posts.delete'));
+        self::assertFalse($emptyContext->can('posts.update'));
+        self::assertFalse($emptyContext->can('posts.publish'));
+        self::assertFalse($emptyContext->hasPermission('posts.delete'));
 
         $wildcard = $this->tokenManager->issue('u-1', 'Wildcard', ['*']);
         $wildcardContext = $this->manager->authenticate(

@@ -82,17 +82,22 @@ classDiagram
 
 ```mermaid
 flowchart LR
-    Req["Request"] --> Cookie["CookieMiddleware optional"]
+    Req["Request"] --> Sec["SecurityHeadersMiddleware (outermost)"]
+    Sec --> Cookie["CookieMiddleware optional"]
     Cookie --> Session["SessionMiddleware"]
-    Session --> Auth["AuthMiddleware"]
+    Session --> Rate["RateLimitMiddleware"]
+    Rate --> Auth["AuthMiddleware"]
     Auth --> Require["RequireAuth / RequireRole / RequireAbility"]
     Require --> Csrf["CsrfMiddleware for state-changing routes optional"]
     Csrf --> Handler["Handler"]
     Handler --> Resp["Response + CookieJar Set-Cookie"]
 ```
 
-`SessionMiddleware` должен идти до `AuthMiddleware`, чтобы `SessionGuard` и remember-me находили
-`Session` в атрибутах запроса. `AuthMiddleware` гарантирует наличие `CookieJar`, вычисляет
+`SecurityHeadersMiddleware` рекомендуется ставить внешним слоем, чтобы CSP/HSTS и остальные заголовки
+применялись и к ответам `401`/`403`/`429`. `SessionMiddleware` должен идти до `AuthMiddleware`, чтобы
+`SessionGuard` и remember-me находили `Session` в атрибутах запроса. `RateLimitMiddleware` ставится
+до `AuthMiddleware` и `CsrfMiddleware`, чтобы отклонять превышающие лимит запросы без лишней
+аутентификации/проверки CSRF. `AuthMiddleware` гарантирует наличие `CookieJar`, вычисляет
 `AuthContext` и кладёт его в атрибут `AuthContext::class`, а после handler применяет jar к ответу.
 `CsrfMiddleware` требует `Session` и должен идти после `SessionMiddleware`.
 
@@ -304,3 +309,26 @@ in-memory вариантах. Схема создаётся идемпотент
   атомарность consume/revokeFamily/CAS.
 
 См. также [гайд по auth](../guides/auth.md) и [2FA/WebAuthn](webauthn-2fa.md).
+
+## Реестр guard'ов, RBAC-БД и audit log
+
+- `AuthManager` строит цепочку через `GuardRegistry`: по умолчанию `jwt → session → api → remember`
+  (`RememberMeGuard`), но состав/порядок можно переопределить (`guards:`), выбрать guard по имени
+  (`authenticateUsing()`), передать явную цепочку (`authenticateChain()`) или запросить `guard($name)`.
+  `PasswordAuthenticator` и `RememberMeManager` остаются отдельными сервисами.
+- **RBAC:** кроме `InMemoryAccessControlRegistry` добавлен `DatabaseAccessControlRegistry` поверх
+  `RbacSqlExecutorInterface` (адаптер `ConnectionAccessControlExecutor` принимает
+  `ConnectionInterface`/`ConnectionPool`). `RbacSchema` создаёт таблицы ролей, прав,
+  `role_permissions`, `role_parents`, `user_roles` и таблицу ревизии для SQLite/PostgreSQL/MySQL;
+  `AccessControl` инвалидируется по ревизии; `Gate`/`AuthContext`/`RequireRoleMiddleware`/
+  `RequireAbilityMiddleware` учитывают иерархию, импликации прав и wildcard. В `skeleton` таблицы
+  создаются миграцией `create_rbac_tables`.
+- **Audit log:** `AuditEvent`/`AuditAction`/`AuditOutcome`/`AuditTrail` + реализации
+  `InMemoryAuditLog`, `PsrAuditLogger`, `CallableAuditLog`, `NullAuditLog`; `SensitiveDataMasker`
+  рекурсивно скрывает пароли/токены/заголовки. События пишут `AuthManager` (login/logout/session),
+  `PasswordAuthenticator`/`PasswordResetManager`, `ApiTokenManager`, `PasskeyLoginService`
+  (+`removePasskey`), `TwoFactorManager`, RBAC-мутации. Без настроенного лога — no-op.
+- **JWT/ослабление не допускается по умолчанию:** `requireExpiration=true`, минимальная длина
+  HMAC-секрета проверяется по алгоритму; API-токены с пустыми permissions — deny-all, выпуск
+  токенов разрешён только интерактивной сессии; device verification требует доверенного
+  пользователя и fail-closed rate limiter; PKCE `plain` выключен по умолчанию.

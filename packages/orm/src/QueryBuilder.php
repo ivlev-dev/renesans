@@ -7,6 +7,7 @@ namespace Renesans\Orm;
 use BackedEnum;
 use DateTimeInterface;
 use Renesans\Orm\Exception\OrmException;
+use Renesans\Orm\Internal\CriteriaCompiler;
 use Renesans\Orm\Internal\SqlHelper;
 use Renesans\Orm\Metadata\AssociationMetadata;
 use Renesans\Orm\Metadata\ClassMetadata;
@@ -60,6 +61,13 @@ final class QueryBuilder
     private ?int $firstResult = null;
 
     private ?int $maxResults = null;
+
+    /** @var array<string, mixed> */
+    private array $setValues = [];
+
+    private bool $withDeleted = false;
+
+    private bool $onlyDeleted = false;
 
     public function __construct(
         private readonly EntityManager $entityManager,
@@ -226,9 +234,186 @@ final class QueryBuilder
         return $this;
     }
 
+    public function withDeleted(bool $withDeleted = true): self
+    {
+        $this->withDeleted = $withDeleted;
+
+        return $this;
+    }
+
+    public function onlyDeleted(bool $onlyDeleted = true): self
+    {
+        $this->onlyDeleted = $onlyDeleted;
+
+        return $this;
+    }
+
+    /**
+     * @param array<array-key, mixed> $criteria
+     */
+    public function whereCriteria(array $criteria): self
+    {
+        $this->whereClauses = [];
+
+        return $this->addCriteriaClause($criteria, 'AND');
+    }
+
+    /**
+     * @param array<array-key, mixed> $criteria
+     */
+    public function andWhereCriteria(array $criteria): self
+    {
+        return $this->addCriteriaClause($criteria, 'AND');
+    }
+
+    /**
+     * @param array<array-key, mixed> $criteria
+     */
+    public function orWhereCriteria(array $criteria): self
+    {
+        return $this->addCriteriaClause($criteria, 'OR');
+    }
+
+    public function set(string $field, mixed $value): self
+    {
+        if (trim($field) === '') {
+            throw new OrmException('Update field name must not be empty');
+        }
+
+        $metadata = $this->aliases[$this->rootAlias];
+        $property = $field;
+
+        if (str_contains($property, '.')) {
+            [$prefix, $rest] = explode('.', $property, 2);
+
+            if ($prefix === $this->rootAlias) {
+                $property = $rest;
+            }
+        }
+
+        $column = $metadata->getColumnName($property);
+
+        if ($column === null) {
+            $byColumn = $metadata->getPropertyNameByColumn($property);
+
+            if ($byColumn !== null) {
+                $column = $metadata->getColumnName($byColumn);
+            }
+        }
+
+        if ($column === null) {
+            throw new OrmException("Unknown field '$field' for entity '{$metadata->className}'");
+        }
+
+        $this->setValues[$column] = $value;
+
+        return $this;
+    }
+
+    /**
+     * Executes a bulk UPDATE for the current where()/andWhere()/orWhere() conditions
+     * and returns the number of affected rows.
+     *
+     * Bulk DML bypasses the UnitOfWork, events, optimistic locking and the identity
+     * map; call EntityManager::clear() or detach() if affected entities are managed.
+     */
+    public function update(): int
+    {
+        if ($this->setValues === []) {
+            throw new OrmException('No fields to update; call set() before update()');
+        }
+
+        $this->assertDmlSupported('UPDATE');
+        $metadata = $this->aliases[$this->rootAlias];
+        $driver = $this->driver;
+        $assignments = [];
+        $namedParameters = $this->parameters;
+        $index = 0;
+
+        foreach ($this->setValues as $column => $value) {
+            $key = '__renesans_set_' . $index++;
+            $assignments[] = SqlHelper::quoteColumn($column, $driver) . ' = :' . $key;
+            $namedParameters[$key] = $value;
+        }
+
+        $sql = 'UPDATE ' . SqlHelper::quoteTable($metadata->tableName, $driver)
+            . ' SET ' . implode(', ', $assignments);
+        $clauses = $this->resolveWhereClauses($metadata);
+
+        if ($clauses !== []) {
+            $sql .= ' WHERE ' . $this->buildDmlConditionSql($clauses, $metadata);
+        }
+
+        $positional = $this->collectClauseParameters($clauses);
+        [$sql, $parameters] = $this->bindParameters($sql, $positional, $namedParameters);
+
+        return $this->entityManager->getConnection()->execute($sql, $parameters)->affectedRows();
+    }
+
+    /**
+     * Executes a bulk DELETE for the current where()/andWhere()/orWhere() conditions
+     * and returns the number of affected rows.
+     *
+     * Bulk DML bypasses the UnitOfWork, events, cascades, soft-delete handling and
+     * the identity map; call EntityManager::clear() or detach() if affected entities
+     * are managed.
+     */
+    public function delete(): int
+    {
+        if ($this->setValues !== []) {
+            throw new OrmException('Cannot call delete() after set(); use a separate QueryBuilder instance');
+        }
+
+        $this->assertDmlSupported('DELETE');
+        $metadata = $this->aliases[$this->rootAlias];
+        $sql = 'DELETE FROM ' . SqlHelper::quoteTable($metadata->tableName, $this->driver);
+        $clauses = $this->resolveWhereClauses($metadata);
+
+        if ($clauses !== []) {
+            $sql .= ' WHERE ' . $this->buildDmlConditionSql($clauses, $metadata);
+        }
+
+        $positional = $this->collectClauseParameters($clauses);
+        [$sql, $parameters] = $this->bindParameters($sql, $positional);
+
+        return $this->entityManager->getConnection()->execute($sql, $parameters)->affectedRows();
+    }
+
+    /**
+     * @param array<string, mixed> $options
+     */
+    public function paginate(
+        int $page = 1,
+        int $perPage = Paginator::DEFAULT_PER_PAGE,
+        array $options = [],
+    ): Paginator {
+        return $this->getQuery()->paginate($page, $perPage, $options);
+    }
+
     public function getQuery(): Query
     {
         [$sql, $parameters, $entitySelect] = $this->compile();
+        $snapshot = clone $this;
+
+        $countProvider = function () use ($snapshot): int {
+            $builder = clone $snapshot;
+            $builder->firstResult = null;
+            $builder->maxResults = null;
+            $builder->orderByParts = [];
+            [$innerSql, $innerParameters] = $builder->compile();
+            $countSql = 'SELECT COUNT(*) FROM (' . $innerSql . ') AS __renesans_count';
+            $value = $this->entityManager->getConnection()->query($countSql, $innerParameters)->scalar();
+
+            return (int) $value;
+        };
+
+        $pageProvider = function (int $page, int $perPage) use ($snapshot): array {
+            $builder = clone $snapshot;
+            $builder->setFirstResult(($page - 1) * $perPage)->setMaxResults($perPage);
+            [$pageSql, $pageParameters, $pageEntitySelect] = $builder->compile();
+
+            return [$pageSql, $pageParameters, $pageEntitySelect];
+        };
 
         return new Query(
             $this->entityManager,
@@ -236,6 +421,8 @@ final class QueryBuilder
             $sql,
             $parameters,
             $entitySelect,
+            $countProvider,
+            $pageProvider,
         );
     }
 
@@ -386,8 +573,10 @@ final class QueryBuilder
             $sql .= ' ' . $this->buildJoinSql($join, $this->aliases);
         }
 
-        if ($this->whereClauses !== []) {
-            $sql .= ' WHERE ' . $this->buildConditionSql($this->whereClauses, $this->aliases);
+        $whereClauses = $this->resolveWhereClauses($rootMetadata);
+
+        if ($whereClauses !== []) {
+            $sql .= ' WHERE ' . $this->buildConditionSql($whereClauses, $this->aliases);
         }
 
         if ($this->groupByParts !== []) {
@@ -416,23 +605,153 @@ final class QueryBuilder
 
         $sql .= $this->buildLimitOffset();
 
-        $positional = [];
+        $positional = $this->collectClauseParameters($whereClauses);
+        $havingPositional = $this->collectClauseParameters($this->havingClauses);
 
-        foreach ($this->whereClauses as $clause) {
-            foreach ($clause['params'] as $value) {
-                $positional[] = $value;
-            }
-        }
-
-        foreach ($this->havingClauses as $clause) {
-            foreach ($clause['params'] as $value) {
-                $positional[] = $value;
-            }
+        foreach ($havingPositional as $value) {
+            $positional[] = $value;
         }
 
         [$sql, $parameters] = $this->bindParameters($sql, $positional);
 
         return [$sql, $parameters, $entitySelect];
+    }
+
+    /**
+     * @param array<array-key, mixed> $criteria
+     */
+    private function addCriteriaClause(array $criteria, string $boolean): self
+    {
+        $compiled = (new CriteriaCompiler(
+            $this->entityManager,
+            $this->aliases[$this->rootAlias],
+            $this->rootAlias,
+        ))->compile($criteria);
+
+        if ($compiled['sql'] === '') {
+            return $this;
+        }
+
+        $this->whereClauses[] = [
+            'expr' => $compiled['sql'],
+            'bool' => $boolean,
+            'params' => $compiled['params'],
+        ];
+
+        return $this;
+    }
+
+    private function assertDmlSupported(string $operation): void
+    {
+        if ($this->joins !== []) {
+            throw new OrmException("$operation with joins is not supported");
+        }
+
+        if ($this->groupByParts !== [] || $this->havingClauses !== []) {
+            throw new OrmException("$operation with GROUP BY/HAVING is not supported");
+        }
+
+        if ($this->orderByParts !== [] || $this->firstResult !== null || $this->maxResults !== null) {
+            throw new OrmException("$operation with ORDER BY/LIMIT/OFFSET is not supported");
+        }
+    }
+
+    /**
+     * @return list<array{expr: string, bool: string, params: list<mixed>}>
+     */
+    private function resolveWhereClauses(ClassMetadata $rootMetadata): array
+    {
+        if ($this->withDeleted && $this->onlyDeleted) {
+            throw new OrmException('Options withDeleted and onlyDeleted are mutually exclusive');
+        }
+
+        $clauses = $this->whereClauses;
+        $softCondition = $this->buildSoftDeleteCondition($rootMetadata);
+
+        if ($softCondition !== null) {
+            $clauses[] = ['expr' => $softCondition, 'bool' => 'AND', 'params' => []];
+        }
+
+        return $clauses;
+    }
+
+    private function buildSoftDeleteCondition(ClassMetadata $metadata): ?string
+    {
+        if ($metadata->softDeleteProperty === null || $this->withDeleted) {
+            return null;
+        }
+
+        $property = $metadata->softDeleteProperty;
+
+        return $this->rootAlias . '.' . $property . ($this->onlyDeleted ? ' IS NOT NULL' : ' IS NULL');
+    }
+
+    /**
+     * @param list<array{expr: string, bool: string, params: list<mixed>}> $clauses
+     * @return list<mixed>
+     */
+    private function collectClauseParameters(array $clauses): array
+    {
+        $positional = [];
+
+        foreach ($clauses as $clause) {
+            foreach ($clause['params'] as $value) {
+                $positional[] = $value;
+            }
+        }
+
+        return $positional;
+    }
+
+    /**
+     * @param list<array{expr: string, bool: string, params: list<mixed>}> $clauses
+     */
+    private function buildDmlConditionSql(array $clauses, ClassMetadata $metadata): string
+    {
+        $parts = [];
+
+        foreach ($clauses as $index => $clause) {
+            $expr = '(' . $this->replaceDmlIdentifiers($clause['expr'], $metadata) . ')';
+
+            if ($index === 0) {
+                $parts[] = $expr;
+            } else {
+                $parts[] = $clause['bool'] . ' ' . $expr;
+            }
+        }
+
+        return implode(' ', $parts);
+    }
+
+    private function replaceDmlIdentifiers(string $sql, ClassMetadata $metadata): string
+    {
+        $driver = $this->driver;
+        $rootAlias = $this->rootAlias;
+        $result = preg_replace_callback(
+            '/\b([a-zA-Z_][a-zA-Z0-9_]*)\.(?:"([a-zA-Z_][a-zA-Z0-9_]*)"|`([a-zA-Z_][a-zA-Z0-9_]*)`|([a-zA-Z_][a-zA-Z0-9_]*|\*))/',
+            static function (array $matches) use ($metadata, $driver, $rootAlias): string {
+                $alias = $matches[1];
+                $doubleQuoted = $matches[2] ?? '';
+                $backtickQuoted = $matches[3] ?? '';
+                $plain = $matches[4] ?? '';
+                $property = $doubleQuoted !== '' ? $doubleQuoted : ($backtickQuoted !== '' ? $backtickQuoted : $plain);
+
+                if ($property === '*' || $alias !== $rootAlias) {
+                    return $matches[0];
+                }
+
+                $column = $metadata->getColumnName($property);
+
+                if ($column === null) {
+                    return $matches[0];
+                }
+
+                return SqlHelper::quoteColumn($column, $driver);
+            },
+            $sql,
+        );
+
+        return $result ?? $sql;
     }
 
     /**
@@ -604,10 +923,12 @@ final class QueryBuilder
 
     /**
      * @param list<mixed> $positional
+     * @param array<string, mixed>|null $namedParameters
      * @return array{0: string, 1: list<mixed>}
      */
-    private function bindParameters(string $sql, array $positional): array
+    private function bindParameters(string $sql, array $positional, ?array $namedParameters = null): array
     {
+        $parameters = $namedParameters ?? $this->parameters;
         $length = strlen($sql);
         $output = '';
         $values = [];
@@ -671,12 +992,12 @@ final class QueryBuilder
                 $end = $start + $identifierLength;
                 $name = substr($sql, $index + 1, $end - $index - 1);
 
-                if (!array_key_exists($name, $this->parameters)) {
+                if (!array_key_exists($name, $parameters)) {
                     throw new OrmException("Unknown query parameter ':$name'");
                 }
 
                 $output .= '?';
-                $values[] = $this->normalizeParameter($this->parameters[$name]);
+                $values[] = $this->normalizeParameter($parameters[$name]);
                 $index = $end;
 
                 continue;

@@ -18,6 +18,8 @@ use Renesans\Database\Mysql\Internal\PacketStream;
 use Renesans\Database\Mysql\Internal\Protocol;
 use Renesans\Database\Mysql\Internal\ProtocolException;
 use Renesans\Database\Mysql\Internal\ResultDecoder;
+use Renesans\Database\Mysql\Internal\StatementCache;
+use Renesans\Database\Mysql\Internal\TlsConfig;
 use Renesans\Database\Mysql\Internal\ValueEncoder;
 use Renesans\Database\Result;
 use Renesans\Database\Internal\SqlParameterCompiler;
@@ -26,6 +28,8 @@ use Renesans\EventLoop\Loop;
 
 final class MysqlConnection implements ConnectionInterface
 {
+    public const DEFAULT_STATEMENT_CACHE_SIZE = 128;
+
     private const DEFAULT_PORT = 3306;
 
     private bool $closed = false;
@@ -38,15 +42,16 @@ final class MysqlConnection implements ConnectionInterface
 
     private ?string $lastInsertId = null;
 
-    /** @var array<string, int> */
-    private array $statements = [];
+    private readonly StatementCache $statements;
 
     private function __construct(
         private readonly PacketStream $stream,
         EventLoop $loop,
         private readonly float $requestTimeout,
+        int $statementCacheSize,
     ) {
         unset($loop);
+        $this->statements = new StatementCache($statementCacheSize);
     }
 
     public static function connect(ConnectionOptions $options, ?EventLoop $loop = null): self
@@ -75,16 +80,22 @@ final class MysqlConnection implements ConnectionInterface
         $password = $options->password;
         $database = $options->database;
         $charsetId = self::charsetId((string) $options->getOption('charset', 'utf8mb4'));
-        $stream = PacketStream::connect($address, $connectTimeout, $loop);
+        $isUnixSocket = is_string($socket) && $socket !== '';
+        $tls = TlsConfig::fromOptions($options, $isUnixSocket ? 'localhost' : $host);
+        $statementCacheSize = self::parseStatementCacheSize(
+            $options->getOption('statement_cache_size', self::DEFAULT_STATEMENT_CACHE_SIZE),
+        );
+        $stream = PacketStream::connect($address, $connectTimeout, $loop, $tls);
 
         try {
-            $connection = new self($stream, $loop, $requestTimeout);
+            $connection = new self($stream, $loop, $requestTimeout, $statementCacheSize);
             $connection->authenticate(
                 $username,
                 $password,
                 $database,
                 $charsetId,
                 $connectTimeout,
+                $tls,
             );
         } catch (ProtocolException $error) {
             $stream->close();
@@ -211,10 +222,12 @@ final class MysqlConnection implements ConnectionInterface
         }
 
         $this->closed = true;
+        $statementIds = $this->statements->values();
+        $this->statements->clear();
 
         if (!$this->stream->isClosed()) {
             try {
-                foreach ($this->statements as $statementId) {
+                foreach ($statementIds as $statementId) {
                     $sequence = 0;
                     $this->stream->writePacket(
                         chr(Protocol::COM_STMT_CLOSE) . pack('V', $statementId),
@@ -229,7 +242,6 @@ final class MysqlConnection implements ConnectionInterface
             }
         }
 
-        $this->statements = [];
         $this->transactionDepth = 0;
         $this->stream->close();
     }
@@ -282,25 +294,46 @@ final class MysqlConnection implements ConnectionInterface
     private function runPrepared(string $sql, array $params, ?int $deadline): Result
     {
         $statementId = $this->prepareStatement($sql, $deadline);
-        $encoded = ValueEncoder::encodeParams($params);
-        $payload = chr(Protocol::COM_STMT_EXECUTE)
-            . pack('V', $statementId)
-            . "\x00"
-            . pack('V', 1)
-            . $encoded['nullBitmap']
-            . "\x01"
-            . $encoded['types']
-            . $encoded['values'];
-        $sequence = 0;
-        $this->stream->writePacket($payload, $sequence, $deadline);
+        $cached = $this->statements->capacity() > 0;
 
-        return $this->readCommandResponse($sql, true, $deadline);
+        try {
+            $encoded = ValueEncoder::encodeParams($params);
+            $payload = chr(Protocol::COM_STMT_EXECUTE)
+                . pack('V', $statementId)
+                . "\x00"
+                . pack('V', 1)
+                . $encoded['nullBitmap']
+                . "\x01"
+                . $encoded['types']
+                . $encoded['values'];
+            $sequence = 0;
+            $this->stream->writePacket($payload, $sequence, $deadline);
+            $result = $this->readCommandResponse($sql, true, $deadline);
+
+            if (!$cached) {
+                $this->closeStatement($statementId, $deadline);
+            }
+
+            return $result;
+        } catch (\Throwable $error) {
+            if ($cached) {
+                if ($this->statements->removeIf($sql, $statementId)) {
+                    $this->closeStatementBestEffort($statementId, $deadline);
+                }
+            } else {
+                $this->closeStatementBestEffort($statementId, $deadline);
+            }
+
+            throw $error;
+        }
     }
 
     private function prepareStatement(string $sql, ?int $deadline): int
     {
-        if (isset($this->statements[$sql])) {
-            return $this->statements[$sql];
+        $cached = $this->statements->get($sql);
+
+        if ($cached !== null) {
+            return $cached;
         }
 
         $sequence = 0;
@@ -342,9 +375,35 @@ final class MysqlConnection implements ConnectionInterface
             $this->readColumnDefinitions($numColumns, $deadline, $sql);
         }
 
-        $this->statements[$sql] = $statementId;
+        $evicted = $this->statements->put($sql, $statementId);
+
+        if ($evicted !== null) {
+            $this->closeStatement($evicted, $deadline);
+        }
 
         return $statementId;
+    }
+
+    private function closeStatement(int $statementId, ?int $deadline): void
+    {
+        $sequence = 0;
+        $this->stream->writePacket(
+            chr(Protocol::COM_STMT_CLOSE) . pack('V', $statementId),
+            $sequence,
+            $deadline,
+        );
+    }
+
+    private function closeStatementBestEffort(int $statementId, ?int $deadline): void
+    {
+        if ($this->stream->isClosed()) {
+            return;
+        }
+
+        try {
+            $this->closeStatement($statementId, $deadline);
+        } catch (\Throwable) {
+        }
     }
 
     private function readCommandResponse(string $sql, bool $binary, ?int $deadline): Result
@@ -449,6 +508,7 @@ final class MysqlConnection implements ConnectionInterface
         string $database,
         int $charsetId,
         float $connectTimeout,
+        TlsConfig $tls,
     ): void {
         $deadline = hrtime(true) + (int) ($connectTimeout * 1_000_000_000);
         $packet = $this->stream->readPacket($deadline, 'MySQL handshake timed out');
@@ -463,16 +523,50 @@ final class MysqlConnection implements ConnectionInterface
         }
 
         $handshake = Handshake::parseServerHandshake($payload);
-        $response = Handshake::buildHandshakeResponse(
-            $handshake,
-            $username,
-            $password,
-            $database,
-            $charsetId,
-        );
+        $useSsl = false;
+
+        if ($tls->isEnabled()) {
+            if ($handshake->supports(Protocol::CLIENT_SSL)) {
+                $useSsl = true;
+            } elseif ($tls->requiresEncryption()) {
+                throw new ConnectionException(\sprintf(
+                    "MySQL server does not support TLS but sslmode '%s' requires encryption",
+                    $tls->mode,
+                ));
+            }
+        }
+
+        $sequence = ($packet['sequence'] + 1) & 0xFF;
+
+        if ($useSsl) {
+            $sslRequest = Handshake::buildSslRequest($handshake, $database, $charsetId);
+            $this->stream->writePacket(
+                $sslRequest['payload'],
+                $sequence,
+                $deadline,
+                'MySQL SSL request write timed out',
+            );
+            $this->stream->enableTls($tls, $deadline);
+            $response = Handshake::buildHandshakeResponse(
+                $handshake,
+                $username,
+                $password,
+                $database,
+                $charsetId,
+                true,
+            );
+        } else {
+            $response = Handshake::buildHandshakeResponse(
+                $handshake,
+                $username,
+                $password,
+                $database,
+                $charsetId,
+            );
+        }
+
         $this->capabilities = $response['capabilities'];
         $this->deprecateEof = ($this->capabilities & Protocol::CLIENT_DEPRECATE_EOF) !== 0;
-        $sequence = ($packet['sequence'] + 1) & 0xFF;
         $this->stream->writePacket($response['payload'], $sequence, $deadline, 'MySQL handshake write timed out');
 
         $plugin = $handshake->authPluginName !== '' ? $handshake->authPluginName : 'mysql_native_password';
@@ -577,6 +671,27 @@ final class MysqlConnection implements ConnectionInterface
         if ($this->isClosed()) {
             throw new ConnectionException('MySQL connection is closed');
         }
+    }
+
+    private static function parseStatementCacheSize(mixed $value): int
+    {
+        if ($value === null) {
+            return self::DEFAULT_STATEMENT_CACHE_SIZE;
+        }
+
+        if (\is_int($value)) {
+            $size = $value;
+        } elseif (\is_string($value) && \preg_match('/^-?\d+$/D', \trim($value)) === 1) {
+            $size = (int) \trim($value);
+        } else {
+            throw new ConnectionException('Invalid MySQL statement_cache_size option');
+        }
+
+        if ($size < 0) {
+            throw new ConnectionException('MySQL statement_cache_size must be a non-negative integer');
+        }
+
+        return $size;
     }
 
     private static function charsetId(string $charset): int

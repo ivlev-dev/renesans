@@ -397,6 +397,29 @@ final class CacheServiceProviderTest extends TestCase
     }
 
     #[Test]
+    public function itConfiguresFileStoreAllowedClasses(): void
+    {
+        $directory = $this->makeTempDirectory() . '/cache';
+        $app = $this->app([
+            'cache' => [
+                'stores' => [
+                    'default' => [
+                        'driver' => 'file',
+                        'path' => $directory,
+                        'allowed_classes' => [\stdClass::class],
+                    ],
+                ],
+            ],
+        ]);
+        $cache = $app->get(CacheInterface::class);
+        $object = new \stdClass();
+        $object->name = 'cache';
+
+        $cache->set('object', $object);
+        self::assertEquals($object, $cache->get('object'));
+    }
+
+    #[Test]
     public function itThrowsOnInvalidConfiguration(): void
     {
         $invalidConfigs = [
@@ -418,6 +441,9 @@ final class CacheServiceProviderTest extends TestCase
             ['cache' => ['stores' => ['default' => ['driver' => 'file', 'path' => 123]]]],
             ['cache' => ['stores' => ['default' => ['driver' => 'file', 'path' => '']]]],
             ['cache' => ['stores' => ['default' => ['driver' => 'file', 'path' => '/tmp', 'namespace' => 123]]]],
+            ['cache' => ['stores' => ['default' => ['driver' => 'file', 'path' => '/tmp', 'allowed_classes' => 'invalid']]]],
+            ['cache' => ['stores' => ['default' => ['driver' => 'file', 'path' => '/tmp', 'allowed_classes' => [123]]]]],
+            ['cache' => ['stores' => ['default' => ['driver' => 'redis', 'allowed_classes' => 'invalid']]]],
             ['cache' => ['stores' => ['default' => ['driver' => 'redis', 'prefix' => 123]]]],
             ['cache' => ['stores' => ['default' => ['driver' => 'redis']]]],
             ['cache' => ['stores' => ['default' => ['driver' => 'redis', 'connection' => '']]]],
@@ -437,6 +463,30 @@ final class CacheServiceProviderTest extends TestCase
             } catch (CacheException) {
                 self::addToAssertionCount(1);
             }
+        }
+    }
+
+    #[Test]
+    public function itDoesNotTreatAutowirableRedisClientClassAsRegistered(): void
+    {
+        $app = new Application($this->makeTempDirectory(), new Config([
+            'cache' => [
+                'stores' => [
+                    'default' => ['driver' => 'redis'],
+                ],
+            ],
+        ]));
+        $container = $app->getContainer();
+        self::assertTrue($container->has(RedisClient::class));
+        self::assertFalse($container->isRegistered(RedisClient::class));
+
+        $app->register(new CacheServiceProvider());
+
+        try {
+            $app->boot();
+            self::fail('Expected CacheException for missing RedisClient registration');
+        } catch (CacheException $exception) {
+            self::assertStringContainsString('RedisClient', $exception->getMessage());
         }
     }
 

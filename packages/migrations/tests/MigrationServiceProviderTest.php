@@ -18,6 +18,11 @@ use Renesans\Migrations\MigrationLockInterface;
 use Renesans\Migrations\MigrationRepository;
 use Renesans\Migrations\MigrationServiceProvider;
 use Renesans\Migrations\Migrator;
+use Renesans\Migrations\Seeder\SeederRegistry;
+use Renesans\Migrations\Seeder\SeederRunner;
+use Renesans\Migrations\Tests\Fixtures\AlphaSeeder;
+use Renesans\Migrations\Tests\Fixtures\GammaSeeder;
+use Renesans\Migrations\Tests\Fixtures\SeederTrace;
 
 final class MigrationServiceProviderTest extends TestCase
 {
@@ -116,5 +121,82 @@ final class MigrationServiceProviderTest extends TestCase
         $loader = $app->get(MigrationLoader::class);
         self::assertInstanceOf(MigrationLoader::class, $loader);
         self::assertArrayHasKey('001', $loader->load());
+    }
+
+    #[Test]
+    public function itRegistersSeederServicesAndConsoleCommands(): void
+    {
+        $base = $this->tempDirectory();
+        $migrations = $this->tempDirectory();
+        $connection = $this->sqliteConnection();
+        SeederTrace::reset();
+        $app = new Application($base, new Config([
+            'migrations' => ['paths' => [$migrations]],
+            'seeders' => ['classes' => [AlphaSeeder::class, GammaSeeder::class]],
+        ]), new Env());
+        $app->getContainer()->value(ConnectionInterface::class, $connection);
+        $app->register(new MigrationServiceProvider());
+        $app->boot();
+
+        $registry = $app->get(SeederRegistry::class);
+        self::assertInstanceOf(SeederRegistry::class, $registry);
+        self::assertSame($registry, $app->get(SeederRegistry::class));
+        self::assertTrue($registry->has(AlphaSeeder::class));
+        self::assertInstanceOf(SeederRunner::class, $app->get(SeederRunner::class));
+        self::assertSame($app->get(SeederRunner::class), $app->get(SeederRunner::class));
+
+        $commands = $app->config('console.commands');
+        self::assertIsArray($commands);
+        $commandNames = [];
+
+        foreach ($commands as $command) {
+            self::assertIsString($command);
+            $resolved = $app->get($command);
+            self::assertInstanceOf(\Renesans\Console\CommandInterface::class, $resolved);
+            $commandNames[] = $resolved->name();
+        }
+
+        self::assertContains('migrate:fresh', $commandNames);
+        self::assertContains('migrate:reset', $commandNames);
+        self::assertContains('migrate:refresh', $commandNames);
+        self::assertContains('migrate:install', $commandNames);
+        self::assertContains('make:seeder', $commandNames);
+        self::assertContains('db:seed', $commandNames);
+        self::assertContains('migrate:seed', $commandNames);
+
+        $runner = $app->get(SeederRunner::class);
+
+        if ($runner instanceof SeederRunner) {
+            $runner->run();
+        }
+
+        self::assertSame(['beta', 'alpha', 'gamma', 'child', 'gamma-end'], SeederTrace::$events);
+        SeederTrace::reset();
+    }
+
+    #[Test]
+    public function itRejectsInvalidSeederConfiguration(): void
+    {
+        $base = $this->tempDirectory();
+        $app = new Application($base, new Config([
+            'seeders' => ['classes' => 123],
+        ]), new Env());
+
+        $app->register(new MigrationServiceProvider());
+        $this->expectException(MigrationException::class);
+        $app->boot();
+    }
+
+    #[Test]
+    public function itRejectsMissingSeederClass(): void
+    {
+        $base = $this->tempDirectory();
+        $app = new Application($base, new Config([
+            'seeders' => ['classes' => ['No\\Such\\Seeder']],
+        ]), new Env());
+
+        $app->register(new MigrationServiceProvider());
+        $this->expectException(MigrationException::class);
+        $app->boot();
     }
 }

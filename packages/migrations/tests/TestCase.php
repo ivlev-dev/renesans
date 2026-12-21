@@ -15,6 +15,7 @@ use Renesans\EventLoop\Loop;
 
 require_once __DIR__ . '/Fixtures/DiffEntities.php';
 require_once __DIR__ . '/Fixtures/MigrationsFixture.php';
+require_once __DIR__ . '/Fixtures/SeedersFixture.php';
 
 abstract class TestCase extends BaseTestCase
 {

@@ -46,4 +46,22 @@ final class ValidationException extends RuntimeException
     {
         return $this->result->getErrors();
     }
+
+    /**
+     * @return array<string, list<string>>
+     */
+    public function errors(): array
+    {
+        return $this->result->getErrors();
+    }
+
+    /**
+     * Structured field => messages map suitable for an HTTP 422 JSON body.
+     *
+     * @return array<string, list<string>>
+     */
+    public function toArray(): array
+    {
+        return $this->result->getErrors();
+    }
 }

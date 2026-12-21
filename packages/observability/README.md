@@ -12,6 +12,8 @@ composer require renesans/observability
 
 Требования: PHP 8.6, `psr/http-message`, `psr/http-server-handler`, `psr/http-server-middleware`, `psr/log`, `renesans/http-client`, `renesans/http-message`, `renesans/logger`.
 
+Для инструментации БД, очередей и Redis дополнительно нужны `renesans/database`, `renesans/queue` и `renesans/redis`.
+
 ## Health / Readiness
 
 ```php
@@ -288,6 +290,256 @@ $server->setHandler($router);
 
 В `HttpKernel` middleware задаются списком в `config/http.php` (`http.middleware`), опции сервера — в `http.options`. Создайте сервисы в DI-контейнере (или зарегистрируйте `ServiceProviderInterface`), чтобы контейнер мог разрешить middleware по классу. Health- и metrics-эндпоинты удобно регистрировать обычными маршрутами `Router` (`GET /health/live`, `GET /health/ready`, `GET /metrics`); их пути по умолчанию исключены из метрик и access log.
 
+## Инструментация БД, очередей, HTTP-клиента и Redis
+
+Декораторы находятся в `Renesans\Observability\Instrumentation`. Все они принимают опциональные
+`MetricsRegistry` и `Tracer`: без них instrumentation превращается в no-op и только проксирует вызовы.
+Ошибки всегда пробрасываются исходным исключением, а метрики/спаны не содержат параметров запросов,
+значений payload, query string, userinfo или ключей Redis. Второй/третий аргументы конструкторов —
+`?MetricsRegistry` и `?Tracer`; для привязки к активному родительскому спану можно передать
+`parentContextProvider: callable(): ?SpanContext`.
+
+### БД — `InstrumentedConnection`
+
+```php
+use Renesans\Observability\Instrumentation\InstrumentedConnection;
+use Renesans\Observability\Metrics\MetricsRegistry;
+use Renesans\Observability\Tracing\Tracer;
+
+$connection = new InstrumentedConnection(
+    inner: $pdoConnection,          // Renesans\Database\ConnectionInterface
+    metrics: $metricsRegistry,      // ?MetricsRegistry
+    tracer: $tracer,                // ?Tracer
+    parentContextProvider: static fn (): ?SpanContext => $currentSpanContext,
+);
+```
+
+- Проксирует все методы `ConnectionInterface`, включая `transaction()` (callback получает
+  декорированную обёртку, поэтому запросы внутри транзакции тоже инструментируются).
+- Spans: `db.query` (`SpanKind::Client`) для `query`/`execute`/`beginTransaction`/`commit`/
+  `rollBack`/`transaction`; атрибуты `db.system` (`postgres`/`mysql`/`sqlite`/иной драйвер),
+  `db.operation` (`SELECT`/`INSERT`/`UPDATE`/`DELETE`/`BEGIN`/`COMMIT`/`ROLLBACK`/`TRANSACTION`) и
+  нормализованный `db.statement` (комментарии и строковые/числовые литералы заменяются на `?`,
+  длина ограничена; параметры не попадают в span).
+- Метрики: `db_queries_total{system,operation,status}` (`status`=`ok`/`error`),
+  `db_query_duration_seconds{system,operation}` histogram, `db_errors_total{system,operation}`.
+
+### Очереди — `InstrumentedQueueDriver`
+
+Декоратор реализует `QueueDriverInterface` и `FailedJobRetryInterface` и оборачивает драйвер до
+передачи в `Queue`/`Worker`, поэтому retry/backoff/visibility timeout/dead-letter работают как раньше.
+Обработка job измеряется от успешного `reserve()` до `ack()`/`release()`/`fail()`:
+
+```php
+use Renesans\Observability\Instrumentation\InstrumentedQueueDriver;
+use Renesans\Queue\HandlerRegistry;
+use Renesans\Queue\Queue;
+use Renesans\Queue\Worker;
+
+$driver = new InstrumentedQueueDriver(
+    $innerDriver,        // QueueDriverInterface (memory/redis/database/...)
+    $metricsRegistry,
+    $tracer,
+    $logger,             // ?Psr\Log\LoggerInterface — warning при ошибке job
+);
+$queue = new Queue($driver, $handlers, $options, null, $clock);
+$queue->push('mail.send', ['to' => 'user@example.com']);
+$worker = new Worker($driver, $handlers, $options, null, $clock);
+$worker->run('default', 10);
+```
+
+- Spans: `queue.process` (`SpanKind::Consumer`) с атрибутами `messaging.system=renesans`,
+  `messaging.operation=process`, `messaging.destination.name`, `queue.name`, `job.class`, `attempt`,
+  `queue.job.status`, `queue.job.attempts` (и `queue.job.error_class` для dead-letter). Статус:
+  `ok` для `done`, `error` для `released`/`dead_letter`/`failed`.
+- Метрики: `queue_jobs_total{job,queue,status,attempt}` (`status`=`done`/`released`/`dead_letter`/`failed`),
+  `queue_job_duration_seconds{job,queue}` histogram, `queue_jobs_failed_total{job,queue}`,
+  `queue_job_lag_seconds{queue}` histogram (возраст job при reserve, если `createdAt > 0`),
+  `queue_size{queue}` gauge (обновляется при `size()`/`clear()`).
+- Payload и сообщения об ошибках в метрики/spans не попадают; при переданном `LoggerInterface`
+  ошибки job дополнительно логируются warning-записью с `queue`/`job`/`attempt`/`status`/
+  `duration`/`error_class`. `retryFailed()` делегируется драйверу, если тот реализует
+  `FailedJobRetryInterface`.
+
+### HTTP-клиент — `InstrumentedHttpClient`
+
+Реализует PSR-18 `Psr\Http\Client\ClientInterface` и оборачивает любой клиент (в том числе
+`Renesans\Http\Client\HttpClient`):
+
+```php
+use Renesans\Observability\Instrumentation\InstrumentedHttpClient;
+use Renesans\Observability\Tracing\TraceContextPropagator;
+
+$http = new InstrumentedHttpClient(
+    inner: $httpClient,                 // PSR-18 ClientInterface
+    metrics: $metricsRegistry,
+    tracer: $tracer,
+    propagator: new TraceContextPropagator(),
+    parentContextProvider: static fn (): ?SpanContext => $currentSpanContext,
+);
+$response = $http->sendRequest($request);
+```
+
+- Создаёт клиентский span `HTTP <METHOD>` (`SpanKind::Client`) с `http.method`, безопасным `http.url`
+  (без query/userinfo/fragment), `http.host`, `http.status_code`; статус `error` для 5xx и
+  транспортных исключений (исключение записывается в span и пробрасывается).
+- Внедряет W3C `traceparent` и `tracestate` через `TraceContextPropagator` в исходящий запрос
+  (существующие trace-заголовки заменяются, остальные заголовки сохраняются).
+- Метрики: `http_client_requests_total{method,host,status}` (`status`=HTTP-код или `error`),
+  `http_client_request_duration_seconds{method,host}` histogram, `http_client_errors_total{method,host}`.
+  В `host` попадает только hostname без порта, query и userinfo.
+
+### Redis — `InstrumentedRedisClient`
+
+`RedisClient` получил аддитивный опциональный hook `setCommandWrapper(?callable $wrapper): self`
+(`$wrapper(string $command, callable(): mixed $operation): mixed`), который оборачивает `command()`,
+`pipeline()` (`PIPELINE`), `multi()` (`MULTI`) и `subscribe()` (`SUBSCRIBE`) без изменения RESP3,
+pipeline/pubsub и обработки ошибок. `InstrumentedRedisClient` — адаптер, устанавливающий этот hook:
+
+```php
+use Renesans\Observability\Instrumentation\InstrumentedRedisClient;
+
+$instrumented = new InstrumentedRedisClient($redisClient, $metricsRegistry, $tracer);
+$instrumented->client()->get('key'); // тот же RedisClient, hook уже установлен
+// при необходимости: $instrumented->detach();
+```
+
+- Spans: `redis.command` (`SpanKind::Client`) с `db.system=redis`, `db.operation=<COMMAND>` и
+  `db.redis.database`; только имя команды, без ключей/значений/аргументов.
+- Метрики: `redis_commands_total{command,status}`, `redis_command_duration_seconds{command}`
+  histogram, `redis_errors_total{command}`.
+- Если нужен ручной вызов обработчика (например, для тестов/фасада), доступен
+  `handleCommand(string $command, callable(): mixed $operation)`.
+
+### Конфигурация `observability.instrumentation`
+
+`ObservabilityServiceProvider` регистрирует декораторы только при `enabled: true` и возвращает их
+как singleton-сервисы `InstrumentedConnection::class`, `InstrumentedQueueDriver::class`,
+`InstrumentedHttpClient::class`, `InstrumentedRedisClient::class`. Внутренний сервис берётся из
+опции (`connection`/`driver`/`client` или универсальный `inner`: инстанс либо id сервиса в
+контейнере), а при отсутствии — из зарегистрированного `ConnectionInterface`, `QueueDriverInterface`
+(или `QueueManager::connection()` для очередей), `ClientInterface`, `RedisClient`. Опция `class`
+позволяет подменить класс декоратора (он должен иметь совместимый конструктор
+`(inner, ?MetricsRegistry, ?Tracer, ...)` или быть зарегистрированным в контейнере):
+
+```php
+'observability' => [
+    'instrumentation' => [
+        'database' => ['enabled' => true],                    // 'connection' => 'db.default', 'class' => ...
+        'queue' => ['enabled' => true],                       // 'driver' => 'queue.redis',   'class' => ...
+        'http_client' => ['enabled' => true],                 // 'client' => ClientInterface::class, 'class' => ...
+        'redis' => ['enabled' => true],                       // 'client' => RedisClient::class, 'class' => ...
+    ],
+],
+```
+
+По умолчанию все декораторы выключены. Конфигурация валидируется при загрузке провайдера/разрешении
+сервиса; некорректные значения дают `ObservabilityException`.
+
+## Сервис-провайдер (Application)
+
+[`ObservabilityServiceProvider`](src/ObservabilityServiceProvider.php) регистрирует в DI контейнере
+health-, metrics-, tracing- и access-log сервисы из секции `observability`:
+
+```php
+<?php
+
+declare(strict_types=1);
+
+use Renesans\Application\Application;
+use Renesans\Config\Config;
+use Renesans\Config\Env;
+use Renesans\Observability\AccessLog\AccessLogMiddleware;
+use Renesans\Observability\Health\HealthRegistry;
+use Renesans\Observability\Metrics\MetricsHandler;
+use Renesans\Observability\Metrics\MetricsMiddleware;
+use Renesans\Observability\Metrics\MetricsRegistry;
+use Renesans\Observability\ObservabilityServiceProvider;
+use Renesans\Observability\Tracing\TracingMiddleware;
+
+$app = new Application(__DIR__, new Config([
+    'app' => ['name' => 'my-service'],
+    'observability' => [
+        'health' => [
+            'checks' => [App\Health\DatabaseHealthCheck::class, 'app.cache_health'],
+            'include_messages' => false,
+            'include_details' => false,
+        ],
+        'metrics' => [
+            'exclude_paths' => ['/health', '/health/live', '/health/ready', '/metrics'],
+            'unmatched_route' => 'unmatched',
+            'normalize_path' => true,
+        ],
+        'tracing' => [
+            'service_name' => 'my-service',
+            'service_version' => '1.0.0',
+            'sampler' => 'ratio', // always_on | always_off | ratio | SamplerInterface
+            'sample_rate' => 0.1,
+            'inject_response_header' => true,
+            // 'clock' => ClockInterface|service id,
+            // 'processors' => [SpanProcessorInterface|service id],
+            'otlp' => [
+                'enabled' => true,
+                'endpoint' => 'http://collector:4318',
+                'headers' => ['Authorization' => 'Bearer token'],
+                'timeout' => 5.0,
+                'resource_attributes' => ['deployment.environment' => 'production'],
+                'scope_name' => 'my-service',
+                'scope_version' => '1.0.0',
+                'batch_size' => 64,
+                'max_queue_size' => 2048,
+                // 'client' => PSR-18 client instance or service id,
+            ],
+        ],
+        'access_log' => [
+            'level' => 'info',
+            'format' => 'json', // json | logfmt | AccessLogFormat
+            'exclude_paths' => ['/health', '/health/live', '/health/ready', '/metrics'],
+            'trusted_proxies' => ['10.0.0.0/8'],
+            // 'logger' => LoggerInterface instance or service id,
+        ],
+    ],
+]), new Env());
+
+$app->register(new ObservabilityServiceProvider());
+$app->boot();
+
+$health = $app->get(HealthRegistry::class);
+$metrics = $app->get(MetricsRegistry::class);
+$metricsHandler = $app->get(MetricsHandler::class);
+$metricsMiddleware = $app->get(MetricsMiddleware::class);
+$tracingMiddleware = $app->get(TracingMiddleware::class);
+$accessLog = $app->get(AccessLogMiddleware::class);
+```
+
+Провайдер ленивый: тяжёлые объекты создаются при первом разрешении сервиса. Он регистрирует
+`HealthRegistry`, `LivenessHandler`, `ReadinessHandler`, `MetricsRegistry`, `MetricsHandler`,
+`PrometheusHandler`, `MetricsMiddlewareOptions`, `MetricsMiddleware`, `TraceContextPropagator`,
+`OtlpExporterOptions`, `OtlpExporter`, `OtlpSpanExporter`, `TracerProvider`, `Tracer`,
+`TracingMiddleware`, `AccessLogOptions` и `AccessLogMiddleware`. При отсутствии секции
+`observability` используются значения по умолчанию (без health-чеков, `AlwaysOnSampler`,
+OTLP-процессор не подключается, JSON access log на уровне `info`).
+
+- `health.checks` — список `HealthCheckInterface`-инстансов, имён сервисов или классов (резолвятся
+  из контейнера); исключения проверок не раскрываются.
+- `metrics.normalize_path` по умолчанию `true` (используется `PathNormalizer::normalize`).
+- `tracing.sampler` принимает `always_on`, `always_off`, `ratio`, `SamplerInterface` или массив
+  `['type' => 'ratio', 'ratio' => ...]`; `tracing.otlp` можно задать булевым (`true`/`false`) или
+  массивом опций `OtlpExporterOptions`/`OtlpSpanExporter`. При разрешении `OtlpSpanExporter`
+  процессор добавляется в `TracerProvider`, а при `Application::shutdown()` вызывается
+  `TracerProvider::shutdown()` с дозагрузкой буфера OTLP.
+- `access_log.format` — `json` или `logfmt`; если `LoggerInterface` не зарегистрирован в контейнере,
+  используется `Psr\Log\NullLogger`.
+
+Любой готовый сервис (`HealthRegistry`, `MetricsRegistry`, `TracerProvider`, `OtlpSpanExporter`,
+`AccessLogMiddleware` и т.д.) можно предварительно положить в контейнер — провайдер не перезаписывает
+existing-регистрацию. Также поддерживаются переопределения через конфиг: `health.checks` инстансами,
+`tracing.sampler`/`clock`/`processors`, `tracing.otlp.client`, `access_log.logger`. Некорректная
+конфигурация даёт `Renesans\Observability\Exception\ObservabilityException`.
+
+Для отдельного подключения пакету нужны `renesans/application` (и транзитивно `renesans/config`,
+`renesans/di`).
+
 ## Тесты
 
 ```bash
@@ -295,4 +547,19 @@ docker compose exec -T php ./vendor/bin/phpunit --testsuite Observability
 docker compose exec -T php ./vendor/bin/phpstan analyse --memory-limit=1G packages/observability
 ```
 
-Покрытие: health ok/degraded/fail/503/скрытие деталей/исключения; counter/gauge/histogram/метки/экранирование/бакеты/реестр; `MetricsMiddleware` route/status/исключение/исключения путей/нормализация; W3C `traceparent`/`tracestate` parse/format/validation, сэмплеры, иерархия спанов, атрибуты/события/статусы/исключения, `inSpan`, `TracingMiddleware` extract/inject/ошибки; access log JSON/logfmt, доверенные прокси и CIDR, request_id/trace_id; OTLP payload/время/батчи/ошибки HTTP через fake PSR-18.
+Покрытие: health ok/degraded/fail/503/скрытие деталей/исключения; counter/gauge/histogram/метки/экранирование/бакеты/реестр; `MetricsMiddleware` route/status/исключение/исключения путей/нормализация; W3C `traceparent`/`tracestate` parse/format/validation, сэмплеры, иерархия спанов, атрибуты/события/статусы/исключения, `inSpan`, `TracingMiddleware` extract/inject/ошибки; access log JSON/logfmt, доверенные прокси и CIDR, request_id/trace_id; OTLP payload/время/батчи/ошибки HTTP через fake PSR-18; `InstrumentedConnection`/`InstrumentedQueueDriver`/`InstrumentedHttpClient`/`InstrumentedRedisClient` — проксирование, метрики/спаны/ошибки/безопасная нормализация, W3C-заголовки, retry/dead-letter/очереди через `Worker`, отсутствие tracer/metrics, конфигурация и валидация `observability.instrumentation`.
+
+## Профайлер и debug toolbar
+
+Пространство имён `Renesans\Observability\Dev`:
+
+- `Profiler`, `RequestProfile`, `ProfilerMiddleware`, `ProfilerHandler`,
+  `ProfilerOptions` (`enabled`, `debug`, `toolbar`, `maxEntries`, `ttlSeconds`,
+  `maxSectionEntries`, `maxToolbarBodyBytes`, `config`, `middleware`, `cspNonce`),
+  `DebugToolbarRenderer`, `ProfileStoreInterface`/`InMemoryProfileStore` (LRU/TTL).
+- В production (`debug=false`/`enabled=false`) middleware — no-op. В debug: `X-Debug-Token`
+  (и `X-Request-Id`), внедрение toolbar в HTML-ответы (экранирование, CSP nonce, без изменения
+  JSON/streaming/сжатых тел), JSON профиля через `ProfilerHandler` по `/_profiler/{token}`.
+- `ProfilerCollectorInterface`/`Profiler::recordSql/recordHttpRequest/recordQueueOperation/
+  recordLog/recordEvent` позволяют подключать источники событий (в т.ч. декораторы
+  инструментации); профили in-memory и локальны для воркера.

@@ -11,8 +11,12 @@ use Throwable;
 
 final class Http2BodyStream implements StreamInterface
 {
-    /** @var list<array{0: string, 1: int}> */
+    /** @var array<int, array{0: string, 1: int}> */
     private array $chunks = [];
+
+    private int $head = 0;
+
+    private int $unreadBytes = 0;
 
     private bool $eof = false;
 
@@ -25,15 +29,30 @@ final class Http2BodyStream implements StreamInterface
 
     private int $position = 0;
 
+    /** @var (\Closure(int): void)|null */
+    private readonly ?\Closure $onConsume;
+
+    /** @var (\Closure(): void)|null */
+    private readonly ?\Closure $onWait;
+
+    /**
+     * @param (callable(int): void)|null $onConsume
+     * @param (callable(): void)|null $onWait
+     */
     public function __construct(
         private readonly ?int $size = null,
+        ?callable $onConsume = null,
+        ?callable $onWait = null,
     ) {
+        $this->onConsume = $onConsume === null ? null : \Closure::fromCallable($onConsume);
+        $this->onWait = $onWait === null ? null : \Closure::fromCallable($onWait);
     }
 
     public function push(string $data): void
     {
-        if ($data !== '') {
+        if ($data !== '' && !$this->closed) {
             $this->chunks[] = [$data, 0];
+            $this->unreadBytes += \strlen($data);
         }
 
         $this->wake();
@@ -52,7 +71,7 @@ final class Http2BodyStream implements StreamInterface
         }
 
         $this->eof = true;
-        $this->chunks = [];
+        $this->discardBuffered();
         $this->wake();
     }
 
@@ -63,9 +82,13 @@ final class Http2BodyStream implements StreamInterface
 
     public function close(): void
     {
+        if ($this->closed) {
+            return;
+        }
+
         $this->closed = true;
         $this->eof = true;
-        $this->chunks = [];
+        $this->discardBuffered();
         $this->wake();
     }
 
@@ -88,7 +111,7 @@ final class Http2BodyStream implements StreamInterface
 
     public function eof(): bool
     {
-        return $this->closed || ($this->eof && $this->chunks === [] && $this->error === null);
+        return $this->closed || ($this->eof && $this->unreadBytes === 0 && $this->error === null);
     }
 
     public function isSeekable(): bool
@@ -121,6 +144,11 @@ final class Http2BodyStream implements StreamInterface
         return !$this->closed;
     }
 
+    public function getUnreadBytes(): int
+    {
+        return $this->unreadBytes;
+    }
+
     public function read(int $length): string
     {
         if ($this->closed) {
@@ -140,30 +168,53 @@ final class Http2BodyStream implements StreamInterface
                 throw $this->error;
             }
 
-            if ($this->chunks !== []) {
-                $first = $this->chunks[0][0];
-                $offset = $this->chunks[0][1];
+            if ($this->unreadBytes > 0) {
+                $chunk = $this->chunks[$this->head];
+                $first = $chunk[0];
+                $offset = $chunk[1];
                 $available = \strlen($first) - $offset;
                 $take = \min($length, $available);
-                $data = \substr($first, $offset, $take);
+                $data = ($offset === 0 && $take === \strlen($first))
+                    ? $first
+                    : \substr($first, $offset, $take);
                 $offset += $take;
 
                 if ($offset >= \strlen($first)) {
-                    \array_shift($this->chunks);
+                    unset($this->chunks[$this->head]);
+                    $this->head++;
+
+                    if ($this->chunks === []) {
+                        $this->chunks = [];
+                        $this->head = 0;
+                    } elseif ($this->head >= 64 && $this->head >= \count($this->chunks)) {
+                        $this->chunks = \array_values($this->chunks);
+                        $this->head = 0;
+                    }
                 } else {
-                    $this->chunks[0][1] = $offset;
+                    $this->chunks[$this->head][1] = $offset;
                 }
 
                 $this->position += \strlen($data);
+                $this->unreadBytes -= \strlen($data);
+                $this->notifyConsume(\strlen($data));
 
                 return $data;
             }
 
             if ($this->eof) {
+                $this->notifyConsume(0);
+
                 return '';
             }
 
+            $this->notifyWait();
             $this->wait();
+        }
+    }
+
+    public function drain(): void
+    {
+        while ($this->read(8192) !== '') {
         }
     }
 
@@ -189,14 +240,40 @@ final class Http2BodyStream implements StreamInterface
         $meta = [
             'timed_out' => false,
             'blocked' => true,
-            'eof' => $this->eof && $this->chunks === [],
-            'unread_bytes' => 0,
+            'eof' => $this->eof && $this->unreadBytes === 0,
+            'unread_bytes' => $this->unreadBytes,
             'seekable' => false,
             'stream_type' => 'http2',
             'mode' => 'rb',
         ];
 
         return $key === null ? $meta : ($meta[$key] ?? null);
+    }
+
+    private function discardBuffered(): void
+    {
+        $unread = $this->unreadBytes;
+        $this->unreadBytes = 0;
+        $this->chunks = [];
+        $this->head = 0;
+
+        if ($unread > 0) {
+            $this->notifyConsume($unread);
+        }
+    }
+
+    private function notifyConsume(int $bytes): void
+    {
+        if ($this->onConsume !== null) {
+            ($this->onConsume)($bytes);
+        }
+    }
+
+    private function notifyWait(): void
+    {
+        if ($this->onWait !== null) {
+            ($this->onWait)();
+        }
     }
 
     private function wait(): void

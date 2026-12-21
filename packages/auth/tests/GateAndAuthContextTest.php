@@ -253,4 +253,59 @@ final class GateAndAuthContextTest extends TestCase
         $this->expectException(AuthorizationException::class);
         $context->authorize('posts.read');
     }
+
+    #[Test]
+    public function apiTokenEmptyPermissionsDenyEverythingWhileNullRemainsUnrestricted(): void
+    {
+        $gate = new Gate();
+        $gate->define('posts.publish', static fn (): bool => true);
+        $user = new GenericUser('u-1', null, ['user'], ['*']);
+
+        self::assertTrue($gate->allowsWithPermissions($user, null, 'posts.delete'));
+        self::assertTrue($gate->allowsWithPermissions($user, ['*'], 'posts.delete'));
+        self::assertTrue($gate->allowsWithPermissions($user, ['posts.update'], 'posts.update'));
+        self::assertFalse($gate->allowsWithPermissions($user, ['posts.update'], 'posts.delete'));
+        self::assertFalse($gate->allowsWithPermissions($user, [], 'posts.delete'));
+        self::assertFalse($gate->allowsWithPermissions($user, [], 'posts.publish'));
+
+        $limited = new GenericUser('u-2', null, ['user'], ['posts.update']);
+        self::assertTrue($gate->allowsWithPermissions($limited, ['posts.update'], 'posts.update'));
+        self::assertFalse($gate->allowsWithPermissions($limited, [], 'posts.update'));
+        self::assertFalse($gate->allowsWithPermissions($limited, null, 'posts.delete'));
+
+        try {
+            $gate->authorizeWithPermissions($user, [], 'posts.delete');
+            self::fail('Expected AuthorizationException');
+        } catch (AuthorizationException) {
+            self::addToAssertionCount(1);
+        }
+    }
+
+    #[Test]
+    public function apiTokenContextTreatsEmptyPermissionsAsDenyAll(): void
+    {
+        $gate = new Gate();
+        $gate->define('posts.publish', static fn (): bool => true);
+        $user = new GenericUser('u-1', null, ['user'], ['posts.read', 'posts.update', '*']);
+
+        $empty = new AuthContext($user, 'api', $gate, false, []);
+        self::assertFalse($empty->hasPermission('posts.read'));
+        self::assertFalse($empty->can('posts.read'));
+        self::assertFalse($empty->can('posts.publish'));
+
+        $scoped = new AuthContext($user, 'api', $gate, false, ['posts.read']);
+        self::assertTrue($scoped->hasPermission('posts.read'));
+        self::assertFalse($scoped->hasPermission('posts.update'));
+        self::assertTrue($scoped->can('posts.read'));
+        self::assertFalse($scoped->can('posts.update'));
+        self::assertFalse($scoped->can('posts.publish'));
+
+        $wildcard = new AuthContext($user, 'api', $gate, false, ['*']);
+        self::assertTrue($wildcard->hasPermission('posts.update'));
+        self::assertTrue($wildcard->can('posts.publish'));
+
+        $unrestricted = new AuthContext($user, 'session', $gate);
+        self::assertTrue($unrestricted->hasPermission('posts.update'));
+        self::assertTrue($unrestricted->can('posts.publish'));
+    }
 }

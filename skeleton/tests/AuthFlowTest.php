@@ -11,6 +11,7 @@ use Psr\Http\Server\MiddlewareInterface;
 use Renesans\Auth\AuthMiddleware;
 use Renesans\Csrf\CsrfMiddleware;
 use Renesans\RateLimit\RateLimitMiddleware;
+use Renesans\Security\SecurityHeadersMiddleware;
 use Renesans\Session\SessionMiddleware;
 use SQLite3;
 use Skeleton\Tests\Support\ApiTestClient;
@@ -63,10 +64,11 @@ final class AuthFlowTest extends TestCase
         $configured = $this->app()->config('http.middleware', []);
         self::assertSame([
             RequestIdMiddleware::class,
+            SecurityHeadersMiddleware::class,
             SessionMiddleware::class,
+            RateLimitMiddleware::class,
             AuthMiddleware::class,
             CsrfMiddleware::class,
-            RateLimitMiddleware::class,
         ], $configured);
 
         foreach ($configured as $id) {
@@ -123,14 +125,8 @@ final class AuthFlowTest extends TestCase
         ], $client->withCsrf());
         self::assertSame(201, $register->getStatusCode());
         $registered = ApiTestClient::decode($register);
-        self::assertTrue($registered['verification_sent'] ?? false);
-        self::assertIsArray($registered['user'] ?? null);
-        self::assertSame('alice@example.com', $registered['user']['email'] ?? null);
-        self::assertSame('Alice', $registered['user']['name'] ?? null);
-        self::assertFalse($registered['user']['email_verified'] ?? true);
-        self::assertSame(['profile.view', 'api-tokens.manage'], $registered['user']['permissions'] ?? null);
-        $userId = $registered['user']['id'] ?? null;
-        self::assertIsInt($userId);
+        self::assertSame(['verification_sent' => true], $registered);
+        self::assertArrayNotHasKey('user', $registered);
 
         $transport = $this->memoryTransport();
         self::assertSame(1, $transport->count());
@@ -151,8 +147,9 @@ final class AuthFlowTest extends TestCase
             'email' => 'alice@example.com',
             'password' => 'Secret123',
         ], $client->withCsrf());
-        self::assertSame(409, $duplicate->getStatusCode());
-        self::assertSame('email_taken', ApiTestClient::decode($duplicate)['error'] ?? null);
+        self::assertSame(201, $duplicate->getStatusCode());
+        self::assertSame($registered, ApiTestClient::decode($duplicate));
+        self::assertSame(1, $this->memoryTransport()->count());
 
         $badVerify = $client->request('POST', '/auth/verify-email', ['token' => 'invalid'], $client->withCsrf());
         self::assertSame(400, $badVerify->getStatusCode());
@@ -190,7 +187,10 @@ final class AuthFlowTest extends TestCase
         self::assertSame(200, $login->getStatusCode());
         $loggedIn = ApiTestClient::decode($login);
         self::assertSame('alice@example.com', $loggedIn['user']['email'] ?? null);
+        self::assertSame('Alice', $loggedIn['user']['name'] ?? null);
         self::assertTrue($loggedIn['user']['email_verified'] ?? false);
+        self::assertSame(['profile.view', 'api-tokens.manage'], $loggedIn['user']['permissions'] ?? null);
+        self::assertIsInt($loggedIn['user']['id'] ?? null);
         self::assertNotNull($client->cookie('renesans_session'));
         self::assertStringContainsString('HttpOnly', implode("\n", $login->getHeader('Set-Cookie')));
 

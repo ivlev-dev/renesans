@@ -8,7 +8,6 @@ use Attribute;
 use DateTimeImmutable;
 use DateTimeInterface;
 use Renesans\Validation\ConstraintInterface;
-use Renesans\Validation\Internal\MessageFormatter;
 use Renesans\Validation\ValidationContext;
 
 #[Attribute(Attribute::TARGET_PROPERTY | Attribute::IS_REPEATABLE)]
@@ -45,10 +44,16 @@ final readonly class DateTime implements ConstraintInterface
             }
         }
 
-        $message = MessageFormatter::format($this->message ?? 'This value is not a valid date time.', [
-            'value' => $value,
-            'format' => $this->format,
-        ]);
+        $message = $context->message(
+            'datetime',
+            $this->message,
+            'This value is not a valid date time.',
+            [
+                'value' => $value,
+                'format' => $this->format,
+            ],
+            $path,
+        );
         $context->addViolation($path, $message, 'datetime', $value, self::class);
     }
 }

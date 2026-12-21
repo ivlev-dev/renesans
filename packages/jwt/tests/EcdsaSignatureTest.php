@@ -16,6 +16,8 @@ use Renesans\Jwt\Tests\Support\KeyFixtures;
 
 final class EcdsaSignatureTest extends TestCase
 {
+    private const EXP = 4_000_000_000;
+
     /**
      * @return iterable<string, array{int}>
      */
@@ -102,7 +104,7 @@ final class EcdsaSignatureTest extends TestCase
     {
         foreach (['ES256' => ['prime256v1', 64], 'ES384' => ['secp384r1', 96], 'ES512' => ['secp521r1', 132]] as $algorithm => [$curve, $length]) {
             $manager = new JwtManager(new EcKey(KeyFixtures::ecPrivatePem($curve), 'ec'));
-            $jwt = $manager->validate($manager->issue(['sub' => 'u'], algorithm: $algorithm));
+            $jwt = $manager->validate($manager->issue(['sub' => 'u', 'exp' => self::EXP], algorithm: $algorithm));
 
             self::assertSame($length, strlen($jwt->getSignature()));
         }
@@ -112,7 +114,7 @@ final class EcdsaSignatureTest extends TestCase
     public function rejectsTokenWithWrongRawSignatureLength(): void
     {
         $manager = new JwtManager(new EcKey(KeyFixtures::ecPrivatePem('prime256v1'), 'ec'));
-        $token = $manager->issue(['sub' => 'u'], algorithm: 'ES256');
+        $token = $manager->issue(['sub' => 'u', 'exp' => self::EXP], algorithm: 'ES256');
         $parts = explode('.', $token);
         $parts[2] = Base64Url::encode(str_repeat("\x01", 63));
 

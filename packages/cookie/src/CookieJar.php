@@ -45,7 +45,20 @@ final class CookieJar
         $normalizedDomain = $domain === null ? null : ltrim(strtolower($domain), '.');
         $normalizedDomain = $normalizedDomain === '' ? null : $normalizedDomain;
         $key = self::key($name, $path, $normalizedDomain);
+        $existing = $this->cookies[$key] ?? null;
         unset($this->cookies[$key], $this->deleted[$key]);
+
+        if ($existing !== null) {
+            $secure = $existing->secure;
+            $httpOnly = $existing->httpOnly;
+            $sameSite = $existing->sameSite;
+            $partitioned = $existing->partitioned;
+        } else {
+            $secure = str_starts_with($name, '__Host-') || str_starts_with($name, '__Secure-');
+            $httpOnly = true;
+            $sameSite = SameSite::Lax;
+            $partitioned = false;
+        }
 
         $this->deleted[$key] = new Cookie(
             $name,
@@ -54,8 +67,10 @@ final class CookieJar
             0,
             $path,
             $normalizedDomain,
-            str_starts_with($name, '__Host-') || str_starts_with($name, '__Secure-'),
-            true,
+            $secure,
+            $httpOnly,
+            $sameSite,
+            $partitioned,
         );
 
         return $this;

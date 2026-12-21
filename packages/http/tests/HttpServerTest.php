@@ -302,6 +302,90 @@ final class HttpServerTest extends HttpTestCase
     }
 
     #[Test]
+    public function errorHandlerReceivesRequestAttributesFromMiddlewareAndRouterAndResponsePassesThroughMiddleware(): void
+    {
+        $server = $this->startHttpServer();
+        $captured = [];
+        $router = new \Renesans\Http\Router();
+        $router->get('/boom/{id:\d+}', static function (): ResponseInterface {
+            throw new RuntimeException('route-boom');
+        });
+        $server->setHandler($router);
+        $server->use(static function (ServerRequestInterface $request, RequestHandlerInterface $next): ResponseInterface {
+            $request = $request->withAttribute('request_id', 'req-1');
+
+            $response = $next->handle($request);
+
+            return $response->withHeader('X-Request-Id', 'req-1');
+        });
+        $server->use(static function (ServerRequestInterface $request, RequestHandlerInterface $next): ResponseInterface {
+            $request = $request->withAttribute('middleware_marker', 'present');
+
+            return $next->handle($request)->withHeader('X-Inner-Middleware', 'yes');
+        });
+        $server->setErrorHandler(static function (\Throwable $error, ?ServerRequestInterface $request) use (&$captured): ResponseInterface {
+            $captured = [
+                'message' => $error->getMessage(),
+                'route' => $request?->getAttribute('_route'),
+                'id' => $request?->getAttribute('id'),
+                'request_id' => $request?->getAttribute('request_id'),
+                'marker' => $request?->getAttribute('middleware_marker'),
+                'has_internal_context' => $request?->getAttribute(\Renesans\Http\Internal\RequestContext::class) !== null,
+            ];
+
+            return new Response(503, ['X-Error-Handler' => 'yes'], 'handled');
+        });
+
+        $this->inCoroutine(function () use ($server, &$captured): void {
+            $response = $this->httpRequest($server, 'GET', '/boom/42');
+
+            $this->assertSame(503, $response->status);
+            $this->assertSame('handled', $response->body);
+            $this->assertSame('yes', $response->getHeader('X-Error-Handler'));
+            $this->assertSame('req-1', $response->getHeader('X-Request-Id'));
+            $this->assertSame('yes', $response->getHeader('X-Inner-Middleware'));
+            $this->assertFalse($response->hasHeader('X-Renesans-Error-Response'));
+        });
+
+        $this->assertSame([
+            'message' => 'route-boom',
+            'route' => '/boom/{id:\d+}',
+            'id' => '42',
+            'request_id' => 'req-1',
+            'marker' => 'present',
+            'has_internal_context' => false,
+        ], $captured);
+    }
+
+    #[Test]
+    public function middlewareExceptionIsConvertedToResponseAndPostProcessedByOuterMiddleware(): void
+    {
+        $server = $this->startHttpServer();
+        $captured = [];
+        $server->setHandler(static fn (): ResponseInterface => new Response(200, [], 'ok'));
+        $server->use(static function (ServerRequestInterface $request, RequestHandlerInterface $next): ResponseInterface {
+            return $next->handle($request)->withHeader('X-Outer', 'yes');
+        });
+        $server->use(static function (): ResponseInterface {
+            throw new RuntimeException('inner-middleware-failed');
+        });
+        $server->setErrorHandler(static function (\Throwable $error, ?ServerRequestInterface $request) use (&$captured): ResponseInterface {
+            $captured = [$error->getMessage(), $request?->getUri()->getPath()];
+
+            return new Response(502, [], 'middleware error');
+        });
+
+        $this->inCoroutine(function () use ($server): void {
+            $response = $this->httpRequest($server, 'GET', '/mw-error');
+            $this->assertSame(502, $response->status);
+            $this->assertSame('middleware error', $response->body);
+            $this->assertSame('yes', $response->getHeader('X-Outer'));
+        });
+
+        $this->assertSame(['inner-middleware-failed', '/mw-error'], $captured);
+    }
+
+    #[Test]
     public function gracefulStopWaitsForInFlightRequestResponse(): void
     {
         $server = $this->startHttpServer();

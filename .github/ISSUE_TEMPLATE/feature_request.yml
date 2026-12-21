@@ -1,0 +1,31 @@
+name: Предложение
+description: Предложить новую возможность или улучшение
+title: "[Feature]: "
+labels: ["enhancement", "triage"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Проблема / мотивация
+      description: Какую задачу должно решить изменение и почему текущих возможностей недостаточно
+    validations:
+      required: true
+  - type: textarea
+    id: solution
+    attributes:
+      label: Предлагаемое решение
+      description: Публичный API, поведение, альтернативы
+    validations:
+      required: true
+  - type: textarea
+    id: scope
+    attributes:
+      label: Затрагиваемые пакеты и совместимость
+      description: Пакеты `packages/*`, влияние на существующий API, необходимость документации/бенчмарков
+  - type: checkboxes
+    id: constraints
+    attributes:
+      label: Архитектурные ограничения
+      options:
+        - label: Предложение не добавляет шаблонизатор (фреймворк API-only)
+        - label: Предложение не требует адаптеров сторонних PHP-рантаймов (FPM/RoadRunner) для деплоя

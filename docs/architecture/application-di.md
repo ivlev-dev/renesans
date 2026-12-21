@@ -69,6 +69,9 @@ flowchart LR
   одного асинхронного singleton разделяют один pending-`Future`.
 - `Scoped`-экземпляры изолированы по корутине (автоматический scope) или по `withScope()`; после
   завершения освобождаются в обратном порядке создания.
+- `isRegistered(string $id): bool` (alias `hasDefinition()`) отличает явно зарегистрированные
+  значения/определения от классов, доступных только через автовайринг (`has()` возвращает `true` для
+  обоих).
 - `DisposableInterface::dispose()` вызывается до `AsyncDisposableInterface::disposeAsync()`.
 - Исключения: `NotFoundException`, `UnresolvableParameterException`, `CircularDependencyException`
   (с `getChain()`), `CoroutineRequiredException`.
@@ -102,5 +105,33 @@ flowchart TD
 ```
 
 `HttpKernel` принимает `http.address`, `http.handler`, `http.middleware`, `http.error_handler`,
-`http.options` (опции `HttpServerOptions`), `http.shutdown_timeout`. `ConsoleKernel` добавляет
-команды из `console.commands` (экземпляры, классы или id сервисов) и встроенные `list`/`help`.
+`http.options` (полный набор `HttpServerOptions`, включая HTTP/2, таймауты и `compression`),
+`http.server_options` (полный набор `ServerOptions`, включая `tls`), `http.shutdown_timeout`,
+`http.request_scope` (`RequestScopeInterface`; по умолчанию `ContainerRequestScope`, привязывающий
+scope DI к каждому HTTP-запросу и HTTP/2-потоку через `Container::withScope()`) и `http.server` /
+`http.server_factory` (экземпляр `HttpServer`, id сервиса или callable-фабрика вместо жёсткого
+`new HttpServer`). Экземпляр `HttpServer` также можно передать в `HttpKernel::__construct()`.
+`ConsoleKernel` добавляет команды из `console.commands` (экземпляры, классы или id сервисов) и
+встроенные `list`/`help`.
+
+## Провайдеры и инструментация
+
+- Переиспользуемые ServiceProvider'ы: `CacheServiceProvider`, `LoggerServiceProvider`,
+  `MigrationServiceProvider`, `OrmServiceProvider`, `QueueServiceProvider`,
+  `SchedulerServiceProvider`, `EventServiceProvider`, `SessionServiceProvider`,
+  `CsrfServiceProvider`, `SecurityServiceProvider`, `RateLimitServiceProvider`,
+  `ObservabilityServiceProvider`, `MailerServiceProvider`, `FilesystemServiceProvider`,
+  `WebSocketServiceProvider`, `FeaturesServiceProvider`, `WebhooksServiceProvider`.
+  Они ленивы, читают свои секции конфига, поддерживают override готовыми объектами/сервисами DI
+  и не перезаписывают явно зарегистрированные сервисы.
+- `ObservabilityServiceProvider` умеет оборачивать БД/очереди/HTTP-клиент/Redis декораторами
+  инструментации (`observability.instrumentation.*`), которые пишут метрики/спаны, не меняя
+  протоколы и не логируя ключи/значения.
+- `EventServiceProvider` регистрирует PSR-14-совместимый диспетчер и слушателей/подписчиков из
+  `events.*`; `Application` публикует lifecycle-события через `Psr\EventDispatcher\EventDispatcherInterface`.
+- `HttpKernel` принимает `http.server`/`http.server_factory` (инстанс/сервис/фабрику) и полный
+  набор `HttpServerOptions`/`ServerOptions`; `http.request_scope` позволяет подменить/отключить
+  request scope.
+- Известный технический долг: ряд доменных пакетов содержит ServiceProvider/Command и зависит от
+  `application`/`console`; это зафиксировано в baseline `scripts/check-package-dependencies.php`,
+  новые такие зависимости запрещены. План — вынос в отдельный интеграционный пакет.

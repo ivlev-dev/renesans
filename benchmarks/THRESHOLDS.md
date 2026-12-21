@@ -140,10 +140,12 @@ php benchmarks/bin/check-thresholds.php \
 
 ## CI
 
-В `.github/workflows/ci.yml`:
-
-- job `thresholds-check` выполняется на каждый push/PR: проверяет синтаксис скрипта и прогоняет
-  `check-thresholds.php` по закоммиченным `benchmarks/results/*-latest.json` (быстро, без Docker-сервисов);
-- job `benchmarks` запускается по `workflow_dispatch` или push в `main`: собирает основной и
-  benchmark-образы, поднимает сервисы (Postgres, MySQL, Mongo, Redis, Qdrant, Manticore), выполняет
-  quick-прогоны всех групп бенчмарков и затем `check-thresholds.php --quick` по свежим отчётам.
+В `.github/workflows/ci.yml` job `thresholds-check` выполняется на каждый push/PR и
+`workflow_dispatch`: собирает основной и benchmark-образы, поднимает сервисы (Postgres, MySQL,
+Mongo, Redis, Qdrant, Manticore), выполняет quick-прогоны всех групп бенчмарков
+(`run-http2.php`, `run-http-features.php`, `run-http-client.php`, `run-servers.php`, `run-all.php`,
+`run-packages.php`) и затем `check-thresholds.php --quick` по свежим отчётам. Каталог
+`benchmarks/results/` в `.gitignore`, поэтому на чистом checkout отчёты генерируются job'ом, а не
+берутся из репозитория; после прогона они публикуются артефактом `benchmark-reports` (включая
+отчёты при падении). Порог не подменяется заглушкой: если обязательный отчёт или запись
+отсутствует, `allow_missing=false` даёт `FAIL`.

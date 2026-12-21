@@ -6,13 +6,15 @@ namespace Renesans\Orm;
 
 use Renesans\Orm\Metadata\ClassMetadata;
 
-final class EntityRepository
+class EntityRepository implements EntityRepositoryInterface
 {
+    protected readonly ClassMetadata $metadata;
+
     public function __construct(
-        private readonly EntityManager $entityManager,
-        private readonly string $className,
+        protected readonly EntityManager $entityManager,
+        protected readonly string $className,
     ) {
-        $this->entityManager->getClassMetadata($className);
+        $this->metadata = $this->entityManager->getClassMetadata($className);
     }
 
     public function getEntityManager(): EntityManager
@@ -25,91 +27,95 @@ final class EntityRepository
         return $this->className;
     }
 
-    public function find(mixed $id): ?object
+    public function getMetadata(): ClassMetadata
     {
-        return $this->entityManager->find($this->className, $id);
+        return $this->metadata;
     }
 
     /**
+     * @param array<string, mixed> $options
+     */
+    public function find(mixed $id, array $options = []): ?object
+    {
+        return $this->entityManager->find($this->className, $id, $options);
+    }
+
+    /**
+     * @param array<string, mixed> $options
      * @return list<object>
      */
-    public function findAll(): array
+    public function findAll(array $options = []): array
     {
-        return $this->entityManager->findAll($this->className);
+        return $this->entityManager->findAll($this->className, $options);
     }
 
     /**
-     * @param array<string, mixed> $criteria
-     * @param array<string, string>|null $orderBy
+     * @param array<array-key, mixed> $criteria
+     * @param array<array-key, string>|null $orderBy
+     * @param array<string, mixed> $options
      * @return list<object>
      */
-    public function findBy(array $criteria, ?array $orderBy = null, ?int $limit = null, ?int $offset = null): array
+    public function findBy(array $criteria, ?array $orderBy = null, ?int $limit = null, ?int $offset = null, array $options = []): array
     {
-        return $this->entityManager->findBy($this->className, $criteria, $orderBy, $limit, $offset);
+        return $this->entityManager->findBy($this->className, $criteria, $orderBy, $limit, $offset, $options);
     }
 
     /**
-     * @param array<string, mixed> $criteria
-     * @param array<string, string>|null $orderBy
+     * @param array<array-key, mixed> $criteria
+     * @param array<array-key, string>|null $orderBy
+     * @param array<string, mixed> $options
      */
-    public function findOneBy(array $criteria, ?array $orderBy = null): ?object
+    public function findOneBy(array $criteria, ?array $orderBy = null, array $options = []): ?object
     {
-        return $this->entityManager->findOneBy($this->className, $criteria, $orderBy);
+        return $this->entityManager->findOneBy($this->className, $criteria, $orderBy, $options);
     }
 
     /**
-     * @param array<string, mixed> $criteria
+     * @param array<array-key, mixed> $criteria
+     * @param array<string, mixed> $options
      */
-    public function count(array $criteria = []): int
+    public function count(array $criteria = [], array $options = []): int
     {
-        $metadata = $this->entityManager->getClassMetadata($this->className);
-        $alias = 'e';
-        $qb = new QueryBuilder($this->entityManager, $metadata->className, $alias);
-        $qb->select('COUNT(*)');
+        return $this->entityManager->count($this->className, $criteria, $options);
+    }
 
-        if ($criteria !== []) {
-            $params = [];
-            $index = 0;
+    public function save(object $entity, bool $flush = true): void
+    {
+        $this->entityManager->persist($entity);
 
-            foreach ($criteria as $field => $value) {
-                $property = $metadata->getProperty($field);
-                $column = $metadata->getColumnName($field);
-
-                if ($column === null) {
-                    throw new \Renesans\Orm\Exception\MappingException(
-                        "Unknown field '$field' for entity '{$metadata->className}'",
-                    );
-                }
-
-                $placeholder = 'p' . $index++;
-
-                if ($value === null) {
-                    $qb->andWhere($alias . '.' . $field . ' IS NULL');
-                    continue;
-                }
-
-                if (is_array($value)) {
-                    if ($value === []) {
-                        return 0;
-                    }
-
-                    $placeholders = [];
-
-                    foreach ($value as $item) {
-                        $key = 'p' . $index++;
-                        $placeholders[] = ':' . $key;
-                        $qb->setParameter($key, $item);
-                    }
-
-                    $qb->andWhere($alias . '.' . $field . ' IN (' . implode(', ', $placeholders) . ')');
-                    continue;
-                }
-
-                $qb->andWhere($alias . '.' . $field . ' = :' . $placeholder);
-                $qb->setParameter($placeholder, $value);
-            }
+        if ($flush) {
+            $this->entityManager->flush();
         }
+    }
 
-        return (int) $qb->getSingleScalarResult();
+    public function remove(object $entity, bool $flush = true): void
+    {
+        $this->entityManager->remove($entity);
+
+        if ($flush) {
+            $this->entityManager->flush();
+        }
+    }
+
+    /**
+     * @param array<array-key, mixed> $criteria
+     * @param array<array-key, string>|null $orderBy
+     * @param array<string, mixed> $options
+     */
+    public function paginate(
+        array $criteria = [],
+        int $page = 1,
+        int $perPage = Paginator::DEFAULT_PER_PAGE,
+        ?array $orderBy = null,
+        array $options = [],
+    ): Paginator {
+        return $this->entityManager->paginate(
+            $this->className,
+            $criteria,
+            $page,
+            $perPage,
+            $orderBy,
+            $options,
+        );
     }
 }

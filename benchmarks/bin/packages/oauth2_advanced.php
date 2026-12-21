@@ -127,13 +127,26 @@ $emit = static function (array $record): void {
 };
 
 $redisHost = getenv('REDIS_HOST') ?: 'redis';
+$redisPassword = getenv('REDIS_PASSWORD');
+
+if (!is_string($redisPassword) || $redisPassword === '') {
+    $emit([
+        'benchmark' => 'oauth2_advanced',
+        'package' => 'oauth2-server',
+        'skipped' => true,
+        'reason' => 'REDIS_PASSWORD is not configured; Redis requires AUTH (set it in .env)',
+        'notes' => 'oauth2/oidc advanced benchmark',
+    ]);
+    exit(0);
+}
+
 $loop = new EventLoop();
 Loop::set($loop);
 $prefix = 'renesans:bench:oauth2_advanced:' . bin2hex(random_bytes(4)) . ':';
 $redis = new RedisClient(new RedisOptions(
     host: $redisHost,
     port: (int) (getenv('REDIS_PORT') ?: 6379),
-    password: (string) (getenv('REDIS_PASSWORD') ?: ''),
+    password: $redisPassword,
     database: (int) (getenv('REDIS_DB') ?: 15),
     clientName: 'renesans-oauth2-advanced-bench',
 ), null, $loop);

@@ -12,6 +12,8 @@ use Renesans\Redis\RedisPoolOptions;
 
 final class OptionsTest extends RedisTestCase
 {
+    protected bool $requiresRedis = false;
+
     #[Test]
     public function redisOptionsExposeDefaults(): void
     {
@@ -25,6 +27,7 @@ final class OptionsTest extends RedisTestCase
         self::assertSame(5.0, $options->connectTimeout);
         self::assertSame(30.0, $options->commandTimeout);
         self::assertSame('renesans-redis', $options->clientName);
+        self::assertSame(64 * 1024 * 1024, $options->maxResponseBytes);
     }
 
     #[Test]
@@ -39,6 +42,7 @@ final class OptionsTest extends RedisTestCase
             'connect_timeout' => '1.5',
             'command_timeout' => 2,
             'client_name' => 'app',
+            'max_response_bytes' => 1048576,
             'unknown_option' => 'ignored',
         ]);
 
@@ -50,6 +54,7 @@ final class OptionsTest extends RedisTestCase
         self::assertSame(1.5, $options->connectTimeout);
         self::assertSame(2.0, $options->commandTimeout);
         self::assertSame('app', $options->clientName);
+        self::assertSame(1048576, $options->maxResponseBytes);
     }
 
     #[Test]
@@ -75,6 +80,8 @@ final class OptionsTest extends RedisTestCase
             static fn(): RedisOptions => new RedisOptions(commandTimeout: 0.0),
             static fn(): RedisOptions => new RedisOptions(commandTimeout: NAN),
             static fn(): RedisOptions => new RedisOptions(clientName: ''),
+            static fn(): RedisOptions => new RedisOptions(maxResponseBytes: 0),
+            static fn(): RedisOptions => new RedisOptions(maxResponseBytes: -1),
             static fn(): RedisOptions => RedisOptions::fromArray(['port' => 'nope']),
             static fn(): RedisOptions => RedisOptions::fromArray(['connect_timeout' => 'abc']),
         ];

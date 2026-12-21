@@ -4,16 +4,30 @@ declare(strict_types=1);
 
 namespace Renesans\WebSocket;
 
+use Renesans\WebSocket\Internal\Handshake;
+
 final class WebSocketOptions
 {
     /**
+     * @var list<string>|null
+     */
+    public readonly ?array $allowedOrigins;
+
+    /**
      * @param list<string> $subprotocols
+     * @param list<string>|null $allowedOrigins
      */
     public function __construct(
         public readonly int $maxFrameBytes = 1_048_576,
         public readonly int $maxMessageBytes = 16_777_216,
         public readonly array $subprotocols = [],
         public readonly bool $autoPong = true,
+        ?array $allowedOrigins = null,
+        public readonly bool $tlsVerifyPeer = true,
+        public readonly bool $tlsVerifyPeerName = true,
+        public readonly ?string $tlsCaFile = null,
+        public readonly ?string $tlsPeerName = null,
+        public readonly bool $tlsAllowSelfSigned = false,
     ) {
         if ($maxFrameBytes < 1) {
             throw new \InvalidArgumentException('Max frame bytes must be at least 1');
@@ -39,6 +53,34 @@ final class WebSocketOptions
             }
 
             $seen[$protocol] = true;
+        }
+
+        if ($allowedOrigins !== null) {
+            $normalized = [];
+
+            foreach ($allowedOrigins as $origin) {
+                $canonical = Handshake::normalizeOrigin($origin);
+
+                if ($canonical === null) {
+                    throw new \InvalidArgumentException('Invalid allowed origin: ' . $origin);
+                }
+
+                if (!\in_array($canonical, $normalized, true)) {
+                    $normalized[] = $canonical;
+                }
+            }
+
+            $this->allowedOrigins = $normalized;
+        } else {
+            $this->allowedOrigins = null;
+        }
+
+        if ($tlsCaFile !== null && ($tlsCaFile === '' || \str_contains($tlsCaFile, "\0"))) {
+            throw new \InvalidArgumentException('TLS CA file must be a non-empty path');
+        }
+
+        if ($tlsPeerName !== null && $tlsPeerName === '') {
+            throw new \InvalidArgumentException('TLS peer name must not be empty');
         }
     }
 }

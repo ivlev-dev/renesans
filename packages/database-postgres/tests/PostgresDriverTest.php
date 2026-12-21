@@ -42,17 +42,48 @@ final class PostgresDriverTest extends TestCase
     #[Test]
     public function rejectsUnsupportedSslModes(): void
     {
-        foreach (['require', 'verify-full'] as $mode) {
+        $error = $this->insideCoroutine(
+            fn() => (new PostgresDriver())->connect(new ConnectionOptions(
+                'pgsql',
+                database: 'app',
+                username: 'renesans',
+                options: ['sslmode' => 'bogus'],
+            )),
+        );
+        self::assertInstanceOf(ConnectionException::class, $error);
+        self::assertStringContainsString('bogus', $error->getMessage());
+        self::assertStringContainsString('Unsupported PostgreSQL SSL mode', $error->getMessage());
+    }
+
+    #[Test]
+    public function validatesTlsFilesBeforeConnecting(): void
+    {
+        $error = $this->insideCoroutine(
+            fn() => (new PostgresDriver())->connect(new ConnectionOptions(
+                'pgsql',
+                database: 'app',
+                username: 'renesans',
+                options: ['sslmode' => 'verify-full', 'sslrootcert' => '/nonexistent/ca.pem'],
+            )),
+        );
+        self::assertInstanceOf(ConnectionException::class, $error);
+        self::assertStringContainsString('root certificate', $error->getMessage());
+    }
+
+    #[Test]
+    public function rejectsInvalidStatementCacheSize(): void
+    {
+        foreach ([-1, 'abc', 1.5] as $value) {
             $error = $this->insideCoroutine(
                 fn() => (new PostgresDriver())->connect(new ConnectionOptions(
                     'pgsql',
                     database: 'app',
                     username: 'renesans',
-                    options: ['sslmode' => $mode],
+                    options: ['statement_cache_size' => $value],
                 )),
             );
             self::assertInstanceOf(ConnectionException::class, $error);
-            self::assertStringContainsString($mode, $error->getMessage());
+            self::assertStringContainsString('statement_cache_size', $error->getMessage());
         }
     }
 

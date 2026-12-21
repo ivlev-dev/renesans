@@ -224,6 +224,11 @@ final class QueueManager
         return $this->queue($connection)->purgeFailed($queue);
     }
 
+    public function retryFailed(string $queue = 'default', ?string $id = null, ?string $connection = null): int
+    {
+        return $this->queue($connection)->retryFailed($queue, $id);
+    }
+
     private function resolveName(?string $name): string
     {
         $resolved = $name ?? $this->defaultDriver;

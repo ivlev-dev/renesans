@@ -44,7 +44,7 @@ $middleware = new SessionMiddleware($manager);
 - `regenerate(bool $destroyOld = true): void` — новый безопасный ID с сохранением данных; при `destroyOld: true` старый ID помечается к удалению при сохранении, при `false` старая запись остаётся. Защита от session fixation.
 - `invalidate(): void` — очищает данные, flash и CSRF, создаёт новый ID и помечает старый к удалению. `destroy(): void` — помечает сессию уничтоженной и очищает данные.
 - `isNew(): bool`, `isDirty(): bool`, `isDestroyed(): bool`, `isRegenerated(): bool`, `requiresCookie(): bool`.
-- `getCreatedAt(): int`, `getLastActivityAt(): int`, `touch(?int $now = null): void`.
+- `getCreatedAt(): int`, `getLastActivityAt(): int`, `touch(?int $now = null): void` (обновляет `lastActivityAt` и помечает сессию изменённой), `touchActivity(?int $now = null): void` (обновляет только `lastActivityAt`, не выставляя `dirty`).
 - `toStorage(): array` и `Session::fromStorage(string $id, array $payload, \Closure $clock, int $idBytes = 32): self` — сериализация и восстановление метаданных. Повреждённый payload даёт `InvalidSessionException`.
 - `markPersisted(int $now): void` — вызывается менеджером после сохранения.
 
@@ -82,7 +82,7 @@ Flash-данные живут один следующий запрос:
 [`SessionManager`](src/SessionManager.php): `new SessionManager(SessionStoreInterface $store, SessionOptions $options = new SessionOptions(), ?\Closure $clock = null)`. `$clock` возвращает unix timestamp и используется для тестируемого времени; `now(): int` доступен публично.
 
 - `start(ServerRequestInterface $request): Session` — читает cookie через `CookieParser::fromRequest`, проверяет подпись (`CookieSigner::verify` с текущим временем) и формат ID. Мусорные cookie, отсутствующая или повреждённая запись в хранилище, а также истёкшие по idle/absolute таймаутам сессии не роняют запрос: старая запись уничтожается, создаётся новая сессия с новым ID. Новая сессия не пишется в хранилище до `save()`.
-- `save(Session $session): ?Cookie` — при уничтоженной сессии удаляет записи и возвращает просроченную cookie (`value=''`, `Max-Age=0`, `Expires` epoch 0). Иначе удаляет старые ID после ротации, обновляет flash (`ageFlash()`), `lastActivityAt`, пишет данные с TTL `min(idleTimeout, остаток absoluteTimeout)` и возвращает новую cookie только для новой/ротированной/инвалидированной сессии; для обычной загруженной сессии возвращает `null`, чтобы не пересылать `Set-Cookie` каждый запрос. Cookie содержит все атрибуты из `SessionOptions`; при заданном `signer` значение подписывается с TTL `cookieLifetime`.
+- `save(Session $session): ?Cookie` — при уничтоженной сессии удаляет записи и возвращает просроченную cookie (`value=''`, `Max-Age=0`, `Expires` epoch 0). Иначе удаляет старые ID после ротации, обновляет flash (`ageFlash()`), `lastActivityAt`, вычисляет TTL `min(idleTimeout, остаток absoluteTimeout)`. Если данные/flash/CSRF/ID не менялись и хранилище реализует `SessionStoreTouchInterface`, вызывается только `touch(id, ttl, lastActivityAt)` без полной перезаписи payload (TTL и activity обновляются на месте); для хранилищ без `touch` сохраняется прежнее поведение с `write()`. При изменениях payload пишется через `write()`. Cookie возвращается только для новой/ротированной/инвалидированной сессии; для обычной загруженной сессии возвращается `null`, чтобы не пересылать `Set-Cookie` каждый запрос. Cookie содержит все атрибуты из `SessionOptions`; при заданном `signer` значение подписывается с TTL `cookieLifetime`.
 - `invalidate(Session $session): ?Cookie` — очищает данные, уничтожает старую запись, сохраняет новую сессию и возвращает cookie с новым ID.
 - `destroy(Session $session): ?Cookie` — уничтожает запись и возвращает просроченную cookie для удаления.
 - `gc(bool $force = false): int` — запускает `store->gc(absoluteTimeout)` с учётом `gcProbability`; `force: true` запускает GC всегда.
@@ -136,15 +136,21 @@ $response = $app->handle($request);
 - После успешного handler вызывается `manager->save($session)`; при наличии cookie заголовок `Set-Cookie` добавляется через `withAddedHeader`, существующие `Set-Cookie` сохраняются, точные дубли не добавляются.
 - Совместимость с `CookieMiddleware`: если в запросе есть `CookieJar`, cookie сессии также кладётся в него; `CookieJar::applyTo` дедуплицирует заголовок, поэтому дублей нет.
 - Если handler бросил исключение, сессия не сохраняется и `Set-Cookie` не выставляется; исключение пробрасывается дальше. Изменения в памяти не попадают в хранилище.
+- В HTTP pipeline `HttpServer` превращает исключение в error-boundary `Response` с внутренним маркером; `SessionMiddleware` распознаёт его, не сохраняет сессию и не выставляет session-cookie, но пропускает ответ через остальные middleware, поэтому security headers, request-id, tracing и cookies других middleware (например, `CookieJar`) применяются и к `500`.
 - GC в middleware автоматически не запускается: вызывайте `$manager->gc()` из приложения/планировщика или явно `$manager->gc(true)`.
 
 ## Хранилища
 
 [`SessionStoreInterface`](src/SessionStoreInterface.php): `read(string $id): ?array`, `write(string $id, array $data, int $ttlSeconds): void`, `destroy(string $id): void`, `gc(int $maxLifetimeSeconds): int`.
 
+Опциональный [`SessionStoreTouchInterface`](src/SessionStoreTouchInterface.php): `touch(string $id, int $ttlSeconds, ?int $lastActivityAt = null): bool` — продлевает TTL и обновляет activity-метаданные без перезаписи payload. Возвращает `false`, если запись отсутствует/не поддерживает быстрое обновление (тогда менеджер откатывается к полному `write()`). Реализации: `InMemorySessionStore`, `FileSessionStore`, `RedisSessionStore`.
+
 ### InMemorySessionStore
 
 [`InMemorySessionStore`](src/InMemorySessionStore.php): `new InMemorySessionStore(?\Closure $clock = null)`. Хранит данные в памяти, учитывает TTL и время через `$clock`, поддерживает `gc()` (удаляет истёкшие и старше `maxLifetimeSeconds`), а также `clear()` и `count()` для тестов.
+
+- `InMemorySessionStore` поддерживает `touch()`: обновляет `expiresAt`/`updatedAt` и `lastActivityAt` в записи без сериализации.
+- Файл построен из фиксированного 46-байтного заголовка метаданных (`expiresAt`, `lastActivityAt`) и закодированного payload; `touch()` обновляет только заголовок in-place (`r+b`), не переписывая payload и не меняя inode. Для старых записей без заголовка `touch()` возвращает `false`, и менеджер переписывает файл в новом формате.
 
 ### FileSessionStore
 
@@ -161,8 +167,9 @@ $response = $app->handle($request);
 
 [`RedisSessionStore`](src/RedisSessionStore.php): `new RedisSessionStore(RedisClient $redis, string $prefix = 'renesans:session:', ?\Closure $clock = null)`.
 
-- Ключ — `prefix . id`; значение — JSON-base64 конверт с `expiresAt` и данными, TTL выставляется через `SETEX`.
-- `read()`/`write()`/`destroy()`/`gc()` вызывают методы `RedisClient` и выполняются внутри корутины (как и остальные Redis-пакеты); ошибки Redis оборачиваются в `SessionStoreException`.
+- Ключ — `prefix . id`; значение — конверт v2: фиксированный заголовок метаданных (`expiresAt`, `lastActivityAt`) + payload; TTL выставляется через `SETEX`.
+- `read()`/`write()`/`destroy()`/`gc()`/`touch()` вызывают методы `RedisClient` и выполняются внутри корутины (как и остальные Redis-пакеты); ошибки Redis оборачиваются в `SessionStoreException`.
+- `touch()` атомарным Lua-скриптом проверяет заголовок v2, обновляет `expiresAt`/`lastActivityAt` через `SETRANGE` (payload не заменяется) и продлевает TTL через `EXPIRE`; для legacy-значений возвращает `false`, и менеджер откатывается к `SETEX` полного payload.
 - `gc()` обходит ключи префикса через `SCAN MATCH`, читает их `GET` и удаляет `DEL` повреждённые и истёкшие (по `expiresAt` с учётом `$clock`) ключи; остальные ключи удаляет сам Redis по TTL.
 
 ## Исключения
@@ -170,6 +177,54 @@ $response = $app->handle($request);
 - [`SessionException`](src/SessionException.php) — базовое `RuntimeException`.
 - [`InvalidSessionException`](src/InvalidSessionException.php) — невалидный ID или повреждённые данные сессии.
 - [`SessionStoreException`](src/SessionStoreException.php) — ошибки хранилища и кодирования.
+
+## Сервис-провайдер
+
+[`SessionServiceProvider`](src/SessionServiceProvider.php) собирает хранилище, опции, менеджер и middleware из секции `session`. Провайдер ленив: `register()`/`boot()` не создают каталоги и Redis-клиенты, тяжёлые объекты строятся при первом `get()`. Готовые объекты и сервисы из DI имеют приоритет: если `SessionStoreInterface`, `SessionOptions`, `SessionManager` или `SessionMiddleware` уже зарегистрированы в контейнере (или переданы объектом в `session.store`/`options`/`manager`/`middleware`), провайдер их не переопределяет.
+
+```php
+<?php
+
+declare(strict_types=1);
+
+use Renesans\Application\Application;
+use Renesans\Config\Config;
+use Renesans\Config\Env;
+use Renesans\Session\SessionMiddleware;
+use Renesans\Session\SessionServiceProvider;
+
+$app = new Application(__DIR__, new Config([
+    'session' => [
+        'driver' => 'file', // 'file' | 'memory' | 'redis'
+        'directory' => dirname(__DIR__) . '/storage/sessions',
+        'cookie_name' => 'renesans_session',
+        'cookie_lifetime' => 0,
+        'idle_timeout' => 1800,
+        'absolute_timeout' => 86400,
+        'secure' => true,
+        'http_only' => true,
+        'same_site' => 'lax', // 'lax' | 'strict' | 'none' или SameSite
+        'cookie_path' => '/',
+        'domain' => null,
+        'partitioned' => false,
+        'signer' => null, // CookieSigner, секрет или список секретов
+        'gc_probability' => 2,
+        'id_bytes' => 32,
+        // 'clock' => static fn (): int => time(),
+    ],
+]), new Env());
+
+$app->register(new SessionServiceProvider());
+$app->boot();
+
+$middleware = $app->get(SessionMiddleware::class);
+```
+
+- Отсутствие секции `session` использует defaults: `driver=file`, каталог `basePath/storage/sessions`, `SessionOptions::default()`. Относительный `directory` разрешается от `basePath()`. Поддерживается ключ `path` как алиас `cookie_path`.
+- `session.store` может быть готовым `SessionStoreInterface`, id сервиса контейнера или массивом с `driver` (`file`/`memory`/`redis`); `session.driver` — строковый драйвер. Для Redis: `session.redis.prefix` (по умолчанию `renesans:session:`), `session.redis.client` (`RedisClient`, id сервиса или массив опций `RedisClient`) либо `session.redis.connection` (имя из `redis.connections.<name>` / `redis.<name>`); иначе берётся зарегистрированный `RedisClient::class` или корневая секция `redis`. Для клиента поддерживаются `pool`-опции (`max_connections`, `min_connections`, `max_idle`, `idle_timeout`, `acquire_timeout`). Созданный провайдером клиент закрывается при `Application::shutdown()`, переданный из контейнера — нет.
+- Регистрируются `SessionStoreInterface::class` (алиас на конкретное хранилище), `FileSessionStore`/`InMemorySessionStore`/`RedisSessionStore`, `SessionOptions::class`, `SessionManager::class`, `SessionMiddleware::class`. Некорректная конфигурация — `SessionException`.
+
+Для провайдера требуются `renesans/application`, `renesans/config` и `renesans/di` (для `Application`/`ServiceProviderInterface`).
 
 ## Тесты
 

@@ -19,9 +19,9 @@ final class ServerOptionsTest extends TestCase
 
         $this->assertSame(511, $options->backlog);
         $this->assertSame(10000, $options->maxConnections);
-        $this->assertSame(0.0, $options->readTimeout);
-        $this->assertSame(0.0, $options->writeTimeout);
-        $this->assertSame(0.0, $options->idleTimeout);
+        $this->assertSame(15.0, $options->readTimeout);
+        $this->assertSame(30.0, $options->writeTimeout);
+        $this->assertSame(60.0, $options->idleTimeout);
         $this->assertSame(65536, $options->readChunkSize);
         $this->assertFalse($options->reusePort);
     }
@@ -55,6 +55,8 @@ final class ServerOptionsTest extends TestCase
 
         $this->assertSame(0, $options->backlog);
         $this->assertSame(1, $options->readChunkSize);
+        $this->assertSame(0.0, $options->readTimeout);
+        $this->assertSame(0.0, $options->writeTimeout);
     }
 
     #[Test]

@@ -7,7 +7,6 @@ namespace Renesans\Validation\Attribute;
 use Attribute;
 use InvalidArgumentException;
 use Renesans\Validation\ConstraintInterface;
-use Renesans\Validation\Internal\MessageFormatter;
 use Renesans\Validation\ValidationContext;
 
 #[Attribute(Attribute::TARGET_PROPERTY | Attribute::IS_REPEATABLE)]
@@ -30,11 +29,17 @@ final readonly class Range implements ConstraintInterface
         }
 
         if (!is_int($value) && !is_float($value) && !(is_string($value) && is_numeric($value))) {
-            $message = MessageFormatter::format($this->message ?? 'This value must be a number.', [
-                'value' => $value,
-                'min' => $this->min,
-                'max' => $this->max,
-            ]);
+            $message = $context->message(
+                'range',
+                $this->message,
+                'This value must be a number.',
+                [
+                    'value' => $value,
+                    'min' => $this->min,
+                    'max' => $this->max,
+                ],
+                $path,
+            );
             $context->addViolation($path, $message, 'range', $value, self::class);
 
             return;
@@ -54,11 +59,17 @@ final readonly class Range implements ConstraintInterface
             default => 'This value must be at most {{max}}.',
         };
 
-        $message = MessageFormatter::format($this->message ?? $default, [
-            'value' => $value,
-            'min' => $this->min,
-            'max' => $this->max,
-        ]);
+        $message = $context->message(
+            'range',
+            $this->message,
+            $default,
+            [
+                'value' => $value,
+                'min' => $this->min,
+                'max' => $this->max,
+            ],
+            $path,
+        );
 
         $context->addViolation($path, $message, 'range', $value, self::class);
     }

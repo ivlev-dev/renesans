@@ -184,6 +184,9 @@
         <testsuite name="Security">
             <directory>packages/security/tests</directory>
         </testsuite>
+        <testsuite name="Webhooks">
+            <directory>packages/webhooks/tests</directory>
+        </testsuite>
     </testsuites>
     <source>
         <include>
@@ -246,6 +249,7 @@
             <directory>packages/openapi/src</directory>
             <directory>packages/testing/src</directory>
             <directory>packages/security/src</directory>
+            <directory>packages/webhooks/src</directory>
         </include>
     </source>
 </phpunit>

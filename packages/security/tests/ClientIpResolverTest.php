@@ -177,6 +177,23 @@ final class ClientIpResolverTest extends TestCase
         self::assertSame('http', $resolver->scheme($this->request('203.0.113.5', [], '/', ['HTTPS' => 'off'])));
     }
 
+    public function testHttpsServerParamsTakePrecedenceOverUriScheme(): void
+    {
+        $resolver = new ClientIpResolver();
+
+        $httpsParamOverHttpUri = $this->request('203.0.113.5', [], 'http://example.com/', ['HTTPS' => 'on']);
+        self::assertSame('https', $resolver->scheme($httpsParamOverHttpUri));
+        self::assertTrue($resolver->isSecure($httpsParamOverHttpUri));
+
+        $httpParamOverHttpsUri = $this->request('203.0.113.5', [], 'https://example.com/', ['HTTPS' => 'off']);
+        self::assertSame('http', $resolver->scheme($httpParamOverHttpsUri));
+        self::assertFalse($resolver->isSecure($httpParamOverHttpsUri));
+
+        $requestSchemeOverUri = $this->request('203.0.113.5', [], 'http://example.com/', ['REQUEST_SCHEME' => 'https']);
+        self::assertSame('https', $resolver->scheme($requestSchemeOverUri));
+        self::assertTrue($resolver->isSecure($requestSchemeOverUri));
+    }
+
     public function testForwardedAndXFPSchemeChainUsesRightmostTrustedValue(): void
     {
         $resolver = new ClientIpResolver(new TrustedProxies(['10.0.0.0/8']));

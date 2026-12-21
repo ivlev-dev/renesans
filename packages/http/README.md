@@ -92,21 +92,25 @@ new HttpServer(
     ?ServerOptions $serverOptions = null,
     ?EventLoop $loop = null,
     ?HttpServerOptions $options = null,
+    ?RequestScopeInterface $requestScope = null,
 )
 ```
 
-- `setHandler(callable|RequestHandlerInterface $handler): self` — обработчик запросов. Callable получает `ServerRequestInterface` и может вернуть `ResponseInterface` или `Future<ResponseInterface>`; невалидный результат приводит к `500`.
-- `use(MiddlewareInterface|callable $middleware): self` — добавляет PSR-15 middleware или callable `fn(ServerRequestInterface $request, RequestHandlerInterface $next)`. Middleware выполняются в порядке регистрации (первый зарегистрированный — внешний). Поддерживаются `Future` и короткое замыкание без вызова `$next`.
-- `setErrorHandler(?callable $handler): self` — обработчик исключений `callable(Throwable $error, ?ServerRequestInterface $request): ResponseInterface|Future`. Возврат не-ответа или исключение внутри обработчика приводят к стандартному `500`.
+- `setHandler(callable|RequestHandlerInterface $handler): self` — обработчик запросов. Callable получает `ServerRequestInterface` и может вернуть `ResponseInterface` или `Future<ResponseInterface>`; невалидный результат приводит к `500`. `Router` дополнительно автоматически сериализует массивы/DTO/скаляры в JSON (см. раздел [Сериализация и content negotiation](#сериализация-и-content-negotiation)).
+- `use(MiddlewareInterface|callable $middleware): self` — добавляет PSR-15 middleware или callable `fn(ServerRequestInterface $request, RequestHandlerInterface $next)`. Middleware выполняются в порядке регистрации (первый зарегистрированный — внешний). Поддерживаются `Future` и короткое замыкание без вызова `$next`. Эти же middleware выполняются и для HTTP/1.1 `Upgrade`-handshake до ответа `101` (см. раздел [UpgradeContext и WebSocket](#upgradecontext-и-websocket)).
+- `setErrorHandler(?callable $handler): self` — обработчик исключений `callable(Throwable $error, ?ServerRequestInterface $request): ResponseInterface|Future`. Возврат не-ответа или исключение внутри обработчика приводят к стандартному `500` (или Problem Details, если включён `setProblemDetails()`).
+- `setProblemDetails(bool $enabled = true): self`, `isProblemDetailsEnabled(): bool` — включить JSON Problem Details (`application/problem+json`) для ошибок, включая generic `500`. Маппинг известных исключений (`ValidationException` → `422`, `AuthenticationException` → `401`, `AuthorizationException` → `403`, `NotFoundException` → `404`, `MethodNotAllowedException` → `405` с `Allow`, `HttpException` со статусом) работает и без этого флага. `renesans/application` включает `problem_details` по умолчанию.
+- `setErrorDebug(bool $enabled = true): self`, `isErrorDebugEnabled(): bool` — dev-режим Problem Details: добавляет `trace` и `exception`; в production стектрейсы и детали внутренних ошибок не утекают.
+- `setRequestScope(?RequestScopeInterface $scope): self`, `getRequestScope(): ?RequestScopeInterface` — граница HTTP-запроса. `RequestScopeInterface::run(callable $callback)` вызывается для каждого HTTP/1.1-запроса (включая каждый запрос keep-alive-соединения), каждого HTTP/2-потока, pushed-потока и upgrade-обработчика; ресурсы освобождаются после ответа или при ошибке. В `renesans/application` по умолчанию используется `ContainerRequestScope`, который делегирует в `Container::withScope()`, поэтому `Scoped`-сервисы не переиспользуются между запросами и потоками.
 - `setPushHandler(?callable $handler): self` и alias `onPush(?callable $handler): self` — обработчик HTTP/2 Server Push `callable(ServerRequestInterface $request): iterable<PushRequest>`. Получает основной клиентский HTTP/2-запрос и возвращает `iterable` объектов [`PushRequest`](#pushrequest-и-server-push); `null` очищает обработчик. Подробности в разделе [PushRequest и Server Push](#pushrequest-и-server-push).
-- `onUpgrade(string $protocol, callable $handler): self` — регистрирует обработчик `Upgrade` для протокола (регистронезависимо, например `websocket`). Обработчик получает `UpgradeContext`.
+- `onUpgrade(string $protocol, callable|UpgradeHandlerInterface $handler): self` — регистрирует обработчик `Upgrade` для протокола (регистронезависимо, например `websocket`). `UpgradeHandlerInterface::handleUpgrade(ServerRequestInterface $request, UpgradeContext $context): ResponseInterface` вызывается внутри общего PSR-15 middleware-конвейера; legacy-callable `function (UpgradeContext $context): void` по-прежнему поддерживается.
 - `start(): void` — биндит сокет и запускает accept-watcher (не включает event loop).
 - `serve(): void` — `start()` при необходимости и запуск `EventLoop::run()`.
 - `stop(?float $timeout = null): void` — graceful shutdown через `TcpServer`.
 - `isRunning()`, `getAddress()`, `getHost()`, `getPort()`, `getConnectionCount()`, `getServer(): TcpServer`, `getOptions(): HttpServerOptions`.
 - Если handler не задан, возвращается `404 Not Found`.
 
-Сервер поддерживает HTTP/1.1 keep-alive, pipelining (ответы в порядке запросов), `Expect: 100-continue`, `Content-Length` и chunked-тела, абсолютную форму request-target, `OPTIONS *`, HTTP/1.0 (с keep-alive только по явному заголовку). Форма `application/x-www-form-urlencoded` разбирается в `getParsedBody()`, cookies — в `getCookieParams()`.
+Сервер поддерживает HTTP/1.1 keep-alive, pipelining (ответы в порядке запросов), `Expect: 100-continue`, `Content-Length` и chunked-тела, абсолютную форму request-target, `OPTIONS *`, HTTP/1.0 (с keep-alive только по явному заголовку). Форма `application/x-www-form-urlencoded` разбирается в `getParsedBody()`, `multipart/form-data` — в `getParsedBody()` и `getUploadedFiles()` (см. [Multipart/form-data](#multipartform-data)), cookies — в `getCookieParams()`.
 
 ### HttpServerOptions
 
@@ -118,9 +122,12 @@ new HttpServer(
 | `maxHeaderBytes` | `65536` | Максимум суммарного размера заголовков (и `MAX_HEADER_LIST_SIZE` в HTTP/2); превышение — `431`/отказ потока. |
 | `maxHeaderCount` | `100` | Максимум количества HTTP/1.1-заголовков; превышение — `431`. |
 | `maxBodyBytes` | `16777216` | Максимум тела запроса; превышение по `Content-Length` или в chunked/HTTP/2 — `413`. `0` запрещает непустые тела. |
-| `keepAliveTimeout` | `0.0` | Таймаут простоя keep-alive-соединения и ожидания первых данных при определении HTTP/2 preface, сек; `0.0` — без таймаута. |
+| `keepAliveTimeout` | `30.0` | Таймаут простоя keep-alive-соединения и ожидания первых данных при определении HTTP/2 preface, сек; `0.0` — без таймаута. |
 | `readChunkSize` | `8192` | Размер порции чтения из сокета. |
 | `includeDateHeader` | `true` | Автоматически добавлять `Date` к ответам, если его нет. |
+| `requestHeaderTimeout` | `10.0` | Таймаут чтения заголовков запроса, сек; `0.0` — без таймаута. |
+| `requestBodyTimeout` | `30.0` | Таймаут чтения тела запроса, сек; `0.0` — без таймаута. |
+| `maxLeadingEmptyLines` | `8` | Максимум пустых строк перед request line (защита от slowloris); превышение — `400`. |
 | `http2Enabled` | `true` | Включает HTTP/2: ALPN `h2` поверх TLS, h2c prior knowledge и `Upgrade: h2c` на plain TCP. При `false` TLS-соединение с выбранным ALPN `h2` закрывается, а h2c preface обрабатывается как HTTP/1.1 и даёт `505`. |
 | `http2MaxConcurrentStreams` | `100` | `SETTINGS_MAX_CONCURRENT_STREAMS`, которое объявляет сервер; лишние потоки отклоняются `REFUSED_STREAM`. |
 | `http2MaxFrameSize` | `16384` | `SETTINGS_MAX_FRAME_SIZE` и максимальный принимаемый размер payload фрейма (диапазон `16384..16777215`). |
@@ -133,13 +140,139 @@ new HttpServer(
 
 [`Router`](src/Router.php) реализует `RequestHandlerInterface`:
 
-- `new Router(RequestHandlerInterface|callable|null $notFoundHandler = null)` — обработчик для несовпавших путей (по умолчанию `404`).
-- `get/post/put/patch/delete/options/head/any(string $path, callable|RequestHandlerInterface $handler): self`, а также `addRoute(string $method, string $path, ...)`, где `ANY`/`*` соответствует любому методу.
+- `new Router(RequestHandlerInterface|callable|null $notFoundHandler = null, ?ControllerResolver $controllerResolver = null, ?ArgumentResolver $argumentResolver = null, ?ContentNegotiator $contentNegotiator = null)` — обработчик для несовпавших путей (по умолчанию `404`), а также опциональные резолверы/сериализатор.
+- `get/post/put/patch/delete/options/head/any(string $path, $handler, $middleware = []): self`, а также `addRoute(string $method, string $path, $handler, $middleware = [])`, где `ANY`/`*` соответствует любому методу. `$handler` — callable, PSR-15 `RequestHandlerInterface` или контроллер `[ClassName::class, 'method']` (также `[object, 'method']`, `'Class@method'`).
 - Параметры пути: `{name}` (сегмент без `/`) и `{name:regex}` — например `/users/{id:\d+}`, вложенные квантификаторы вроде `[A-Z]{2}\d{2}` поддерживаются. Значения декодируются `rawurldecode` и доступны как атрибуты запроса (`$request->getAttribute('id')`), плюс `_route_params` (массив) и `_route` (шаблон маршрута).
 - Маршруты проверяются в порядке регистрации — побеждает первый совпавший. Совпадение путей строгое (trailing slash учитывается).
 - `HEAD` использует явный `HEAD`/`ANY`-маршрут, иначе fallback на `GET`.
 - При совпадении пути, но не метода возвращается `405` с заголовком `Allow`; для `GET` в `Allow` добавляется `HEAD`.
-- Callable-обработчики могут возвращать `ResponseInterface` или `Future`.
+- Callable-обработчики и контроллеры могут возвращать `ResponseInterface`, `Future`, массив/DTO/scalar/`null` (сериализуется через `ContentNegotiator`).
+
+#### Группы, имена и middleware
+
+```php
+$router = new Router();
+
+$router->group('/api', function (Router $r): void {
+    $r->group('/v1', function (Router $r): void {
+        $r->get('/users/{id:\d+}', [UserController::class, 'show'])
+            ->name('users.show')
+            ->middleware($authMiddleware);
+    }, ['namePrefix' => 'v1.', 'middleware' => [$requestIdMiddleware]]);
+}, [
+    'middleware' => [$corsMiddleware],
+    'namePrefix' => 'api.',
+]);
+
+$url = $router->route('api.v1.users.show', ['id' => 42, 'page' => 2]); // /api/v1/users/42?page=2
+```
+
+- `group(string $prefix, callable(Router): mixed $routes, MiddlewareInterface|callable|array $middleware = [], string $namePrefix = ''): self` — вложенные группы поддерживаются; `$middleware` может быть одним middleware, списком или массивом опций `['middleware' => ..., 'namePrefix' => 'api.' | 'name' | 'as']`.
+- `name(string $name): self` — именует последний зарегистрированный маршрут (с учётом `namePrefix` группы); дубликаты отклоняются `InvalidArgumentException`.
+- `route(string $name, array $parameters = [], array $query = []): string`, `routeExists(string $name): bool` — генерация URL по имени: параметры пути подставляются с `rawurlencode`, оставшиеся параметры и `$query` уходят в query string (RFC 3986). Неизвестное имя — `RouteNotFoundException` (`404`), пропущенный параметр — `InvalidArgumentException`.
+- `middleware(MiddlewareInterface|callable|array ...$middleware): self` или третий аргумент `get()/post()/...` — per-route middleware. Порядок: глобальные middleware сервера → middleware групп (снаружи внутрь) → per-route middleware (в порядке добавления) → handler.
+- `throwHttpExceptions(bool $enabled = true): self` — вместо встроенных `text/plain` `404`/`405` бросать `NotFoundException`/`MethodNotAllowedException`, которые error pipeline превращает в Problem Details JSON. `setNotFoundHandler()`/`setMethodNotAllowedHandler()` позволяют вернуть кастомный `ResponseInterface`/callable/массив (JSON) для `404`/`405`.
+
+#### Контроллеры и аргументы
+
+[`ControllerResolver`](src/Routing/ControllerResolver.php) и [`ArgumentResolver`](src/Routing/ArgumentResolver.php) вынесены в отдельные классы (`Renesans\Http\Routing`):
+
+- Аргументы резолвятся по типам/именам: параметры маршрута (с приведением к `int`/`float`/`bool`/`string`, невалидное значение → `ArgumentResolutionException` `400`), query-параметры, `ServerRequestInterface`/`ServerRequest`, `UriInterface`, сервисы из `ServiceResolverInterface`, DTO из тела запроса.
+- DTO: передайте `Renesans\Serializer\RequestMapper` как body mapper и `Renesans\Validation\Validator` как validator (duck-typing по `map()`/`validateOrThrow()`, жёсткой зависимости от этих пакетов у `renesans/http` нет):
+
+```php
+$router->setBodyMapper(new \Renesans\Serializer\RequestMapper());
+$router->setValidator(new \Renesans\Validation\Validator());
+$router->setServiceResolver($serviceResolver); // implements Renesans\Http\Routing\ServiceResolverInterface
+
+$router->post('/users', [UserController::class, 'store']);
+// public function store(CreateUserDto $dto): array
+```
+
+  Ошибка разбора тела → `UnsupportedMediaTypeException` (`415`) или `ArgumentResolutionException` (`400`), ошибка валидации (`ValidationException`, включая `#[Valid]`-вложенные DTO) → `422` Problem Details с полем `errors`. `setControllerResolver()`, `setArgumentResolver()`, `setContentNegotiator()` доступны для точечной настройки; `Renesans\Http\Routing\BodyMapperInterface`/`PayloadValidatorInterface` можно реализовать явно.
+
+### CORS
+
+[`CorsMiddleware`](src/Cors/CorsMiddleware.php) и [`CorsOptions`](src/Cors/CorsOptions.php) (`Renesans\Http\Cors`):
+
+```php
+use Renesans\Http\Cors\CorsMiddleware;
+use Renesans\Http\Cors\CorsOptions;
+
+$server->use(new CorsMiddleware(new CorsOptions(
+    allowedOrigins: ['https://app.example.com', 'https://*.preview.example.com'],
+    allowedMethods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+    allowedHeaders: ['Content-Type', 'Authorization', 'X-Request-Id'],
+    exposedHeaders: ['X-Request-Id'],
+    allowCredentials: true,
+    maxAge: 600,
+)));
+```
+
+- Опции также можно передать массивом (`allowed_origins`, `allowed_methods`, `allowed_headers`, `exposed_headers`, `allow_credentials`, `max_age`, `preflight_enabled`).
+- `allowedOrigins`: `*`, точные origin (`https://app.example.com`) и glob-паттерны (`https://*.example.com`). При `allowCredentials: true` заголовок `Access-Control-Allow-Origin` всегда содержит конкретный origin (не `*`).
+- Preflight (`OPTIONS` + `Origin` + `Access-Control-Request-Method`) обрабатывается middleware без вызова handler: `204` с `Access-Control-Allow-Origin/Methods/Headers/Credentials/Max-Age` и `Vary: Origin, Access-Control-Request-Method, Access-Control-Request-Headers`; запрещённый origin/method/header получает `204` без grant-заголовков.
+- Обычные запросы с `Origin` получают `Access-Control-Allow-Origin`, `Access-Control-Allow-Credentials`, `Access-Control-Expose-Headers`; `Vary` дополняется `Origin` с сохранением существующих значений. Запросы без `Origin` не изменяются.
+
+### Multipart/form-data
+
+[`MultipartParser`](src/Multipart/MultipartParser.php) (`Renesans\Http\Multipart`) разбирает `multipart/form-data` как в HTTP/1.1 (`Content-Length` и `chunked`), так и в HTTP/2, заполняя `ServerRequest::getParsedBody()` и `getUploadedFiles()` (`Renesans\Http\Message\UploadedFile`).
+
+Поддерживается:
+
+- поля и файлы, вложенные имена `field[]`, `field[key]`, `field[key][]`, несколько файлов в одном поле;
+- бинарные файлы, `filename`, `Content-Type` части, `filename*` (RFC 5987);
+- `filename` очищается от путей (`..\..\evil.bin` → `evil.bin`), управляющие символы и невалидные имена отклоняются;
+- лимиты: `maxParts` (по умолчанию `1000`), `maxPartHeaderBytes` (`16384`), `maxFileBytes` (в сервере — `HttpServerOptions::maxBodyBytes`), `maxFieldBytes`; превышение → `MultipartLimitExceededException` (`413`), невалидный payload → `MalformedMultipartException` (`400`). Общий лимит тела `maxBodyBytes` продолжает действовать для всего multipart-запроса.
+
+```php
+use Renesans\Http\Multipart\MultipartParser;
+
+$result = (new MultipartParser(maxParts: 100, maxFileBytes: 5 * 1024 * 1024))
+    ->parse($contentType, $rawBody);
+$fields = $result->getFields();
+$files = $result->getFiles(); // UploadedFileInterface (в т.ч. вложенные массивы)
+```
+
+Тело запроса при этом остаётся доступным как поток с исходными байтами.
+
+### Сериализация и content negotiation
+
+[`ContentNegotiator`](src/Serialization/ContentNegotiator.php) (`Renesans\Http\Serialization`) используется `Router` для автоматической сериализации результатов handler'а: `ResponseInterface` возвращается как есть, а массив/DTO/`JsonSerializable`/scalar/`null` сериализуются по `Accept`.
+
+- JSON (`application/json`, `application/*+json`) работает из коробки без зависимостей: `DefaultPayloadNormalizer` поддерживает массивы, скаляры, `JsonSerializable`, `DateTimeInterface`, enum, `Traversable` и DTO с public-свойствами.
+- XML (или другой формат) подключается через `PayloadFormatterInterface`; для полного `Renesans\Serializer` можно передать его `Normalizer` напрямую (duck-typing) и `CallbackFormatter` с `XmlEncoder`:
+
+```php
+use Renesans\Http\Serialization\CallbackFormatter;
+use Renesans\Http\Serialization\ContentNegotiator;
+use Renesans\Serializer\Normalizer;
+use Renesans\Serializer\XmlEncoder;
+
+$negotiator = new ContentNegotiator(
+    normalizer: new Normalizer(),
+    xmlFormatter: new CallbackFormatter('application/xml', static function (mixed $value, callable $normalize): string {
+        $normalized = $normalize($value, true);
+
+        return (new XmlEncoder())->encode(is_array($normalized) ? $normalized : ['value' => $normalized], 'response');
+    }),
+);
+$router = new Router(contentNegotiator: $negotiator);
+```
+
+- По умолчанию выбирается JSON; учитываются q-веса, `*/*`, `application/*` и `+json`/`+xml`. Если ни один доступный формат не подходит — `NotAcceptableException` (`406` Problem Details).
+- Для полного контроля можно реализовать `PayloadNormalizerInterface`/`PayloadFormatterInterface`; зависимости `renesans/serializer` и `renesans/validation` остаются опциональными: для DTO-маппинга/валидации или XML подключите их в приложении (`composer require renesans/serializer renesans/validation`).
+
+### Problem Details и ошибки
+
+[`ProblemDetails`](src/Error/ProblemDetails.php) и [`ExceptionMapper`](src/Error/ExceptionMapper.php) формируют RFC 9457 ответы `application/problem+json` с полями `type` (`about:blank`), `title`, `status`, `detail`, а для валидации — `errors` (field → список сообщений).
+
+Маппинг исключений: `ValidationException` → `422`, `AuthenticationException` → `401`, `AuthorizationException`/`ForbiddenException` → `403`, `NotFoundException`/`RouteNotFoundException` → `404`, `MethodNotAllowedException` → `405` (+ `Allow`), `HttpException` (публичный `Renesans\Http\Exception\HttpException` и совместимые исключения с `getStatusCode()`) → его статус/заголовки, `UnsupportedMediaTypeException` → `415`, `MalformedPayloadException`/`MappingException` → `400`, прочие → `500`.
+
+- Кастомный `setErrorHandler()` сохраняет приоритет и получает актуальный запрос; ответ затем проходит пост-обработку внешних middleware (security headers, session, tracing и т.д.).
+- `setProblemDetails(true)` включает Problem Details для generic `500`; без флага `500` остаётся `text/plain` (`Internal Server Error`) для обратной совместимости, если клиент не запросил JSON через `Accept`.
+- В production `detail` generic `500` не содержит сообщения/стектрейса; `setErrorDebug(true)` (или `http.error_debug`/`app.debug` в `HttpKernel`) добавляет `trace` и `exception`.
+- `Router::throwHttpExceptions()` превращает `404`/`405` в Problem Details; `setNotFoundHandler()`/`setMethodNotAllowedHandler()` дают кастомный JSON.
 
 ### StaticFileHandler
 
@@ -268,6 +401,39 @@ $server->setHandler(static function (ServerRequestInterface $request): ResponseI
 
 ### UpgradeContext и WebSocket
 
+Upgrade-handshake проходит через тот же набор глобальных middleware сервера, что и обычный HTTP-запрос (outermost — первый зарегистрированный через `use()`), но до `101` и без маршрутизации `Router` (per-route/group middleware `Router` к handshake не применяются — регистрируйте нужные проверки глобально через `HttpServer::use()`):
+
+1. middleware pre-processing (`SessionMiddleware`, `AuthMiddleware`, `CsrfMiddleware`, `RateLimitMiddleware`, request-id, tracing, ...);
+2. terminal upgrade-обработчик/`UpgradeHandlerInterface` (для WebSocket — проверка handshake, `Origin`, `onHandshake`);
+3. middleware post-processing ответа (security headers, `Set-Cookie`, `X-Request-Id`, `traceparent`, `RateLimit-*` и т.п.);
+4. отправка итогового ответа. При статусе `101` соединение передаётся обработчику; при любом другом статусе ответ отправляется с `Connection: close`, а соединение закрывается.
+
+Middleware может отклонить handshake обычным `Response` (`401`/`403`/`429`/...): тогда `101` не отправляется, upgrade-обработчик не вызывается, соединение закрывается. Для `GET`-handshake `CsrfMiddleware` не блокирует запрос (GET — безопасный метод), `RateLimitMiddleware` расходует лимит до `101`, а `SessionMiddleware`/`AuthMiddleware` видят handshake как обычный запрос и сохраняют сессию/куки в ответе (включая `101`). Изменённые middleware заголовки и атрибуты запроса (`Session`, `AuthContext`, `CsrfToken`, `Span`, `request_id`, ...) доступны обработчику через `$request`/`$context->getRequest()` и затем в `WebSocketConnection::getRequest()`.
+
+Новый middleware-aware обработчик реализует [`UpgradeHandlerInterface`](src/UpgradeHandlerInterface.php) и возвращает ответ; `afterUpgrade()` регистрирует продолжение, выполняемое после отправки `101` в том же request scope:
+
+```php
+use Psr\Http\Message\ResponseInterface;
+use Psr\Http\Message\ServerRequestInterface;
+use Renesans\Http\Message\Response;
+use Renesans\Http\UpgradeContext;
+use Renesans\Http\UpgradeHandlerInterface;
+
+$server->onUpgrade('custom', new class () implements UpgradeHandlerInterface {
+    public function handleUpgrade(ServerRequestInterface $request, UpgradeContext $context): ResponseInterface
+    {
+        // middleware уже выполнили auth/rate-limit, request содержит их атрибуты/заголовки
+        $context->afterUpgrade(static function (\Renesans\Server\Connection $connection) use ($request): void {
+            // соединение передано протоколу; выполняется в request scope
+        });
+
+        return new Response(101, ['Upgrade' => 'custom', 'Connection' => 'Upgrade']);
+    }
+});
+```
+
+Legacy-обработчик (`callable(UpgradeContext): void`) полностью совместим: глобальные middleware также выполняются до его вызова, `$context->getRequest()` содержит изменения middleware, а headers пост-обработки middleware применяются к ответу при `$context->accept($response)`. Ограничение legacy-режима: `accept()` отправляет ответ синхронно внутри обработчика (а не после его возврата), поэтому для протоколов с длительным владением соединением (WebSocket) предпочтителен `UpgradeHandlerInterface`; ответ `101` всё равно получает заголовки middleware. Если middleware отклонил legacy-upgrade до обработчика, отправляется его ответ и соединение закрывается.
+
 ```php
 use Renesans\Http\UpgradeContext;
 
@@ -289,10 +455,13 @@ $server->onUpgrade('websocket', static function (UpgradeContext $context): void 
 [`UpgradeContext`](src/UpgradeContext.php):
 
 - `getRequest(): ServerRequestInterface`, `getConnection(): Connection`, `getBufferedData(): string` — байты, уже прочитанные после заголовков запроса (начало WebSocket-кадра и т.п.).
-- `accept(ResponseInterface $response): void` — отправляет ответ `101`; повторный вызов бросает `LogicException`.
-- `isAccepted(): bool` — был ли отправлен ответ.
+- `accept(ResponseInterface $response): void` — legacy-отправка ответа (обычно `101`); повторный вызов бросает `LogicException`. Заголовки пост-обработки middleware (кроме transport/`Content-*`/`Upgrade`/`Sec-WebSocket-*`) добавляются к ответу.
+- `isAccepted(): bool` — был ли отправлен ответ через `accept()`.
+- `afterUpgrade(callable(Connection): void $callback): void` — для `UpgradeHandlerInterface`: callback после успешной отправки `101`, в том же request scope.
 
-Upgrade срабатывает только если в `Connection` есть токен `upgrade` и протокол из `Upgrade` зарегистрирован через `onUpgrade()`. Если обработчик не зарегистрирован, запрос идёт в обычный handler. Если обработчик бросил исключение, вызывается error handler; если `accept()` не вызывался, отправляется ответ ошибки, иначе соединение просто закрывается. Обработчик выполняется синхронно в корутине соединения и после его возврата сервер забирает соединение (для WebSocket-сервера это штатный сценарий).
+Upgrade срабатывает только если в `Connection` есть токен `upgrade` и протокол из `Upgrade` зарегистрирован через `onUpgrade()`. Если обработчик не зарегистрирован, запрос идёт в обычный handler (включая middleware). Исключения middleware/handler'а перехватываются error boundary и проходят через error handler/Problem Details; внешние middleware применяют пост-обработку к ответу ошибки. Если legacy-обработчик бросил исключение и `accept()` не вызывался, отправляется ответ ошибки, иначе соединение закрывается.
+
+Request scope (`RequestScopeInterface::run()`) охватывает middleware, handshake-ответ и `afterUpgrade`-продолжение (то есть для WebSocket — время жизни соединения), как и раньше для upgrade-обработчика. События жизненного цикла `RequestReceived`/`RequestHandled`/`RequestFailed` для upgrade-handshake **не публикуются**: они относятся к обычным HTTP-запросам (HTTP/1.1/HTTP/2), а долгоживущее WebSocket-соединение не является завершённым HTTP-запросом; исключения при этом всё равно доходят до error handler, а middleware выполняются полностью. HTTP/2 (`h2`) не затрагивается: upgrade-события HTTP/1.1 `Upgrade` к нему не применяются, h2c-upgrade имеет собственную обработку.
 
 ### StreamingBody
 
@@ -317,7 +486,8 @@ new StreamingBody(StreamInterface|resource|callable|iterable $source)
 - Потоковый ответ: верните `Response` с телом `StreamingBody` или любым `StreamInterface` с неизвестным размером (`getSize() === null`). В HTTP/1.1 такой ответ передаётся `Transfer-Encoding: chunked` (для HTTP/1.0 — raw-телом с закрытием соединения), в HTTP/2 — `DATA`-фреймами с учётом flow control.
 - Небольшие ответы с известным размером (≤ 64 KiB) отправляются одним буфером с автоматическим `Content-Length`.
 - Для `HEAD`, `204`, `304` тело не передаётся; для `HEAD` может сохраняться `Content-Length`. Если клиент оборвал поток, сервер закрывает соединение.
-- В HTTP/2 запросы обрабатываются конкурентно: каждый поток исполняется в отдельной корутине, тело потока тоже потоковое (`read()` получает чанки до `END_STREAM`). Ответы идут `HEADERS`/`DATA`-фреймами с разбиением по `http2MaxFrameSize` и соблюдением окон flow control. Сервер шлёт `WINDOW_UPDATE` по мере вычитывания входящих данных.
+- В HTTP/2 запросы обрабатываются конкурентно: каждый поток исполняется в отдельной корутине, тело потока тоже потоковое (`read()` получает чанки до `END_STREAM`). Ответы идут `HEADERS`/`DATA`-фреймами с разбиением по `http2MaxFrameSize` и соблюдением окон flow control; последовательные `DATA`-фреймы порции ответа батчатся в одну запись.
+- Приём тела запроса в HTTP/2 использует обратное давление: `WINDOW_UPDATE` (connection и stream) возвращается только по мере потребления данных приложением (`read()`/`drain()`/`close()`), накопленные кредиты объединяются (порог 16 КБ) и ограничены watermark'ами непрочитанного буфера; если приложение не читает тело, кредит не возвращается и окно не растёт. Буфер тела использует индекс головы без `array_shift`.
 - Потоковые ответы поддерживают серверное сжатие: `ResponseCompressor` оборачивает тело в `CompressedStream`, сжимая чанки инкрементально, и не отправляет `Content-Length`. Если поток завершился раньше `minSize` байт, сжатие не применяется.
 
 ## Сжатие ответов
@@ -383,9 +553,11 @@ $options = new HttpServerOptions(
 
 Пакет предоставляет in-memory кеш HTTP-ответов уровня приложения через PSR-15 middleware. Пространство имён: `Renesans\Http\Cache`. Классы:
 
-- [`ResponseCacheMiddleware`](src/Cache/ResponseCacheMiddleware.php) — middleware, реализующий `MiddlewareInterface`; конструктор `new ResponseCacheMiddleware(?ResponseCacheOptions $options = null, ?MemoryResponseCacheStore $store = null)`.
+- [`ResponseCacheMiddleware`](src/Cache/ResponseCacheMiddleware.php) — middleware, реализующий `MiddlewareInterface`; конструктор `new ResponseCacheMiddleware(?ResponseCacheOptions $options = null, ?ResponseCacheStoreInterface $store = null)`.
 - [`ResponseCacheOptions`](src/Cache/ResponseCacheOptions.php) — параметры кеширования.
-- [`MemoryResponseCacheStore`](src/Cache/MemoryResponseCacheStore.php) — in-memory хранилище с бакетами по базовому ключу, учётом `Vary`, истечением TTL, вытеснением по давности.
+- [`ResponseCacheStoreInterface`](src/Cache/ResponseCacheStoreInterface.php) — заменяемое хранилище response-cache: `get`, `put`, `clear`, `removeWhere`, `count`, `getEvictionCount`, `getExpiredCount`.
+- [`MemoryResponseCacheStore`](src/Cache/MemoryResponseCacheStore.php) — in-memory хранилище с бакетами по базовому ключу, учётом `Vary`, истечением TTL и O(1) LRU-вытеснением (двусвязный список + map узлов; обращение через `get` обновляет recency, вытесняется хвост).
+- [`RedisResponseCacheStore`](src/Cache/RedisResponseCacheStore.php) — Redis-backed хранилище для нескольких воркеров: конструктор `new RedisResponseCacheStore(RedisClient $redis, string $prefix = 'renesans:http:cache:')`. Бакеты `Vary` лежат в `<prefix>bucket:<sha256(baseKey)>`, LRU/счётчик — в zset `<prefix>lru`; `get`/`put` обновляют LRU, `maxEntries` ограничивает общее число представлений, `removeWhere`/`clear` используют `SCAN`. Требует корутину (как и команды `RedisClient`); обновления бакета — read-modify-write (last-writer-wins при конкурентной записи одного baseKey), счётчики `expired`/`evictions` — локальные для экземпляра. Redis-адаптер размещён в `renesans/http` с зависимостью только `renesans/redis` (она, в свою очередь, зависит только от `coroutine`/`event-loop` — цикла нет); HTTP-пакет при этом не тянет `renesans/cache`/ORM.
 - [`CacheEntry`](src/Cache/CacheEntry.php) — запись кеша (ключ, метод, схема, authority, путь, target, `Vary`, статус, заголовки, тело, `storedAt`, `expiresAt`).
 
 [`ResponseCacheOptions`](src/Cache/ResponseCacheOptions.php):
@@ -417,6 +589,7 @@ $options = new HttpServerOptions(
 - Ответы из кеша возвращаются с независимым потоком тела; заголовки и версия протокола восстанавливаются из записи.
 - Публичные методы управления: `clear(): void` — очистить хранилище; `invalidate(string $uri, ?string $method = null, ?string $host = null, ?string $scheme = null): int` — удалить подходящие записи (по пути/URI, опционально методу, host и схеме), возвращает число удалённых; `getStats()` и alias `stats(): array` — счётчики `hits`, `misses`, `bypasses`, `stores`, `evictions`, `expired`, `entries`; `getEntryCount(): int` — текущее число записей.
 - Middleware регистрируется первым, как внешний слой: `$server->use($cache)` до других middleware и handler'а. Сжатие выполняется позже в сериализаторе ответа, поэтому в кеше хранятся несжатые тела, а один и тот же кешированный ответ сжимается под `Accept-Encoding` конкретного клиента; заголовки `Content-Encoding`/`Vary` и сжатое тело формируются на выдаче (и не попадают в кеш).
+- Хранилище заменяемо через `ResponseCacheStoreInterface`. Для общей между воркерами кеша переиспользуйте `RedisClient` (например, из DI) и передайте `new RedisResponseCacheStore($redisClient, 'app:http-cache:')`; тесты Redis-адаптера автоматически пропускаются (`Skipped`), если Redis недоступен.
 
 Пример:
 
@@ -503,31 +676,214 @@ $server->setHandler(static fn (): Response => new Response(200, ['Content-Type' 
 Поведение и ограничения HTTP/2:
 
 - Заголовки проходят строгую валидацию `Renesans\Http2\Server\RequestHeaderValidator`: псевдозаголовки `:method`, `:scheme`, `:authority`, `:path` (порядок, дубликаты, допустимые значения), `:path = *` только для `OPTIONS`, обязательные `:method`/`:scheme`/`:path`, authority из `:authority` или `Host`, конфликт `:authority`/`Host` и `Content-Length`; запрещены connection-specific заголовки (`connection`, `keep-alive`, `proxy-connection`, `transfer-encoding`, `upgrade`), `TE` допускается только со значением `trailers`, имена только в нижнем регистре. Ошибки дают `GOAWAY(PROTOCOL_ERROR)` или `RST_STREAM`.
-- Поддерживаются `CONTINUATION` для больших блоков заголовков (в пределах `maxHeaderBytes`), `SETTINGS`/`SETTINGS ACK`, `PING`/`PING ACK`, `WINDOW_UPDATE`, `RST_STREAM`, клиентский `GOAWAY`.
+- Поддерживаются `CONTINUATION` для больших блоков заголовков (в пределах `maxHeaderBytes`, не более 32 последовательных `CONTINUATION`-кадров), `SETTINGS`/`SETTINGS ACK`, `PING`/`PING ACK`, `WINDOW_UPDATE`, `RST_STREAM`, клиентский `GOAWAY`.
+- Незавершённый кадр (таймаут кадра) и незавершённый блок заголовков с ожиданием `CONTINUATION` (таймаут заголовков) ограничены по времени: используется `keepAliveTimeout`, если он больше `0`, иначе внутренние значения по умолчанию (30 и 60 с); по таймауту отправляется `GOAWAY(ENHANCE_YOUR_CALM)`.
+- `:scheme` привязывается к фактическому TLS-состоянию соединения: `https` только поверх TLS, `http` только без TLS; несоответствие — `RST_STREAM(PROTOCOL_ERROR)`.
 - `PUSH_PROMISE` от клиента не принимается (`PROTOCOL_ERROR`), в своих `SETTINGS` сервер объявляет `ENABLE_PUSH=0`. Сервер может отправлять собственные push-промисы через `setPushHandler()`/`onPush()`, соблюдая `SETTINGS_ENABLE_PUSH` клиента — см. [PushRequest и Server Push](#pushrequest-и-server-push).
 - Превышение `http2MaxConcurrentStreams` — отказ `REFUSED_STREAM`; превышение `maxBodyBytes`/`maxHeaderBytes` — отказ потока/соединения; нарушение framing/HPACK завершается `GOAWAY` с соответствующим `ErrorCode` (`FRAME_SIZE_ERROR`, `COMPRESSION_ERROR`, `PROTOCOL_ERROR`).
 - В HTTP/2 middleware, router, error handler и `StreamingBody` работают так же, как в HTTP/1.1; `getProtocolVersion()` равен `2.0`, `SERVER_PROTOCOL` — `HTTP/2.0`.
 - TLS-терминация выполняется `TcpServer` (OpenSSL); `HttpServer` выбирает протокол по ALPN-метаданным `Connection` и не поддерживает несколько сертификатов/SNI-выбор на одном сокете. HTTP/2 поверх TLS возможен только при согласованном ALPN `h2`.
+
+## События жизненного цикла HTTP
+
+`HttpServer` публикует события запроса через PSR-14 диспетчер (`Psr\EventDispatcher\EventDispatcherInterface`), переданный в конструктор (`eventDispatcher:`) или через `setEventDispatcher(?EventDispatcherInterface $dispatcher)`. Если диспетчер не задан — публикация no-op. `HttpKernel` из `renesans/application` подставляет зарегистрированный в контейнере диспетчер автоматически.
+
+События в `Renesans\Http\Events` (наследуют `RequestEvent`, реализуют PSR `StoppableEventInterface`; доступны `getRequest()`, `getRequestId()`, `getRoute()`, `isPropagationStopped()`, `stopPropagation()`):
+
+| Событие | Когда публикуется | Дополнительно |
+|---------|-------------------|---------------|
+| `RequestReceived` | Перед запуском pipeline обработки запроса | `getRequest()` — входящий запрос |
+| `RequestFailed` | Если обработчик/middleware бросил исключение (после разрешения error handler'ом) | `getError(): Throwable`, `getResponse(): ?ResponseInterface` — итоговый ответ ошибки (если есть) |
+| `RequestHandled` | После получения ответа (успешного или ошибки), перед отправкой и закрытием request scope | `getResponse(): ResponseInterface` |
+
+Порядок для одного запроса: `RequestReceived` → (`RequestFailed`, если была ошибка) → `RequestHandled`. Публикация выполняется внутри `RequestScopeInterface::run()` и ровно один раз на запрос HTTP/1.1 (включая каждый запрос keep-alive), HTTP/2-поток и pushed-поток; для h2c вызов идёт через тот же `HttpServer::dispatch()`. Ошибки слушателей изолированы и не ломают обработку/отправку ответа. `getRoute()` возвращает атрибут `_route` (например, шаблон маршрута при ошибке из `Router`), иначе путь URI; `getRequestId()` — атрибут `request_id`, иначе заголовок `X-Request-Id`.
+
+```php
+use Renesans\Events\EventDispatcher;
+use Renesans\Http\Events\RequestFailed;
+use Renesans\Http\Events\RequestHandled;
+use Renesans\Http\Events\RequestReceived;
+use Renesans\Http\HttpServer;
+
+$dispatcher = new EventDispatcher();
+$dispatcher->listen(RequestReceived::class, static function (RequestReceived $event): void {
+    // $event->getRequest(), $event->getRequestId()
+});
+$dispatcher->listen(RequestFailed::class, static function (RequestFailed $event): void {
+    // $event->getError(), $event->getResponse(), $event->getRoute()
+});
+$dispatcher->listen(RequestHandled::class, static function (RequestHandled $event): void {
+    // $event->getResponse()->getStatusCode(), $event->getRequestId()
+});
+
+$server = new HttpServer('127.0.0.1:8080');
+$server->setEventDispatcher($dispatcher);
+```
+
+## Ошибки и request scope
+
+- Обработка ошибок — слой PSR-15 pipeline: boundary вокруг каждого middleware/handler превращает исключение в `Response`, который затем проходит пост-обработку внешних middleware (security headers, cookies, request-id, tracing, метрики, access log). `setErrorHandler()` получает актуальный запрос с атрибутами middleware и `Router` (`_route`, `_route_params` и др.); поведение одинаково для HTTP/1.1 и HTTP/2. Формат по умолчанию для исключений описан в разделе [Problem Details и ошибки](#problem-details-и-ошибки).
+- `RequestScopeInterface::run()` вызывается для каждого HTTP/1.1-запроса (включая keep-alive), каждого обычного/upgrade/pushed HTTP/2-потока и upgrade-обработчика; scope освобождается после ответа даже при исключении. `HttpServer::setRequestScope()`/конструктор принимают реализацию; `renesans/application` подключает `ContainerRequestScope` на базе `Container::withScope()`.
 
 ## Лимиты и таймауты
 
 - Ошибки парсинга HTTP/1.1 отдаются с кодами: `400` (некорректный запрос/заголовки/тело), `414` (слишком длинная request line), `431` (превышены `maxHeaderBytes`/`maxHeaderCount`), `413` (тело больше `maxBodyBytes`), `501` (неизвестный `Transfer-Encoding`), `505` (неподдерживаемая версия), `500` — внутренние ошибки; после ответа с ошибкой соединение закрывается.
 - При `Expect: 100-continue` промежуточный `100 Continue` отправляется только если тело укладывается в лимит; при превышении клиент получает `413` без чтения тела.
 - `maxBodyBytes = 0` запрещает тела; `Content-Length` с неверным синтаксисом или конфликтующие значения отклоняются.
-- Таймауты чтения/записи сокета задаются `ServerOptions` (`readTimeout`/`writeTimeout`) в `renesans/server`; `keepAliveTimeout` в `HttpServerOptions` управляет простоем между запросами HTTP/1.1 и ожиданием первых байт preface/запроса. `stop($timeout)` ждёт завершения активных запросов до указанного времени.
+- Таймауты чтения/записи сокета задаются `ServerOptions` (`readTimeout`/`writeTimeout`) в `renesans/server`; `keepAliveTimeout` в `HttpServerOptions` управляет простоем между запросами HTTP/1.1, ожиданием первых байт preface/запроса, а также (если больше `0`) таймаутами незавершённого HTTP/2-кадра/блока заголовков. `stop($timeout)` ждёт завершения активных запросов до указанного времени.
 - Сервер не потокобезопасен: один процесс, один event loop.
 
 ## Интеграция
 
 - [`renesans/server`](../server/README.md) — транспорт (`TcpServer`, `Connection`, `ServerOptions`, `TlsOptions`).
 - [`renesans/http-message`](../http-message/README.md) — PSR-7 `Request`/`Response`/`ServerRequest`/`Stream`.
+- `psr/event-dispatcher` — интерфейсы для HTTP lifecycle-событий; `renesans/events` — готовая реализация диспетчера.
 - [`renesans/http2`](../http2/README.md) — кодек фреймов (включая `Frame::pushPromise()`), HPACK, `Settings`, валидация заголовков и `ConnectionPreface`.
 - [`renesans/websocket`](../websocket/README.md) — `WebSocketServer::attach(HttpServer $http)` регистрирует `onUpgrade('websocket', ...)`.
 - [`renesans/http-client`](../http-client/README.md) — клиент для HTTP/1.1, HTTPS (ALPN `h2`) и h2c (prior knowledge и `Upgrade: h2c`).
 - [`renesans/coroutine`](../coroutine/README.md), [`renesans/event-loop`](../event-loop/README.md) — handler'ы, middleware и обработчики upgrade могут использовать `delay`, `async`, `await` и `Future`.
+
+## Версионирование API и депрекации
+
+Пространство имён: `Renesans\Http\Versioning`.
+
+### ApiVersion
+
+```php
+use Renesans\Http\Versioning\ApiVersion;
+
+$version = ApiVersion::parse('v1.2'); // 1.2.0; принимает 1, 1.2, 1.2.3, v1.2.3
+(string) $version;                    // "1.2.0"
+$version->toShortString();            // "1.2.3" или "1" для x.0.0
+$version->compareTo(ApiVersion::parse('1.10.0')); // -1
+$version->equals(new ApiVersion(1, 2, 0));        // true
+ApiVersion::tryParse('bad');          // null
+```
+
+Некорректный формат в `parse()`/конструкторе приводит к `InvalidArgumentException`.
+
+### ApiVersionResolver
+
+`ApiVersionResolver` реализует `ApiVersionResolverInterface::resolve(ServerRequestInterface): ApiVersionResolution` и умеет определять версию из трёх источников с настраиваемым приоритетом:
+
+1. заголовок `X-API-Version` (имя настраивается);
+2. параметр media type в `Accept`: `application/json;version=1`, `application/json; version="2.1"`;
+3. path-префикс: по умолчанию `/api/v{version}` и `/v{version}` (можно `{major}` и собственные шаблоны).
+
+```php
+use Renesans\Http\Versioning\ApiVersionResolver;
+use Renesans\Http\Versioning\ApiVersionSource;
+
+$resolver = new ApiVersionResolver(
+    priority: [ApiVersionSource::Accept, ApiVersionSource::Header, ApiVersionSource::Path],
+    headerName: 'X-API-Version',
+    acceptParameter: 'version',
+    pathPatterns: ['/api/v{version}', '/v{version}'],
+);
+
+$resolution = $resolver->resolve($request);
+// $resolution->version (ApiVersion|null), ->source (ApiVersionSource|null),
+// ->raw, ->error (строка при невалидном формате), ->isValid(), ->hasVersion()
+```
+
+Первый источник с непустым значением выигрывает; невалидный формат в найденном источнике возвращает ошибку (`error !== null`), fallback на следующие источники не выполняется.
+
+### ApiVersionMiddleware
+
+```php
+use Renesans\Http\Versioning\ApiVersionMiddleware;
+use Renesans\Http\Versioning\ApiVersionMiddlewareOptions;
+
+$middleware = new ApiVersionMiddleware(
+    new ApiVersionMiddlewareOptions(
+        supported: ['1', '2.0.0'],
+        deprecated: [
+            '1.0.0' => [
+                'sunset' => '2027-12-31', // нормализуется в HTTP-date (RFC 8594)
+                'link' => 'https://api.example.com/deprecations/v1',
+                'since' => '2026-01-01',
+                'warning' => 'Use v2 instead', // опционально
+            ],
+            '1.1.0' => '2027-06-30', // строка = дата Sunset
+        ],
+        defaultVersion: '2', // используется, если версия не указана; null — прозрачный пропуск
+        attributeName: 'api_version',
+        responseHeaderName: 'X-API-Version',
+        unsupportedStatus: 406, // можно 400
+        invalidFormatStatus: 400,
+        enabled: true,
+        addHeaderToResponses: true,
+    ),
+    // резолвер опционален: ApiVersionResolverInterface или callable(ServerRequestInterface): ApiVersion|string|null
+    resolver: static fn ($request) => $request->getHeaderLine('X-Custom-Version') ?: null,
+);
+
+$server->use($middleware);
+// опции также можно передать массивом: new ApiVersionMiddleware(['supported' => ['1', '2'], 'default_version' => '2'])
+```
+
+Поведение:
+
+- в запрос добавляются атрибуты: `api_version` (`ApiVersion`), `api_version_string` (`"1.2.0"`), `api_version_source` (`header|accept|path|default|resolver`);
+- в ответ добавляется `X-API-Version: <major.minor.patch>` (если `addHeaderToResponses=true`);
+- невалидный формат версии → `400` `application/problem+json` (`invalidFormatStatus`);
+- неподдерживаемая версия → `406` `application/problem+json` (`unsupportedStatus`) с перечнем supported-версий в `detail`;
+- депрекированная версия (из `deprecated`) считается поддерживаемой даже вне `supported` и получает заголовки `Deprecation: true`, `Sunset`, `Link: <url>; rel="deprecation"`, `Warning: 299 - "API version ... is deprecated"`; `warning` из конфига отображается в кавычках Warning;
+- если версия не указана и `defaultVersion=null`, запрос проходит без изменений (атрибуты/заголовок не добавляются);
+- при `enabled=false` middleware полностью прозрачен (даже невалидный заголовок игнорируется).
+
+### DeprecationMiddleware и DeprecationHeaders
+
+Для отдельных маршрутов/ответов (по пути/методам/предикату, например по имени маршрута в атрибуте запроса):
+
+```php
+use Renesans\Http\Versioning\ApiDeprecation;
+use Renesans\Http\Versioning\DeprecationHeaders;
+use Renesans\Http\Versioning\DeprecationMiddleware;
+
+$middleware = new DeprecationMiddleware(
+    new ApiDeprecation(
+        sunset: '2027-12-31',
+        link: 'https://api.example.com/deprecations/legacy',
+        warning: null,
+        since: '2026-01-01',
+    ),
+    paths: ['/legacy/*', '/old-endpoint'], // '*' — wildcard
+    methods: ['GET', 'POST'],
+    predicate: static function ($request): bool {
+        return $request->getAttribute('route_name') !== 'internal';
+    },
+    subject: 'Legacy endpoint',
+);
+
+// Точечно в контроллере/обработчике:
+$response = DeprecationHeaders::apply($response, [
+    'sunset' => '2027-12-31',
+    'link' => 'https://api.example.com/deprecations/legacy',
+]);
+$response = DeprecationHeaders::forVersion($response, '1.0.0', $deprecation);
+$headers = (new ApiDeprecation(sunset: '2027-12-31'))->headers('GET /users');
+```
+
+Заголовки: `Deprecation: true`, `Sunset` (HTTP-date), `Link: <...>; rel="deprecation"` (если задан `link`), `Warning: 299 - "..."` (текст из `warning` или `<subject> is deprecated`).
 
 ## Тесты
 
 ```bash
 docker compose exec -T php ./vendor/bin/phpunit packages/http/tests
 ```
+
+## Dev-страницы ошибок и maintenance mode
+
+- `Renesans\Http\Dev\ErrorRendererInterface`; `ErrorRenderer` выбирает HTML/JSON по `Accept`
+  и режиму debug: `HtmlErrorRenderer` (dev, экранированный stack trace, snippet, request
+  metadata с маскированием секретов), `JsonErrorRenderer` (`application/problem+json`).
+  `HttpServer::setErrorRenderer(?ErrorRendererInterface)`; `HttpKernel` настраивает рендерер
+  через `http.error_renderer`/`http.error_debug`/`app.debug`. В production generic `500` не
+  раскрывает сообщение/стектрейс.
+- `Renesans\Http\Maintenance\MaintenanceMode` (флаг-файл/резолвер, `enable()/disable()`),
+  `MaintenanceOptions` (`retryAfter`, `allowIps`, `trustedProxies`, `secret`, `secretHeader`,
+  `secretQuery`, `secretCookie`, `exceptPaths` по умолчанию `['/health', '/health/*']`, `title`,
+  `message`), `MaintenanceMiddleware`: `503` + `Retry-After` + `Cache-Control: no-store`, JSON
+  Problem Details или HTML, bypass по IP/CIDR/секрету/health-путям; upgrade-handshake тоже
+  проходит через middleware.

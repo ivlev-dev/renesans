@@ -2,8 +2,7 @@
     "name": "renesans/server",
     "description": "Renesans coroutine-based TCP server transport",
     "type": "library",
-    "license": "proprietary",
-    "version": "0.1.0",
+    "license": "MIT",
     "require": {
         "php": "^8.6",
         "renesans/coroutine": "^0.1.0",
@@ -18,5 +17,8 @@
         "psr-4": {
             "Renesans\\Server\\Tests\\": "tests/"
         }
+    },
+    "suggest": {
+        "ext-openssl": "TLS/ALPN в TcpServer (stream_socket_enable_crypto для TLS-соединений)"
     }
 }

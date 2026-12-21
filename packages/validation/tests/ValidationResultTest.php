@@ -66,6 +66,8 @@ final class ValidationResultTest extends TestCase
             ],
             $result->getErrors(),
         );
+        self::assertSame($result->getErrors(), $result->errors());
+        self::assertSame($result->getErrors(), $result->toArray());
     }
 
     #[Test]
@@ -89,6 +91,8 @@ final class ValidationResultTest extends TestCase
         self::assertSame($result, $exception->getResult());
         self::assertSame($result->getViolations(), $exception->getViolations());
         self::assertSame($result->getErrors(), $exception->getErrors());
+        self::assertSame($result->getErrors(), $exception->errors());
+        self::assertSame($result->getErrors(), $exception->toArray());
     }
 
     #[Test]

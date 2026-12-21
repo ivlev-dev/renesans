@@ -4,10 +4,22 @@ declare(strict_types=1);
 
 namespace Renesans\Http\Cache;
 
-final class MemoryResponseCacheStore
+use Renesans\Http\Cache\Internal\LruNode;
+
+/**
+ * In-memory response cache store with Vary buckets and O(1) LRU eviction.
+ */
+final class MemoryResponseCacheStore implements ResponseCacheStoreInterface
 {
-    /** @var array<string, list<CacheEntry>> */
+    /** @var array<string, array<int, LruNode>> baseKey => node id => node */
     private array $buckets = [];
+
+    /** @var array<int, LruNode> node id => node */
+    private array $nodes = [];
+
+    private ?LruNode $head = null;
+
+    private ?LruNode $tail = null;
 
     private int $count = 0;
 
@@ -20,73 +32,26 @@ final class MemoryResponseCacheStore
      */
     public function get(string $baseKey, callable $requestValueResolver): ?CacheEntry
     {
+        if (!isset($this->buckets[$baseKey])) {
+            return null;
+        }
+
+        $this->purgeExpired(microtime(true), $baseKey);
         $bucket = $this->buckets[$baseKey] ?? null;
 
         if ($bucket === null) {
             return null;
         }
 
-        $now = \microtime(true);
-        $count = \count($bucket);
+        foreach ($bucket as $node) {
+            if ($node->entry->matches($requestValueResolver)) {
+                $this->moveToFront($node);
 
-        if ($count === 1) {
-            $entry = $bucket[0];
-
-            if ($now >= $entry->expiresAt) {
-                $this->expiredCount++;
-                $this->count--;
-                unset($this->buckets[$baseKey]);
-
-                return null;
-            }
-
-            return $entry->matches($requestValueResolver) ? $entry : null;
-        }
-
-        $hasExpired = false;
-
-        foreach ($bucket as $entry) {
-            if ($now >= $entry->expiresAt) {
-                $hasExpired = true;
-                break;
+                return $node->entry;
             }
         }
 
-        if (!$hasExpired) {
-            foreach ($bucket as $entry) {
-                if ($entry->matches($requestValueResolver)) {
-                    return $entry;
-                }
-            }
-
-            return null;
-        }
-
-        $remaining = [];
-        $match = null;
-
-        foreach ($bucket as $entry) {
-            if ($now >= $entry->expiresAt) {
-                $this->expiredCount++;
-                $this->count--;
-
-                continue;
-            }
-
-            if ($match === null && $entry->matches($requestValueResolver)) {
-                $match = $entry;
-            }
-
-            $remaining[] = $entry;
-        }
-
-        if ($remaining === []) {
-            unset($this->buckets[$baseKey]);
-        } else {
-            $this->buckets[$baseKey] = $remaining;
-        }
-
-        return $match;
+        return null;
     }
 
     public function put(CacheEntry $entry, int $maxEntries): bool
@@ -95,32 +60,30 @@ final class MemoryResponseCacheStore
             return false;
         }
 
-        $now = \microtime(true);
-        $this->purgeExpired($now, $entry->baseKey);
-
+        $this->purgeExpired(microtime(true), $entry->baseKey);
         $bucket = $this->buckets[$entry->baseKey] ?? [];
-        $replaced = false;
 
-        foreach ($bucket as $index => $existing) {
-            if ($existing->hasSameVary($entry->varyNames, $entry->varyValues)) {
-                $bucket[$index] = $entry;
-                $replaced = true;
-                break;
+        foreach ($bucket as $node) {
+            if ($node->entry->hasSameVary($entry->varyNames, $entry->varyValues)) {
+                $node->entry = $entry;
+                $this->moveToFront($node);
+
+                return true;
             }
         }
 
-        if (!$replaced) {
-            while ($this->count >= $maxEntries) {
-                if (!$this->evictOldest()) {
-                    return false;
-                }
+        while ($this->count >= $maxEntries) {
+            if (!$this->evictLeastRecentlyUsed()) {
+                return false;
             }
-
-            $bucket[] = $entry;
-            $this->count++;
         }
 
-        $this->buckets[$entry->baseKey] = $bucket;
+        $node = new LruNode($entry, $entry->baseKey);
+        $id = \spl_object_id($node);
+        $this->nodes[$id] = $node;
+        $this->buckets[$entry->baseKey][$id] = $node;
+        $this->linkToFront($node);
+        $this->count++;
 
         return true;
     }
@@ -128,6 +91,9 @@ final class MemoryResponseCacheStore
     public function clear(): void
     {
         $this->buckets = [];
+        $this->nodes = [];
+        $this->head = null;
+        $this->tail = null;
         $this->count = 0;
     }
 
@@ -138,25 +104,13 @@ final class MemoryResponseCacheStore
     {
         $removed = 0;
 
-        foreach ($this->buckets as $baseKey => $bucket) {
-            $remaining = [];
-
-            foreach ($bucket as $entry) {
-                if ($predicate($entry)) {
-                    $removed++;
-                    $this->count--;
-
-                    continue;
-                }
-
-                $remaining[] = $entry;
+        foreach ($this->nodes as $node) {
+            if (!$predicate($node->entry)) {
+                continue;
             }
 
-            if ($remaining === []) {
-                unset($this->buckets[$baseKey]);
-            } else {
-                $this->buckets[$baseKey] = $remaining;
-            }
+            $this->removeNode($node);
+            $removed++;
         }
 
         return $removed;
@@ -167,6 +121,16 @@ final class MemoryResponseCacheStore
         return $this->count;
     }
 
+    public function getEvictionCount(): int
+    {
+        return $this->evictionCount;
+    }
+
+    public function getExpiredCount(): int
+    {
+        return $this->expiredCount;
+    }
+
     private function purgeExpired(float $now, string $baseKey): void
     {
         $bucket = $this->buckets[$baseKey] ?? null;
@@ -175,56 +139,84 @@ final class MemoryResponseCacheStore
             return;
         }
 
-        $remaining = [];
-
-        foreach ($bucket as $entry) {
-            if ($now >= $entry->expiresAt) {
-                $this->expiredCount++;
-                $this->count--;
-
+        foreach ($bucket as $node) {
+            if ($now < $node->entry->expiresAt) {
                 continue;
             }
 
-            $remaining[] = $entry;
-        }
-
-        if ($remaining === []) {
-            unset($this->buckets[$baseKey]);
-        } else {
-            $this->buckets[$baseKey] = $remaining;
+            $this->expiredCount++;
+            $this->removeNode($node);
         }
     }
 
-    private function evictOldest(): bool
+    private function evictLeastRecentlyUsed(): bool
     {
-        $oldestBaseKey = null;
-        $oldestStoredAt = \INF;
+        $node = $this->tail;
 
-        foreach ($this->buckets as $baseKey => $bucket) {
-            foreach ($bucket as $entry) {
-                if ($entry->storedAt < $oldestStoredAt) {
-                    $oldestStoredAt = $entry->storedAt;
-                    $oldestBaseKey = $baseKey;
-                }
-            }
-        }
-
-        if ($oldestBaseKey === null) {
+        if ($node === null) {
             return false;
         }
 
-        $bucket = $this->buckets[$oldestBaseKey];
-        foreach ($bucket as $index => $entry) {
-            if ($entry->storedAt === $oldestStoredAt) {
-                unset($bucket[$index]);
-                $this->buckets[$oldestBaseKey] = \array_values($bucket);
-                $this->count--;
-                $this->evictionCount++;
+        $this->removeNode($node);
+        $this->evictionCount++;
 
-                return true;
-            }
+        return true;
+    }
+
+    private function removeNode(LruNode $node): void
+    {
+        $this->unlink($node);
+        unset($this->nodes[\spl_object_id($node)]);
+
+        $id = \spl_object_id($node);
+        unset($this->buckets[$node->baseKey][$id]);
+
+        if (($this->buckets[$node->baseKey] ?? null) === []) {
+            unset($this->buckets[$node->baseKey]);
         }
 
-        return false;
+        $this->count--;
+    }
+
+    private function moveToFront(LruNode $node): void
+    {
+        if ($this->head === $node) {
+            return;
+        }
+
+        $this->unlink($node);
+        $this->linkToFront($node);
+    }
+
+    private function linkToFront(LruNode $node): void
+    {
+        $node->prev = null;
+        $node->next = $this->head;
+
+        if ($this->head !== null) {
+            $this->head->prev = $node;
+        } else {
+            $this->tail = $node;
+        }
+
+        $this->head = $node;
+    }
+
+    private function unlink(LruNode $node): void
+    {
+        if ($node->prev !== null) {
+            $node->prev->next = $node->next;
+        } else {
+            $this->head = $node->next;
+        }
+
+        if ($node->next !== null) {
+            $node->next->prev = $node->prev;
+        } else {
+            $this->tail = $node->prev;
+        }
+
+        $node->prev = null;
+        $node->next = null;
     }
 }

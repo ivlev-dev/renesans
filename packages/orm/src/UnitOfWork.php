@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Renesans\Orm;
 
+use DateTimeImmutable;
 use Renesans\Orm\Collection\Collection;
 use Renesans\Orm\Collection\PersistentCollection;
 use Renesans\Orm\Exception\OrmException;
@@ -15,16 +16,22 @@ use Renesans\Orm\Internal\SqlHelper;
 use Renesans\Orm\Internal\TypeConverter;
 use Renesans\Orm\Metadata\AssociationMetadata;
 use Renesans\Orm\Metadata\ClassMetadata;
+use Renesans\Orm\Metadata\PropertyMetadata;
+use SplMinHeap;
 use WeakMap;
 use WeakReference;
 
 final class UnitOfWork
 {
+    private const IDENTITY_MAP_MIN_SWEEP = 64;
+
     /** @var WeakMap<object, EntityState> */
     private WeakMap $managed;
 
     /** @var array<string, WeakReference<object>> */
     private array $identityMap = [];
+
+    private int $identityMapSweepThreshold = self::IDENTITY_MAP_MIN_SWEEP;
 
     /** @var WeakMap<object, true> */
     private WeakMap $proxies;
@@ -44,8 +51,8 @@ final class UnitOfWork
     /** @var list<object> */
     private array $lastAffected = [];
 
-    /** @var array<int, array<string, array<string, mixed>>> */
-    private array $m2mSnapshots = [];
+    /** @var WeakMap<object, array<string, array<string, mixed>>> */
+    private WeakMap $m2mSnapshots;
 
     /** @var WeakMap<ClassMetadata, array<string, string>> */
     private WeakMap $insertSqlCache;
@@ -62,6 +69,7 @@ final class UnitOfWork
     ) {
         $this->managed = new WeakMap();
         $this->proxies = new WeakMap();
+        $this->m2mSnapshots = new WeakMap();
         $this->insertSqlCache = new WeakMap();
         $this->updateSqlCache = new WeakMap();
     }
@@ -74,7 +82,7 @@ final class UnitOfWork
         $key = $this->entityManager->buildIdentityKey($metadata, $values);
 
         $this->proxies[$proxy] = true;
-        $this->identityMap[$key] = WeakReference::create($proxy);
+        $this->storeIdentityReference($key, $proxy);
     }
 
     /**
@@ -91,10 +99,10 @@ final class UnitOfWork
     public function registerManagedWithIdentity(object $entity, ClassMetadata $metadata, array $snapshot, ?string $key): void
     {
         $this->managed[$entity] = new EntityState($metadata->className, $snapshot);
-        unset($this->proxies[$entity], $this->m2mSnapshots[spl_object_id($entity)]);
+        unset($this->proxies[$entity], $this->m2mSnapshots[$entity]);
 
         if ($key !== null) {
-            $this->identityMap[$key] = WeakReference::create($entity);
+            $this->storeIdentityReference($key, $entity);
         }
     }
 
@@ -121,6 +129,34 @@ final class UnitOfWork
         }
 
         return $entity;
+    }
+
+    private function storeIdentityReference(string $key, object $entity): void
+    {
+        $this->identityMap[$key] = WeakReference::create($entity);
+        $this->pruneIdentityMapIfNeeded();
+    }
+
+    private function pruneIdentityMapIfNeeded(): void
+    {
+        if (count($this->identityMap) < $this->identityMapSweepThreshold) {
+            return;
+        }
+
+        $alive = 0;
+
+        foreach ($this->identityMap as $key => $reference) {
+            $entity = $reference->get();
+
+            if ($entity === null || (!isset($this->managed[$entity]) && !isset($this->proxies[$entity]))) {
+                unset($this->identityMap[$key]);
+                continue;
+            }
+
+            $alive++;
+        }
+
+        $this->identityMapSweepThreshold = max(self::IDENTITY_MAP_MIN_SWEEP, $alive * 2);
     }
 
     public function contains(object $entity): bool
@@ -178,13 +214,71 @@ final class UnitOfWork
             return;
         }
 
+        $metadata = $this->metadataFor($entity);
+
+        if ($metadata->softDeleteProperty !== null) {
+            $this->softDelete($entity, $metadata);
+            $this->cascade($entity, $metadata, 'remove', function (object $target): void {
+                $this->remove($target);
+            });
+
+            return;
+        }
+
         unset($this->scheduledUpdates[$id]);
         $this->scheduledDeletes[$id] = $entity;
 
-        $metadata = $this->metadataFor($entity);
         $this->cascade($entity, $metadata, 'remove', function (object $target): void {
             $this->remove($target);
         });
+    }
+
+    public function restore(object $entity): void
+    {
+        $metadata = $this->metadataFor($entity);
+
+        if ($metadata->softDeleteProperty === null) {
+            throw new OrmException("Entity '{$metadata->className}' is not soft-deletable");
+        }
+
+        if (!isset($this->managed[$entity])) {
+            $snapshot = $this->entityManager->buildSnapshot($metadata, $entity);
+            $this->registerManaged($entity, $metadata, $snapshot);
+        }
+
+        $current = ReflectionHelper::read($entity, $metadata->softDeleteProperty);
+
+        if ($current === null) {
+            return;
+        }
+
+        ReflectionHelper::write($entity, $metadata->softDeleteProperty, null);
+        $this->computeChangeSet($entity);
+    }
+
+    private function softDelete(object $entity, ClassMetadata $metadata): void
+    {
+        $property = $metadata->softDeleteProperty;
+
+        if ($property === null) {
+            return;
+        }
+
+        if (!isset($this->managed[$entity])) {
+            $snapshot = $this->entityManager->buildSnapshot($metadata, $entity);
+            $this->registerManaged($entity, $metadata, $snapshot);
+        }
+
+        if (ReflectionHelper::read($entity, $property) !== null) {
+            return;
+        }
+
+        $propertyMetadata = $metadata->properties[$property];
+        $now = new DateTimeImmutable();
+        $format = $propertyMetadata->type === 'date' ? 'Y-m-d' : 'Y-m-d H:i:s';
+        $value = TypeConverter::hydrateValue($now->format($format), $propertyMetadata->type);
+        ReflectionHelper::write($entity, $property, $value);
+        $this->computeChangeSet($entity);
     }
 
     public function detach(object $entity): void
@@ -198,12 +292,13 @@ final class UnitOfWork
         $this->managed = new WeakMap();
         $this->proxies = new WeakMap();
         $this->identityMap = [];
+        $this->identityMapSweepThreshold = self::IDENTITY_MAP_MIN_SWEEP;
         $this->scheduledInserts = [];
         $this->scheduledDeletes = [];
         $this->scheduledUpdates = [];
         $this->newlyInserted = [];
         $this->lastAffected = [];
-        $this->m2mSnapshots = [];
+        $this->m2mSnapshots = new WeakMap();
     }
 
     public function cancelScheduledChanges(object $entity): void
@@ -412,7 +507,6 @@ final class UnitOfWork
 
         foreach ($this->managed as $entity => $state) {
             $metadata = $this->entityManager->getClassMetadata($state->class);
-            $entityId = spl_object_id($entity);
 
             foreach ($metadata->associations as $association) {
                 if ($association->type !== AssociationMetadata::MANY_TO_MANY) {
@@ -438,7 +532,8 @@ final class UnitOfWork
                 }
 
                 $current = $this->currentJoinSnapshot($association, $collection);
-                $snapshot = $this->m2mSnapshots[$entityId][$association->propertyName] ?? [];
+                $ownerSnapshots = $this->m2mSnapshots[$entity] ?? [];
+                $snapshot = $ownerSnapshots[$association->propertyName] ?? [];
 
                 if (!$this->snapshotsMatch($current, $snapshot)) {
                     return true;
@@ -467,10 +562,7 @@ final class UnitOfWork
         $insertListeners = $events->hasListeners(EventManager::PRE_PERSIST)
             || $events->hasListeners(EventManager::POST_PERSIST);
 
-        foreach ($this->orderInserts() as $entity) {
-            $metadata = $this->metadataFor($entity);
-            $this->insertEntity($entity, $metadata);
-        }
+        $this->insertEntities($this->orderInserts());
 
         if ($needRecompute || $insertListeners) {
             $this->computeManagedUpdates();
@@ -494,7 +586,6 @@ final class UnitOfWork
     {
         foreach ($this->managed as $entity => $state) {
             $metadata = $this->entityManager->getClassMetadata($state->class);
-            $entityId = spl_object_id($entity);
 
             foreach ($metadata->associations as $association) {
                 if ($association->type !== AssociationMetadata::MANY_TO_MANY) {
@@ -507,12 +598,16 @@ final class UnitOfWork
                     continue;
                 }
 
+                $ownerSnapshots = $this->m2mSnapshots[$entity] ?? [];
+
                 if ($collection instanceof PersistentCollection && !$collection->isInitialized()) {
-                    unset($this->m2mSnapshots[$entityId][$association->propertyName]);
+                    unset($ownerSnapshots[$association->propertyName]);
+                    $this->storeJoinSnapshots($entity, $ownerSnapshots);
                     continue;
                 }
 
-                $this->m2mSnapshots[$entityId][$association->propertyName] = $this->currentJoinSnapshot($association, $collection);
+                $ownerSnapshots[$association->propertyName] = $this->currentJoinSnapshot($association, $collection);
+                $this->storeJoinSnapshots($entity, $ownerSnapshots);
 
                 if ($collection instanceof PersistentCollection) {
                     $collection->clearPendingChanges();
@@ -614,14 +709,161 @@ final class UnitOfWork
         $events->dispatch(EventManager::POST_UPDATE, $entity, $this->entityManager);
     }
 
+    /**
+     * @param list<object> $entities
+     */
+    private function insertEntities(array $entities): void
+    {
+        if ($entities === []) {
+            return;
+        }
+
+        $events = $this->entityManager->getEventManager();
+        $canBatch = !$events->hasListeners(EventManager::PRE_PERSIST)
+            && !$events->hasListeners(EventManager::POST_PERSIST);
+
+        if (!$canBatch) {
+            foreach ($entities as $entity) {
+                $this->insertEntity($entity, $this->metadataFor($entity));
+            }
+
+            return;
+        }
+
+        /** @var list<array{
+         *     entity: object,
+         *     metadata: ClassMetadata,
+         *     prepared: array{
+         *         columns: list<string>,
+         *         params: list<mixed>,
+         *         snapshot: array<string, mixed>,
+         *         generatedProperty: ?PropertyMetadata,
+         *         generatedIncluded: bool
+         *     }
+         * }> $batch
+         */
+        $batch = [];
+
+        /** @var array<int, true> $batchIds */
+        $batchIds = [];
+
+        foreach ($entities as $entity) {
+            $metadata = $this->metadataFor($entity);
+
+            if ($batchIds !== [] && $this->referencesBatchEntity($entity, $metadata, $batchIds)) {
+                $this->flushInsertBatch($batch, $batchIds);
+            }
+
+            $prepared = $this->prepareInsert($entity, $metadata);
+            $batchable = $prepared['generatedProperty'] === null || $prepared['generatedIncluded'];
+            $signature = $metadata->className . "\x1f" . implode("\x1f", $prepared['columns']);
+
+            if (!$batchable) {
+                $this->flushInsertBatch($batch, $batchIds);
+                $this->executePreparedInsert($entity, $metadata, $prepared);
+                $events->dispatch(EventManager::POST_PERSIST, $entity, $this->entityManager);
+
+                continue;
+            }
+
+            if ($batch !== []) {
+                $first = $batch[0];
+                $batchSignature = $first['metadata']->className
+                    . "\x1f"
+                    . implode("\x1f", $first['prepared']['columns']);
+
+                if ($signature !== $batchSignature) {
+                    $this->flushInsertBatch($batch, $batchIds);
+                }
+            }
+
+            $batch[] = [
+                'entity' => $entity,
+                'metadata' => $metadata,
+                'prepared' => $prepared,
+            ];
+            $batchIds[spl_object_id($entity)] = true;
+        }
+
+        $this->flushInsertBatch($batch, $batchIds);
+    }
+
+    /**
+     * @param list<array{
+     *     entity: object,
+     *     metadata: ClassMetadata,
+     *     prepared: array{
+     *         columns: list<string>,
+     *         params: list<mixed>,
+     *         snapshot: array<string, mixed>,
+     *         generatedProperty: ?PropertyMetadata,
+     *         generatedIncluded: bool
+     *     }
+     * }> $batch
+     * @param array<int, true> $batchIds
+     */
+    private function flushInsertBatch(array &$batch, array &$batchIds): void
+    {
+        if ($batch === []) {
+            return;
+        }
+
+        if (count($batch) === 1) {
+            $item = $batch[0];
+            $this->executePreparedInsert($item['entity'], $item['metadata'], $item['prepared']);
+            $this->entityManager->getEventManager()->dispatch(
+                EventManager::POST_PERSIST,
+                $item['entity'],
+                $this->entityManager,
+            );
+        } else {
+            $this->executeMultiRowInsert($batch[0]['metadata'], $batch);
+        }
+
+        $batch = [];
+        $batchIds = [];
+    }
+
+    /**
+     * @param array<int, true> $batchIds
+     */
+    private function referencesBatchEntity(object $entity, ClassMetadata $metadata, array $batchIds): bool
+    {
+        foreach ($metadata->associations as $association) {
+            if ($association->columnName === null) {
+                continue;
+            }
+
+            $target = ReflectionHelper::read($entity, $association->propertyName);
+
+            if (is_object($target) && isset($batchIds[spl_object_id($target)])) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     private function insertEntity(object $entity, ClassMetadata $metadata): void
     {
-        $connection = $this->entityManager->getConnection();
         $events = $this->entityManager->getEventManager();
-        $driver = $this->driverName();
-
         $events->dispatch(EventManager::PRE_PERSIST, $entity, $this->entityManager);
+        $prepared = $this->prepareInsert($entity, $metadata);
+        $this->executePreparedInsert($entity, $metadata, $prepared);
+        $events->dispatch(EventManager::POST_PERSIST, $entity, $this->entityManager);
+    }
 
+    /**
+     * @return array{
+     *     columns: list<string>,
+     *     params: list<mixed>,
+     *     snapshot: array<string, mixed>,
+     *     generatedProperty: ?PropertyMetadata,
+     *     generatedIncluded: bool
+     * }
+     */
+    private function prepareInsert(object $entity, ClassMetadata $metadata): array
+    {
         $columns = [];
         $params = [];
         $snapshot = [];
@@ -671,6 +913,34 @@ final class UnitOfWork
             $params[] = $identifier['value'];
             $snapshot[$association->propertyName] = $identifier['normalized'];
         }
+
+        return [
+            'columns' => $columns,
+            'params' => $params,
+            'snapshot' => $snapshot,
+            'generatedProperty' => $generatedProperty,
+            'generatedIncluded' => $generatedIncluded,
+        ];
+    }
+
+    /**
+     * @param array{
+     *     columns: list<string>,
+     *     params: list<mixed>,
+     *     snapshot: array<string, mixed>,
+     *     generatedProperty: ?PropertyMetadata,
+     *     generatedIncluded: bool
+     * } $prepared
+     */
+    private function executePreparedInsert(object $entity, ClassMetadata $metadata, array $prepared): void
+    {
+        $connection = $this->entityManager->getConnection();
+        $driver = $this->driverName();
+        $columns = $prepared['columns'];
+        $params = $prepared['params'];
+        $snapshot = $prepared['snapshot'];
+        $generatedProperty = $prepared['generatedProperty'];
+        $generatedIncluded = $prepared['generatedIncluded'];
 
         $cacheKey = $generatedIncluded ? 'with_generated' : 'without_generated';
         $cache = $this->insertSqlCache[$metadata] ?? [];
@@ -737,6 +1007,103 @@ final class UnitOfWork
             $snapshot[$generatedProperty->propertyName] = TypeConverter::toDatabase($hydratedId, $generatedProperty->type);
         }
 
+        $this->markInserted($entity, $metadata, $snapshot);
+    }
+
+    /**
+     * @param list<array{
+     *     entity: object,
+     *     metadata: ClassMetadata,
+     *     prepared: array{
+     *         columns: list<string>,
+     *         params: list<mixed>,
+     *         snapshot: array<string, mixed>,
+     *         generatedProperty: ?PropertyMetadata,
+     *         generatedIncluded: bool
+     *     }
+     * }> $items
+     */
+    private function executeMultiRowInsert(ClassMetadata $metadata, array $items): void
+    {
+        if ($items === []) {
+            return;
+        }
+
+        $columns = $items[0]['prepared']['columns'];
+
+        if ($columns === []) {
+            foreach ($items as $item) {
+                $this->executePreparedInsert($item['entity'], $item['metadata'], $item['prepared']);
+                $this->entityManager->getEventManager()->dispatch(
+                    EventManager::POST_PERSIST,
+                    $item['entity'],
+                    $this->entityManager,
+                );
+            }
+
+            return;
+        }
+
+        foreach ($items as $item) {
+            if ($item['prepared']['columns'] !== $columns) {
+                foreach ($items as $fallbackItem) {
+                    $this->executePreparedInsert($fallbackItem['entity'], $fallbackItem['metadata'], $fallbackItem['prepared']);
+                    $this->entityManager->getEventManager()->dispatch(
+                        EventManager::POST_PERSIST,
+                        $fallbackItem['entity'],
+                        $this->entityManager,
+                    );
+                }
+
+                return;
+            }
+        }
+
+        $driver = $this->driverName();
+        $table = SqlHelper::quoteTable($metadata->tableName, $driver);
+        $cacheKey = 'batch|' . count($items) . '|' . implode("\x1f", $columns);
+        $cache = $this->insertSqlCache[$metadata] ?? [];
+
+        if (isset($cache[$cacheKey])) {
+            $sql = $cache[$cacheKey];
+        } else {
+            $quotedColumns = array_map(
+                static fn(string $column): string => SqlHelper::quoteColumn($column, $driver),
+                $columns,
+            );
+            $rowPlaceholders = '(' . implode(', ', array_fill(0, count($columns), '?')) . ')';
+            $sql = 'INSERT INTO ' . $table
+                . ' (' . implode(', ', $quotedColumns) . ')'
+                . ' VALUES ' . implode(', ', array_fill(0, count($items), $rowPlaceholders));
+            $cache[$cacheKey] = $sql;
+            $this->insertSqlCache[$metadata] = $cache;
+        }
+
+        $params = [];
+
+        foreach ($items as $item) {
+            foreach ($item['prepared']['params'] as $param) {
+                $params[] = $param;
+            }
+        }
+
+        $this->entityManager->getConnection()->execute($sql, $params);
+
+        foreach ($items as $item) {
+            $this->markInserted($item['entity'], $item['metadata'], $item['prepared']['snapshot']);
+            $this->entityManager->getEventManager()->dispatch(
+                EventManager::POST_PERSIST,
+                $item['entity'],
+                $this->entityManager,
+            );
+        }
+    }
+
+    /**
+     * @param array<string, mixed> $snapshot
+     */
+    private function markInserted(object $entity, ClassMetadata $metadata, array $snapshot): void
+    {
         $identityValues = [];
         $hasIdentity = true;
 
@@ -759,7 +1126,6 @@ final class UnitOfWork
         unset($this->scheduledInserts[$id]);
         $this->newlyInserted[$id] = true;
         $this->lastAffected[] = $entity;
-        $events->dispatch(EventManager::POST_PERSIST, $entity, $this->entityManager);
     }
 
     private function deleteEntity(object $entity, ClassMetadata $metadata): void
@@ -793,7 +1159,7 @@ final class UnitOfWork
 
         $connection->execute($sql, $idParams);
 
-        unset($this->managed[$entity]);
+        unset($this->managed[$entity], $this->m2mSnapshots[$entity]);
         $key = $this->entityManager->buildIdentityKey($metadata, $idValues);
 
         if (isset($this->identityMap[$key]) && $this->identityMap[$key]->get() === $entity) {
@@ -936,7 +1302,8 @@ final class UnitOfWork
                     $removeObjects = $collection->getPendingRemoved();
                 } else {
                     $current = $this->currentJoinSnapshot($association, $collection);
-                    $snapshot = $this->m2mSnapshots[$ownerId][$association->propertyName] ?? [];
+                    $ownerSnapshots = $this->m2mSnapshots[$owner] ?? [];
+                    $snapshot = $ownerSnapshots[$association->propertyName] ?? [];
 
                     foreach ($snapshot as $key => $value) {
                         if (!array_key_exists($key, $current)) {
@@ -1157,6 +1524,20 @@ final class UnitOfWork
     }
 
     /**
+     * @param array<string, array<string, mixed>> $snapshots
+     */
+    private function storeJoinSnapshots(object $owner, array $snapshots): void
+    {
+        if ($snapshots === []) {
+            unset($this->m2mSnapshots[$owner]);
+
+            return;
+        }
+
+        $this->m2mSnapshots[$owner] = $snapshots;
+    }
+
+    /**
      * @param array<string, mixed> $left
      * @param array<string, mixed> $right
      */
@@ -1364,20 +1745,22 @@ final class UnitOfWork
             }
         }
 
-        $queue = [];
+        /** @var SplMinHeap<array{int, int}> $queue */
+        $queue = new SplMinHeap();
 
         foreach (array_keys($entities) as $id) {
             if (($indegree[$id] ?? 0) === 0) {
-                $queue[] = $id;
+                $queue->insert([$index[$id], $id]);
             }
         }
 
         $result = [];
         $processed = [];
 
-        while ($queue !== []) {
-            usort($queue, static fn(int $a, int $b): int => $index[$a] <=> $index[$b]);
-            $id = array_shift($queue);
+        while (!$queue->isEmpty()) {
+            /** @var array{int, int} $entry */
+            $entry = $queue->extract();
+            $id = $entry[1];
             $processed[$id] = true;
             $result[] = $entities[$id];
 
@@ -1385,7 +1768,7 @@ final class UnitOfWork
                 $indegree[$targetId]--;
 
                 if ($indegree[$targetId] === 0) {
-                    $queue[] = $targetId;
+                    $queue->insert([$index[$targetId], $targetId]);
                 }
             }
         }
@@ -1451,6 +1834,8 @@ final class UnitOfWork
         if (isset($this->managed[$entity])) {
             unset($this->managed[$entity]);
         }
+
+        unset($this->m2mSnapshots[$entity]);
 
         if (isset($this->identityMap[$key]) && $this->identityMap[$key]->get() === $entity) {
             unset($this->identityMap[$key]);

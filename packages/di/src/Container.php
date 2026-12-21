@@ -132,16 +132,10 @@ final class Container implements ContainerInterface
 
     public function has(string $id): bool
     {
-        $visited = [];
-        $current = $id;
+        $current = $this->resolveRegisteredId($id);
 
-        while (isset($this->aliases[$current])) {
-            if (isset($visited[$current])) {
-                return false;
-            }
-
-            $visited[$current] = true;
-            $current = $this->aliases[$current];
+        if ($current === null) {
+            return false;
         }
 
         if (array_key_exists($current, $this->values) || isset($this->definitions[$current])) {
@@ -153,6 +147,47 @@ final class Container implements ContainerInterface
         } catch (NotFoundException) {
             return false;
         }
+    }
+
+    /**
+     * Returns true only for explicitly registered services: values, definitions or
+     * aliases resolving to them. Autowireable classes that were never registered
+     * return false (unlike has(), which also reports instantiable classes).
+     */
+    public function isRegistered(string $id): bool
+    {
+        $current = $this->resolveRegisteredId($id);
+
+        if ($current === null) {
+            return false;
+        }
+
+        return array_key_exists($current, $this->values) || isset($this->definitions[$current]);
+    }
+
+    public function hasDefinition(string $id): bool
+    {
+        return $this->isRegistered($id);
+    }
+
+    /**
+     * Resolves aliases to the target id, returning null for an alias cycle.
+     */
+    private function resolveRegisteredId(string $id): ?string
+    {
+        $visited = [];
+        $current = $id;
+
+        while (isset($this->aliases[$current])) {
+            if (isset($visited[$current])) {
+                return null;
+            }
+
+            $visited[$current] = true;
+            $current = $this->aliases[$current];
+        }
+
+        return $current;
     }
 
     /**

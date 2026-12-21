@@ -74,6 +74,7 @@ final class Connection
         EventLoop $loop,
         TimeoutManager $timeouts,
         array $alpnProtocols = [],
+        ?HostResolver $resolver = null,
     ): self {
         $contextOptions = [
             'socket' => [
@@ -88,6 +89,7 @@ final class Connection
                 'allow_self_signed' => $options->allowSelfSigned,
                 'peer_name' => $origin->getPeerName(),
                 'SNI_enabled' => true,
+                'SNI_server_name' => $origin->getPeerName(),
             ];
 
             if ($options->caFile !== null) {
@@ -108,7 +110,17 @@ final class Connection
         $context = stream_context_create($contextOptions);
         $errno = 0;
         $errstr = '';
-        $address = 'tcp://' . $origin->getConnectHost() . ':' . $origin->port;
+        $connectHost = $origin->getConnectHost();
+
+        if ($resolver !== null) {
+            $resolved = $resolver->resolve($origin->getPeerName(), $deadline);
+
+            if ($resolved !== null && $resolved !== '') {
+                $connectHost = str_contains($resolved, ':') ? '[' . trim($resolved, '[]') . ']' : $resolved;
+            }
+        }
+
+        $address = 'tcp://' . $connectHost . ':' . $origin->port;
         $stream = @stream_socket_client(
             $address,
             $errno,

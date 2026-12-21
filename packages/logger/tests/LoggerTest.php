@@ -155,6 +155,29 @@ final class LoggerTest extends TestCase
     }
 
     #[Test]
+    public function itMasksSensitivePlaceholdersDuringInterpolation(): void
+    {
+        $handler = new RecordingHandler();
+        $logger = new Logger('app', [$handler]);
+
+        $logger->info(
+            'user={user} password={password} token={access_token} nested={payload}',
+            [
+                'user' => 'alice',
+                'password' => 'hunter2',
+                'access_token' => 'secret-token',
+                'payload' => ['api_key' => 'key-value', 'safe' => 'visible'],
+            ],
+        );
+
+        self::assertSame(
+            'user=alice password=[REDACTED] token=[REDACTED] nested={"api_key":"[REDACTED]","safe":"visible"}',
+            $handler->records[0]->message,
+        );
+        self::assertSame('hunter2', $handler->records[0]->context['password']);
+    }
+
+    #[Test]
     public function itDoesNotReinterpolateSubstitutedValues(): void
     {
         $handler = new RecordingHandler();

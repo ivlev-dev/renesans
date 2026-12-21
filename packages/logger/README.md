@@ -44,6 +44,7 @@ $handler->close();
 
 - Поддерживаются все 8 уровней PSR-3; `log()` нормализует уровень к нижнему регистру и бросает `InvalidArgumentException` для неизвестного уровня.
 - Интерполяция: плейсхолдеры `{key}` заменяются значениями из `$context` (`null` → `null`, `bool` → `true`/`false`, `Stringable` → строка, массивы/объекты → JSON с защитой от рекурсии). Замена выполняется за один проход: подставленные значения повторно не интерполируются. В `LogRecord::$context` остаётся исходный контекст.
+- Маскирование секретов: при сериализации контекста в JSON (и при интерполяции плейсхолдеров) значения ключей `password`, `passwd`, `passphrase`, `secret`, `token` (`access_token`, `refresh_token`, ...), `authorization`, `cookie`, `credential`, `api_key`/`apikey`, `private_key`, `*_key`, `jwt`, `bearer`, `pin`, `cvv` и т.п. рекурсивно заменяются на `[REDACTED]` без учёта регистра; обычные поля вроде `user`, `path`, `monkey`, `key_id` не маскируются.
 - `withChannel(string $channel): self` создаёт новый логгер с тем же набором обработчиков; `getChannel()`, `getHandlers()`.
 - Исключения обработчиков (например, `StreamHandler`) не перехватываются логгером. [`LoggerException`](src/Exception/LoggerException.php) используется при ошибках потока/закрытого обработчика.
 

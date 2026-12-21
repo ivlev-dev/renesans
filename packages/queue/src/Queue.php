@@ -7,6 +7,7 @@ namespace Renesans\Queue;
 use InvalidArgumentException;
 use Psr\Log\LoggerInterface;
 use Renesans\Queue\Exception\InvalidJobException;
+use Renesans\Queue\Exception\QueueException;
 
 final class Queue
 {
@@ -162,6 +163,15 @@ final class Queue
     public function purgeFailed(string $queue = 'default'): int
     {
         return $this->driver->purgeFailed($queue);
+    }
+
+    public function retryFailed(string $queue = 'default', ?string $id = null): int
+    {
+        if (!$this->driver instanceof FailedJobRetryInterface) {
+            throw new QueueException('Queue driver does not support retrying failed jobs');
+        }
+
+        return $this->driver->retryFailed($queue, $id);
     }
 
     public function driver(): QueueDriverInterface

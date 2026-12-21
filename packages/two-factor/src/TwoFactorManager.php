@@ -5,18 +5,26 @@ declare(strict_types=1);
 namespace Renesans\TwoFactor;
 
 use InvalidArgumentException;
+use Renesans\Auth\Audit\AuditAction;
+use Renesans\Auth\Audit\AuditLogInterface;
+use Renesans\Auth\Audit\AuditOutcome;
+use Renesans\Auth\Audit\AuditTrail;
 use Renesans\Password\PasswordHasher;
 use Renesans\TwoFactor\Internal\VerificationStoreInterface;
 
 final class TwoFactorManager
 {
+    private readonly AuditTrail $audit;
+
     public function __construct(
         private readonly TwoFactorOptions $options,
         private readonly TwoFactorStoreInterface $store,
         private readonly RecoveryCodeStoreInterface $recoveryStore,
         private readonly TotpManager $totp,
         private readonly RecoveryCodeManager $recoveryCodes,
+        AuditLogInterface|AuditTrail|null $audit = null,
     ) {
+        $this->audit = AuditTrail::resolve($audit, $options->clock);
     }
 
     public static function create(
@@ -25,6 +33,7 @@ final class TwoFactorManager
         RecoveryCodeStoreInterface $recoveryStore,
         PasswordHasher $hasher,
         ?TimeStepStoreInterface $timeStepStore = null,
+        AuditLogInterface|AuditTrail|null $audit = null,
     ): self {
         $totp = new Totp(
             $options->algorithm,
@@ -45,6 +54,7 @@ final class TwoFactorManager
             $recoveryStore,
             $totpManager,
             new RecoveryCodeManager($hasher, $options->recoveryOptions()),
+            $audit,
         );
     }
 
@@ -111,6 +121,8 @@ final class TwoFactorManager
         $pending = $this->store->getPendingSecret($userId);
 
         if ($pending === null) {
+            $this->recordFailure(AuditAction::TWO_FACTOR_ENABLED, $userId, 'no_pending_enrollment');
+
             return false;
         }
 
@@ -123,6 +135,8 @@ final class TwoFactorManager
         );
 
         if (!$verified) {
+            $this->recordFailure(AuditAction::TWO_FACTOR_ENABLED, $userId, 'invalid_code');
+
             return false;
         }
 
@@ -137,6 +151,14 @@ final class TwoFactorManager
         $this->store->enable($userId);
         $this->store->clearPendingSecret($userId);
         $this->store->clearPendingRecoveryCodes($userId);
+
+        $this->audit->record(
+            AuditAction::TWO_FACTOR_ENABLED,
+            AuditOutcome::SUCCESS,
+            actorId: $userId,
+            actorType: AuditAction::ACTOR_USER,
+            resource: 'user:' . $userId,
+        );
 
         return true;
     }
@@ -160,11 +182,20 @@ final class TwoFactorManager
         self::assertUserId($userId);
 
         if (!$this->verify($userId, $code)) {
+            $this->recordFailure(AuditAction::TWO_FACTOR_DISABLED, $userId, 'verification_failed');
+
             return false;
         }
 
         $this->store->disable($userId);
         $this->recoveryStore->clear($userId);
+        $this->audit->record(
+            AuditAction::TWO_FACTOR_DISABLED,
+            AuditOutcome::SUCCESS,
+            actorId: $userId,
+            actorType: AuditAction::ACTOR_USER,
+            resource: 'user:' . $userId,
+        );
 
         return true;
     }
@@ -174,22 +205,36 @@ final class TwoFactorManager
         $secret = $this->resolveEnabledSecret($userId);
 
         if ($secret === null) {
+            $this->recordFailure(AuditAction::TWO_FACTOR_VERIFY_FAILED, $userId, 'not_enabled');
+
             return false;
         }
 
         $compact = $this->compactTotpCode($code);
 
         if ($compact !== null) {
-            return $this->totp->verifyWithReplayProtection(
+            $verified = $this->totp->verifyWithReplayProtection(
                 $userId,
                 $secret,
                 $compact,
                 $this->options->now(),
                 $this->options->window,
             );
+
+            if (!$verified) {
+                $this->recordFailure(AuditAction::TWO_FACTOR_VERIFY_FAILED, $userId, 'invalid_code');
+            }
+
+            return $verified;
         }
 
-        return $this->recoveryStore->consume($userId, $code);
+        $verified = $this->recoveryStore->consume($userId, $code);
+
+        if (!$verified) {
+            $this->recordFailure(AuditAction::TWO_FACTOR_VERIFY_FAILED, $userId, 'invalid_code');
+        }
+
+        return $verified;
     }
 
     public function verifyTotp(string $userId, string $code, ?int &$matchedStep = null): bool
@@ -241,6 +286,18 @@ final class TwoFactorManager
     public function status(string $userId): bool
     {
         return $this->store->isEnabled($userId);
+    }
+
+    private function recordFailure(string $action, string $userId, string $reason): void
+    {
+        $this->audit->record(
+            $action,
+            AuditOutcome::FAILURE,
+            actorId: $userId,
+            actorType: AuditAction::ACTOR_USER,
+            resource: 'user:' . $userId,
+            metadata: ['reason' => $reason],
+        );
     }
 
     private function resolveEnabledSecret(string $userId): ?string

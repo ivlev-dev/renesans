@@ -10,6 +10,8 @@ final class Protocol
 {
     public const PROTOCOL_VERSION = 196608;
 
+    public const SSL_REQUEST_CODE = 80877103;
+
     public const MAX_MESSAGE_SIZE = 67108864;
 
     public static function startupMessage(string $user, string $database, string $applicationName = ''): string
@@ -60,17 +62,25 @@ final class Protocol
         return self::buildMessage('p', $response);
     }
 
-    public static function parse(string $sql): string
+    public static function sslRequest(): string
     {
-        return self::buildMessage('P', "\0" . $sql . "\0" . \pack('n', 0));
+        return \pack('N', 8) . \pack('N', self::SSL_REQUEST_CODE);
+    }
+
+    public static function parse(string $sql, string $statementName = ''): string
+    {
+        return self::buildMessage('P', $statementName . "\0" . $sql . "\0" . \pack('n', 0));
     }
 
     /**
      * @param list<?string> $encodedParams
      */
-    public static function bind(array $encodedParams): string
-    {
-        $payload = "\0\0" . \pack('n', 0) . \pack('n', \count($encodedParams));
+    public static function bind(
+        array $encodedParams,
+        string $portal = '',
+        string $statementName = '',
+    ): string {
+        $payload = $portal . "\0" . $statementName . "\0" . \pack('n', 0) . \pack('n', \count($encodedParams));
 
         foreach ($encodedParams as $param) {
             if ($param === null) {
@@ -84,6 +94,15 @@ final class Protocol
         $payload .= \pack('n', 0);
 
         return self::buildMessage('B', $payload);
+    }
+
+    public static function closeStatement(string $statementName): string
+    {
+        if ($statementName === '') {
+            throw new \InvalidArgumentException('Statement name must not be empty');
+        }
+
+        return self::buildMessage('C', 'S' . $statementName . "\0");
     }
 
     public static function describePortal(): string

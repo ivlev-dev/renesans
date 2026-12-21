@@ -13,9 +13,12 @@ use Renesans\Redis\Internal\RespDecoder;
 use Renesans\Redis\Internal\RespEncoder;
 use Renesans\Redis\Internal\RespError;
 use Renesans\Redis\Internal\RespPush;
+use Renesans\Redis\Internal\ResponseTooLargeException;
 
 final class RespCodecTest extends RedisTestCase
 {
+    protected bool $requiresRedis = false;
+
     #[Test]
     public function decodesSimpleTypes(): void
     {
@@ -96,6 +99,130 @@ final class RespCodecTest extends RedisTestCase
         );
         self::assertSame(['a', 'b'], RespDecoder::decode("~2\r\n+a\r\n+b\r\n"));
         self::assertSame('hello', RespDecoder::decode("=9\r\ntxt:hello\r\n"));
+    }
+
+    #[Test]
+    public function decodesIncrementalStreamByteByByte(): void
+    {
+        $stream = "+OK\r\n"
+            . "$5\r\nhello\r\n"
+            . "*3\r\n:1\r\n$3\r\nfoo\r\n_\r\n"
+            . "%2\r\n+a\r\n:1\r\n+b\r\n~2\r\n+x\r\n+y\r\n"
+            . ">3\r\n+message\r\n+channel\r\n+payload\r\n"
+            . "|1\r\n+ttl\r\n:10\r\n+value\r\n"
+            . "#t\r\n,1.5\r\n(123456789012345678901234567890\r\n=9\r\ntxt:hello\r\n";
+        $decoder = new RespDecoder();
+        $values = [];
+
+        foreach (str_split($stream) as $byte) {
+            $decoder->append($byte);
+
+            try {
+                while (true) {
+                    $values[] = $decoder->read();
+                }
+            } catch (IncompleteFrameException) {
+            }
+        }
+
+        self::assertCount(10, $values);
+        self::assertSame('OK', $values[0]);
+        self::assertSame('hello', $values[1]);
+        self::assertSame([1, 'foo', null], $values[2]);
+        self::assertSame(['a' => 1, 'b' => ['x', 'y']], $values[3]);
+        self::assertInstanceOf(RespPush::class, $values[4]);
+        self::assertSame(['message', 'channel', 'payload'], $values[4]->items);
+        self::assertSame('value', $values[5]);
+        self::assertTrue($values[6]);
+        self::assertSame(1.5, $values[7]);
+        self::assertSame('123456789012345678901234567890', $values[8]);
+        self::assertSame('hello', $values[9]);
+    }
+
+    #[Test]
+    public function decodesLargeArrayAcrossSmallChunks(): void
+    {
+        $count = 5000;
+        $payload = '*' . $count . "\r\n";
+
+        for ($index = 0; $index < $count; $index++) {
+            $value = 'item-' . $index;
+            $payload .= '$' . strlen($value) . "\r\n" . $value . "\r\n";
+        }
+
+        $decoder = new RespDecoder();
+        $decoded = null;
+
+        foreach (str_split($payload, 64) as $chunk) {
+            $decoder->append($chunk);
+
+            try {
+                $decoded = $decoder->read();
+            } catch (IncompleteFrameException) {
+            }
+        }
+
+        self::assertIsArray($decoded);
+        self::assertCount($count, $decoded);
+        self::assertSame('item-0', $decoded[0]);
+        self::assertSame('item-2499', $decoded[2499]);
+        self::assertSame('item-4999', $decoded[4999]);
+    }
+
+    #[Test]
+    public function parsesChunkedArraysWithoutQuadraticRescanning(): void
+    {
+        $count = 20000;
+        $payload = '*' . $count . "\r\n" . str_repeat("+v\r\n", $count);
+        $decoder = new RespDecoder();
+        $startedAt = hrtime(true);
+        $decoded = null;
+
+        foreach (str_split($payload, 32) as $chunk) {
+            $decoder->append($chunk);
+
+            try {
+                $decoded = $decoder->read();
+            } catch (IncompleteFrameException) {
+            }
+        }
+
+        $elapsedSeconds = (hrtime(true) - $startedAt) / 1_000_000_000;
+
+        self::assertIsArray($decoded);
+        self::assertCount($count, $decoded);
+        self::assertSame('v', $decoded[$count - 1]);
+        self::assertLessThan(2.0, $elapsedSeconds);
+    }
+
+    #[Test]
+    public function enforcesMaximumResponseSize(): void
+    {
+        $bulk = new RespDecoder(64);
+        $bulk->append('$1000' . "\r\n");
+
+        try {
+            $bulk->read();
+            self::fail('Expected response size exception for bulk declaration');
+        } catch (ResponseTooLargeException $error) {
+            self::assertStringContainsString('64', $error->getMessage());
+        }
+
+        $array = new RespDecoder(16);
+        $array->append("*2\r\n+abcdefgh\r\n+ijklmnop\r\n");
+
+        try {
+            $array->read();
+            self::fail('Expected response size exception for array payload');
+        } catch (ResponseTooLargeException $error) {
+            self::assertStringContainsString('16', $error->getMessage());
+        }
+
+        $line = new RespDecoder(8);
+        $line->append('+abcdefghij');
+
+        $this->expectException(ResponseTooLargeException::class);
+        $line->read();
     }
 
     #[Test]

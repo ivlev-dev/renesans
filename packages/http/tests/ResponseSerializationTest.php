@@ -6,6 +6,7 @@ namespace Renesans\Http\Tests;
 
 use PHPUnit\Framework\Attributes\Test;
 use Psr\Http\Message\ResponseInterface;
+use Psr\Http\Message\StreamInterface;
 use Psr\Http\Message\ServerRequestInterface;
 use Renesans\Http\HttpServer;
 use Renesans\Http\HttpServerOptions;
@@ -197,6 +198,100 @@ final class ResponseSerializationTest extends HttpTestCase
             $custom = $this->httpRequest($server, 'GET', '/custom-reason');
             $this->assertSame(200, $custom->status);
             $this->assertSame('Everything Fine', $custom->reason);
+        });
+    }
+
+    #[Test]
+    public function serializerSanitizesControlCharactersFromForeignReasonPhrase(): void
+    {
+        $server = $this->startHttpServer();
+        $server->setHandler(static function (ServerRequestInterface $request): ResponseInterface {
+            $inner = new Response(200, ['Content-Type' => 'text/plain'], 'safe-body');
+
+            return new class ($inner) implements ResponseInterface {
+                public function __construct(private readonly ResponseInterface $inner)
+                {
+                }
+
+                public function getStatusCode(): int
+                {
+                    return $this->inner->getStatusCode();
+                }
+
+                public function withStatus(int $code, string $reasonPhrase = ''): ResponseInterface
+                {
+                    return $this->inner->withStatus($code, $reasonPhrase);
+                }
+
+                public function getReasonPhrase(): string
+                {
+                    return "OK\r\nX-Injected: 1";
+                }
+
+                public function getProtocolVersion(): string
+                {
+                    return $this->inner->getProtocolVersion();
+                }
+
+                public function withProtocolVersion(string $version): ResponseInterface
+                {
+                    return $this->inner->withProtocolVersion($version);
+                }
+
+                public function getHeaders(): array
+                {
+                    return $this->inner->getHeaders();
+                }
+
+                public function hasHeader(string $name): bool
+                {
+                    return $this->inner->hasHeader($name);
+                }
+
+                public function getHeader(string $name): array
+                {
+                    return $this->inner->getHeader($name);
+                }
+
+                public function getHeaderLine(string $name): string
+                {
+                    return $this->inner->getHeaderLine($name);
+                }
+
+                public function withHeader(string $name, $value): ResponseInterface
+                {
+                    return $this->inner->withHeader($name, $value);
+                }
+
+                public function withAddedHeader(string $name, $value): ResponseInterface
+                {
+                    return $this->inner->withAddedHeader($name, $value);
+                }
+
+                public function withoutHeader(string $name): ResponseInterface
+                {
+                    return $this->inner->withoutHeader($name);
+                }
+
+                public function getBody(): StreamInterface
+                {
+                    return $this->inner->getBody();
+                }
+
+                public function withBody(StreamInterface $body): ResponseInterface
+                {
+                    return $this->inner->withBody($body);
+                }
+            };
+        });
+
+        $this->inCoroutine(function () use ($server): void {
+            $response = $this->httpRequest($server, 'GET', '/crlf');
+            $this->assertSame(200, $response->status);
+            $this->assertSame('safe-body', $response->body);
+            $this->assertFalse($response->hasHeader('X-Injected'));
+            $this->assertStringNotContainsString("\r", $response->reason);
+            $this->assertStringNotContainsString("\n", $response->reason);
         });
     }
 

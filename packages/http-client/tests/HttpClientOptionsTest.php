@@ -41,6 +41,12 @@ final class HttpClientOptionsTest extends TestCase
         self::assertFalse($options->h2cUpgrade);
         self::assertFalse($options->http2Push);
         self::assertNull($options->acceptEncoding);
+        self::assertSame(64, $options->maxConnectionsPerOrigin);
+        self::assertSame(256, $options->maxConnectionsTotal);
+        self::assertSame(10.0, $options->idleSweepInterval);
+        self::assertTrue($options->asyncDns);
+        self::assertNull($options->dnsNameserver);
+        self::assertSame(2.0, $options->dnsTimeout);
     }
 
     #[Test]
@@ -95,6 +101,9 @@ final class HttpClientOptionsTest extends TestCase
             idleTimeout: 0.0,
             maxRedirects: 0,
             maxIdleConnectionsPerOrigin: 0,
+            maxConnectionsPerOrigin: 0,
+            maxConnectionsTotal: 0,
+            idleSweepInterval: 0.0,
         );
 
         self::assertSame(0.0, $options->connectTimeout);
@@ -102,6 +111,34 @@ final class HttpClientOptionsTest extends TestCase
         self::assertSame(0.0, $options->idleTimeout);
         self::assertSame(0, $options->maxRedirects);
         self::assertSame(0, $options->maxIdleConnectionsPerOrigin);
+        self::assertSame(0, $options->maxConnectionsPerOrigin);
+        self::assertSame(0, $options->maxConnectionsTotal);
+        self::assertSame(0.0, $options->idleSweepInterval);
+    }
+
+    #[Test]
+    public function rejectsInvalidConnectionLimitAndDnsOptions(): void
+    {
+        $invalid = [
+            static fn() => new HttpClientOptions(maxConnectionsPerOrigin: -1),
+            static fn() => new HttpClientOptions(maxConnectionsTotal: -1),
+            static fn() => new HttpClientOptions(idleSweepInterval: -0.1),
+            static fn() => new HttpClientOptions(idleSweepInterval: INF),
+            static fn() => new HttpClientOptions(dnsTimeout: 0.0),
+            static fn() => new HttpClientOptions(dnsTimeout: -1.0),
+            static fn() => new HttpClientOptions(dnsTimeout: NAN),
+            static fn() => new HttpClientOptions(dnsNameserver: ''),
+            static fn() => new HttpClientOptions(dnsNameserver: '   '),
+        ];
+
+        foreach ($invalid as $case) {
+            try {
+                $case();
+                self::fail('Invalid options were accepted');
+            } catch (InvalidArgumentException) {
+                $this->addToAssertionCount(1);
+            }
+        }
     }
 
     /**

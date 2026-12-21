@@ -139,7 +139,7 @@ final class DeviceAuthorizationFlowTest extends OAuthTestCase
     {
         [$server] = $this->deviceServer();
         $deviceEndpoint = $server->deviceAuthorizationEndpoint();
-        $verification = $server->deviceVerificationEndpoint();
+        $verification = $server->deviceVerificationEndpoint(new InMemoryDeviceUserCodeRateLimiter(10, 900, $this->clock()));
         $tokenEndpoint = $server->tokenEndpoint();
         self::assertInstanceOf(DeviceVerificationEndpoint::class, $verification);
         self::assertInstanceOf(TokenEndpoint::class, $tokenEndpoint);
@@ -175,19 +175,20 @@ final class DeviceAuthorizationFlowTest extends OAuthTestCase
             'https://auth.example.com/device?user_code=' . rawurlencode(strtolower(str_replace('-', ' ', $userCode))),
         ));
         self::assertSame(200, $lookup->getStatusCode());
-        self::assertSame('device-app', $this->decodeJson($lookup)['client_id']);
-        self::assertSame('pending', $this->decodeJson($lookup)['status']);
+        $lookupBody = $this->decodeJson($lookup);
+        self::assertSame('device-app', $lookupBody['client_id']);
+        self::assertSame('pending', $lookupBody['status']);
+        self::assertArrayNotHasKey('user_code', $lookupBody);
 
-        $approve = $verification->handle(new ServerRequest(
+        $approve = $verification->handle((new ServerRequest(
             'POST',
             'https://auth.example.com/device',
             ['Content-Type' => 'application/x-www-form-urlencoded'],
             http_build_query([
                 'user_code' => $userCode,
                 'action' => 'approve',
-                'user_id' => 'user-1',
             ]),
-        ));
+        ))->withAttribute('userId', 'user-1'));
         self::assertSame(200, $approve->getStatusCode());
         self::assertSame('approved', $this->decodeJson($approve)['status']);
 
@@ -231,7 +232,7 @@ final class DeviceAuthorizationFlowTest extends OAuthTestCase
     {
         [$server] = $this->deviceServer();
         $deviceEndpoint = $server->deviceAuthorizationEndpoint();
-        $verification = $server->deviceVerificationEndpoint();
+        $verification = $server->deviceVerificationEndpoint(new InMemoryDeviceUserCodeRateLimiter(10, 900, $this->clock()));
         $tokenEndpoint = $server->tokenEndpoint();
 
         $created = $this->decodeJson($deviceEndpoint->handle($this->tokenRequest([
@@ -242,12 +243,12 @@ final class DeviceAuthorizationFlowTest extends OAuthTestCase
         self::assertIsString($deviceCode);
         self::assertIsString($userCode);
 
-        $deny = $verification->handle(new ServerRequest(
+        $deny = $verification->handle((new ServerRequest(
             'POST',
             'https://auth.example.com/device',
             ['Content-Type' => 'application/x-www-form-urlencoded'],
             http_build_query(['user_code' => $userCode, 'action' => 'deny']),
-        ));
+        ))->withAttribute('userId', 'user-1'));
         self::assertSame(200, $deny->getStatusCode());
         self::assertSame('denied', $this->decodeJson($deny)['status']);
 
@@ -321,6 +322,111 @@ final class DeviceAuthorizationFlowTest extends OAuthTestCase
         self::assertSame($userCode, $normalized);
         self::assertNull(DeviceAuthorizationService::normalizeUserCode('short'));
         self::assertNull(DeviceAuthorizationService::normalizeUserCode('OOOO-OOOO'));
+    }
+
+    #[Test]
+    public function verificationEndpointRequiresTrustedUserAttributeAndIgnoresBodyUserId(): void
+    {
+        [$server] = $this->deviceServer();
+        $deviceEndpoint = $server->deviceAuthorizationEndpoint();
+        $limiter = new InMemoryDeviceUserCodeRateLimiter(10, 900, $this->clock());
+        $verification = $server->deviceVerificationEndpoint($limiter);
+
+        $created = $this->decodeJson($deviceEndpoint->handle($this->tokenRequest([
+            'scope' => 'read',
+        ], 'device-app', 'device-secret')));
+        $userCode = $created['user_code'];
+        self::assertIsString($userCode);
+
+        $lookup = $verification->handle(new ServerRequest(
+            'GET',
+            'https://auth.example.com/device?user_code=' . rawurlencode($userCode),
+        ));
+        self::assertSame(200, $lookup->getStatusCode());
+        $lookupBody = $this->decodeJson($lookup);
+        self::assertSame('device-app', $lookupBody['client_id']);
+        self::assertSame('read', $lookupBody['scope']);
+        self::assertSame('pending', $lookupBody['status']);
+        self::assertArrayNotHasKey('user_code', $lookupBody);
+
+        $spoofed = $verification->handle(new ServerRequest(
+            'POST',
+            'https://auth.example.com/device',
+            ['Content-Type' => 'application/x-www-form-urlencoded'],
+            http_build_query([
+                'user_code' => $userCode,
+                'action' => 'approve',
+                'user_id' => 'attacker',
+            ]),
+        ));
+        self::assertSame(401, $spoofed->getStatusCode());
+        self::assertSame('invalid_request', $this->decodeJson($spoofed)['error']);
+        $stored = $server->deviceCodes()->findByUserCode($userCode);
+        self::assertNotNull($stored);
+        self::assertSame(DeviceAuthorization::STATUS_PENDING, $stored->status());
+        self::assertNull($stored->userId());
+
+        $approved = $verification->handle((new ServerRequest(
+            'POST',
+            'https://auth.example.com/device',
+            ['Content-Type' => 'application/x-www-form-urlencoded'],
+            http_build_query(['user_code' => $userCode, 'action' => 'approve']),
+        ))->withAttribute('userId', 'user-1'));
+        self::assertSame(200, $approved->getStatusCode());
+        self::assertSame('approved', $this->decodeJson($approved)['status']);
+        $stored = $server->deviceCodes()->findByUserCode($userCode);
+        self::assertNotNull($stored);
+        self::assertSame('user-1', $stored->userId());
+
+        $second = $this->decodeJson($deviceEndpoint->handle($this->tokenRequest([
+            'scope' => 'read',
+        ], 'device-app', 'device-secret')));
+        $secondCode = $second['user_code'];
+        self::assertIsString($secondCode);
+        $approvedByLegacyAttribute = $verification->handle((new ServerRequest(
+            'POST',
+            'https://auth.example.com/device',
+            ['Content-Type' => 'application/x-www-form-urlencoded'],
+            http_build_query(['user_code' => $secondCode, 'action' => 'approve']),
+        ))->withAttribute('user_id', 'user-2'));
+        self::assertSame(200, $approvedByLegacyAttribute->getStatusCode());
+        $storedSecond = $server->deviceCodes()->findByUserCode($secondCode);
+        self::assertNotNull($storedSecond);
+        self::assertSame('user-2', $storedSecond->userId());
+    }
+
+    #[Test]
+    public function verificationEndpointFailsClosedWithoutRateLimiter(): void
+    {
+        [$server] = $this->deviceServer();
+        $deviceEndpoint = $server->deviceAuthorizationEndpoint();
+        $verification = $server->deviceVerificationEndpoint();
+        $created = $this->decodeJson($deviceEndpoint->handle($this->tokenRequest([
+            'scope' => 'read',
+        ], 'device-app', 'device-secret')));
+        $userCode = $created['user_code'];
+        self::assertIsString($userCode);
+
+        $approve = $verification->handle((new ServerRequest(
+            'POST',
+            'https://auth.example.com/device',
+            ['Content-Type' => 'application/x-www-form-urlencoded'],
+            http_build_query(['user_code' => $userCode, 'action' => 'approve']),
+        ))->withAttribute('userId', 'user-1'));
+        self::assertSame(500, $approve->getStatusCode());
+        self::assertSame('server_error', $this->decodeJson($approve)['error']);
+
+        $lookup = $verification->handle(new ServerRequest(
+            'GET',
+            'https://auth.example.com/device?user_code=' . rawurlencode($userCode),
+        ));
+        self::assertSame(500, $lookup->getStatusCode());
+        self::assertSame('server_error', $this->decodeJson($lookup)['error']);
+
+        $stored = $server->deviceCodes()->findByUserCode($userCode);
+        self::assertNotNull($stored);
+        self::assertSame(DeviceAuthorization::STATUS_PENDING, $stored->status());
+        self::assertNull($stored->userId());
     }
 
     #[Test]

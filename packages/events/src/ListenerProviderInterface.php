@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace Renesans\Events;
 
-interface ListenerProviderInterface
+use Psr\EventDispatcher\ListenerProviderInterface as PsrListenerProviderInterface;
+
+interface ListenerProviderInterface extends PsrListenerProviderInterface
 {
     /**
      * @return iterable<callable>

@@ -32,6 +32,7 @@ final class Http1BodyStream implements StreamInterface
         bool $chunked,
         ?int $contentLength,
         private readonly int $maxBodyBytes,
+        private readonly ?int $deadline = null,
     ) {
         $this->chunked = $chunked;
         $this->remainingLength = $chunked ? null : $contentLength;
@@ -129,7 +130,7 @@ final class Http1BodyStream implements StreamInterface
             }
 
             $take = \min($length, $remaining);
-            $chunk = $this->reader->readUpTo($take);
+            $chunk = $this->reader->readUpTo($take, 0.0, $this->deadline);
 
             if ($chunk === '') {
                 throw new HttpException(400, 'Unexpected end of request body');
@@ -159,7 +160,7 @@ final class Http1BodyStream implements StreamInterface
             $contents = '';
 
             while ($this->remainingLength > 0) {
-                $chunk = $this->reader->readUpTo($this->remainingLength);
+                $chunk = $this->reader->readUpTo($this->remainingLength, 0.0, $this->deadline);
 
                 if ($chunk === '') {
                     throw new HttpException(400, 'Unexpected end of request body');
@@ -216,7 +217,7 @@ final class Http1BodyStream implements StreamInterface
         if (!$this->chunked && !$this->eof && !$this->closed && $this->remainingLength !== null) {
             if ($this->remainingLength > 0) {
                 while (true) {
-                    $chunk = $this->reader->readUpTo($this->remainingLength);
+                    $chunk = $this->reader->readUpTo($this->remainingLength, 0.0, $this->deadline);
 
                     if ($chunk === '') {
                         throw new HttpException(400, 'Unexpected end of request body');
@@ -250,7 +251,7 @@ final class Http1BodyStream implements StreamInterface
     {
         if ($this->chunkRemaining === 0) {
             if ($this->chunkNeedTerminator) {
-                $terminator = $this->reader->readExact(2, 0.0);
+                $terminator = $this->reader->readExact(2, 0.0, $this->deadline);
 
                 if ($terminator !== "\r\n") {
                     throw new HttpException(400, 'Invalid chunk terminator');
@@ -265,7 +266,7 @@ final class Http1BodyStream implements StreamInterface
         }
 
         $take = \min($length, $this->chunkRemaining);
-        $chunk = $this->reader->readUpTo($take);
+        $chunk = $this->reader->readUpTo($take, 0.0, $this->deadline);
 
         if ($chunk === '') {
             throw new HttpException(400, 'Unexpected end of chunked body');
@@ -284,7 +285,7 @@ final class Http1BodyStream implements StreamInterface
 
     private function readChunkSize(): bool
     {
-        $line = $this->reader->readLine(8192, 400, 0.0);
+        $line = $this->reader->readLine(8192, 400, 0.0, $this->deadline);
 
         if ($line === null) {
             throw new HttpException(400, 'Unexpected end of chunked body');
@@ -336,7 +337,7 @@ final class Http1BodyStream implements StreamInterface
         $bytes = 0;
 
         while (true) {
-            $line = $this->reader->readLine(8192, 431, 0.0);
+            $line = $this->reader->readLine(8192, 431, 0.0, $this->deadline);
 
             if ($line === null) {
                 throw new HttpException(400, 'Unexpected end of chunked body');

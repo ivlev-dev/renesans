@@ -4,11 +4,17 @@ declare(strict_types=1);
 
 namespace Renesans\RateLimit;
 
+use Renesans\Redis\Exception\CommandException;
 use Renesans\Redis\Exception\RedisException;
 use Renesans\Redis\RedisClient;
 
 final class RedisRateLimitStore implements RateLimitStoreInterface
 {
+    /**
+     * @var array<string, string>
+     */
+    private array $scriptShas = [];
+
     private const string FIXED_SCRIPT = <<<'LUA'
 local now = tonumber(ARGV[1])
 local limit = tonumber(ARGV[2])
@@ -218,7 +224,7 @@ LUA;
         };
 
         try {
-            $raw = $this->client->eval(
+            $raw = $this->evalScript(
                 $script,
                 [$storageKey],
                 [
@@ -234,6 +240,31 @@ LUA;
         }
 
         return $this->parseResult($raw, $rule, $key);
+    }
+
+    /**
+     * @param list<string> $keys
+     * @param list<mixed> $args
+     */
+    private function evalScript(string $script, array $keys, array $args): mixed
+    {
+        $sha = $this->scriptShas[$script] ??= \sha1($script);
+
+        try {
+            return $this->client->command(
+                'EVALSHA',
+                $sha,
+                \count($keys),
+                ...$keys,
+                ...$args,
+            );
+        } catch (CommandException $exception) {
+            if ($exception->errorType !== 'NOSCRIPT') {
+                throw $exception;
+            }
+
+            return $this->client->eval($script, $keys, $args);
+        }
     }
 
     private function parseResult(mixed $raw, RateLimitRule $rule, string $key): RateLimitResult

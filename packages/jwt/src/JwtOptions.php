@@ -23,6 +23,7 @@ final readonly class JwtOptions
         public ?Algorithm $algorithm = null,
         public ?string $typ = 'JWT',
         private ?Closure $clock = null,
+        public bool $requireExpiration = true,
     ) {
         if ($this->leeway < 0) {
             throw new InvalidArgumentException('Leeway must not be negative');
@@ -33,13 +34,14 @@ final readonly class JwtOptions
      * @param string|list<string>|null $issuer
      * @param string|list<string>|null $audience
      */
-    public static function withClock(callable $clock, int $leeway = 0, string|array|null $issuer = null, string|array|null $audience = null): self
+    public static function withClock(callable $clock, int $leeway = 0, string|array|null $issuer = null, string|array|null $audience = null, bool $requireExpiration = true): self
     {
         return new self(
             leeway: $leeway,
             issuer: $issuer,
             audience: $audience,
             clock: Closure::fromCallable($clock),
+            requireExpiration: $requireExpiration,
         );
     }
 

@@ -94,14 +94,25 @@ sequenceDiagram
     end
 ```
 
-- Маппинг: атрибуты `#[Entity]`, `#[Column]`, `#[OneToOne]`, `#[ManyToOne]`, `#[OneToMany]`,
-  `#[ManyToMany]`, `#[Version]` или XML-маппинг (`XmlMappingLoader`). `#[Embedded]` в текущей
-  версии пропускается `MetadataFactory`.
+- Маппинг: атрибуты `#[Entity]`, `#[Column]`, `#[Embedded]`, `#[OneToOne]`, `#[ManyToOne]`,
+  `#[OneToMany]`, `#[ManyToMany]`, `#[Version]` или XML-маппинг (`XmlMappingLoader`).
+  `#[Embedded]` разворачивает value-object в колонки с префиксом (включая вложенные embedded,
+  nullable, dotted-пути в критериях); XML-embedded не поддерживается.
 - `flush()` оборачивает изменения в транзакцию, генерирует `UPDATE` только по изменённым колонкам,
-  поддерживает оптимистическую блокировку (`OptimisticLockException`).
-- `getReference()` возвращает lazy-прокси; для `final`-сущностей — eager-загрузка.
+  поддерживает оптимистическую блокировку (`OptimisticLockException`), батч-загрузку связей
+  (устранение N+1) и multi-row INSERT для сущностей с явными идентификаторами/одинаковыми
+  колонками без зависимостей и persist-слушателей.
+- `getReference()` возвращает lazy-прокси; прокси/коллекции соседних сущностей догружаются
+  батчами `WHERE ... IN (...)`. Для `final`-сущностей — eager-загрузка.
+- `QueryBuilder`: SELECT + `whereCriteria` (операторы `= != > >= < <= IN NOT IN LIKE IS NULL
+  BETWEEN`), `withDeleted`/`onlyDeleted`, `update()`/`delete()`; `Paginator`,
+  `EntityRepository`/`ServiceEntityRepository` (кастомный `repositoryClass`), soft delete через
+  `SoftDeletableInterface`/`SoftDeletableTrait` и `EntityManager::restore()`. Команды
+  `migrate:fresh`/`reset`/`refresh`/`install` очищают/пересоздают схему (`SchemaWiper`);
+  сиды `SeederInterface`/`SeederRunner` (`db:seed`/`migrate:seed`/`make:seeder`); фабрики в
+  `renesans/testing` (`Factory<T>`/`Fake`).
 - `SchemaTool` генерирует `CREATE TABLE IF NOT EXISTS` под PostgreSQL/MySQL/SQLite, включая
-  join-таблицы ManyToMany.
+  join-таблицы ManyToMany и колонки embedded-полей.
 - `Migrator`: журнал `migrations` (`version`, `name`, `batch`, `applied_at`, `execution_ms`),
   `migrate()`, `rollback()`, `status()`, `pending()`, dry-run для `AbstractMigration`, блокировки
   `pg_advisory_lock`/`GET_LOCK`/`flock`; `OrmSchemaDiffer` строит diff ORM-схемы и БД.

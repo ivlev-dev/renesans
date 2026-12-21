@@ -101,7 +101,7 @@ $store = new InMemoryRateLimitStore(static function () use (&$now): int {
 $limiter = new RateLimiter($store);
 ```
 
-Поддерживает все три алгоритма, инъекцию часов, `attempt`, `peek`, `clear`. Истёкшие записи очищаются при обращении к ключу; `clear()` удаляет состояние ключа для всех алгоритмов. Подходит для тестов и одного процесса.
+Поддерживает все три алгоритма, инъекцию часов, `attempt`, `peek`, `clear`. Истёкшие записи очищаются лениво при обращении к ключу и периодически при обходе хранилища; дополнительно число активных ключей ограничено LRU-эвикцией (второй аргумент конструктора `maxKeys`, по умолчанию `10 000`). Sliding Window хранит агрегированный журнал меток времени (по одной записи на уникальную метку с счётчиком `cost`) с указателем на начало активного окна, поэтому добавление попытки при монотонном времени выполняется за O(1). `clear()` удаляет состояние ключа для всех алгоритмов. Подходит для тестов и одного процесса.
 
 ### `RedisRateLimitStore`
 
@@ -117,7 +117,7 @@ $rule = new RateLimitRule('login', 5, 60, RateLimitAlgorithm::SlidingWindow);
 $result = $store->attempt($rule, 'login:203.0.113.5');
 ```
 
-Каждая операция атомарна и выполняется одним Lua-скриптом через `EVAL`: Fixed Window — хэш `used`/`window`, Sliding Window — sorted set с `ZREMRANGEBYSCORE`/`ZADD`, Token Bucket — хэш `tokens`/`ts`. Ключи в Redis имеют вид `<prefix><algorithm>:<key>`, например `renesans:rate_limit:sliding:login:203.0.113.5`; для всех алгоритмов выставляется TTL. `clear('login:203.0.113.5')` удаляет ключи всех алгоритмов для указанного ключа.
+Каждая операция атомарна и выполняется одним Lua-скриптом через `EVALSHA` с кешированием SHA-хэша скрипта и автоматическим fallback на `EVAL` при ошибке `NOSCRIPT`: Fixed Window — хэш `used`/`window`, Sliding Window — sorted set с `ZREMRANGEBYSCORE`/`ZADD`, Token Bucket — хэш `tokens`/`ts`. Ключи в Redis имеют вид `<prefix><algorithm>:<key>`, например `renesans:rate_limit:sliding:login:203.0.113.5`; для всех алгоритмов выставляется TTL. `clear('login:203.0.113.5')` удаляет ключи всех алгоритмов для указанного ключа.
 
 Методы хранилища и `RateLimiter` поверх него следует вызывать внутри корутины — `RedisClient` требует корутинный контекст. Ошибки Redis (`ConnectionException`, `TimeoutException`, `CommandException` и др.) оборачиваются в `RateLimitStoreException` с исходным исключением в `getPrevious()`.
 
@@ -181,7 +181,7 @@ $middleware = new RateLimitMiddleware(
 );
 ```
 
-Если `REMOTE_ADDR` входит в список доверенных прокси, берётся первый непустой адрес из `X-Forwarded-For`, иначе `X-Real-IP`, иначе `REMOTE_ADDR`.
+Список доверенных прокси принимает IP-адреса и CIDR-диапазоны (IPv4 и IPv6). Если `REMOTE_ADDR` входит в доверенные прокси, `X-Forwarded-For` разбирается справа налево: невалидные адреса отбрасываются, доверенные прокси пропускаются, а клиентским считается первый недоверенный адрес справа. Подмена заголовка клиентом не влияет на результат, потому что прокси дописывает реальный адрес в конец цепочки. Если `X-Forwarded-For` пуст или не содержит валидных адресов, используется валидный `X-Real-IP`, иначе `REMOTE_ADDR`. Если `REMOTE_ADDR` отсутствует или не является валидным IP, резолвер возвращает `'unknown'`.
 
 Готовые классы:
 
@@ -224,6 +224,71 @@ $loginLimiter = new RateLimitMiddleware(
 - `onExceeded: callable|null = null` — обработчик `429`, если он не передан в конструктор middleware (приоритет у аргумента конструктора).
 
 При разрешённом запросе middleware вызывает handler и добавляет/заменяет заголовки `RateLimit-*` (и `X-RateLimit-*` при опции), сохраняя статус, тело и остальные заголовки ответа. `Retry-After` добавляется только к ответу `429`.
+
+## Сервис-провайдер
+
+[`RateLimitServiceProvider`](src/RateLimitServiceProvider.php) собирает хранилище, key resolver, опции, `RateLimiter` и `RateLimitMiddleware` из секции `rate_limit` (fallback: `rate_limits`, затем `auth.rate_limits`). Провайдер ленив и не переопределяет сервисы, уже зарегистрированные в контейнере; готовые объекты в `store`, `key_resolver`, `options`, `limiter`, `middleware` имеют приоритет.
+
+```php
+<?php
+
+declare(strict_types=1);
+
+use Renesans\Application\Application;
+use Renesans\Config\Config;
+use Renesans\Config\Env;
+use Renesans\RateLimit\RateLimitMiddleware;
+use Renesans\RateLimit\RateLimitServiceProvider;
+
+$app = new Application(__DIR__, new Config([
+    'rate_limit' => [
+        'store' => 'memory', // 'memory' | 'redis' | 'service'/'database' | id сервиса | объект RateLimitStoreInterface
+        // 'store' => [
+        //     'driver' => 'redis',
+        //     'prefix' => 'renesans:rate_limit:',
+        //     'client' => RedisClient::class, // id сервиса, экземпляр или connection-массив
+        //     // 'connection' => 'limits', // имя из redis.connections.<name>
+        // ],
+        'trusted_proxies' => ['10.0.0.0/8'],
+        'key_resolver' => [
+            'driver' => 'user_or_ip',
+            'fallback' => ['driver' => 'client_ip', 'trusted_proxies' => ['10.0.0.0/8']],
+        ],
+        'key_prefix' => 'rate_limit:',
+        'include_legacy_headers' => false,
+        'skip_options' => false,
+        // 'on_exceeded' => static fn (ServerRequestInterface $r, RateLimitResult $result): ResponseInterface => ...,
+        'rules' => [
+            [
+                'key' => 'login',
+                'max_attempts' => 5,
+                'decay_seconds' => 60,
+                'algorithm' => 'sliding_window', // fixed_window | sliding_window | token_bucket
+                'cost' => 1,
+            ],
+            [
+                'method' => 'POST',
+                'path' => '/auth/login',
+                'key' => 'auth-login',
+                'max_attempts' => 5,
+                'decay_seconds' => 60,
+            ],
+        ],
+    ],
+]), new Env());
+
+$app->register(new RateLimitServiceProvider());
+$app->boot();
+
+$middleware = $app->get(RateLimitMiddleware::class);
+```
+
+- `store`: `memory` (`max_keys`), `redis` (`prefix`, `client`/`connection`, `redis`-subconfig, `pool`-опции), `database`/`sql` (id зарегистрированного SQL-хранилища, например `DatabaseRateLimitStore`, через `store.id`/`store.service`; либо `RateLimitStoreInterface` в DI), `service`/`container` (`id`), готовый объект или id зарегистрированного сервиса. Созданный провайдером Redis-клиент закрывается при `Application::shutdown()`, переданный из контейнера — нет.
+- `rules` — список правил, карта `'METHOD /path' => rule` или одиночное правило; правило можно задать объектом `RateLimitRule` или массивом (`key` по умолчанию для route-правила выводится из method/path, `max_attempts=5`, `decay_seconds=60`, `algorithm=fixed_window`, `cost=1`). Route-правила (`method`/`path`, `method='*'` — любой метод) сопоставляются с методом и точным путём запроса; можно также передать `rule` (одно правило/массив/callable/id сервиса) или `rule_resolver` (callable/id сервиса).
+- `key_resolver`: `'client_ip'` (учитывает `trusted_proxies`), `'user_or_ip'` (`user_id_resolver`, `fallback`), массив с `driver` (`client_ip`, `user_or_ip`, `callable` + `resolver`, `service`/`container` + `id`), callable, объект `RateLimitKeyResolverInterface` или id сервиса. Для `client_ip`/`user_or_ip` невалидный прокси — `InvalidRateLimitException`.
+- `options`: объект `RateLimitMiddlewareOptions` или ключи `include_legacy_headers`, `skip_options`, `key_prefix`, `on_exceeded` (callable или id сервиса). `clock` — callable/id сервиса, возвращающий Unix-время; `limiter`/`middleware` — готовые объекты. Регистрируются `RateLimitStoreInterface::class` (алиас на конкретное хранилище), `InMemoryRateLimitStore`/`RedisRateLimitStore`, `RateLimitKeyResolverInterface::class` (алиас на конкретный resolver), `ClientIpKeyResolver`/`UserOrIpKeyResolver`/`CallableKeyResolver`, `RateLimitMiddlewareOptions::class`, `RateLimiter::class`, `RateLimitMiddleware::class`. Ошибки конфигурации — `InvalidRateLimitException`.
+
+Для провайдера требуются `renesans/application`, `renesans/config` и `renesans/di`.
 
 ## Тесты
 

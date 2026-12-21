@@ -118,6 +118,57 @@ final class RedisSessionStoreTest extends RedisTestCase
     }
 
     #[Test]
+    public function itTouchesTtlAndActivityWithoutReplacingPayload(): void
+    {
+        $client = $this->createClient();
+        $now = 1000;
+        $store = new RedisSessionStore($client, $this->sessionPrefix, $this->clock($now));
+        $id = bin2hex(random_bytes(16));
+
+        $result = $this->runInCoroutine(function () use ($store, $client, $id): array {
+            $store->write($id, ['user' => 42, 'lastActivityAt' => 1000], 60);
+            $before = $client->get($this->sessionPrefix . $id);
+            $touchedMissing = $store->touch('missing-session', 60, 1100);
+            $touched = $store->touch($id, 120, 1100);
+            $after = $client->get($this->sessionPrefix . $id);
+            $ttl = $client->ttl($this->sessionPrefix . $id);
+            $read = $store->read($id);
+
+            return [
+                'before' => $before,
+                'after' => $after,
+                'touchedMissing' => $touchedMissing,
+                'touched' => $touched,
+                'ttl' => $ttl,
+                'read' => $read,
+            ];
+        });
+
+        self::assertIsString($result['before']);
+        self::assertIsString($result['after']);
+        self::assertFalse($result['touchedMissing']);
+        self::assertTrue($result['touched']);
+        self::assertSame(['user' => 42, 'lastActivityAt' => 1100], $result['read']);
+        self::assertGreaterThan(0, $result['ttl']);
+        self::assertLessThanOrEqual(120, $result['ttl']);
+        self::assertNotSame(
+            substr($result['before'], 0, SessionCodec::ENVELOPE_HEADER_LENGTH),
+            substr($result['after'], 0, SessionCodec::ENVELOPE_HEADER_LENGTH),
+        );
+        self::assertSame(
+            substr($result['before'], SessionCodec::ENVELOPE_HEADER_LENGTH),
+            substr($result['after'], SessionCodec::ENVELOPE_HEADER_LENGTH),
+        );
+
+        $now = 1160;
+        $expired = $this->runInCoroutine(function () use ($store, $id): ?array {
+            return $store->read($id);
+        });
+
+        self::assertNull($expired);
+    }
+
+    #[Test]
     public function itHonorsClockForExpirationAndRead(): void
     {
         $client = $this->createClient();

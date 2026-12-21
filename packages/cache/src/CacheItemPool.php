@@ -4,20 +4,34 @@ declare(strict_types=1);
 
 namespace Renesans\Cache;
 
+use DateInterval;
 use Psr\Cache\CacheItemInterface;
 use Psr\Cache\CacheItemPoolInterface;
 use Renesans\Cache\Exception\InvalidArgumentException;
+use Renesans\Cache\Internal\StoreBatchOperations;
+use Renesans\Cache\Store\CacheEntry;
 use Renesans\Cache\Store\StoreInterface;
+use Renesans\Coroutine\Coroutine;
+use Renesans\Coroutine\Deferred;
 
 final class CacheItemPool implements CacheItemPoolInterface
 {
     /** @var array<array-key, CacheItem> */
     private array $deferred = [];
 
+    /** @var array<string, Deferred<mixed>> */
+    private array $inFlight = [];
+
+    /** @var array<string, ?int> */
+    private array $inFlightOwners = [];
+
+    private readonly StoreBatchOperations $batch;
+
     public function __construct(
         private readonly StoreInterface $store,
         private readonly string $namespace = '',
     ) {
+        $this->batch = new StoreBatchOperations($store);
     }
 
     public function getItem(mixed $key): CacheItemInterface
@@ -45,15 +59,39 @@ final class CacheItemPool implements CacheItemPoolInterface
     public function getItems(array $keys = []): iterable
     {
         $validated = [];
+        $storeKeys = [];
 
         foreach ($keys as $key) {
-            $validated[] = $this->validateKey($key);
+            $validatedKey = $this->validateKey($key);
+            $validated[] = $validatedKey;
+            $storeKeys[$this->storeKey($validatedKey)] = true;
         }
 
+        $entries = $this->batch->getMany(array_keys($storeKeys));
+        $now = microtime(true);
         $items = [];
+        $expired = [];
 
         foreach ($validated as $key) {
-            $items[$key] = $this->getItem($key);
+            $storeKey = $this->storeKey($key);
+            $entry = $entries[$storeKey] ?? null;
+
+            if ($entry === null) {
+                $items[$key] = new CacheItem($key);
+                continue;
+            }
+
+            if ($entry->expiresAt !== null && $entry->expiresAt <= $now) {
+                $expired[$storeKey] = true;
+                $items[$key] = new CacheItem($key);
+                continue;
+            }
+
+            $items[$key] = CacheItem::hit($key, $entry->value, $entry->expiresAt);
+        }
+
+        if ($expired !== []) {
+            $this->batch->deleteMany(array_keys($expired));
         }
 
         return $items;
@@ -94,21 +132,13 @@ final class CacheItemPool implements CacheItemPoolInterface
 
     public function deleteItems(array $keys): bool
     {
-        $validated = [];
+        $storeKeys = [];
 
         foreach ($keys as $key) {
-            $validated[] = $this->validateKey($key);
+            $storeKeys[] = $this->storeKey($this->validateKey($key));
         }
 
-        $success = true;
-
-        foreach ($validated as $key) {
-            if (!$this->store->delete($this->storeKey($key))) {
-                $success = false;
-            }
-        }
-
-        return $success;
+        return $this->batch->deleteMany($storeKeys);
     }
 
     public function save(mixed $item): bool
@@ -147,15 +177,86 @@ final class CacheItemPool implements CacheItemPoolInterface
     {
         $deferred = $this->deferred;
         $this->deferred = [];
-        $success = true;
+        $entries = [];
+        $deletes = [];
 
         foreach ($deferred as $item) {
-            if (!$this->save($item)) {
-                $success = false;
+            $key = $this->validateKey($item->getKey());
+            $storeKey = $this->storeKey($key);
+
+            if ($item->isExpired()) {
+                unset($entries[$storeKey]);
+                $deletes[$storeKey] = true;
+                continue;
             }
+
+            unset($deletes[$storeKey]);
+            $entries[$storeKey] = new CacheEntry($item->getRawValue(), $item->getExpiresAt());
         }
 
-        return $success;
+        if ($deletes !== []) {
+            $this->batch->deleteMany(array_keys($deletes));
+        }
+
+        if ($entries !== []) {
+            $this->batch->setMany($entries);
+        }
+
+        return true;
+    }
+
+    /**
+     * Returns a cached value or computes and stores it with in-process
+     * single-flight protection: concurrent coroutines requesting the same key
+     * wait for the first computation instead of running the factory again.
+     *
+     * @template T
+     * @param callable(): T $factory
+     * @return T
+     */
+    public function getOrSet(string $key, callable $factory, int|DateInterval|null $ttl = null): mixed
+    {
+        $item = $this->getItem($key);
+
+        if ($item->isHit()) {
+            return $item->get();
+        }
+
+        $storeKey = $this->storeKey($this->validateKey($key));
+        $currentCoroutineId = Coroutine::getCurrentId();
+        $deferred = $this->inFlight[$storeKey] ?? null;
+
+        if ($deferred !== null) {
+            if (($this->inFlightOwners[$storeKey] ?? null) === $currentCoroutineId) {
+                throw new \LogicException(sprintf('Recursive single-flight cache resolution for key "%s"', $key));
+            }
+
+            return $deferred->getFuture()->await();
+        }
+
+        $deferred = new Deferred();
+        $this->inFlight[$storeKey] = $deferred;
+        $this->inFlightOwners[$storeKey] = $currentCoroutineId;
+
+        try {
+            $value = $factory();
+            $item->set($value);
+
+            if ($ttl !== null) {
+                $item->expiresAfter($ttl);
+            }
+
+            $this->save($item);
+            $deferred->resolve($value);
+
+            return $value;
+        } catch (\Throwable $error) {
+            $deferred->reject($error);
+
+            throw $error;
+        } finally {
+            unset($this->inFlight[$storeKey], $this->inFlightOwners[$storeKey]);
+        }
     }
 
     private function validateKey(mixed $key): string

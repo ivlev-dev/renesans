@@ -6,6 +6,7 @@ namespace Renesans\Orm\Internal;
 
 use Closure;
 use ReflectionClass;
+use ReflectionNamedType;
 use ReflectionProperty;
 use Renesans\Orm\Exception\OrmException;
 use Throwable;
@@ -43,6 +44,24 @@ final class ReflectionHelper
 
     public static function read(object $entity, string $property, mixed $default = null): mixed
     {
+        if (str_contains($property, '.')) {
+            $segments = explode('.', $property);
+            $leaf = (string) array_pop($segments);
+            $current = $entity;
+
+            foreach ($segments as $segment) {
+                $value = self::read($current, $segment, null);
+
+                if (!is_object($value)) {
+                    return $default;
+                }
+
+                $current = $value;
+            }
+
+            return self::read($current, $leaf, $default);
+        }
+
         $key = strtolower($entity::class);
 
         if (!isset(self::$properties[$key])) {
@@ -78,6 +97,34 @@ final class ReflectionHelper
 
     public static function write(object $entity, string $property, mixed $value): void
     {
+        if (str_contains($property, '.')) {
+            $segments = explode('.', $property);
+            $leaf = (string) array_pop($segments);
+            $current = $entity;
+
+            foreach ($segments as $segment) {
+                $next = self::read($current, $segment, null);
+
+                if (!is_object($next)) {
+                    $next = self::instantiatePropertyType($current::class, $segment);
+
+                    if ($next === null) {
+                        throw new OrmException(
+                            "Cannot initialize embedded property '" . $current::class . "::{$segment}'",
+                        );
+                    }
+
+                    self::write($current, $segment, $next);
+                }
+
+                $current = $next;
+            }
+
+            self::write($current, $leaf, $value);
+
+            return;
+        }
+
         $key = strtolower($entity::class);
 
         if (!isset(self::$properties[$key])) {
@@ -115,6 +162,57 @@ final class ReflectionHelper
                 $error,
             );
         }
+    }
+
+    public static function propertyAllowsNull(string $class, string $property): bool
+    {
+        $reflection = self::getProperty($class, $property);
+
+        if ($reflection === null) {
+            return true;
+        }
+
+        $type = $reflection->getType();
+
+        return $type === null || $type->allowsNull();
+    }
+
+    public static function propertyTypeClass(string $class, string $property): ?string
+    {
+        $reflection = self::getProperty($class, $property);
+
+        if ($reflection === null) {
+            return null;
+        }
+
+        $type = $reflection->getType();
+
+        if (!$type instanceof ReflectionNamedType || $type->isBuiltin()) {
+            return null;
+        }
+
+        $typeClass = $type->getName();
+
+        if ($typeClass === 'self' || $typeClass === 'static') {
+            $typeClass = $reflection->getDeclaringClass()->getName();
+        }
+
+        if (!class_exists($typeClass)) {
+            return null;
+        }
+
+        return $typeClass;
+    }
+
+    public static function instantiatePropertyType(string $class, string $property): ?object
+    {
+        $typeClass = self::propertyTypeClass($class, $property);
+
+        if ($typeClass === null) {
+            return null;
+        }
+
+        return self::instantiate($typeClass);
     }
 
     public static function isInitialized(object $entity, string $property): bool

@@ -13,5 +13,6 @@ final readonly class Valid implements ConstraintInterface
 {
     public function validate(mixed $value, string $path, ValidationContext $context): void
     {
+        $context->validateNested($value, $path);
     }
 }

@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-$appEnv = $env?->get('APP_ENV', 'development') ?? 'development';
+$appEnv = $env?->get('APP_ENV', 'production') ?? 'production';
 $secureDefault = $appEnv === 'production';
 $secureRaw = $env?->get('SESSION_SECURE');
 $secure = $secureRaw === null || trim($secureRaw) === ''

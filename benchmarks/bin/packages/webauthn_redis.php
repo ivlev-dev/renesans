@@ -40,6 +40,7 @@ $emitSkipped = static function (string $name, string $reason, string $notes) use
 };
 
 $redisHost = getenv('REDIS_HOST') ?: 'redis';
+$redisPassword = getenv('REDIS_PASSWORD');
 
 if (!is_string($redisHost) || $redisHost === '') {
     $emitSkipped(
@@ -51,13 +52,23 @@ if (!is_string($redisHost) || $redisHost === '') {
     exit(0);
 }
 
+if (!is_string($redisPassword) || $redisPassword === '') {
+    $emitSkipped(
+        'redis_webauthn_stores',
+        'REDIS_PASSWORD is not configured; Redis requires AUTH (set it in .env)',
+        'Run inside benchmarks compose network with REDIS_PASSWORD from .env to measure real Redis round-trips',
+    );
+
+    exit(0);
+}
+
 $loop = new EventLoop();
 Loop::set($loop);
 $redisPrefix = 'renesans:bench:webauthn:' . bin2hex(random_bytes(4)) . ':';
 $client = new RedisClient(new RedisOptions(
     host: $redisHost,
     port: (int) (getenv('REDIS_PORT') ?: 6379),
-    password: (string) (getenv('REDIS_PASSWORD') ?: ''),
+    password: $redisPassword,
     database: (int) (getenv('REDIS_DB') ?: 15),
     clientName: 'renesans-webauthn-bench',
 ), null, $loop);

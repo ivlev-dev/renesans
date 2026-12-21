@@ -44,6 +44,8 @@ final class ResponseSerializer
             $reason = ReasonPhrases::get($status);
         }
 
+        $reason = self::sanitizeReasonPhrase($reason);
+
         $responseVersion = $response->getProtocolVersion() === '1.0' ? '1.0' : '1.1';
         $requestIsHttp10 = $requestProtocolVersion === '1.0';
         $isHead = \strcasecmp($requestMethod, 'HEAD') === 0;
@@ -313,11 +315,22 @@ final class ResponseSerializer
 
     private static function statusLine(string $version, int $status, string $reason): string
     {
+        $reason = self::sanitizeReasonPhrase($reason);
+
         if ($status === 200 && $reason === 'OK') {
             return $version === '1.1' ? "HTTP/1.1 200 OK\r\n" : "HTTP/1.0 200 OK\r\n";
         }
 
         return 'HTTP/' . $version . ' ' . $status . ' ' . $reason . "\r\n";
+    }
+
+    private static function sanitizeReasonPhrase(string $reason): string
+    {
+        if (\strcspn($reason, "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0A\x0B\x0C\x0D\x0E\x0F\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1A\x1B\x1C\x1D\x1E\x1F\x7F") === \strlen($reason)) {
+            return $reason;
+        }
+
+        return \preg_replace('/[\x00-\x1F\x7F]+/', ' ', $reason) ?? '';
     }
 
     private static function currentDateHeader(): string

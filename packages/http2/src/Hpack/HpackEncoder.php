@@ -17,6 +17,13 @@ final class HpackEncoder
         'cookie' => true,
     ];
 
+    private const array SENSITIVE_HEADERS = [
+        'authorization' => true,
+        'proxy-authorization' => true,
+        'cookie' => true,
+        'set-cookie' => true,
+    ];
+
     /**
      * @var array<int, array{0: string, 1: string, 2: int}>
      */
@@ -105,8 +112,10 @@ final class HpackEncoder
     public function encodeHeader(string $name, string $value): string
     {
         $prefix = $this->pendingSizeUpdate ? $this->beginBlock() : '';
-        if (isset(self::NEVER_INDEXED[$name])) {
-            return $prefix . $this->encodeLiteralWithoutIndexing($name, $value);
+        $lowerName = \strtolower($name);
+        $sensitive = isset(self::SENSITIVE_HEADERS[$lowerName]);
+        if (isset(self::NEVER_INDEXED[$lowerName])) {
+            return $prefix . $this->encodeLiteralWithoutIndexing($name, $value, $sensitive);
         }
         $staticExact = self::$staticExact ??= HpackStaticTable::exactMap();
         $index = $staticExact[$name][$value] ?? null;
@@ -126,7 +135,7 @@ final class HpackEncoder
         } else {
             $encoded = "\x40" . $this->encodeString($name);
         }
-        $encoded .= $this->encodeString($value);
+        $encoded .= $this->encodeString($value, !$sensitive);
         $this->add($name, $value);
 
         return $prefix . $encoded;
@@ -157,7 +166,7 @@ final class HpackEncoder
         return $table;
     }
 
-    private function encodeLiteralWithoutIndexing(string $name, string $value): string
+    private function encodeLiteralWithoutIndexing(string $name, string $value, bool $sensitive = false): string
     {
         $staticNames = self::$staticNames ??= HpackStaticTable::nameMap();
         $nameIndex = $staticNames[$name] ?? null;
@@ -167,19 +176,19 @@ final class HpackEncoder
         if ($nameIndex !== null) {
             $prefix = $nameIndex < 15 ? \chr(0x10 | ($nameIndex & 0x0F)) : HpackInteger::encode($nameIndex, 4, 0x10);
 
-            return $prefix . $this->encodeString($value);
+            return $prefix . $this->encodeString($value, !$sensitive);
         }
 
-        return "\x10" . $this->encodeString($name) . $this->encodeString($value);
+        return "\x10" . $this->encodeString($name) . $this->encodeString($value, !$sensitive);
     }
 
-    private function encodeString(string $value): string
+    private function encodeString(string $value, bool $cache = true): string
     {
         $length = \strlen($value);
         if ($length === 0) {
             return "\x00";
         }
-        if ($length <= self::STRING_CACHE_MAX_LENGTH) {
+        if ($cache && $length <= self::STRING_CACHE_MAX_LENGTH) {
             $cached = self::$stringCache[$value] ?? null;
             if ($cached !== null) {
                 return $cached;
@@ -192,7 +201,7 @@ final class HpackEncoder
         } else {
             $result = ($length < 127 ? \chr($length) : HpackInteger::encode($length, 7, 0x00)) . $value;
         }
-        if ($length <= self::STRING_CACHE_MAX_LENGTH) {
+        if ($cache && $length <= self::STRING_CACHE_MAX_LENGTH) {
             if (\count(self::$stringCache) >= self::STRING_CACHE_LIMIT) {
                 self::$stringCache = [];
             }

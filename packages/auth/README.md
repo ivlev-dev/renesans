@@ -234,7 +234,7 @@ final class OrmUserProvider implements UserProviderInterface
 - `allows(?UserInterface $user, string $ability, mixed ...$arguments): bool` — `null` всегда запрещён; permissions пользователя проверяются на точное совпадение или `'*'`; затем ability callback; затем политика для класса первого аргумента, его родителей или интерфейсов. `denies()` — отрицание.
 - `authorize(?UserInterface $user, string $ability, mixed ...$arguments): void` — бросает `AuthorizationException` с `getAbility()` и `getUser()`, код 403.
 
-`AuthContext` (readonly): свойства и методы `user`, `guard`, `viaRemember`, `apiTokenPermissions` (опциональный `list<string>|null`), `isAuthenticated()`, `isApiToken()`, `user()`, `id()`, `guard()`, `viaRemember()`, `apiTokenPermissions()`, `hasRole(string $role)`, `hasPermission(string $permission)` (учитывает `'*'` и ограничения API-токена), `can(string $ability, mixed ...$arguments)`, `cannot()`, `authorize()`. Для API-токена `guard = 'api'`; если у токена заданы непустые permissions без `'*'`, ability должна входить в permissions токена (пересечение с правами пользователя/callback политики), иначе действуют обычные правила. Пустые permissions или `'*'` не ограничивают токен.
+`AuthContext` (readonly): свойства и методы `user`, `guard`, `viaRemember`, `apiTokenPermissions` (опциональный `list<string>|null`), `isAuthenticated()`, `isApiToken()`, `user()`, `id()`, `guard()`, `viaRemember()`, `apiTokenPermissions()`, `hasRole(string $role)`, `hasPermission(string $permission)` (учитывает `'*'` и ограничения API-токена), `can(string $ability, mixed ...$arguments)`, `cannot()`, `authorize()`. Для API-токена `guard = 'api'`; `apiTokenPermissions = null` означает отсутствие ограничений токена (обычная аутентификация), пустой список `[]` запрещает все ability, а `'*'` или непустой список ограничивают ability пересечением с permissions пользователя/callback политики.
 
 ## AuthManager
 
@@ -408,9 +408,156 @@ $passkeys = new PasskeyLoginService($webauthn, $provider, $manager);
 - `finishAuthentication(ServerRequestInterface $request, AuthenticationResponse $response, bool $remember = false): PasskeyAuthenticationResult` / `finishAuthenticationFromJson(...)` — завершает ceremony, получает `userId` credential, загружает пользователя через провайдер (иначе `PasskeyException`), вызывает `$authManager->login($request, $user, $remember)` (сессия и remember-cookie через `AuthManager`/`CookieJar`) и возвращает `PasskeyAuthenticationResult` (`credential`, `user`, `remember`, `userId()`, `credential()`, `user()`). Ошибки WebAuthn (подпись, challenge, origin, clone и т.д.) пробрасываются как типизированные исключения `Renesans\WebAuthn\*`.
 - `webauthn()`, `now()`.
 
+## Реестр guard'ов и кастомные guard'ы
+
+`GuardRegistry` — упорядоченная коллекция именованных `GuardInterface`:
+
+- `register(string $name, GuardInterface $guard): self`, `remove(string $name): self`
+- `has(string $name): bool`, `get(string $name): ?GuardInterface`, `getOrFail(string $name): GuardInterface`
+- `all(): array<string, GuardInterface>`, `names(): list<string>`, `count(): int`
+- имя guard'а: непустое, `[A-Za-z0-9][A-Za-z0-9_.:-]*`.
+
+`AuthManager` по умолчанию строит реестр в прежнем порядке: `jwt` (если передан) → `session` → `api` (если передан) → `remember` (`RememberMeGuard`, если передан `RememberMeManager`). Итоговый `AuthContext::guard()` для встроенных guard'ов остаётся прежним (`jwt`, `session`, `api`), remember-me даёт `session` и `viaRemember = true`.
+
+Дополнительные необязательные параметры конструктора `AuthManager` (существующие позиционные вызовы не ломаются):
+
+```php
+new AuthManager(
+    $sessionGuard,
+    $authenticator,
+    $jwtGuard,
+    $rememberMe,
+    $gate,
+    $apiTokenGuard,
+    guards: new GuardRegistry([
+        'mTLS' => $mtlsGuard,
+        'jwt' => $jwtGuard,
+        'session' => $sessionGuard,
+        'api' => $apiTokenGuard,
+    ]),
+    accessControl: $registry, // RBAC, см. ниже
+    audit: $auditLog,         // AuditLogInterface|AuditTrail, см. ниже
+);
+```
+
+- `authenticate($request, ?string $guard = null)` — без имени проходит всю цепочку реестра; с именем проверяет только выбранный guard.
+- `authenticateUsing($request, string $guard): AuthContext` — явный выбор guard'а по имени.
+- `authenticateChain($request, list<string> $guardNames): AuthContext` — явная цепочка guard'ов в заданном порядке.
+- `guards(): GuardRegistry`, `guard(string $name): GuardInterface`.
+- `RememberMeGuard(RememberMeManager $manager, SessionGuard $sessionGuard, string $contextGuard = 'session')` — адаптер remember-me к `GuardInterface`; при успехе ротирует cookie, кладёт её в `CookieJar` и логинит пользователя в сессию, если `Session` есть в запросе.
+- `PasswordAuthenticator` и `RememberMeManager` остаются отдельными сервисами; `AuthManager::attempt()/login()/logout()` используют `SessionGuard` из реестра (`session` или первый найденный `SessionGuard`), а `queueCookie()` кладёт cookie в jar.
+
+Кастомный guard должен реализовать `GuardInterface`; `AuthManager` при успехе создаёт контекст с именем guard'а из реестра. При переданном `guards` именно его порядок и состав определяют цепочку (включая remember-me, если зарегистрирован `RememberMeGuard`).
+
+## RBAC (роли, права, иерархия)
+
+Пространство имён `Renesans\Auth\Rbac`:
+
+- `AccessControlRegistryInterface` — контракт источника данных RBAC: `roles()`, `hasRole()`, `parentsOf($role)`, `permissionsOf($role)`, `implicationsOf($permission)`, `permissions()`. Под него можно написать адаптер под БД/ORM без зависимости от `renesans/database`.
+- `MutableAccessControlRegistryInterface` — мутации: `addRole()`, `removeRole()`, `setRoleParents()`, `setRolePermissions()`, `grantRolePermission()`, `revokeRolePermission()`, `setPermissionImplications()`, `invalidateCache()`.
+- `RevisionAwareAccessControlRegistryInterface` — `revision(): int` для автоматической инвалидации кэша.
+- `InMemoryAccessControlRegistry` — in-memory реализация с конфигом, иерархией ролей и прав, wildcard, кэшем и аудитом мутаций.
+- `AccessControl` — вычислитель результативных ролей/прав с кэшем; `invalidateCache()`, `effectiveRoles()`, `effectivePermissions()`, `allowsRole()`, `allowsPermission()`, `allowsRoleForUser()`, `allowsPermissionForUser()`.
+- `PermissionMatcher` — `matches()` (поддерживает `*` и частичные wildcard'ы вроде `posts.*`, `reports.*.daily`), `matchesLegacy()` (только точное совпадение или `*`).
+
+Конфиг `InMemoryAccessControlRegistry` (`__construct(array $config = [], AuditLogInterface|AuditTrail|null $audit = null, ?\Closure $clock = null)`, `fromConfig(...)`):
+
+```php
+$registry = new Renesans\Auth\Rbac\InMemoryAccessControlRegistry([
+    'roles' => [
+        'user' => ['permissions' => ['posts.read']],
+        'editor' => ['parents' => ['user'], 'permissions' => ['posts.update', 'reports.*']],
+        'admin' => ['inherits' => ['editor'], 'permissions' => ['users.manage']],
+    ],
+    'permissions' => [
+        'posts.manage' => ['posts.update', 'posts.select'],
+        'super.manage' => ['posts.manage'],
+    ],
+]);
+```
+
+- `parents`/`inherits` — родительские роли (роль наследует их права; обратного наследования нет — эскалация вверх запрещена). Циклы, самоссылки, неизвестные роли/родители, пустые имена и дубликаты ключей конфига отклоняются `InvalidArgumentException`.
+- `permissions` — граф импликаций прав: наличие `posts.manage` добавляет `posts.update` и т.д. Транзитивно; циклы отклоняются. Ключи конфига ограничены `roles` и `permissions`.
+- Кэш: `AccessControl` кэширует результативные роли/права по набору ролей и прямых прав; при мутациях `InMemoryAccessControlRegistry` увеличивает `revision()`, поэтому кэш инвалидируется автоматически. Для внешних реестров без `RevisionAware...` вызывайте `$accessControl->invalidateCache()` (или `$registry->invalidateCache()`).
+- Мутации in-memory реестра пишут audit-события `rbac.*` (`role.added`, `role.parents_updated`, `role.permission_granted`, ...).
+
+Интеграция с `Gate`/`AuthContext`/middleware:
+
+```php
+$gate = new Gate($registry);          // или new Gate(); $gate->useAccessControl($registry);
+$manager = new AuthManager(..., accessControl: $registry);
+$manager->gate()->accessControl();    // ?AccessControl
+```
+
+- `Gate::allowsRole(?UserInterface $user, string $role)` — учитывает иерархию ролей; `Gate::allowsPermission(?UserInterface $user, string $permission)` — права из ролей/наследования/импликаций/wildcard. `Gate::allows()/allowsWithPermissions()` используют их до ability-callback/политик.
+- `AuthContext::hasRole()`/`hasPermission()` делегируют в `Gate`; `can()/authorize()` учитывают пересечение с `apiTokenPermissions` (пустой список по-прежнему запрещает всё).
+- `RequireRoleMiddleware`/`RequireAbilityMiddleware` работают через `AuthContext` и автоматически начинают учитывать реестр.
+- Обратная совместимость: если реестр не задан (`new Gate()`, `AuthManager` без `accessControl`), поведение прежнее — роли проверяются точным совпадением, права — точным совпадением или `*` (без частичных wildcard'ов).
+
+## Аудит действий (Audit Log)
+
+Пространство имён `Renesans\Auth\Audit`:
+
+- `AuditEvent` (immutable `readonly`): `timestamp`, `actorId`, `actorType`, `action`, `resource`, `ip`, `requestId`, `outcome`, `metadata`. Валидирует поля; `metadata` рекурсивно маскируется `SensitiveDataMasker` (ключи с `password/passwd/secret/token/authorization/cookie/api_key/credential/session_id/otp/...`, `code`, значения вида `Bearer ...`/JWT заменяются на `[REDACTED]`; идентификаторы `token_id`, `new_token_id`, `credential_id`, `user_id` сохраняются). `toArray()`, `withMetadata()`.
+- `AuditAction` — константы действий (`auth.login.success/failed`, `auth.logout`, `session.invalidated`, `password.changed`, `password.reset.*`, `api_token.issued/revoked/revoked_all/rotated`, `two_factor.enabled/disabled/verify_failed`, `webauthn.registered/registration_failed/authenticated/auth_failed/removed/remove_failed`, `rbac.*`), `AuditOutcome` — `success/failure/denied`.
+- `AuditLogInterface::record(AuditEvent): void`; `AuditLogReaderInterface` добавляет `find(AuditQuery): list<AuditEvent>` и `stream(AuditQuery): iterable`.
+- `AuditQuery` — фильтры `action`, `actorId`, `outcome`, `resource`, `since`, `until`, `limit`, `offset`.
+- Реализации: `InMemoryAuditLog` (с `find/stream/all/count/clear`), `PsrAuditLogger(LoggerInterface $logger, string $level = 'info', string $failureLevel = 'warning')` (пишет `auth.audit {action} {outcome}` с контекстом `action`, `outcome`, `audit`; требует `psr/log`), `CallableAuditLog(callable(AuditEvent): void)` для своего sink/БД, `NullAuditLog` (no-op по умолчанию).
+- `AuditTrail(AuditLogInterface $log = new NullAuditLog(), ?\Closure $clock = null)` — удобная фабрика событий: `record(action, outcome, actorId, actorType, request, resource, metadata)`; извлекает `REMOTE_ADDR` и `X-Request-Id` (или атрибут `requestId`) из запроса; `resolve(AuditLogInterface|AuditTrail|null $audit)`.
+
+Интеграция (всё опционально; без логгера — no-op, сигнатуры конструкторов обратно совместимы):
+
+- `AuthManager(..., audit: $log)` — `auth.login.success` (методы `password`, `session`, `passkey`, `remember`), `auth.login.failed`, `auth.logout`, `session.invalidated`; пароли и токены не попадают в metadata.
+- `PasswordAuthenticator(..., $audit)` — `password.changed` при rehash; `PasswordResetManager(..., $audit)` — `password.reset.requested/completed/failed` (причины `invalid_token`, `expired_token`, `policy_violation` и т.д., без plain-токена).
+- `ApiTokenManager(..., $audit)` — `api_token.issued/revoked/revoked_all/rotated`; логируются `token_id`, `fingerprint`, `permissions`, но не plain-токен и не `tokenHash`.
+- `PasskeyLoginService(..., ?CredentialStoreInterface $credentialStore = null, $audit = null)` — `webauthn.registered/registration_failed/authenticated/auth_failed`, а также `removePasskey(string $credentialId, ?string $userId = null): bool` с событиями `webauthn.removed/remove_failed` (проверяет владельца credential, если передан `$userId`).
+- `InMemoryAccessControlRegistry(..., $audit)` — `rbac.*` при мутациях.
+- `Renesans\TwoFactor\TwoFactorManager` / `::create(..., $audit)` — `two_factor.enabled/disabled/verify_failed` без TOTP/recovery-кодов.
+
+Пример:
+
+```php
+$audit = new Renesans\Auth\Audit\InMemoryAuditLog(); // или PsrAuditLogger / CallableAuditLog
+$manager = new AuthManager($sessionGuard, $authenticator, audit: $audit);
+$reset = new Renesans\Auth\PasswordResetManager($store, $provider, $hasher, audit: $audit);
+$tokens = new Renesans\Auth\ApiTokenManager($tokenStore, audit: $audit);
+$events = $audit->find(new Renesans\Auth\Audit\AuditQuery(action: 'auth.login.failed'));
+```
+
 ## Тесты
 
 ```bash
 docker compose exec -T php ./vendor/bin/phpunit packages/auth/tests
 docker compose exec -T php ./vendor/bin/phpstan analyse --memory-limit=1G packages/auth
+```
+
+## RBAC в базе данных
+
+- `Renesans\Auth\Rbac\DatabaseAccessControlRegistry` реализует
+  `MutableAccessControlRegistryInterface` и `RevisionAwareAccessControlRegistryInterface` поверх
+  `RbacSqlExecutorInterface`; готовый адаптер `ConnectionAccessControlExecutor` принимает
+  `ConnectionInterface`/`ConnectionPool`.
+- Схема (`RbacSchema`, префикс таблиц, SQLite/PostgreSQL/MySQL) включает роли, права,
+  `role_permissions`, `role_parents`, `user_roles` и ревизию. `ensureSchema()` создаёт таблицы,
+  `schemaSql(?string $driver = null)` возвращает DDL.
+- API: `createRole/addRole/updateRole/deleteRole`, `createPermission/deletePermission`,
+  `setRolePermissions/grantRolePermission/revokeRolePermission/setPermissionImplications`,
+  `setRoleParents/addRoleParent/removeRoleParent`, `assignRole/revokeRole/rolesForUser/
+  usersForRole/userHasRole`, `roles()/permissions()/parentsOf()/childrenOf()/permissionsOf()/
+  implicationsOf()`, `revision()`, `invalidateCache()`. Мутации транзакционны, проверяют циклы и
+  неизвестные роли/права, пишут аудит `rbac.*`.
+- В `skeleton` таблицы RBAC создаёт миграция `create_rbac_tables` с префиксом `app_`.
+
+```php
+use Renesans\Auth\Rbac\ConnectionAccessControlExecutor;
+use Renesans\Auth\Rbac\DatabaseAccessControlRegistry;
+
+$registry = new DatabaseAccessControlRegistry(
+    new ConnectionAccessControlExecutor($connection),
+    'app_',
+    audit: $auditLog,
+);
+$registry->ensureSchema();
+$registry->createRole('editor', 'Editor', ['user'], ['posts.update', 'reports.*']);
+$registry->assignRole((string) $user->getId(), 'editor');
 ```

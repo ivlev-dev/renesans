@@ -54,6 +54,63 @@ final class Migrator
     }
 
     /**
+     * Ensures the migrations journal table exists.
+     */
+    public function install(): void
+    {
+        CoroutineRunner::run(function (): void {
+            $this->repository->ensureTable();
+        });
+    }
+
+    /**
+     * Drops all user tables and views in the current schema.
+     *
+     * @return list<string> Executed SQL statements.
+     */
+    public function wipe(): array
+    {
+        return (new SchemaWiper($this->connection))->wipe();
+    }
+
+    /**
+     * Drops the whole schema and runs all migrations again.
+     *
+     * @return list<array{version: string, name: string, status: string, executionMs: int, sql: ?list<string>}>
+     */
+    public function fresh(): array
+    {
+        return CoroutineRunner::run(function (): array {
+            (new SchemaWiper($this->connection))->wipe();
+
+            return $this->migrateInternal(null, false);
+        });
+    }
+
+    /**
+     * Rolls back every applied migration regardless of its batch.
+     *
+     * @return list<array{version: string, name: string, status: string, executionMs: int, sql: ?list<string>}>
+     */
+    public function reset(): array
+    {
+        return CoroutineRunner::run(fn(): array => $this->resetInternal());
+    }
+
+    /**
+     * Rolls back every applied migration and runs all migrations again.
+     *
+     * @return list<array{version: string, name: string, status: string, executionMs: int, sql: ?list<string>}>
+     */
+    public function refresh(): array
+    {
+        return CoroutineRunner::run(fn(): array => array_merge(
+            $this->resetInternal(),
+            $this->migrateInternal(null, false),
+        ));
+    }
+
+    /**
      * @return list<array{version: string, name: string, status: string, executionMs: int, sql: ?list<string>}>
      */
     public function migrate(?int $limit = null, bool $dryRun = false): array
@@ -260,8 +317,33 @@ final class Migrator
             return [];
         }
 
-        $records = $this->rollbackCandidates($steps);
+        return $this->rollbackRecords($this->rollbackCandidates($steps), $dryRun);
+    }
 
+    /**
+     * @return list<array{version: string, name: string, status: string, executionMs: int, sql: ?list<string>}>
+     */
+    private function resetInternal(): array
+    {
+        if (!$this->repository->exists()) {
+            return [];
+        }
+
+        $ran = $this->repository->getRan();
+
+        if ($ran === []) {
+            return [];
+        }
+
+        return $this->rollbackRecords(array_reverse($ran), false);
+    }
+
+    /**
+     * @param list<array{version: string, name: string, batch: int, appliedAt: string, executionMs: int}> $records
+     * @return list<array{version: string, name: string, status: string, executionMs: int, sql: ?list<string>}>
+     */
+    private function rollbackRecords(array $records, bool $dryRun): array
+    {
         if ($records === []) {
             return [];
         }

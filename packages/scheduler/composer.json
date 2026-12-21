@@ -2,11 +2,12 @@
     "name": "renesans/scheduler",
     "description": "Renesans cron scheduler with jobs, due checks and event-loop integration",
     "type": "library",
-    "license": "proprietary",
-    "version": "0.1.0",
+    "license": "MIT",
     "require": {
         "php": "^8.6",
         "psr/log": "^3.0",
+        "renesans/application": "^0.1.0",
+        "renesans/console": "^0.1.0",
         "renesans/coroutine": "^0.1.0",
         "renesans/event-loop": "^0.1.0",
         "renesans/redis": "^0.1.0"
@@ -20,5 +21,8 @@
         "psr-4": {
             "Renesans\\Scheduler\\Tests\\": "tests/"
         }
+    },
+    "suggest": {
+        "ext-pcntl": "Graceful shutdown демона schedule:work по SIGTERM/SIGINT (при отсутствии сигналы не перехватываются)"
     }
 }

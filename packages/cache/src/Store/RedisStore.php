@@ -4,10 +4,12 @@ declare(strict_types=1);
 
 namespace Renesans\Cache\Store;
 
+use Renesans\Cache\Exception\CacheException;
 use Renesans\Cache\Exception\RedisStoreException;
+use Renesans\Cache\Internal\ValueSerializer;
 use Renesans\Redis\RedisClient;
 
-final class RedisStore implements StoreInterface
+final class RedisStore implements BatchStoreInterface
 {
     private const SCAN_COUNT = 200;
 
@@ -15,16 +17,30 @@ final class RedisStore implements StoreInterface
 
     private const MAX_CACHED_KEYS = 512;
 
+    private const BATCH_SIZE = 256;
+
     private readonly string $prefix;
+
+    private readonly ValueSerializer $serializer;
 
     /** @var array<string, string> */
     private array $redisKeys = [];
 
+    /**
+     * @param array<array-key, mixed> $allowedClasses
+     */
     public function __construct(
         private readonly RedisClient $redis,
         string $prefix = 'renesans:cache:',
+        array $allowedClasses = [],
     ) {
         $this->prefix = $prefix;
+
+        try {
+            $this->serializer = new ValueSerializer($allowedClasses);
+        } catch (CacheException $error) {
+            throw new RedisStoreException($error->getMessage(), 0, $error);
+        }
     }
 
     public function get(string $key): ?CacheEntry
@@ -40,15 +56,73 @@ final class RedisStore implements StoreInterface
             throw new RedisStoreException('Redis GET returned an unexpected value');
         }
 
-        $value = @unserialize($raw, ['allowed_classes' => true]);
+        $entry = $this->decodeEntry($raw);
 
-        if ($value === false && $raw !== 'b:0;') {
+        if ($entry === null) {
             $this->delete($key);
 
             return null;
         }
 
-        return new CacheEntry($value, null);
+        return $entry;
+    }
+
+    /**
+     * @param list<string> $keys
+     * @return array<string, CacheEntry>
+     */
+    public function getMany(array $keys): array
+    {
+        if ($keys === []) {
+            return [];
+        }
+
+        $entries = [];
+        $invalidKeys = [];
+
+        foreach (array_chunk($keys, self::BATCH_SIZE, true) as $chunk) {
+            $chunkRedisKeys = [];
+
+            foreach ($chunk as $key) {
+                $chunkRedisKeys[] = $this->redisKey($key);
+            }
+
+            $response = $this->executeCommand('MGET', ...$chunkRedisKeys);
+
+            if (!is_array($response) || count($response) !== count($chunkRedisKeys)) {
+                throw new RedisStoreException('Redis MGET returned an unexpected response');
+            }
+
+            $values = array_values($response);
+            $chunkKeys = array_values($chunk);
+
+            foreach ($chunkKeys as $index => $key) {
+                $raw = $values[$index] ?? null;
+
+                if ($raw === null || $raw === false) {
+                    continue;
+                }
+
+                if (!is_string($raw)) {
+                    throw new RedisStoreException('Redis MGET returned an unexpected value');
+                }
+
+                $entry = $this->decodeEntry($raw);
+
+                if ($entry === null) {
+                    $invalidKeys[] = $key;
+                    continue;
+                }
+
+                $entries[$key] = $entry;
+            }
+        }
+
+        if ($invalidKeys !== []) {
+            $this->deleteMany($invalidKeys);
+        }
+
+        return $entries;
     }
 
     public function set(string $key, mixed $value, ?float $expiresAt): void
@@ -65,11 +139,7 @@ final class RedisStore implements StoreInterface
             }
         }
 
-        try {
-            $payload = serialize($value);
-        } catch (\Throwable $error) {
-            throw new RedisStoreException('Unable to serialize cache value', 0, $error);
-        }
+        $payload = $this->encodeValue($value);
 
         if ($expiresAt === null) {
             $this->executeCommand('SET', $redisKey, $payload);
@@ -82,12 +152,102 @@ final class RedisStore implements StoreInterface
         $this->executeCommand('SET', $redisKey, $payload, 'PX', $ttl);
     }
 
+    /**
+     * @param array<string, CacheEntry> $entries
+     */
+    public function setMany(array $entries): void
+    {
+        if ($entries === []) {
+            return;
+        }
+
+        $now = microtime(true);
+        $payloads = [];
+        $expiredKeys = [];
+        $hasTtl = false;
+
+        foreach ($entries as $key => $entry) {
+            if ($entry->expiresAt !== null && $entry->expiresAt <= $now) {
+                $expiredKeys[] = $key;
+                continue;
+            }
+
+            $payloads[$key] = $this->encodeValue($entry->value);
+
+            if ($entry->expiresAt !== null) {
+                $hasTtl = true;
+            }
+        }
+
+        if ($expiredKeys !== []) {
+            $this->deleteMany($expiredKeys);
+        }
+
+        if ($payloads === []) {
+            return;
+        }
+
+        if (!$hasTtl) {
+            foreach (array_chunk($payloads, self::BATCH_SIZE, true) as $chunk) {
+                $args = [];
+
+                foreach ($chunk as $key => $payload) {
+                    $args[] = $this->redisKey($key);
+                    $args[] = $payload;
+                }
+
+                $this->executeCommand('MSET', ...$args);
+            }
+
+            return;
+        }
+
+        $commands = [];
+
+        foreach ($payloads as $key => $payload) {
+            $redisKey = $this->redisKey($key);
+            $expiresAt = $entries[$key]->expiresAt;
+
+            if ($expiresAt === null) {
+                $commands[] = ['SET', $redisKey, $payload];
+                continue;
+            }
+
+            $ttl = max(1, (int) ceil(($expiresAt - $now) * 1000));
+            $commands[] = ['SET', $redisKey, $payload, 'PX', $ttl];
+        }
+
+        foreach (array_chunk($commands, self::BATCH_SIZE) as $chunk) {
+            $this->executePipeline($chunk);
+        }
+    }
+
     public function delete(string $key): bool
     {
         $redisKey = $this->redisKey($key);
         $result = $this->executeCommand('DEL', $redisKey);
 
         return is_int($result) ? $result > 0 : (is_numeric($result) && (int) $result > 0);
+    }
+
+    /**
+     * @param list<string> $keys
+     */
+    public function deleteMany(array $keys): bool
+    {
+        if ($keys === []) {
+            return true;
+        }
+
+        $redisKeys = [];
+
+        foreach ($keys as $key) {
+            $redisKeys[] = $this->redisKey($key);
+        }
+
+        $deleted = $this->deleteRedisKeys($redisKeys);
+
+        return $deleted === count($keys);
     }
 
     public function clear(): bool
@@ -113,9 +273,7 @@ final class RedisStore implements StoreInterface
             }
 
             if ($keys !== []) {
-                foreach (array_chunk($keys, self::SCAN_COUNT) as $chunk) {
-                    $this->executeCommand('DEL', ...$chunk);
-                }
+                $this->deleteRedisKeys($keys);
             }
 
             $iterations++;
@@ -134,6 +292,71 @@ final class RedisStore implements StoreInterface
         $result = $this->executeCommand('EXISTS', $redisKey);
 
         return is_int($result) ? $result > 0 : (is_numeric($result) && (int) $result > 0);
+    }
+
+    private function decodeEntry(string $raw): ?CacheEntry
+    {
+        $decoded = $this->serializer->decode($raw);
+
+        if (!$decoded['valid']) {
+            return null;
+        }
+
+        return new CacheEntry($decoded['value'], null);
+    }
+
+    private function encodeValue(mixed $value): string
+    {
+        try {
+            return $this->serializer->encode($value);
+        } catch (CacheException $error) {
+            throw new RedisStoreException($error->getMessage(), 0, $error);
+        } catch (\Throwable $error) {
+            throw new RedisStoreException('Unable to serialize cache value', 0, $error);
+        }
+    }
+
+    /**
+     * @param list<string> $redisKeys
+     */
+    private function deleteRedisKeys(array $redisKeys): int
+    {
+        $deleted = 0;
+
+        foreach (array_chunk($redisKeys, self::BATCH_SIZE) as $chunk) {
+            $result = $this->executeCommand('DEL', ...$chunk);
+
+            if (is_int($result)) {
+                $deleted += $result;
+            } elseif (is_numeric($result)) {
+                $deleted += (int) $result;
+            }
+        }
+
+        return $deleted;
+    }
+
+    /**
+     * @param list<list<mixed>> $commands
+     * @return list<mixed>
+     */
+    private function executePipeline(array $commands): array
+    {
+        try {
+            $results = $this->redis->pipeline($commands);
+        } catch (RedisStoreException $error) {
+            throw $error;
+        } catch (\Throwable $error) {
+            throw new RedisStoreException('Redis operation failed: ' . $error->getMessage(), 0, $error);
+        }
+
+        foreach ($results as $result) {
+            if ($result instanceof \Throwable) {
+                throw new RedisStoreException('Redis operation failed: ' . $result->getMessage(), 0, $result);
+            }
+        }
+
+        return $results;
     }
 
     private function redisKey(string $key): string

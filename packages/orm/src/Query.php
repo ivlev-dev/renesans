@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Renesans\Orm;
 
+use Closure;
 use Renesans\Orm\Internal\TypeConverter;
 use Renesans\Orm\Metadata\ClassMetadata;
 
@@ -11,6 +12,8 @@ final class Query
 {
     /**
      * @param list<mixed> $parameters
+     * @param (Closure(): int)|null $countProvider
+     * @param (Closure(int, int): array{0: string, 1: list<mixed>, 2: bool})|null $pageProvider
      */
     public function __construct(
         private readonly EntityManager $entityManager,
@@ -18,6 +21,8 @@ final class Query
         private readonly string $sql,
         private readonly array $parameters = [],
         private readonly bool $entitySelect = true,
+        private readonly ?Closure $countProvider = null,
+        private readonly ?Closure $pageProvider = null,
     ) {
     }
 
@@ -47,19 +52,22 @@ final class Query
      */
     public function getResult(): array
     {
-        $rows = $this->entityManager->getConnection()->query($this->sql, $this->parameters)->rows();
+        return $this->executeResult($this->sql, $this->parameters, $this->entitySelect);
+    }
 
-        if (!$this->entitySelect) {
+    /**
+     * @param list<mixed> $parameters
+     * @return array<int, mixed>
+     */
+    private function executeResult(string $sql, array $parameters, bool $entitySelect): array
+    {
+        $rows = $this->entityManager->getConnection()->query($sql, $parameters)->rows();
+
+        if (!$entitySelect) {
             return $rows;
         }
 
-        $entities = [];
-
-        foreach ($rows as $row) {
-            $entities[] = $this->entityManager->hydrateEntity($this->metadata, $row);
-        }
-
-        return $entities;
+        return $this->entityManager->hydrateEntities($this->metadata, $rows);
     }
 
     public function getOneOrNullResult(): ?object
@@ -117,5 +125,40 @@ final class Query
     public function getSingleScalarResult(): mixed
     {
         return $this->entityManager->getConnection()->query($this->sql, $this->parameters)->scalar();
+    }
+
+    /**
+     * @param array<string, mixed> $options maxPerPage, path, query, pageParameter
+     */
+    public function paginate(
+        int $page = 1,
+        int $perPage = Paginator::DEFAULT_PER_PAGE,
+        array $options = [],
+    ): Paginator {
+        Paginator::validatePagination($page, $perPage, $options);
+
+        if ($this->countProvider !== null) {
+            $total = ($this->countProvider)();
+        } else {
+            $countSql = 'SELECT COUNT(*) FROM (' . $this->sql . ') AS __renesans_count';
+            $total = (int) $this->entityManager->getConnection()
+                ->query($countSql, $this->parameters)
+                ->scalar();
+        }
+
+        if ($total === 0) {
+            $items = [];
+        } elseif ($this->pageProvider !== null) {
+            [$sql, $parameters, $entitySelect] = ($this->pageProvider)($page, $perPage);
+            $items = $this->executeResult($sql, $parameters, $entitySelect);
+        } else {
+            $offset = ($page - 1) * $perPage;
+            $sql = $this->sql
+                . ' LIMIT ' . $perPage
+                . ($offset > 0 ? ' OFFSET ' . $offset : '');
+            $items = $this->executeResult($sql, $this->parameters, $this->entitySelect);
+        }
+
+        return Paginator::fromOptions($items, $total, $page, $perPage, $options);
     }
 }

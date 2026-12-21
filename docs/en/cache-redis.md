@@ -1,0 +1,168 @@
+# Cache and Redis
+
+Renesans has a coroutine RESP3 Redis client (`renesans/redis`) and PSR-6/PSR-16 cache
+(`renesans/cache`) with memory, file and Redis stores. All Redis/cache store operations run inside
+coroutines (beyond coroutine throws `CoroutineRequiredException`).
+
+## Redis client
+
+```php
+<?php
+
+declare(strict_types=1);
+
+use Renesans\EventLoop\Loop;
+use Renesans\Redis\RedisClient;
+use Renesans\Redis\RedisOptions;
+use Renesans\Redis\RedisPoolOptions;
+use function Renesans\Coroutine\async;
+
+$client = new RedisClient(
+    new RedisOptions(
+        host: 'redis',
+        port: 6379,
+        database: 0,
+        connectTimeout: 2.0,
+        commandTimeout: 5.0,
+    ),
+    new RedisPoolOptions(maxConnections: 10, idleTimeout: 60.0, acquireTimeout: 2.0),
+);
+
+async(static function () use ($client): void {
+    $client->set('user:1', 'Alice', 60);
+    $name = $client->get('user:1');
+
+    $client->hset('user:1:profile', ['city' => 'Paris', 'lang' => 'ru']);
+    $profile = $client->hgetall('user:1:profile');
+
+    $results = $client->pipeline([
+        ['SET', 'counter', '1'],
+        ['INCR', 'counter'],
+        ['GET', 'counter'],
+    ]);
+
+    $client->multi(static function ($tx): void {
+        $tx->queue('SET', 'tx:key', '1');
+        $tx->queue('INCR', 'tx:key');
+    });
+
+    $client->subscribe(['events'], static function (string $channel, string $message): bool {
+        return $message !== 'stop';
+    });
+
+    $client->close();
+});
+
+Loop::run();
+```
+
+`RedisOptions` fields: `host`, `port`, `password`, `username`, `database`, `connectTimeout`,
+`commandTimeout`, `clientName`, `maxResponseBytes` (default 64 MiB); `RedisOptions::fromArray()`
+accepts snake_case keys. `RedisPoolOptions`: `maxConnections`, `minConnections` (validated, no
+prewarm), `maxIdle`, `idleTimeout`, `acquireTimeout`.
+
+Helpers: strings/counters (`get`, `set`, `setex`, `del`, `exists`, `expire`, `ttl`, `incr`, `decr`),
+hashes (`hget`, `hset`, `hmget`, `hgetall`, `hdel`), lists (`lpush`, `rpush`, `lpop`, `rpop`,
+`lrange`), sets (`sadd`, `srem`, `smembers`), sorted sets (`zadd`, `zrange`), plus `publish`,
+`eval`, `pipeline`, `multi`, `subscribe`, `command`, `getPool`, `close`.
+
+- Pipeline returns results in order; command errors inside pipeline are returned as
+  `CommandException` elements, not thrown.
+- `multi()` sends `MULTI`/`EXEC`; `DISCARD` is sent on callback exception. Errors during execution
+  are returned as result elements.
+- Handshake: `AUTH` (when credentials given), `HELLO 3` with fallback to RESP2 (warnings recorded in
+  `handshakeWarnings`), `SELECT` for non-zero DB, `CLIENT SETNAME`.
+- Missing connection pool slot waits up to `acquireTimeout`, then `PoolTimeoutException`. Closed or
+  broken connections are removed from the pool on errors.
+
+## PSR-6/PSR-16 cache
+
+```php
+use Renesans\Cache\CacheItemPool;
+use Renesans\Cache\SimpleCache;
+use Renesans\Cache\Store\FileStore;
+use Renesans\Cache\Store\MemoryStore;
+use Renesans\Cache\Store\RedisStore;
+
+$fileStore = new FileStore(__DIR__ . '/var/cache', 'app');
+$simple = new SimpleCache($fileStore);
+$simple->set('user.1', ['name' => 'Alice'], 60);
+$value = $simple->get('user.1');
+
+$pool = new CacheItemPool(new MemoryStore());
+$item = $pool->getItem('stats');
+if (!$item->isHit()) {
+    $item->set(['visits' => 10])->expiresAfter(300);
+    $pool->save($item);
+}
+
+$redisStore = new RedisStore($redisClient, 'app:cache:');
+$redisCache = new SimpleCache($redisStore);
+```
+
+- `SimpleCache` (PSR-16): `get/set/delete/clear/has/getMultiple/setMultiple/deleteMultiple`;
+  `$ttl` is `int` seconds, `DateInterval` or `null`; non-positive TTL deletes the key. PSR-16 keys
+  must be non-empty and must not contain `{ } ( ) / \ @ :`.
+- `CacheItemPool` (PSR-6): `getItem/getItems/hasItem/clear/deleteItem/deleteItems/save/saveDeferred/
+  commit`, plus `getOrSet($key, $factory, $ttl)` with in-process single-flight (concurrent coroutines
+  wait for the first computation). PSR-6 keys allow only `A-Za-z0-9_.`.
+- `TagAwareCacheItemPool` decorator supports `saveWithTags()`, `invalidateTag()`, `invalidateTags()`
+  (tag index updates are read-modify-write; last writer wins).
+- Stores implement `StoreInterface` (`get`, `set`, `delete`, `clear`, `has`); optional
+  `BatchStoreInterface` adds `getMany/setMany/deleteMany`. `MemoryStore` is per process;
+  `FileStore` writes atomically (temp file + `rename`, files `0600`, new dirs `0700`); `RedisStore`
+  stores `serialize()` values under prefixed SHA-256 keys and sets TTL via `SET ... PX`.
+- **Serialization safety:** values are serialized with PHP `serialize()`, but `unserialize()` is
+  given an explicit `allowedClasses` list (default `[]`: only scalars/arrays). Classes/enums must be
+  listed in `allowedClasses`; invalid objects are rejected on save or treated as a miss (and removed)
+  on read.
+
+## Application provider
+
+```php
+use Renesans\Application\Application;
+use Renesans\Cache\CacheServiceProvider;
+use Renesans\Cache\SimpleCache;
+use Renesans\Config\Config;
+use Renesans\Config\Env;
+
+$app = new Application(__DIR__, new Config([
+    'cache' => [
+        'default' => 'files',
+        'prefix' => 'app:',
+        'stores' => [
+            'memory' => ['driver' => 'memory'],
+            'files' => ['driver' => 'file', 'path' => __DIR__ . '/var/cache'],
+            'redis' => [
+                'driver' => 'redis',
+                'connection' => ['host' => 'redis', 'port' => 6379, 'database' => 0],
+            ],
+        ],
+    ],
+]), new Env());
+
+$app->register(new CacheServiceProvider());
+$app->boot();
+$cache = $app->get(SimpleCache::class);
+```
+
+`CacheServiceProvider` registers `StoreInterface`, `CacheItemPoolInterface`, `CacheInterface`,
+`CacheItemPool`, `SimpleCache` and `cache.store.<name>`. `cache.default` must be a key in
+`cache.stores`; `cache.prefix` is the default prefix (`namespace` for file, `prefix` for Redis).
+Redis connection can be a config array, a `redis.connections.<name>` entry, a registered
+`RedisClient`, or the root `redis` section; clients created by the provider are closed on
+`Application::shutdown()`.
+
+## Limitations
+
+- No Redis Cluster/Sentinel/TLS options in `RedisOptions`; single-node TCP only.
+- No automatic reconnect/retry; pool returns/removes connections on errors.
+- `minConnections` is validated but not prewarmed; no idle health checks.
+- File cache has no background GC and is node-local; `FileStore::clear()` only removes its own
+  namespace.
+- `RedisStore::clear()` uses `SCAN` + batch `DEL`, which can be slow on large databases.
+- In-memory stores are process-local; single-flight only works within a process.
+- Cache is not a lock/queue: use Redis locks or `renesans/queue` for distributed coordination.
+
+See also: [Russian Redis guide](../guides/redis.md), [Russian cache guide](../guides/cache.md),
+[Redis and cache overview](../guides/redis-cache.md).

@@ -339,6 +339,19 @@ final class PostgresIntegrationTest extends PostgresTestCase
     }
 
     #[Test]
+    public function reusesPreparedStatementAcrossRepeatedQueries(): void
+    {
+        $this->runCoroutine(function (): void {
+            $connection = $this->connect();
+
+            for ($value = 1; $value <= 3; $value++) {
+                $result = $connection->query('SELECT ?::int AS value', [$value]);
+                self::assertSame([['value' => $value]], $result->rows());
+            }
+        });
+    }
+
+    #[Test]
     public function enforcesRequestTimeoutAndClosesConnection(): void
     {
         $this->runCoroutine(function (): void {

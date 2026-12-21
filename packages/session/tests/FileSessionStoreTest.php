@@ -139,6 +139,44 @@ final class FileSessionStoreTest extends TestCase
     }
 
     #[Test]
+    public function itTouchesMetadataWithoutRewritingPayload(): void
+    {
+        $now = 1000;
+        $directory = $this->newDirectory();
+        $store = new FileSessionStore($directory, $this->clock($now));
+        $id = 'touch-id';
+
+        $store->write($id, ['user' => 42, 'lastActivityAt' => 1000], 60);
+        $path = $directory . DIRECTORY_SEPARATOR . $id . '.session';
+        $before = file_get_contents($path);
+        self::assertIsString($before);
+        $inode = fileinode($path);
+        self::assertIsInt($inode);
+        $payloadBefore = substr($before, SessionCodec::ENVELOPE_HEADER_LENGTH);
+
+        $now = 1100;
+
+        self::assertTrue($store->touch($id, 60, 1100));
+
+        $after = file_get_contents($path);
+        self::assertIsString($after);
+        self::assertSame($inode, fileinode($path));
+        self::assertSame($payloadBefore, substr($after, SessionCodec::ENVELOPE_HEADER_LENGTH));
+        self::assertNotSame(
+            substr($before, 0, SessionCodec::ENVELOPE_HEADER_LENGTH),
+            substr($after, 0, SessionCodec::ENVELOPE_HEADER_LENGTH),
+        );
+        self::assertSame(['user' => 42, 'lastActivityAt' => 1100], $store->read($id));
+
+        $now = 1159;
+        self::assertSame(['user' => 42, 'lastActivityAt' => 1100], $store->read($id));
+
+        $now = 1160;
+        self::assertNull($store->read($id));
+        self::assertFalse($store->touch('missing-id', 60, 1200));
+    }
+
+    #[Test]
     public function itExpiresSessionsByTtl(): void
     {
         $now = 1000;

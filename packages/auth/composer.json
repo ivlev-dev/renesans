@@ -2,8 +2,7 @@
     "name": "renesans/auth",
     "description": "Renesans authentication guards, middleware, remember-me, roles and abilities",
     "type": "library",
-    "license": "proprietary",
-    "version": "0.1.0",
+    "license": "MIT",
     "require": {
         "php": "^8.6",
         "psr/http-message": "^2.0",
@@ -15,7 +14,8 @@
         "renesans/password": "^0.1.0",
         "renesans/redis": "^0.1.0",
         "renesans/session": "^0.1.0",
-        "renesans/webauthn": "^0.1.0"
+        "renesans/webauthn": "^0.1.0",
+        "psr/log": "^3.0"
     },
     "autoload": {
         "psr-4": {

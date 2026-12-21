@@ -155,7 +155,7 @@ final class RoomManager
             return false;
         }
 
-        $this->pruneClosed();
+        $this->pruneRoom($room);
 
         $connectionId = \spl_object_id($connection);
         $resolvedParticipantId = $this->resolveParticipantId($connection, $participantId);
@@ -198,7 +198,11 @@ final class RoomManager
         }
 
         if (!isset($this->rooms[$room]) && \count($this->rooms) >= $this->options->maxRooms) {
-            return false;
+            $this->pruneClosed();
+
+            if (\count($this->rooms) >= $this->options->maxRooms) {
+                return false;
+            }
         }
 
         if (
@@ -292,9 +296,19 @@ final class RoomManager
     public function isMember(WebSocketConnection $connection, string $room): bool
     {
         $this->validateRoomName($room);
-        $this->pruneClosed();
+        $member = $this->rooms[$room][\spl_object_id($connection)] ?? null;
 
-        return isset($this->rooms[$room][\spl_object_id($connection)]);
+        if ($member === null) {
+            return false;
+        }
+
+        if ($member['connection']->isClosed()) {
+            $this->disconnect($member['connection']);
+
+            return false;
+        }
+
+        return true;
     }
 
     /**
@@ -545,6 +559,27 @@ final class RoomManager
         }
 
         return $delivered;
+    }
+
+    private function pruneRoom(string $room): void
+    {
+        $members = $this->rooms[$room] ?? null;
+
+        if ($members === null) {
+            return;
+        }
+
+        $closed = [];
+
+        foreach ($members as $member) {
+            if ($member['connection']->isClosed()) {
+                $closed[] = $member['connection'];
+            }
+        }
+
+        foreach ($closed as $connection) {
+            $this->disconnect($connection);
+        }
     }
 
     private function pruneClosed(): void

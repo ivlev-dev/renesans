@@ -390,8 +390,9 @@ final class Runtime
             $command = $this->workerCommand ?? [];
 
             if ($command !== []) {
-                $executable = \array_shift($command);
-                @\pcntl_exec($executable, $command);
+                $executable = $command[0];
+                unset($command[0]);
+                @\pcntl_exec($executable, \array_values($command));
             }
 
             \fwrite(\STDERR, '[runtime] failed to exec worker command' . \PHP_EOL);

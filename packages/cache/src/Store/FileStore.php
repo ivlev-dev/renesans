@@ -235,7 +235,7 @@ final class FileStore implements BatchStoreInterface
         $path = $this->directory . \DIRECTORY_SEPARATOR . $this->namespaceHash . '_' . $keyHash . $this->extension;
 
         if (count($this->paths) >= self::MAX_CACHED_PATHS) {
-            array_shift($this->paths);
+            unset($this->paths[array_key_first($this->paths)]);
         }
 
         return $this->paths[$key] = $path;

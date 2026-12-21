@@ -121,7 +121,7 @@ final class CronExpression
         $parsed = new self($expression, $timezone);
 
         if (\count(self::$parseCache) >= 128) {
-            \array_shift(self::$parseCache);
+            unset(self::$parseCache[\array_key_first(self::$parseCache)]);
         }
 
         self::$parseCache[$key] = $parsed;
@@ -355,7 +355,7 @@ final class CronExpression
         }
 
         if (\count(self::$timezoneCache) >= 64) {
-            \array_shift(self::$timezoneCache);
+            unset(self::$timezoneCache[\array_key_first(self::$timezoneCache)]);
         }
 
         self::$timezoneCache[$timezone] = $zone;
@@ -365,7 +365,7 @@ final class CronExpression
 
     private static function isWildcardField(string $field): bool
     {
-        return \in_array($field, ['*', '?', '*/1'], true);
+        return $field === '*' || $field === '?' || $field === '*/1';
     }
 
     /**

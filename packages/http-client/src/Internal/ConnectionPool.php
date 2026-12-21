@@ -283,8 +283,14 @@ final class ConnectionPool
             $kept[] = $candidate;
         }
 
-        while (count($kept) >= $maxIdle) {
-            $this->discardConnection(array_shift($kept));
+        $excess = count($kept) - $maxIdle + 1;
+
+        if ($excess > 0) {
+            for ($i = 0; $i < $excess; $i++) {
+                $this->discardConnection($kept[$i]);
+            }
+
+            $kept = array_slice($kept, $excess);
         }
 
         $kept[] = $connection;

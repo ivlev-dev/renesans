@@ -283,9 +283,10 @@ final class Validator
         $hierarchy = [];
         $current = new ReflectionClass($class);
         while ($current !== false) {
-            array_unshift($hierarchy, $current);
+            $hierarchy[] = $current;
             $current = $current->getParentClass();
         }
+        $hierarchy = array_reverse($hierarchy);
 
         $properties = [];
         foreach ($hierarchy as $currentClass) {

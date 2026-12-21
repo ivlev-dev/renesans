@@ -195,8 +195,8 @@ final class HttpClientOptions
             }
 
             $segments = explode(';', $part);
-            $codingSegment = array_shift($segments);
-            $coding = trim($codingSegment, " \t");
+            $coding = trim($segments[0], " \t");
+            unset($segments[0]);
 
             if ($coding === '' || preg_match(self::TOKEN_PATTERN, $coding) !== 1) {
                 throw new InvalidArgumentException('Invalid Accept-Encoding value');

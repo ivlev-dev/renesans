@@ -38,7 +38,10 @@ final class IpAddress
 
         $result = self::normalizeUncached($ip);
 
-        if (strlen($ip) <= 128 && count(self::$normalizeCache) < self::CACHE_LIMIT) {
+        if (strlen($ip) <= 128) {
+            if (count(self::$normalizeCache) >= self::CACHE_LIMIT) {
+                unset(self::$normalizeCache[array_key_first(self::$normalizeCache)]);
+            }
             self::$normalizeCache[$ip] = $result;
         }
 
@@ -53,7 +56,10 @@ final class IpAddress
 
         $result = self::toBinaryUncached($ip);
 
-        if (strlen($ip) <= 128 && count(self::$binaryCache) < self::CACHE_LIMIT) {
+        if (strlen($ip) <= 128) {
+            if (count(self::$binaryCache) >= self::CACHE_LIMIT) {
+                unset(self::$binaryCache[array_key_first(self::$binaryCache)]);
+            }
             self::$binaryCache[$ip] = $result;
         }
 
@@ -84,7 +90,10 @@ final class IpAddress
 
         $result = self::parseNodeUncached($value);
 
-        if (strlen($value) <= 128 && count(self::$nodeCache) < self::CACHE_LIMIT) {
+        if (strlen($value) <= 128) {
+            if (count(self::$nodeCache) >= self::CACHE_LIMIT) {
+                unset(self::$nodeCache[array_key_first(self::$nodeCache)]);
+            }
             self::$nodeCache[$value] = $result;
         }
 
@@ -99,7 +108,10 @@ final class IpAddress
 
         $result = self::normalizeNodeUncached($value);
 
-        if (strlen($value) <= 128 && count(self::$nodeNormalizeCache) < self::CACHE_LIMIT) {
+        if (strlen($value) <= 128) {
+            if (count(self::$nodeNormalizeCache) >= self::CACHE_LIMIT) {
+                unset(self::$nodeNormalizeCache[array_key_first(self::$nodeNormalizeCache)]);
+            }
             self::$nodeNormalizeCache[$value] = $result;
         }
 

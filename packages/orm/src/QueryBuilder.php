@@ -875,7 +875,7 @@ final class QueryBuilder
         $resolved = $this->replaceIdentifiersUncached($sql, $aliases);
 
         if (count($entries) >= self::MAX_CACHED_IDENTIFIER_SQL) {
-            array_shift($entries);
+            unset($entries[array_key_first($entries)]);
         }
 
         $entries[$cacheKey] = $resolved;

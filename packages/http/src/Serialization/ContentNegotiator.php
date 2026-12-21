@@ -161,7 +161,8 @@ final class ContentNegotiator
             }
 
             $segments = \explode(';', $part);
-            $range = \strtolower(\trim((string) \array_shift($segments)));
+            $range = \strtolower(\trim($segments[0]));
+            unset($segments[0]);
 
             if ($range === '') {
                 continue;

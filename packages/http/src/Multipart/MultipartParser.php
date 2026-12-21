@@ -416,7 +416,7 @@ final class MultipartParser
     private static function parseHeaderParameters(string $header): array
     {
         $segments = self::splitHeaderSegments($header);
-        unset($segments[0]);
+        \array_shift($segments);
         $parameters = [];
 
         foreach ($segments as $segment) {
@@ -582,9 +582,9 @@ final class MultipartParser
         }
 
         $base = $segments[0];
-        $count = \count($segments);
+        \array_shift($segments);
 
-        if ($count === 1) {
+        if ($segments === []) {
             $target[$base] = $value;
 
             return;
@@ -594,24 +594,19 @@ final class MultipartParser
             $target[$base] = [];
         }
 
-        self::assignSegments($target[$base], $segments, 1, $count, $value);
+        self::assignSegments($target[$base], $segments, $value);
     }
 
     /**
      * @param array<array-key, mixed> $container
      * @param list<string> $segments
      */
-    private static function assignSegments(
-        array &$container,
-        array $segments,
-        int $offset,
-        int $count,
-        mixed $value,
-    ): void {
-        $segment = $segments[$offset];
-        $next = $offset + 1;
+    private static function assignSegments(array &$container, array $segments, mixed $value): void
+    {
+        $segment = $segments[0];
+        \array_shift($segments);
 
-        if ($next >= $count) {
+        if ($segments === []) {
             if ($segment === '') {
                 $container[] = $value;
             } else {
@@ -624,7 +619,7 @@ final class MultipartParser
         if ($segment === '') {
             $container[] = [];
             $lastKey = \array_key_last($container);
-            self::assignSegments($container[$lastKey], $segments, $next, $count, $value);
+            self::assignSegments($container[$lastKey], $segments, $value);
 
             return;
         }
@@ -633,6 +628,6 @@ final class MultipartParser
             $container[$segment] = [];
         }
 
-        self::assignSegments($container[$segment], $segments, $next, $count, $value);
+        self::assignSegments($container[$segment], $segments, $value);
     }
 }

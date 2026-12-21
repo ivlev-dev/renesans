@@ -51,7 +51,7 @@ final class ErrorRenderer implements ErrorRendererInterface
         foreach (explode(',', $accept) as $item) {
             $parts = explode(';', $item);
             $mediaType = strtolower(trim($parts[0]));
-            unset($parts[0]);
+            array_shift($parts);
 
             if ($mediaType === '') {
                 continue;

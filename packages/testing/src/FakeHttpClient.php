@@ -22,19 +22,14 @@ final class FakeHttpClient implements ClientInterface
     private array $routes = [];
 
     /**
-     * @var \SplQueue<ResponseInterface|callable|string>
+     * @var list<ResponseInterface|callable|string>
      */
-    private \SplQueue $queue;
+    private array $queue = [];
 
     /**
      * @var list<RequestInterface>
      */
     private array $requests = [];
-
-    public function __construct()
-    {
-        $this->queue = new \SplQueue();
-    }
 
     /**
      * @param string|callable(RequestInterface): bool $url
@@ -62,7 +57,7 @@ final class FakeHttpClient implements ClientInterface
      */
     public function queue(ResponseInterface|callable|string $response): self
     {
-        $this->queue->enqueue($response);
+        $this->queue[] = $response;
 
         return $this;
     }
@@ -78,8 +73,8 @@ final class FakeHttpClient implements ClientInterface
         $this->requests[] = $recorded;
         $dispatch = new Request($method, $uri, $headers, new Stream($body), $protocol);
 
-        if (!$this->queue->isEmpty()) {
-            $response = $this->queue->dequeue();
+        if ($this->queue !== []) {
+            $response = array_shift($this->queue);
 
             return $this->resolveResponse($response, $dispatch);
         }
@@ -136,7 +131,7 @@ final class FakeHttpClient implements ClientInterface
 
     public function clearQueue(): self
     {
-        $this->queue = new \SplQueue();
+        $this->queue = [];
 
         return $this;
     }
@@ -144,7 +139,7 @@ final class FakeHttpClient implements ClientInterface
     public function clear(): self
     {
         $this->requests = [];
-        $this->queue = new \SplQueue();
+        $this->queue = [];
 
         return $this;
     }
@@ -152,7 +147,7 @@ final class FakeHttpClient implements ClientInterface
     public function reset(): self
     {
         $this->requests = [];
-        $this->queue = new \SplQueue();
+        $this->queue = [];
         $this->routes = [];
 
         return $this;

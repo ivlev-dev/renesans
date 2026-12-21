@@ -566,7 +566,7 @@ class OidcClient
         }
 
         if (!isset($seen['openid'])) {
-            $result = ['openid', ...$result];
+            array_unshift($result, 'openid');
         }
 
         return $result;

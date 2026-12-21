@@ -376,8 +376,7 @@ final class WebSocketClient
     private static function parseResponseHeaders(string $headerBlock): array
     {
         $lines = \explode("\r\n", $headerBlock);
-        $statusLine = $lines[0];
-        unset($lines[0]);
+        $statusLine = \array_shift($lines);
 
         if (\preg_match('/^HTTP\/(\d+\.\d+)\s+(\d{3})(?:\s+(.*))?$/', $statusLine, $matches) !== 1) {
             throw new HandshakeException('Malformed HTTP status line in handshake response');

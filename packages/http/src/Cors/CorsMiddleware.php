@@ -20,29 +20,8 @@ final class CorsMiddleware implements MiddlewareInterface
 {
     private readonly CorsOptions $options;
 
-    /** @var array<string, true> */
-    private readonly array $exactOrigins;
-
-    /** @var list<string> */
-    private readonly array $originPatterns;
-
-    private readonly bool $allowAnyOrigin;
-
-    /** @var array<string, true> */
-    private readonly array $allowedMethodsSet;
-
-    private readonly bool $allowAnyMethod;
-
-    /** @var array<string, true> */
-    private readonly array $allowedHeadersSet;
-
-    private readonly bool $allowAnyHeader;
-
-    private readonly ?string $allowedMethodsHeader;
-
-    private readonly ?string $allowedHeadersHeader;
-
-    private readonly ?string $exposedHeadersHeader;
+    /** @var list<array{origin: string, regex: string|null}> */
+    private readonly array $originMatchers;
 
     /**
      * @param CorsOptions|array<array-key, mixed> $options
@@ -54,71 +33,30 @@ final class CorsMiddleware implements MiddlewareInterface
         }
 
         $this->options = $options;
-        $exactOrigins = [];
-        $originPatterns = [];
-        $allowAnyOrigin = false;
+        $matchers = [];
 
         foreach ($options->allowedOrigins as $origin) {
             if ($origin === '*') {
-                $allowAnyOrigin = true;
+                $matchers[] = ['origin' => '*', 'regex' => null];
                 continue;
             }
 
             if (!\str_contains($origin, '*')) {
-                $exactOrigins[\strtolower(\rtrim($origin, '/'))] = true;
+                $matchers[] = ['origin' => $origin, 'regex' => null];
                 continue;
             }
 
             $quoted = \preg_quote($origin, '~');
-            $pattern = '~^' . \str_replace('\*', '[^/]+', $quoted) . '$~iD';
+            $pattern = \str_replace('\*', '[^/]+', $quoted);
 
-            if (@\preg_match($pattern, '') === false) {
+            if (@\preg_match('~^' . $pattern . '$~iD', '') === false) {
                 throw new InvalidArgumentException('Invalid CORS origin pattern: ' . $origin);
             }
 
-            $originPatterns[] = $pattern;
+            $matchers[] = ['origin' => $origin, 'regex' => '~^' . $pattern . '$~iD'];
         }
 
-        $this->exactOrigins = $exactOrigins;
-        $this->originPatterns = $originPatterns;
-        $this->allowAnyOrigin = $allowAnyOrigin;
-
-        $methods = [];
-        $allowAnyMethod = false;
-
-        foreach ($options->allowedMethods as $method) {
-            if ($method === '*') {
-                $allowAnyMethod = true;
-                continue;
-            }
-
-            $methods[\strtoupper($method)] = true;
-        }
-
-        $this->allowedMethodsSet = $methods;
-        $this->allowAnyMethod = $allowAnyMethod;
-        $this->allowedMethodsHeader = $allowAnyMethod ? null : \implode(', ', $options->allowedMethods);
-
-        $headers = [];
-        $allowAnyHeader = false;
-
-        foreach ($options->allowedHeaders as $header) {
-            if ($header === '*') {
-                $allowAnyHeader = true;
-                continue;
-            }
-
-            $headers[\strtolower($header)] = true;
-        }
-
-        $this->allowedHeadersSet = $headers;
-        $this->allowAnyHeader = $allowAnyHeader;
-        $this->allowedHeadersHeader = (!$allowAnyHeader && $options->allowedHeaders !== [])
-            ? \implode(', ', $options->allowedHeaders)
-            : null;
-        $this->exposedHeadersHeader = $options->exposedHeaders !== []
-            ? \implode(', ', $options->exposedHeaders)
-            : null;
+        $this->originMatchers = $matchers;
     }
 
     public function process(ServerRequestInterface $request, RequestHandlerInterface $handler): ResponseInterface
@@ -172,20 +110,23 @@ final class CorsMiddleware implements MiddlewareInterface
             $response = $response->withHeader('Access-Control-Allow-Credentials', 'true');
         }
 
-        $allowedMethodsHeader = $this->allowAnyMethod
-            ? $requestedMethod
-            : ($this->allowedMethodsHeader ?? '');
-        $response = $response->withHeader('Access-Control-Allow-Methods', $allowedMethodsHeader);
+        $allowedMethods = \in_array('*', $this->options->allowedMethods, true)
+            ? [$requestedMethod]
+            : $this->options->allowedMethods;
+        $response = $response->withHeader('Access-Control-Allow-Methods', \implode(', ', $allowedMethods));
 
         if ($requestedHeaders !== []) {
             $response = $response->withHeader(
                 'Access-Control-Allow-Headers',
                 $requestedHeadersLine === '' ? \implode(', ', $requestedHeaders) : $requestedHeadersLine,
             );
-        } elseif ($this->allowedHeadersHeader !== null) {
+        } elseif (
+            $this->options->allowedHeaders !== []
+            && !\in_array('*', $this->options->allowedHeaders, true)
+        ) {
             $response = $response->withHeader(
                 'Access-Control-Allow-Headers',
-                $this->allowedHeadersHeader,
+                \implode(', ', $this->options->allowedHeaders),
             );
         }
 
@@ -204,10 +145,10 @@ final class CorsMiddleware implements MiddlewareInterface
             $response = $response->withHeader('Access-Control-Allow-Credentials', 'true');
         }
 
-        if ($this->exposedHeadersHeader !== null) {
+        if ($this->options->exposedHeaders !== []) {
             $response = $response->withHeader(
                 'Access-Control-Expose-Headers',
-                $this->exposedHeadersHeader,
+                \implode(', ', $this->options->exposedHeaders),
             );
         }
 
@@ -216,7 +157,7 @@ final class CorsMiddleware implements MiddlewareInterface
 
     private function allowOriginValue(string $origin): string
     {
-        if (!$this->options->allowCredentials && $this->allowAnyOrigin) {
+        if (!$this->options->allowCredentials && \in_array('*', $this->options->allowedOrigins, true)) {
             return '*';
         }
 
@@ -231,16 +172,16 @@ final class CorsMiddleware implements MiddlewareInterface
 
         $normalized = \strtolower(\rtrim($origin, '/'));
 
-        if (isset($this->exactOrigins[$normalized])) {
-            return true;
-        }
+        foreach ($this->originMatchers as $matcher) {
+            if ($matcher['regex'] !== null) {
+                if (\preg_match($matcher['regex'], $normalized) === 1) {
+                    return true;
+                }
 
-        if ($this->allowAnyOrigin) {
-            return true;
-        }
+                continue;
+            }
 
-        foreach ($this->originPatterns as $pattern) {
-            if (\preg_match($pattern, $normalized) === 1) {
+            if ($matcher['origin'] === '*' || $matcher['origin'] === $normalized) {
                 return true;
             }
         }
@@ -254,7 +195,11 @@ final class CorsMiddleware implements MiddlewareInterface
             return false;
         }
 
-        return $this->allowAnyMethod || isset($this->allowedMethodsSet[$method]);
+        if (\in_array('*', $this->options->allowedMethods, true)) {
+            return true;
+        }
+
+        return \in_array($method, $this->options->allowedMethods, true);
     }
 
     /**
@@ -262,12 +207,16 @@ final class CorsMiddleware implements MiddlewareInterface
      */
     private function areHeadersAllowed(array $requestedHeaders): bool
     {
-        if ($requestedHeaders === [] || $this->allowAnyHeader) {
+        if ($requestedHeaders === []) {
+            return true;
+        }
+
+        if (\in_array('*', $this->options->allowedHeaders, true)) {
             return true;
         }
 
         foreach ($requestedHeaders as $header) {
-            if (!isset($this->allowedHeadersSet[$header])) {
+            if (!\in_array($header, $this->options->allowedHeaders, true)) {
                 return false;
             }
         }

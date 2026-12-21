@@ -26,8 +26,6 @@ final class Histogram implements MetricInterface
 
     private readonly string $header;
 
-    private readonly int $boundsCount;
-
     /**
      * @var array<string, string>
      */
@@ -61,7 +59,6 @@ final class Histogram implements MetricInterface
 
         $leLabels[] = '+Inf';
         $this->leLabels = $leLabels;
-        $this->boundsCount = count($this->bounds);
     }
 
     public function name(): string
@@ -137,12 +134,12 @@ final class Histogram implements MetricInterface
                 'labels' => $this->labels,
                 'sum' => 0.0,
                 'count' => 0,
-                'buckets' => array_fill(0, $this->boundsCount + 1, 0),
+                'buckets' => array_fill(0, count($this->bounds) + 1, 0),
                 'rendered' => MetricValidator::renderLabels($this->labels),
             ];
         }
 
-        $bucket = $this->boundsCount;
+        $bucket = count($this->bounds);
         $index = 0;
 
         foreach ($this->bounds as $bound) {
@@ -194,7 +191,7 @@ final class Histogram implements MetricInterface
                         '',
                         0.0,
                         0,
-                        array_fill(0, $this->boundsCount + 1, 0),
+                        array_fill(0, count($this->bounds) + 1, 0),
                     );
                 }
 

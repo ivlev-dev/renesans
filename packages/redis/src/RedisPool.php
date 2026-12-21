@@ -18,8 +18,8 @@ final class RedisPool
 
     private readonly RedisPoolOptions $poolOptions;
 
-    /** @var \SplDoublyLinkedList<array{connection: RedisConnection, lastUsed: float}> */
-    private \SplDoublyLinkedList $idle;
+    /** @var list<array{connection: RedisConnection, lastUsed: float}> */
+    private array $idle = [];
 
     /** @var array<int, true> */
     private array $live = [];
@@ -42,7 +42,6 @@ final class RedisPool
     ) {
         $this->poolOptions = $poolOptions ?? new RedisPoolOptions();
         $this->loop = $loop ?? (Coroutine::getCurrent()?->getLoop() ?? Loop::get());
-        $this->idle = new \SplDoublyLinkedList();
     }
 
     public function acquire(): RedisConnection
@@ -114,15 +113,15 @@ final class RedisPool
             return;
         }
 
-        if ($this->idle->count() >= $this->poolOptions->maxIdle) {
-            $evicted = $this->idle->shift();
+        if (count($this->idle) >= $this->poolOptions->maxIdle) {
+            $evicted = array_shift($this->idle);
             $this->closeConnection($evicted['connection']);
         }
 
-        $this->idle->push([
+        $this->idle[] = [
             'connection' => $connection,
             'lastUsed' => self::now(),
-        ]);
+        ];
     }
 
     public function withConnection(callable $callback): mixed
@@ -154,7 +153,7 @@ final class RedisPool
     {
         return [
             'created' => $this->created,
-            'idle' => $this->idle->count(),
+            'idle' => count($this->idle),
             'active' => $this->active,
             'waiting' => count($this->waiters),
             'closed' => $this->closed,
@@ -169,7 +168,7 @@ final class RedisPool
 
         $this->closed = true;
         $idle = $this->idle;
-        $this->idle = new \SplDoublyLinkedList();
+        $this->idle = [];
 
         foreach ($idle as $entry) {
             $this->closeConnection($entry['connection']);
@@ -196,15 +195,15 @@ final class RedisPool
 
     private function takeIdle(): ?RedisConnection
     {
-        if ($this->idle->isEmpty()) {
+        if ($this->idle === []) {
             return null;
         }
 
         $now = self::now();
         $idleTimeout = $this->poolOptions->idleTimeout;
 
-        while (!$this->idle->isEmpty()) {
-            $entry = $this->idle->pop();
+        while ($this->idle !== []) {
+            $entry = array_pop($this->idle);
             $connection = $entry['connection'];
 
             if ($connection->isClosed() || $connection->isSubscribed()) {

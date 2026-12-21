@@ -354,10 +354,7 @@ final class ContentSecurityPolicy
             throw new InvalidSecurityHeaderException('Invalid Content-Security-Policy directive name.');
         }
 
-        if (strlen($name) <= 256) {
-            if (count(self::$directiveNameCache) >= self::CACHE_LIMIT) {
-                unset(self::$directiveNameCache[array_key_first(self::$directiveNameCache)]);
-            }
+        if (strlen($name) <= 256 && count(self::$directiveNameCache) < self::CACHE_LIMIT) {
             self::$directiveNameCache[$name] = $normalized;
         }
 
@@ -377,10 +374,7 @@ final class ContentSecurityPolicy
 
             $result = self::normalizeTokenList(self::splitWhitespace($values));
 
-            if (strlen($values) <= 1024) {
-                if (count(self::$valuesCache) >= self::CACHE_LIMIT) {
-                    unset(self::$valuesCache[array_key_first(self::$valuesCache)]);
-                }
+            if (strlen($values) <= 1024 && count(self::$valuesCache) < self::CACHE_LIMIT) {
                 self::$valuesCache[$values] = $result;
             }
 
@@ -432,10 +426,7 @@ final class ContentSecurityPolicy
             $result = $parts;
         }
 
-        if (strlen($value) <= 1024) {
-            if (count(self::$splitCache) >= self::CACHE_LIMIT) {
-                unset(self::$splitCache[array_key_first(self::$splitCache)]);
-            }
+        if (strlen($value) <= 1024 && count(self::$splitCache) < self::CACHE_LIMIT) {
             self::$splitCache[$value] = $result;
         }
 
@@ -450,10 +441,7 @@ final class ContentSecurityPolicy
 
         $result = self::normalizeValueUncached($value);
 
-        if (strlen($value) <= 256) {
-            if (count(self::$valueCache) >= self::CACHE_LIMIT) {
-                unset(self::$valueCache[array_key_first(self::$valueCache)]);
-            }
+        if (strlen($value) <= 256 && count(self::$valueCache) < self::CACHE_LIMIT) {
             self::$valueCache[$value] = $result;
         }
 

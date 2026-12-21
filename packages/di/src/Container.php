@@ -401,11 +401,10 @@ final class Container implements ContainerInterface
                 $errors = $scope !== null ? $this->releaseScope($scope, $inCoroutine) : [];
 
                 if ($errors !== []) {
-                    $first = $errors[0];
-                    $count = count($errors);
+                    $first = array_shift($errors);
 
-                    for ($i = 1; $i < $count; $i++) {
-                        $this->reportError($errors[$i]);
+                    foreach ($errors as $extra) {
+                        $this->reportError($extra);
                     }
 
                     throw $first;

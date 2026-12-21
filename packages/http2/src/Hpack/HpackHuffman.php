@@ -55,9 +55,9 @@ final class HpackHuffman
     private static array $encodeTable = [];
 
     /**
-     * @var \SplFixedArray<int>|null
+     * @var array<int, int>
      */
-    private static ?\SplFixedArray $byteTable = null;
+    private static array $byteTable = [];
 
     /**
      * @var array<int, string>
@@ -134,7 +134,10 @@ final class HpackHuffman
                 return $cached;
             }
         }
-        $table = self::byteTable();
+        if (self::$byteTable === []) {
+            self::init();
+        }
+        $table = self::$byteTable;
         $chars = self::$chars;
         $length = $dataLength;
         $node = 0;
@@ -179,24 +182,6 @@ final class HpackHuffman
         }
 
         return $output;
-    }
-
-    /**
-     * @return \SplFixedArray<int>
-     */
-    private static function byteTable(): \SplFixedArray
-    {
-        if (self::$byteTable === null) {
-            self::init();
-        }
-
-        $table = self::$byteTable;
-
-        if ($table === null) {
-            throw new CompressionException('Unable to initialize Huffman table');
-        }
-
-        return $table;
     }
 
     private static function initEncode(): void
@@ -327,7 +312,7 @@ final class HpackHuffman
                 }
             }
         }
-        self::$byteTable = \SplFixedArray::fromArray($byteTable, false);
+        self::$byteTable = $byteTable;
         $chars = [];
         for ($i = 0; $i < 256; $i++) {
             $chars[$i + 1] = chr($i);

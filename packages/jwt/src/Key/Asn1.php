@@ -107,9 +107,8 @@ final class Asn1
             $numbers[] = (int) $part;
         }
 
-        $first = $numbers[0];
-        $second = $numbers[1];
-        $remaining = \array_slice($numbers, 2);
+        $first = array_shift($numbers);
+        $second = array_shift($numbers);
 
         if ($first > 2 || ($first < 2 && $second > 39)) {
             throw new JwtException('Invalid ASN.1 OID');
@@ -117,7 +116,7 @@ final class Asn1
 
         $content = self::base128($first * 40 + $second);
 
-        foreach ($remaining as $number) {
+        foreach ($numbers as $number) {
             $content .= self::base128($number);
         }
 

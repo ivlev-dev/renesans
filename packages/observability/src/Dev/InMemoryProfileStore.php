@@ -52,7 +52,7 @@ final class InMemoryProfileStore implements ProfileStoreInterface
         ];
 
         while (count($this->profiles) > $this->maxEntries) {
-            unset($this->profiles[array_key_first($this->profiles)]);
+            array_shift($this->profiles);
         }
     }
 

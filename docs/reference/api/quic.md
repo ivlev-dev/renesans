@@ -2104,7 +2104,7 @@ Coroutine/EventLoop server-side entry point for WebTransport over HTTP/2 built o
 
 **Methods**
 
-- `public function __construct(?Renesans\Http2\Settings $localSettings = null, int $maxSessions = 256, int $readChunkSize = 65536, int $maxHeaderBytes = 262144, int $maxHeaderCount = 512, int $maxContinuationFrames = 64, ?callable $connectionFactory = null)`
+- `public function __construct(?Renesans\Http2\Settings $localSettings = null, int $maxSessions = 256, int $readChunkSize = 65536, int $maxHeaderBytes = 262144, int $maxHeaderCount = 512, int $maxContinuationFrames = 64, ?callable $connectionFactory = null, array $extraSettings = [])`
 - `public function adapterFor(Renesans\Server\Connection $connection): ?Renesans\Quic\WebTransport\Http2\Http2WebTransportAdapter` — Returns the adapter attached to a Connection, if any.
 - `public function attach(Renesans\Server\Connection $connection, string $initialData = ''): Renesans\Quic\WebTransport\Http2\Http2WebTransportAdapter` — Creates the transport, HTTP/2 connection and WebTransport adapter for a server Connection without entering the pump loop. Listeners registered on this server are bound to the new adapter; a pending CONNECT request that arrives later is dispatched normally.
 - `public function close(): void` — Gracefully closes all attached connections and active sessions.
@@ -2374,10 +2374,12 @@ HTTP/2 SETTINGS identifiers and error codes used by WebTransport over HTTP/2 (dr
 
 **Methods**
 
+- `public static function defaultInitialLimits(): array` — Initial WebTransport limits advertised by default through HTTP/2 SETTINGS. They match the Http2WebTransportSession defaults.
 - `public static function incomingStreamDataLimits(array $settings, array $init): array` — Maps a WebTransport-Init header dictionary or SETTINGS array (as seen from the endpoint that advertised it) to that endpoint's incoming stream data limits.
 - `public static function isStandardSetting(int $id): bool`
 - `public static function standardSettingIds(): array`
 - `public static function validateValue(int $id, int $value): void`
+- `public static function webTransportClientExtras(array $overrides = []): array`
 - `public static function webTransportServerExtras(array $overrides = []): array`
 
 ## `Renesans\Quic\WebTransport\Http2\WebTransportInit`

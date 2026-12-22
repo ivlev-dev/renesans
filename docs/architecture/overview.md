@@ -114,13 +114,16 @@ sequenceDiagram
   ключевых бенчмарков, а CI проверяет их на свежих quick-отчётах (job `thresholds-check`).
 - **QUIC/HTTP-3:** `renesans/quic` реализует QUIC v1 connection поверх UDP (`renesans/server`),
   TLS 1.3 1-RTT (X25519, ECDSA/Ed25519/RSA-PSS, KeyUpdate, PSK/session tickets, mTLS и
-  опциональный `CertificateValidator` с pathLen/keyUsage/EKU/policies, DNS nameConstraints,
-  CRL и OCSP прямого издателя), Retry, anti-amplification, PTO, flow control, reset/stop streams,
-  `RESET_STREAM_AT`, congestion window (`CongestionController`), CID rotation/PATH_CHALLENGE/
-  migration, минимальный HTTP/3 и WebTransport-h3 draft-17 с flow-control capsules и
-  буферизацией ранних потоков/датаграмм. Нет фактического 0-RTT, ограничения отправки по
-  congestion window/pacing, полного RFC 5280 (прочие name constraints, делегированный OCSP,
-  загрузка CRL/OCSP), QPACK dynamic/Huffman и `WT_*_BLOCKED`.
+  опциональный `CertificateValidator` с pathLen/keyUsage/EKU/policies, name constraints
+  DNS/IP/email/URI/DirName, политики, CRL/delta CRL и OCSP), Retry, anti-amplification, loss detection/PTO, flow control, reset/stop streams,
+  `RESET_STREAM_AT`, congestion window + pacing (`CongestionController`/`Pacer`), CID
+  rotation/PATH_CHALLENGE/migration, HTTP/3 (QPACK dynamic/Huffman, GOAWAY/cancel) и
+  WebTransport-h3 draft-17 с flow-control/blocked capsules, DRAIN/CLOSE, reset propagation и
+  буферизацией ранних потоков/датаграмм. `CertificateValidator` покрывает name constraints
+  (DNS/IP/email/URI/DirName), политики с anyPolicy/mappings/constraints, CRL/delta CRL,
+  direct/delegated OCSP и fetcher-загрузку; поддержан 0-RTT с replay protection. Нет
+  распределённого 0-RTT replay-кэша, OCSP POST-загрузки по умолчанию, HTTP/3 server push/
+  приоритизации и интеграционного теста миграции 4-tuple.
 - **Безопасность по умолчанию.** `renesans/security` добавляет CSP/nonce, HSTS и Permissions
   Policy; `TrustedProxies`/`ClientIpResolver` используются rate-limit и access log; парсеры
   покрываются детерминированными fuzz/conformance-тестами.

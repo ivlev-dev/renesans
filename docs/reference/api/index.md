@@ -3,7 +3,7 @@
 > Сгенерировано `scripts/generate-api-reference.php`. Не редактируйте вручную.
 > Обновить: `php scripts/generate-api-reference.php` (или `make docs-api`).
 
-Публичный API пакетов `renesans/*` (Namespace `Renesans\...`). Внутренние типы (namespace `...\Internal` и PHPDoc `@internal`) исключены. Всего пакетов: **60**, публичных типов: **1430**.
+Публичный API пакетов `renesans/*` (Namespace `Renesans\...`). Внутренние типы (namespace `...\Internal` и PHPDoc `@internal`) исключены. Всего пакетов: **60**, публичных типов: **1436**.
 
 | Пакет | Публичных типов | Страница |
 |-------|----------------:|----------|
@@ -48,7 +48,7 @@
 | `renesans/password` | 9 | [password.md](password.md) |
 | `renesans/qdrant` | 3 | [qdrant.md](qdrant.md) |
 | `renesans/queue` | 41 | [queue.md](queue.md) |
-| `renesans/quic` | 101 | [quic.md](quic.md) |
+| `renesans/quic` | 107 | [quic.md](quic.md) |
 | `renesans/rate-limit` | 18 | [rate-limit.md](rate-limit.md) |
 | `renesans/redis` | 13 | [redis.md](redis.md) |
 | `renesans/reflection` | 11 | [reflection.md](reflection.md) |

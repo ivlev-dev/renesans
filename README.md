@@ -64,12 +64,13 @@ ORM, миграции, очереди, планировщик, полноцен�
   QUIC v1 connection поверх UDP ([`UdpSocket`](packages/server/README.md)): Initial/Handshake/
   1-RTT protection, TLS 1.3 handshake (X25519, ECDSA/Ed25519/RSA-PSS CertificateVerify, KeyUpdate,
   PSK/session tickets, mTLS), CRYPTO/STREAM reassembly, ACK, Version Negotiation, DATAGRAM,
-  Retry/anti-amplification/PTO, flow control, `RESET_STREAM_AT`, congestion window
-  (`CongestionController`), CID rotation и `PATH_CHALLENGE`/migration; минимальный HTTP/3
-  (SETTINGS, HEADERS/DATA, QPACK literal/static) и WebTransport-h3 draft-17 (extended CONNECT,
-  WT_STREAM 0x41, uni 0x54, потоки, HTTP Datagrams, flow-control capsules, буферизация ранних
-  потоков/датаграмм). 0-RTT и часть RFC 5280/WebTransport-механизмов пока не реализованы
-  (подробности — в `packages/quic/README.md`).
+  Retry/anti-amplification/PTO, loss detection, flow control, `RESET_STREAM_AT`, congestion
+  window + pacing (`CongestionController`/`Pacer`), CID rotation и `PATH_CHALLENGE`/migration;
+  HTTP/3 (SETTINGS, HEADERS/DATA, QPACK dynamic/Huffman, GOAWAY/cancel) и WebTransport-h3
+  draft-17 (extended CONNECT, WT_STREAM 0x41, uni 0x54, потоки, HTTP Datagrams,
+  flow-control/blocked capsules, DRAIN/CLOSE, reset propagation, буферизация ранних потоков/
+  датаграмм), 0-RTT с replay protection; часть WebTransport/HTTP3-механизмов пока не
+  реализована (подробности — в `packages/quic/README.md`).
 - **DNS** [`renesans/dns`](packages/dns/README.md): wire-кодек и корутиновый UDP/TCP-клиент с
   положительным/отрицательным кешем TTL, coalescing и переиспользованием сокетов.
 - **WebSocket** [`renesans/websocket`](packages/websocket/README.md): RFC 6455 сервер/клиент,
@@ -949,7 +950,7 @@ php benchmarks/bin/check-thresholds.php --quick
 - **WebSocket:** broadcast/presence в нескольких воркерах требуют shared store/bridge
   (Redis). SSE реализован в `renesans/http` (`Renesans\Http\Sse`), но история событий и
   heartbeat остаются на стороне приложения.
-- **QUIC/HTTP-3/WebTransport:** [`renesans/quic`](packages/quic/README.md) реализует QUIC v1 connection через UDP, TLS 1.3 1-RTT с ECDSA/Ed25519/RSA-PSS, KeyUpdate, PSK/session tickets, mTLS и опциональным `CertificateValidator` (trust store, цепочка, hostname/SAN, pathLen/keyUsage/EKU/policies, DNS nameConstraints, CRL и OCSP прямого издателя), Retry, anti-amplification, PTO, flow control, `RESET_STREAM_AT`, congestion window (`CongestionController`), ротацию CID и `PATH_CHALLENGE`/migration; минимальный HTTP/3 и WebTransport-h3 draft-17 с flow-control capsules и буферизацией ранних потоков/датаграмм. Не реализованы фактический 0-RTT-обмен, ограничение отправки по congestion window/pacing, полный RFC 5280 (остальные name constraints, делегированный OCSP, загрузка CRL/OCSP), `WT_DATA_BLOCKED`/`WT_STREAMS_BLOCKED`, QPACK dynamic/Huffman. Прикладной транспорт по-прежнему TCP/TLS HTTP/1.1 и HTTP/2.
+- **QUIC/HTTP-3/WebTransport:** [`renesans/quic`](packages/quic/README.md) реализует QUIC v1 connection через UDP, TLS 1.3 1-RTT с ECDSA/Ed25519/RSA-PSS, KeyUpdate, PSK/session tickets, 0-RTT с replay protection, mTLS и опциональным `CertificateValidator` (trust store, цепочка, hostname/SAN, pathLen/keyUsage/EKU/policies, name constraints DNS/IP/email/URI/DirName, политики anyPolicy/mappings/constraints, CRL/delta CRL, direct/delegated OCSP и fetcher-загрузка), Retry, anti-amplification, loss detection/PTO, flow control, `RESET_STREAM_AT`, congestion window + pacing (`CongestionController`/`Pacer`), ротацию CID и `PATH_CHALLENGE`/migration; HTTP/3 с QPACK dynamic/Huffman, GOAWAY/cancel и WebTransport-h3 draft-17 с flow-control/blocked capsules, DRAIN/CLOSE, reset propagation и буферизацией ранних потоков/датаграмм. Не реализованы распределённый 0-RTT replay-кэш, OCSP POST-загрузка по умолчанию, HTTP/3 server push/приоритизация, WebTransport over HTTP/2 и интеграционный тест миграции 4-tuple. Прикладной транспорт по-прежнему TCP/TLS HTTP/1.1 и HTTP/2.
 - **Экосистема:** нет GraphQL/gRPC, multi-tenancy, платежей/SMS/push, админ-панели, встроенной
   обработки изображений; есть HTTP-клиенты Qdrant/Manticore без индексатора.
 - **Пакетные границы:** ряд пакетов (`cache`, `logger`, `migrations`, `orm`, `queue`,

@@ -39,12 +39,15 @@ use Renesans\Observability\Metrics\Histogram;
 use Renesans\Orm\Collection\ArrayCollection;
 use Renesans\Orm\Collection\PersistentCollection;
 use Renesans\Quic\Congestion\CongestionController;
+use Renesans\Quic\Congestion\Pacer;
 use Renesans\Quic\ConnectionId;
 use Renesans\Quic\Http3\Capsule;
 use Renesans\Quic\Http3\CapsuleCodec;
 use Renesans\Quic\Http3\Http3Connection;
 use Renesans\Quic\Http3\Http3Setting;
 use Renesans\Quic\Http3\Http3Request;
+use Renesans\Quic\Http3\QPackDecoder;
+use Renesans\Quic\Http3\QPackEncoder;
 use Renesans\Quic\QuicConnection;
 use Renesans\Quic\WebTransport\WebTransportCapsule;
 use Renesans\Quic\WebTransport\WebTransportSession;
@@ -857,6 +860,75 @@ $cases = [
             }
         }, 20, $rounds);
 
+        $zeroStore = new ServerTicketStore();
+        $zeroSeedClient = QuicConnection::client();
+        $zeroSeedServer = QuicConnection::server($pem, $ecKey, $serverParameters, ticketStore: $zeroStore);
+        pumpQuicConnections($zeroSeedClient, $zeroSeedServer, $zeroSeedClient->start());
+        foreach ($zeroSeedServer->issueNewSessionTicket(3600, 0, 4096) as $ticketDatagram) {
+            $zeroSeedClient->receiveDatagram($ticketDatagram);
+        }
+        $zeroTicket = $zeroSeedClient->resumptionTicket();
+
+        if ($zeroTicket === null) {
+            throw new RuntimeException('Failed to obtain resumption ticket for 0-RTT benchmark');
+        }
+
+        stats('quic:zero_rtt_handshake_and_early_data', static function () use ($pem, $ecKey, $serverParameters, $zeroTicket): void {
+            $store = new ServerTicketStore();
+            $store->store($zeroTicket->ticket, $zeroTicket->psk, 3600, $zeroTicket->maxEarlyDataSize);
+            $client = QuicConnection::client(resumptionTicket: $zeroTicket);
+            $server = QuicConnection::server($pem, $ecKey, $serverParameters, ticketStore: $store);
+            $streamResult = null;
+            $datagramResult = null;
+            $server->onStreamData(static function (int $id, string $data, bool $fin) use (&$streamResult): void {
+                $streamResult = [$id, $data, $fin];
+            });
+            $server->onDatagram(static function (string $data) use (&$datagramResult): void {
+                $datagramResult = $data;
+            });
+            $initial = $client->start();
+            $streamId = $client->openBidirectionalStream();
+            $client->writeStream($streamId, 'early', true);
+            $client->sendDatagram('early-dg');
+            $early = $client->flush();
+            $toClient = [];
+
+            foreach ($initial as $datagram) {
+                $toClient = [...$toClient, ...$server->receiveDatagram($datagram)];
+            }
+
+            foreach ($early as $datagram) {
+                $server->receiveDatagram($datagram);
+            }
+
+            for ($round = 0; $round < 50; $round++) {
+                $toServer = [];
+
+                foreach ($toClient as $datagram) {
+                    $toServer = [...$toServer, ...$client->receiveDatagram($datagram)];
+                }
+
+                $toServer = [...$toServer, ...$client->flush()];
+                $toClient = [];
+
+                foreach ($toServer as $datagram) {
+                    $toClient = [...$toClient, ...$server->receiveDatagram($datagram)];
+                }
+
+                $toClient = [...$toClient, ...$server->flush()];
+
+                if ($toClient === [] && $toServer === []) {
+                    break;
+                }
+            }
+
+            if (!$client->isConnected() || !$server->isConnected()
+                || $streamResult !== [0, 'early', true]
+                || $datagramResult !== 'early-dg') {
+                throw new RuntimeException('0-RTT benchmark handshake/early data failed');
+            }
+        }, 30, $rounds);
+
         [$rootPem, $leafPem] = benchCertificateChain();
         $validator = CertificateValidator::fromPem($rootPem);
         $leafMessage = new CertificateMessage([new CertificateEntry(X509::derFromPem($leafPem))]);
@@ -879,6 +951,19 @@ $cases = [
                 throw new RuntimeException('Congestion window rejected a valid packet');
             }
         }, 20000, $rounds);
+
+        $pacer = new Pacer(12_000.0, 1.25, 0.0);
+        $pacerCounter = 0;
+        stats('quic:pacer_token_bucket', static function () use ($pacer, &$pacerCounter): void {
+            $now = 100.0 + $pacerCounter++ * 0.00001;
+
+            if ($pacer->canSend($now, 1000, 1_000_000.0)) {
+                $pacer->onPacketSent(1000);
+            }
+
+            $pacer->onAck(1000);
+            $pacer->delay($now, 1000, 1_000_000.0);
+        }, 50000, $rounds);
 
         $cidClient = QuicConnection::client();
         $cidServer = QuicConnection::server($pem, $ecKey, $serverParameters);
@@ -911,6 +996,58 @@ $cases = [
                 throw new RuntimeException('Path challenge was not validated');
             }
         }, 50, $rounds);
+
+        stats('quic:loss_detection_retransmit_roundtrip', static function () use ($pem, $ecKey, $serverParameters): void {
+            $lossClient = QuicConnection::client();
+            $lossServer = QuicConnection::server($pem, $ecKey, $serverParameters);
+            pumpQuicConnections($lossClient, $lossServer, $lossClient->start());
+            $streamId = $lossClient->openBidirectionalStream();
+            $payload = \str_repeat('L', 4000);
+            $lossClient->writeStream($streamId, $payload, true);
+            $datagrams = $lossClient->flush();
+
+            if (\count($datagrams) < 4) {
+                throw new RuntimeException('Expected four stream packets');
+            }
+
+            $retransmissions = [];
+
+            for ($index = 1; $index < \count($datagrams); $index++) {
+                foreach ($lossServer->receiveDatagram($datagrams[$index]) as $ack) {
+                    $retransmissions = [...$retransmissions, ...$lossClient->receiveDatagram($ack)];
+                }
+            }
+
+            if ($retransmissions === []) {
+                throw new RuntimeException('Lost packet was not retransmitted');
+            }
+
+            foreach ($retransmissions as $datagram) {
+                foreach ($lossServer->receiveDatagram($datagram) as $ack) {
+                    $lossClient->receiveDatagram($ack);
+                }
+            }
+
+            if ($lossServer->receivedStreamData($streamId) !== $payload) {
+                throw new RuntimeException('Retransmitted stream data was not reassembled');
+            }
+        }, 10, $rounds);
+
+        $qpackEncoder = new QPackEncoder(4096, true, 4);
+        $qpackDecoder = new QPackDecoder(4096);
+        $qpackHeaders = [['x-custom', 'www.example.com'], ['content-type', 'application/json']];
+        $qpackStreamId = 0;
+        stats('http3:qpack_dynamic_huffman_roundtrip', static function () use ($qpackEncoder, $qpackDecoder, $qpackHeaders, &$qpackStreamId): void {
+            $qpackStreamId += 4;
+            $block = $qpackEncoder->encode($qpackHeaders, $qpackStreamId);
+            $qpackDecoder->feedEncoderStream($qpackEncoder->takeEncoderInstructions());
+            $decoded = $qpackDecoder->decode($block, $qpackStreamId);
+            $qpackEncoder->feedDecoderStream($qpackDecoder->takeDecoderInstructions());
+
+            if ($decoded !== $qpackHeaders) {
+                throw new RuntimeException('QPACK dynamic/Huffman roundtrip failed');
+            }
+        }, 5000, $rounds);
 
         $capsule = new Capsule(WebTransportCapsule::MAX_DATA, VarInt::encode(1_048_576));
         $capsuleWire = CapsuleCodec::encode($capsule);

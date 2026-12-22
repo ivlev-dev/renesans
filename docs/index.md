@@ -27,15 +27,16 @@ WebDAV, dev-супервизор и production process manager.
 - **QUIC, TLS 1.3, HTTP/3 и WebTransport** — `renesans/quic` поверх `UdpSocket`
   (`renesans/server`): QUIC v1 connection (Initial/Handshake/1-RTT, CRYPTO/STREAM reassembly,
   ACK, DATAGRAM, Version Negotiation, Retry, anti-amplification, PTO, flow control,
-  RESET_STREAM/STOP_SENDING, `RESET_STREAM_AT`, congestion window, CID rotation, PATH_CHALLENGE
-  и миграция), TLS 1.3 1-RTT (X25519, ECDSA/Ed25519/RSA-PSS, KeyUpdate, PSK/session tickets,
-  mTLS, опциональный `CertificateValidator` с pathLen/keyUsage/EKU/policies, DNS
-  nameConstraints, CRL и OCSP прямого издателя), минимальный HTTP/3 (SETTINGS, HEADERS/DATA,
-  QPACK literal/static) и WebTransport-h3 draft-17 (extended CONNECT, потоки 0x41/0x54,
-  HTTP Datagrams, flow-control capsules, буферизация ранних потоков/датаграмм). Не реализованы
-  фактический 0-RTT, ограничение отправки по congestion window/pacing, полный RFC 5280
-  (прочие name constraints, делегированный OCSP, загрузка CRL/OCSP), `WT_*_BLOCKED`,
-  QPACK dynamic/Huffman.
+  RESET_STREAM/STOP_SENDING, `RESET_STREAM_AT`, loss detection/PTO, congestion window + pacing,
+  CID rotation, PATH_CHALLENGE и миграция), TLS 1.3 1-RTT (X25519, ECDSA/Ed25519/RSA-PSS,
+  KeyUpdate, PSK/session tickets, 0-RTT с replay protection, mTLS, опциональный
+  `CertificateValidator` с pathLen/keyUsage/EKU/policies, name constraints DNS/IP/email/URI/
+  DirName, политики anyPolicy/mappings/constraints, CRL/delta CRL, direct/delegated OCSP и
+  fetcher-загрузкой), HTTP/3 (SETTINGS, HEADERS/DATA, QPACK dynamic/Huffman, GOAWAY/cancel) и
+  WebTransport-h3 draft-17 (extended CONNECT, потоки 0x41/0x54, HTTP Datagrams,
+  flow-control/blocked capsules, DRAIN/CLOSE, reset propagation, буферизация ранних потоков/
+  датаграмм). Не реализованы распределённый 0-RTT replay-кэш, OCSP POST-загрузка по
+  умолчанию, HTTP/3 server push/приоритизация и интеграционный тест миграции 4-tuple.
 - **Server-Sent Events** — `Renesans\Http\Sse\SseEvent`/`SseResponse` поверх `StreamingBody`:
   многострочные `data`, `id`/`event`/`retry`, JSON-события, комментарии, `Last-Event-ID`,
   HTTP/1.1 chunked и HTTP/2.

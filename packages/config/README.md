@@ -70,16 +70,16 @@ ENV);
 
 ## Кэш конфигурации
 
-[`ConfigCache`](src/ConfigCache.php) компилирует итоговый массив `Config` в один PHP-файл, чтобы не перечитывать и не исполнять `config/*.php` при каждом запуске:
+[`ConfigCache`](src/ConfigCache.php) компилирует итоговый массив `Config` в JSON-файл данных (не PHP), чтобы не перечитывать и не исполнять `config/*.php` при каждом запуске. Кэш никогда не подключается через `include`/`require`: он читается через `file_get_contents()`/JSON-декодирование, а payload — через `unserialize(..., ['allowed_classes' => false])`.
 
-- `ConfigCache::defaultPath(string $basePath): string` — путь по умолчанию `storage/cache/config.php`.
+- `ConfigCache::defaultPath(string $basePath): string` — путь по умолчанию `storage/cache/config.php` (имя файла сохранено для обратной совместимости, содержимое — JSON, не PHP).
 - `ConfigCache::compile(string $configDirectory, ?Env $env, string $cachePath, ?string $envFile = null): array` — загружает каталог и записывает кэш вместе с хэшами исходников и env-файла.
-- `ConfigCache::store(Config $config, string $cachePath, ?array $sources = null): void` и `ConfigCache::storeCompiled(Config $config, string $cachePath, string $configDirectory, ?string $envFile = null): void` — атомарная запись (через временный файл и `rename`) с правами каталога `0700` и файла `0600`.
-- `ConfigCache::load(string $cachePath): Config` — загрузка `Config` из кэша; отсутствие/повреждение формата — `ConfigException`.
-- `ConfigCache::loadIfFresh(string $cachePath, string $configDirectory, ?string $envFile = null): ?Config` — загрузка только если не изменились `config/*.php` и env-файл (по умолчанию `.env`/`.env.local` в родительском каталоге `config/`, либо явный `$envFile`); иначе `null`.
+- `ConfigCache::store(Config $config, string $cachePath, ?array $sources = null): void` и `ConfigCache::storeCompiled(Config $config, string $cachePath, string $configDirectory, ?string $envFile = null): void` — атомарная запись (через временный файл и `rename`) JSON-конверта (`format: 2`) с правами каталога `0700` и файла `0600`; каталог/файл проверяются на владельца текущего пользователя и отсутствие доступа group/others.
+- `ConfigCache::load(string $cachePath): Config` — загрузка `Config` из JSON-кэша; отсутствие/повреждение формата, symlink, чужие права (`!= 0600`) или владелец — `ConfigException`.
+- `ConfigCache::loadIfFresh(string $cachePath, string $configDirectory, ?string $envFile = null): ?Config` — загрузка только если кэш валиден (JSON/права/владелец) и не изменились `config/*.php` и env-файл (по умолчанию `.env`/`.env.local` в родительском каталоге `config/`, либо явный `$envFile`); иначе `null`.
 - `ConfigCache::isFresh(string $cachePath, string $configDirectory, ?string $envFile = null): bool`, `exists(string $cachePath): bool`, `clear(string $cachePath): bool` — проверка свежести, наличия и удаление кэша.
 
-Замыкания, ресурсы и любые объекты сериализовать нельзя: `store()`/`compile()` бросают `ConfigException` с путём до проблемного ключа (например, `app.factory`). При загрузке используется `unserialize(..., ['allowed_classes' => false])` и дополнительная проверка отсутствия объектов; payload с объектами отклоняется. Кэш создаётся с правами `0700` (каталог) и `0600` (файл). Изменения `.env`/`.env.local` инвалидируют кэш.
+Замыкания, ресурсы и любые объекты сериализовать нельзя: `store()`/`compile()` бросают `ConfigException` с путём до проблемного ключа (например, `app.factory`). При загрузке payload декодируется через `unserialize(..., ['allowed_classes' => false])` и дополнительную проверку отсутствия объектов. Кэш создаётся с правами `0700` (каталог) и `0600` (файл); при чтении файл-симлинк, файл с правами group/others или владельцем, отличным от текущего пользователя, отклоняется. Старые PHP-кэши формата 1 не исполняются и игнорируются (`load()` — `ConfigException`, `isFresh()` — `false`, `loadIfFresh()` — `null`) — пересоберите кэш. Изменения `.env`/`.env.local` инвалидируют кэш.
 
 ## Интеграция
 

@@ -170,6 +170,13 @@ final class ConfigCacheTest extends TestCase
 
         self::assertSame(0600, fileperms($cachePath) & 0777);
         self::assertSame(0700, fileperms(dirname($cachePath)) & 0777);
+
+        $contents = file_get_contents($cachePath);
+        self::assertIsString($contents);
+        self::assertStringStartsNotWith('<?php', $contents);
+        self::assertStringNotContainsString('<?php', $contents);
+        $decoded = json_decode($contents, true, 512, JSON_THROW_ON_ERROR);
+        self::assertSame(2, $decoded['format']);
     }
 
     #[Test]
@@ -196,14 +203,114 @@ final class ConfigCacheTest extends TestCase
         $directory = $this->createDirectory();
         $cachePath = $directory . '/config.php';
         $payload = base64_encode(serialize(['app' => ['time' => new \DateTimeImmutable('2026-01-01')]]));
-        file_put_contents(
-            $cachePath,
-            "<?php\nreturn ['format' => 1, 'sources' => [], 'payload' => " . var_export($payload, true) . "];\n",
-        );
+        $this->writeCacheFile($cachePath, [
+            'format' => 2,
+            'sources' => [],
+            'payload' => $payload,
+        ]);
 
         $this->expectException(ConfigException::class);
         $this->expectExceptionMessage('disallowed object');
         ConfigCache::load($cachePath);
+    }
+
+    #[Test]
+    public function itRejectsCacheFilesWithInsecurePermissions(): void
+    {
+        $directory = $this->createDirectory();
+        $configDirectory = $directory . '/config';
+        self::assertTrue(mkdir($configDirectory, 0777, true));
+        file_put_contents($configDirectory . '/app.php', "<?php\nreturn ['app' => 'x'];\n");
+        $cachePath = $directory . '/storage/cache/config.php';
+
+        ConfigCache::store(new Config(['app' => ['name' => 'renesans']]), $cachePath, [
+            'app' => hash_file('sha256', $configDirectory . '/app.php') ?: '',
+        ]);
+        chmod($cachePath, 0644);
+        clearstatcache(true, $cachePath);
+
+        try {
+            ConfigCache::load($cachePath);
+            self::fail('Expected insecure permissions rejection');
+        } catch (ConfigException $error) {
+            self::assertStringContainsString('insecure permissions', $error->getMessage());
+        }
+
+        self::assertFalse(ConfigCache::isFresh($cachePath, $configDirectory));
+        self::assertNull(ConfigCache::loadIfFresh($cachePath, $configDirectory));
+
+        chmod($cachePath, 0600);
+        self::assertNotNull(ConfigCache::load($cachePath));
+    }
+
+    #[Test]
+    public function itRejectsSymlinkedCacheFiles(): void
+    {
+        $directory = $this->createDirectory();
+        $realPath = $directory . '/real-cache.data';
+        $linkPath = $directory . '/link-cache.php';
+
+        ConfigCache::store(new Config(['app' => ['name' => 'renesans']]), $realPath);
+        self::assertTrue(symlink($realPath, $linkPath));
+
+        try {
+            ConfigCache::load($linkPath);
+            self::fail('Expected symlink rejection');
+        } catch (ConfigException $error) {
+            self::assertStringContainsString('symbolic link', $error->getMessage());
+        }
+
+        self::assertFalse(ConfigCache::isFresh($linkPath, $directory . '/config'));
+        self::assertNull(ConfigCache::loadIfFresh($linkPath, $directory . '/config'));
+    }
+
+    #[Test]
+    public function itRejectsCacheOwnedByAnotherUser(): void
+    {
+        $uid = function_exists('posix_geteuid') ? posix_geteuid() : getmyuid();
+        self::assertIsInt($uid);
+
+        $method = new \ReflectionMethod(ConfigCache::class, 'assertTrustedCacheStat');
+
+        try {
+            $method->invoke(null, [
+                'mode' => 0100600,
+                'uid' => $uid + 1,
+            ], '/tmp/foreign-config-cache.php');
+            self::fail('Expected foreign owner rejection');
+        } catch (ConfigException $error) {
+            self::assertStringContainsString('not owned by the current user', $error->getMessage());
+        }
+
+        $method->invoke(null, [
+            'mode' => 0100600,
+            'uid' => $uid,
+        ], '/tmp/own-config-cache.php');
+        self::addToAssertionCount(1);
+    }
+
+    #[Test]
+    public function itNeverExecutesPhpPayloadInCacheFile(): void
+    {
+        $directory = $this->createDirectory();
+        $cachePath = $directory . '/config.php';
+        $marker = $directory . '/executed';
+        $php = "<?php\nfile_put_contents("
+            . var_export($marker, true)
+            . ", 'executed');\nreturn ['format' => 2, 'sources' => [], 'payload' => ''];\n";
+        file_put_contents($cachePath, $php);
+        chmod($cachePath, 0600);
+
+        try {
+            ConfigCache::load($cachePath);
+            self::fail('Expected non-JSON cache rejection');
+        } catch (ConfigException $error) {
+            self::assertStringContainsString('corrupted', $error->getMessage());
+        }
+
+        self::assertFileDoesNotExist($marker);
+        self::assertFalse(ConfigCache::isFresh($cachePath, $directory . '/config'));
+        self::assertNull(ConfigCache::loadIfFresh($cachePath, $directory . '/config'));
     }
 
     #[Test]
@@ -242,13 +349,45 @@ final class ConfigCacheTest extends TestCase
     {
         $directory = $this->createDirectory();
         $cachePath = $directory . '/config.php';
-        file_put_contents(
-            $cachePath,
-            "<?php\nreturn ['format' => 1, 'sources' => [], 'payload' => '***invalid***'];\n",
-        );
+        $this->writeCacheFile($cachePath, [
+            'format' => 2,
+            'sources' => [],
+            'payload' => '***invalid***',
+        ]);
 
         $this->expectException(ConfigException::class);
         ConfigCache::load($cachePath);
+    }
+
+    #[Test]
+    public function itIgnoresLegacyPhpCacheAndRebuilds(): void
+    {
+        $directory = $this->createDirectory();
+        $configDirectory = $directory . '/config';
+        self::assertTrue(mkdir($configDirectory, 0777, true));
+        file_put_contents($configDirectory . '/app.php', "<?php\nreturn ['name' => 'legacy'];\n");
+        $cachePath = $directory . '/storage/cache/config.php';
+
+        self::assertTrue(mkdir(dirname($cachePath), 0700, true));
+        file_put_contents(
+            $cachePath,
+            "<?php\nreturn ['format' => 1, 'sources' => [], 'payload' => " . var_export(base64_encode(serialize(['app' => ['name' => 'old']])), true) . "];\n",
+        );
+        chmod($cachePath, 0600);
+
+        self::assertFalse(ConfigCache::isFresh($cachePath, $configDirectory));
+        self::assertNull(ConfigCache::loadIfFresh($cachePath, $configDirectory));
+
+        try {
+            ConfigCache::load($cachePath);
+            self::fail('Expected legacy PHP cache to be rejected');
+        } catch (ConfigException) {
+            self::addToAssertionCount(1);
+        }
+
+        ConfigCache::compile($configDirectory, null, $cachePath);
+        self::assertTrue(ConfigCache::isFresh($cachePath, $configDirectory));
+        self::assertSame('legacy', ConfigCache::loadIfFresh($cachePath, $configDirectory)?->get('app.name'));
     }
 
     #[Test]
@@ -271,6 +410,15 @@ final class ConfigCacheTest extends TestCase
         $this->temporaryPaths[] = $directory;
 
         return $directory;
+    }
+
+    /**
+     * @param array<string, mixed> $envelope
+     */
+    private function writeCacheFile(string $cachePath, array $envelope): void
+    {
+        file_put_contents($cachePath, json_encode($envelope, JSON_THROW_ON_ERROR));
+        chmod($cachePath, 0600);
     }
 
     private function removePath(string $path): void

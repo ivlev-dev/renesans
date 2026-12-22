@@ -15,5 +15,8 @@
         "psr-4": {
             "Renesans\\Config\\Tests\\": "tests/"
         }
+    },
+    "suggest": {
+        "ext-posix": "Используется для проверки владельца кэша/каталога ConfigCache (posix_geteuid); без расширения применяется getmyuid()"
     }
 }

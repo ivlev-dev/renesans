@@ -509,6 +509,7 @@ Base HTTP exception carrying a status code and optional response headers.
 - `public function isRunning(): bool`
 - `public function onPush(?callable $handler): Renesans\Http\HttpServer`
 - `public function onUpgrade(string $protocol, Renesans\Http\UpgradeHandlerInterface|callable $handler): Renesans\Http\HttpServer`
+- `public function onWebTransport(callable $handler): Renesans\Http\HttpServer` — Registers a handler for HTTP/2 connections that should be served by an external HTTP/2 protocol stack such as WebTransport over HTTP/2. When set, every HTTP/2 connection detected by HttpServer (TLS ALPN h2 or a cleartext prior-knowledge connection preface) is handed to this handler along with the Connection and any bytes already buffered after the client connection preface. The handler receives the raw Connection and is expected to pump it (for example Http2WebTransportServer::serve()) until it closes. HTTP/1.1 requests on the same HttpServer continue through the normal request pipeline, and clear-text h2c upgrade requests are not routed to this handler (they keep using the built-in HTTP/2 layer). While this handler is set, ordinary PSR HTTP/2 requests on HTTP/2 connections are not served by the built-in HTTP/2 layer: this is an explicit, connection-level mutually exclusive mode, not simultaneous PSR HTTP/2 and WebTransport multiplexing.
 - `public function reload(?Renesans\Server\TlsOptions $tls = null): void`
 - `public function reloadTlsCertificates(?Renesans\Server\TlsOptions $tls = null): void`
 - `public function serve(): void`

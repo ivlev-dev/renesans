@@ -69,12 +69,19 @@ ORM, миграции, очереди, планировщик, полноцен�
   HTTP/3 (SETTINGS, HEADERS/DATA, QPACK dynamic/Huffman, GOAWAY/cancel) и WebTransport-h3
   draft-17 (extended CONNECT, WT_STREAM 0x41, uni 0x54, потоки, HTTP Datagrams,
   flow-control/blocked capsules, DRAIN/CLOSE, reset propagation, буферизация ранних потоков/
-  датаграмм), а также WebTransport over HTTP/2 адаптер (`Http2WebTransportAdapter` +
-  `Http2Connection` поверх `renesans/http2` и `StreamByteTransport`); 0-RTT с replay
-  protection. Ограничения WebTransport over HTTP/2: потоки — отдельные HTTP/2-потоки с
-  HEADERS-привязкой (не WT_STREAM capsules draft-ietf-webtrans-http2-16), серверные потоки
-  не поддерживаются, приоритеты только сохраняются без планировщика, нужен явный `pump()` на
-  non-blocking транспорте (подробности — в `packages/quic/README.md`).
+  датаграмм), а также WebTransport over HTTP/2 по draft-ietf-webtrans-http2-16
+  (`Http2WebTransportAdapter` + `Http2Connection` на примитивах `renesans/http2`,
+  `StreamByteTransport`/`ServerConnectionByteTransport`, `WebTransportHttp2Settings`/
+  `WebTransportInit`, `WebTransportCapsule` с WT_STREAM/RESET_STREAM/STOP_SENDING/DATAGRAM/
+  flow-control capsules на одном extended CONNECT stream, `Http2WebTransportServer` поверх
+  `Connection`/event loop и хук `HttpServer::onWebTransport()`); 0-RTT с replay protection.
+  Ограничения WebTransport over HTTP/2: draft-16 не финальный RFC (коды ошибок 0xTBD
+  отображены на 0x100..0x102); нет полного HTTP/2 priority scheduler (PRIORITY
+  валидируется/сохраняется); при установленном `HttpServer::onWebTransport()` все h2-
+  соединения сервера уходят в обработчик (обычные PSR HTTP/2 на нём одновременно не
+  обслуживаются, HTTP/1.1 работает); mid-connection обновления стандартных SETTINGS не
+  пересоздают FrameParser/HPACK decoder (WT-лимиты работают). Подробности — в
+  `packages/quic/README.md`.
 - **DNS** [`renesans/dns`](packages/dns/README.md): wire-кодек и корутиновый UDP/TCP-клиент с
   положительным/отрицательным кешем TTL, coalescing и переиспользованием сокетов.
 - **WebSocket** [`renesans/websocket`](packages/websocket/README.md): RFC 6455 сервер/клиент,
@@ -954,7 +961,7 @@ php benchmarks/bin/check-thresholds.php --quick
 - **WebSocket:** broadcast/presence в нескольких воркерах требуют shared store/bridge
   (Redis). SSE реализован в `renesans/http` (`Renesans\Http\Sse`), но история событий и
   heartbeat остаются на стороне приложения.
-- **QUIC/HTTP-3/WebTransport:** [`renesans/quic`](packages/quic/README.md) реализует QUIC v1 connection через UDP, TLS 1.3 1-RTT с ECDSA/Ed25519/RSA-PSS, KeyUpdate, PSK/session tickets, 0-RTT с replay protection, mTLS и опциональным `CertificateValidator` (trust store, цепочка, hostname/SAN, pathLen/keyUsage/EKU/policies, name constraints DNS/IP/email/URI/DirName, политики anyPolicy/mappings/constraints, CRL/delta CRL, direct/delegated OCSP, OCSP POST/AIA-загрузка и TTL-кэш отзыва), Retry, anti-amplification, loss detection/PTO, flow control, `RESET_STREAM_AT`, congestion window + pacing (`CongestionController`/`Pacer`), Retry TTL/peer-binding, Stateless Reset, метрики `QuicMetrics`, ротацию CID и `PATH_CHALLENGE`/migration; HTTP/3 с QPACK dynamic/Huffman, GOAWAY/cancel, server push, RFC 9218 priorities и per-stream priority scheduler в `QuicConnection` (control/ACK первыми, data по urgency 0..7, non-incremental раньше incremental, FIFO и round-robin для incremental, перестроение при смене приоритета, приоритетные ретрансмиссии, HTTP/3 control/QPACK streams с `u=0`), WebTransport-h3 draft-17 с flow-control/blocked capsules, DRAIN/CLOSE, reset propagation и буферизацией ранних потоков/датаграмм, а также WebTransport over HTTP/2 адаптер (`Http2WebTransportAdapter` + `Http2Connection` на примитивах `renesans/http2`, `StreamByteTransport`, extended CONNECT `:protocol webtransport`, DATAGRAM capsules; потоки — отдельные HTTP/2-потоки с HEADERS-привязкой, не wire-совместимо с draft-ietf-webtrans-http2-16; серверные потоки, приоритетный scheduler и событийный адаптер к `Connection` не реализованы, нужен явный `pump()`). Не реализованы готовый сетевой адаптер распределённого 0-RTT replay-кэша (есть callable Redis adapter), OCSP nonce, per-CID reset-токены/rate-limit. Прикладной транспорт по-прежнему TCP/TLS HTTP/1.1 и HTTP/2.
+- **QUIC/HTTP-3/WebTransport:** [`renesans/quic`](packages/quic/README.md) реализует QUIC v1 connection через UDP, TLS 1.3 1-RTT с ECDSA/Ed25519/RSA-PSS, KeyUpdate, PSK/session tickets, 0-RTT с replay protection, mTLS и опциональным `CertificateValidator` (trust store, цепочка, hostname/SAN, pathLen/keyUsage/EKU/policies, name constraints DNS/IP/email/URI/DirName, политики anyPolicy/mappings/constraints, CRL/delta CRL, direct/delegated OCSP, OCSP POST/AIA-загрузка и TTL-кэш отзыва), Retry, anti-amplification, loss detection/PTO, flow control, `RESET_STREAM_AT`, congestion window + pacing (`CongestionController`/`Pacer`), Retry TTL/peer-binding, Stateless Reset, метрики `QuicMetrics`, ротацию CID и `PATH_CHALLENGE`/migration; HTTP/3 с QPACK dynamic/Huffman, GOAWAY/cancel, server push, RFC 9218 priorities и per-stream priority scheduler в `QuicConnection` (control/ACK первыми, data по urgency 0..7, non-incremental раньше incremental, FIFO и round-robin для incremental, перестроение при смене приоритета, приоритетные ретрансмиссии, HTTP/3 control/QPACK streams с `u=0`), WebTransport-h3 draft-17 с flow-control/blocked capsules, DRAIN/CLOSE, reset propagation и буферизацией ранних потоков/датаграмм, а также WebTransport over HTTP/2 по draft-ietf-webtrans-http2-16 (`Http2WebTransportAdapter` + `Http2Connection` на примитивах `renesans/http2`, `StreamByteTransport`/`ServerConnectionByteTransport`, `WebTransportHttp2Settings`/`WebTransportInit`, `WebTransportCapsule` и логические WT-потоки в capsules на одном extended CONNECT stream, `Http2WebTransportServer` поверх `Connection`/event loop и `HttpServer::onWebTransport()`). Ограничения: draft-16 не финальный RFC, коды ошибок `WT_ERROR`/`WT_STREAM_STATE_ERROR`/`WT_FLOW_CONTROL_ERROR` выбраны как 0x100..0x102; нет полного HTTP/2 priority scheduler (PRIORITY валидируется/сохраняется); при `onWebTransport()` h2-соединения HttpServer полностью уходят в обработчик (обычные PSR HTTP/2 одновременно не обслуживаются); mid-connection обновления стандартных SETTINGS не пересоздают FrameParser/HPACK decoder. Не реализованы готовый сетевой адаптер распределённого 0-RTT replay-кэша (есть callable Redis adapter), OCSP nonce, per-CID reset-токены/rate-limit. Прикладной транспорт по-прежнему TCP/TLS HTTP/1.1 и HTTP/2.
 - **Экосистема:** нет GraphQL/gRPC, multi-tenancy, платежей/SMS/push, админ-панели, встроенной
   обработки изображений; есть HTTP-клиенты Qdrant/Manticore без индексатора.
 - **Пакетные границы:** ряд пакетов (`cache`, `logger`, `migrations`, `orm`, `queue`,

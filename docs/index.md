@@ -39,13 +39,18 @@ WebDAV, dev-супервизор и production process manager.
   приоритета, ретрансмиссии с актуальным приоритетом, control/QPACK streams с `u=0`) и
   WebTransport-h3 draft-17 (extended CONNECT, потоки 0x41/0x54, HTTP Datagrams,
   flow-control/blocked capsules, DRAIN/CLOSE, reset propagation, буферизация ранних
-  потоков/датаграмм) и реальный адаптер WebTransport over HTTP/2 (`Http2WebTransportAdapter`
-  + `Http2Connection` на примитивах `renesans/http2`, `StreamByteTransport`, extended CONNECT
-  `:protocol webtransport`, DATAGRAM capsules; потоки — отдельные HTTP/2-потоки с
-  HEADERS-привязкой, не WT_STREAM capsules draft-ietf-webtrans-http2-16; серверные потоки,
-  приоритетный scheduler и событийный адаптер к `Connection` не реализованы, нужен явный
-  `pump()`), подключаемый 0-RTT replay cache, Retry/Stateless Reset hardening, метрики
-  `QuicMetrics` и UDP-тест миграции 4-tuple.
+  потоков/датаграмм) и WebTransport over HTTP/2 по draft-ietf-webtrans-http2-16
+  (`Http2WebTransportAdapter` + `Http2Connection` на примитивах `renesans/http2`,
+  `StreamByteTransport`/`ServerConnectionByteTransport`, `WebTransportHttp2Settings`/
+  `WebTransportInit`, `WebTransportCapsule` и логические WT-потоки в capsules на одном
+  extended CONNECT stream, `Http2WebTransportServer` поверх `Connection`/event loop и
+  `HttpServer::onWebTransport()`), подключаемый 0-RTT replay cache, Retry/Stateless Reset
+  hardening, метрики `QuicMetrics` и UDP-тест миграции 4-tuple.
+  Ограничения WebTransport over HTTP/2: draft-16 не финальный RFC (коды ошибок 0xTBD
+  отображены на 0x100..0x102), нет полного HTTP/2 priority scheduler, при установленном
+  `HttpServer::onWebTransport()` все h2-соединения сервера уходят в обработчик (обычные PSR
+  HTTP/2 одновременно не обслуживаются, HTTP/1.1 работает), mid-connection обновления
+  стандартных SETTINGS не пересоздают FrameParser/HPACK decoder (WT-лимиты работают).
   Не реализованы готовый сетевой адаптер distributed 0-RTT replay cache (есть callable
   Redis adapter), OCSP nonce и per-CID reset-токены/rate-limit.
 - **Server-Sent Events** — `Renesans\Http\Sse\SseEvent`/`SseResponse` поверх `StreamingBody`:

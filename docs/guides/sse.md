@@ -96,6 +96,11 @@ SseEvent::comment('keep-alive');                            // только ко
 - Автоматического heartbeat/хранения истории событий нет: периодические `SseEvent::comment()`
   и буфер последних `id` добавляет приложение.
 - WebTransport/HTTP-3 и WebTransport over HTTP/2 реализованы в
-  [`renesans/quic`](../../packages/quic/README.md) (draft-17 и адаптер на примитивах
-  `renesans/http2`), но прикладной HTTP-сервер по-прежнему поддерживает TCP/TLS с HTTP/1.1 и
-  HTTP/2 (адаптер WebTransport over HTTP/2 не подключён к `HttpServer`).
+  [`renesans/quic`](../../packages/quic/README.md) (draft-17 и draft-16 с capsules на одном
+  extended CONNECT stream). Прикладной HTTP-сервер по-прежнему поддерживает TCP/TLS с
+  HTTP/1.1 и HTTP/2; WebTransport over HTTP/2 подключается к `HttpServer` явным хуком
+  `HttpServer::onWebTransport(callable $handler)`, который получает `Connection` и буфер
+  после прочитанного preface (например для `Http2WebTransportServer::serve($connection,
+  $initialData)`). Без хука поведение `HttpServer` не меняется; при установленном хуке все
+  h2-соединения сервера уходят в обработчик (обычные PSR HTTP/2 одновременно не
+  обслуживаются, HTTP/1.1 и h2c upgrade не затрагиваются).

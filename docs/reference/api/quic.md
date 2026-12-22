@@ -4,7 +4,7 @@
 
 [← API Reference](index.md)
 
-Namespace: `Renesans\Quic`, `Renesans\Quic\Congestion`, `Renesans\Quic\Crypto`, `Renesans\Quic\Frame`, `Renesans\Quic\Http3`, `Renesans\Quic\Observability`, `Renesans\Quic\Packet`, `Renesans\Quic\Tls`, `Renesans\Quic\Transport`, `Renesans\Quic\WebTransport`, `Renesans\Quic\WebTransport\Http2`. Публичных типов: 125.
+Namespace: `Renesans\Quic`, `Renesans\Quic\Congestion`, `Renesans\Quic\Crypto`, `Renesans\Quic\Frame`, `Renesans\Quic\Http3`, `Renesans\Quic\Observability`, `Renesans\Quic\Packet`, `Renesans\Quic\Tls`, `Renesans\Quic\Transport`, `Renesans\Quic\WebTransport`, `Renesans\Quic\WebTransport\Http2`. Публичных типов: 129.
 
 ## `Renesans\Quic\Congestion\CongestionController`
 
@@ -566,7 +566,7 @@ _Публичных членов, объявленных в этом типе, �
 
 **final class** · namespace `Renesans\Quic\Http3`
 
-Incremental capsule decoder for a WebTransport session stream. Handles partial and coalesced capsules and bounds the buffered amount of data declared by an untrusted peer.
+Incremental capsule decoder for a WebTransport session stream. Handles partial and coalesced capsules and bounds the buffered amount of data declared by an untrusted peer. A single push may contain any number of complete capsules; only the incomplete trailing capsule is retained.
 
 **Methods**
 
@@ -574,6 +574,7 @@ Incremental capsule decoder for a WebTransport session stream. Handles partial a
 - `public function bufferedBytes(): int`
 - `public function maxCapsuleSize(): int`
 - `public function push(string $data): array`
+- `public function pushDetailed(string $data): array` — Decodes all complete capsules and returns each capsule together with the number of raw transport bytes it occupied (type + length + value).
 - `public function reset(): void`
 
 ## `Renesans\Quic\Http3\Http3Connection`
@@ -2010,15 +2011,21 @@ Incremental HTTP/2 wire connection built directly on the renesans/http2 frame an
 
 **Methods**
 
-- `public function __construct(Renesans\Quic\WebTransport\Http2\ByteTransport $transport, bool $isServer, ?Renesans\Http2\Settings $localSettings = null, int $maxHeaderBytes = 262144, int $maxHeaderCount = 512, int $maxContinuationFrames = 64)`
+- `public function __construct(Renesans\Quic\WebTransport\Http2\ByteTransport $transport, bool $isServer, ?Renesans\Http2\Settings $localSettings = null, int $maxHeaderBytes = 262144, int $maxHeaderCount = 512, int $maxContinuationFrames = 64, array $extraSettings = [])`
+- `public function ackedLocalExtraSettings(): array` — Latest local extension SETTINGS values that the peer has acknowledged.
+- `public function ackedLocalSetting(int $id): int`
 - `public function close(Renesans\Http2\ErrorCode|int $errorCode = Renesans\Http2\ErrorCode::NO_ERROR, string $debugData = ''): void`
+- `public function endStream(int $streamId): void`
 - `public function failureCode(): ?Renesans\Http2\ErrorCode`
 - `public function failureMessage(): string`
+- `public function hasStream(int $streamId): bool`
 - `public function isClosed(): bool`
 - `public function isClosing(): bool`
 - `public function isFailed(): bool`
 - `public function isHandshakeComplete(): bool`
 - `public function isServer(): bool`
+- `public function localExtraSettings(): array`
+- `public function localSetting(int $id): int`
 - `public function localSettings(): Renesans\Http2\Settings`
 - `public function onClose(callable $listener): Renesans\Quic\WebTransport\Http2\Http2Connection`
 - `public function onData(callable $listener): Renesans\Quic\WebTransport\Http2\Http2Connection` — The listener may return false when it buffered the payload without consuming it; flow-control credit is then withheld until release.
@@ -2027,6 +2034,8 @@ Incremental HTTP/2 wire connection built directly on the renesans/http2 frame an
 - `public function onReset(callable $listener): Renesans\Quic\WebTransport\Http2\Http2Connection`
 - `public function onStreamClosed(callable $listener): Renesans\Quic\WebTransport\Http2\Http2Connection` — Called when a stream leaves the active stream table (fully closed or reset). Buffered application data is not discarded by the connection.
 - `public function openStream(): int`
+- `public function peerExtraSettings(): array`
+- `public function peerSetting(int $id): int`
 - `public function peerSettings(): Renesans\Http2\Settings`
 - `public function priorities(): array`
 - `public function pump(): bool`
@@ -2039,6 +2048,7 @@ Incremental HTTP/2 wire connection built directly on the renesans/http2 frame an
 - `public function stats(): array`
 - `public function streamReceiveWindow(int $streamId): ?int`
 - `public function streamSendWindow(int $streamId): ?int`
+- `public function updateLocalSettings(array $entries): void` — Sends a SETTINGS update containing only the supplied entries and keeps an ACK-ordered snapshot of extension settings for initial session limits.
 
 ## `Renesans\Quic\WebTransport\Http2\Http2TransportException`
 
@@ -2061,28 +2071,24 @@ Error raised for HTTP/2 wire-level violations or unsupported operations.
 
 **final class** · namespace `Renesans\Quic\WebTransport\Http2`
 
-WebTransport-over-HTTP/2 transport adapter backed by a real HTTP/2 wire connection (Http2Connection) over a duplex byte transport. It implements StreamTransport/DatagramTransport for Http2WebTransportSession: the session CONNECT stream is an HTTP/2 extended CONNECT stream, each WebTransport stream is a separate HTTP/2 stream carrying HEADERS identifying its session, and HTTP/2 DATA/RST\_STREAM/GOAWAY/WINDOW\_UPDATE map to stream payload, reset, connection close and flow control. Datagrams use RFC 9297 DATAGRAM capsules carried on the session CONNECT stream.
+WebTransport-over-HTTP/2 adapter following draft-ietf-webtrans-http2-16. Each WebTransport session maps to exactly one bidirectional extended CONNECT HTTP/2 stream. Logical WebTransport streams, datagrams, flow control, resets and session close/drain are all multiplexed as capsules in DATA frames on that single CONNECT stream. No child HTTP/2 streams are opened.
 
 - Реализует: `Renesans\Quic\WebTransport\Http2\DatagramTransport`, `Renesans\Quic\WebTransport\Http2\SessionAwareTransport`, `Renesans\Quic\WebTransport\Http2\StreamTransport`
-
-**Cases / Constants**
-
-- `public const string HEADER_SESSION_ID = 'wt-session-id'`
-- `public const string HEADER_STREAM_TYPE = 'wt-stream-type'`
 
 **Methods**
 
 - `public function __construct(Renesans\Quic\WebTransport\Http2\Http2Connection $connection, int $maxSessions = 256)`
-- `public function acceptSession(int $streamId, array $responseHeaders = [], int $status = 200, int $initialMaxData = 1048576, int $initialMaxStreamsBidi = 100, int $initialMaxStreamsUni = 100): Renesans\Quic\WebTransport\Http2\Http2WebTransportSession`
+- `public function acceptSession(int $streamId, array $responseHeaders = [], int $status = 200, ?int $initialMaxData = null, ?int $initialMaxStreamsBidi = null, ?int $initialMaxStreamsUni = null): Renesans\Quic\WebTransport\Http2\Http2WebTransportSession`
 - `public function bindSession(Renesans\Quic\WebTransport\Http2\Http2WebTransportSession $session): void`
 - `public function connectRequestHeaders(int $streamId): ?array`
 - `public function connection(): Renesans\Quic\WebTransport\Http2\Http2Connection`
+- `public function isConnectStreamClosed(int $sessionId): bool`
 - `public function onConnectRequest(callable $listener): Renesans\Quic\WebTransport\Http2\Http2WebTransportAdapter`
-- `public function openSession(string $authority, string $path, array $headers = [], int $initialMaxData = 1048576, int $initialMaxStreamsBidi = 100, int $initialMaxStreamsUni = 100): Renesans\Quic\WebTransport\Http2\Http2WebTransportSession`
-- `public function openStream(int $sessionId, bool $bidirectional = true): int`
+- `public function openConnectStream(): int`
+- `public function openSession(string $authority, string $path, array $headers = [], ?int $initialMaxData = null, ?int $initialMaxStreamsBidi = null, ?int $initialMaxStreamsUni = null): Renesans\Quic\WebTransport\Http2\Http2WebTransportSession`
 - `public function pump(): bool`
 - `public function rejectSession(int $streamId, int $status = 403, array $headers = []): void` — Rejects an extended CONNECT request with a non-2xx response.
-- `public function releaseStreamCredit(int $streamId, int $bytes): void`
+- `public function releaseStreamCredit(int $sessionId, int $bytes): void`
 - `public function resetStream(int $sessionId, int $streamId, int $errorCode): void`
 - `public function sendData(int $sessionId, int $streamId, string $data, bool $fin = false): void`
 - `public function sendDatagram(int $sessionId, string $payload): void`
@@ -2090,11 +2096,28 @@ WebTransport-over-HTTP/2 transport adapter backed by a real HTTP/2 wire connecti
 - `public function session(int $sessionId): ?Renesans\Quic\WebTransport\Http2\Http2WebTransportSession`
 - `public function sessions(): array`
 
+## `Renesans\Quic\WebTransport\Http2\Http2WebTransportServer`
+
+**final class** · namespace `Renesans\Quic\WebTransport\Http2`
+
+Coroutine/EventLoop server-side entry point for WebTransport over HTTP/2 built on Renesans\\Server\\Connection. Usage with TcpServer: $wt = new Http2WebTransportServer($settings); $wt-&gt;onConnectRequest(function (int $streamId, array $headers, Http2WebTransportAdapter $adapter): void { $session = $adapter-&gt;acceptSession($streamId); $session-&gt;onDatagram(static function (string $payload) use ($session): void { $session-&gt;sendDatagram('echo:' . $payload); }); }); $tcp = new TcpServer('127.0.0.1:0', null, $loop); $tcp-&gt;onConnection(static function (Connection $connection) use ($wt): void { $wt-&gt;serve($connection); }); serve() must run inside a coroutine (TcpServer invokes its onConnection handlers inside Coroutine::createOn()) and blocks cooperatively until the connection is closed or reaches EOF. It can also be attached directly to HttpServer HTTP/2 connections, where the HTTP/2 preface was already consumed by HttpServer and $initialData contains the bytes buffered after it: $http = new HttpServer('127.0.0.1:0'); $http-&gt;onWebTransport(static function (Connection $connection, string $initialData) use ($wt): void { $wt-&gt;serve($connection, $initialData); }); Passing $initialData (even empty) tells serve()/attach() that the client connection preface was already consumed and must be replayed to the HTTP/2 layer; calling serve($connection) without it keeps the raw preamble mode.
+
+**Methods**
+
+- `public function __construct(?Renesans\Http2\Settings $localSettings = null, int $maxSessions = 256, int $readChunkSize = 65536, int $maxHeaderBytes = 262144, int $maxHeaderCount = 512, int $maxContinuationFrames = 64, ?callable $connectionFactory = null)`
+- `public function adapterFor(Renesans\Server\Connection $connection): ?Renesans\Quic\WebTransport\Http2\Http2WebTransportAdapter` — Returns the adapter attached to a Connection, if any.
+- `public function attach(Renesans\Server\Connection $connection, string $initialData = ''): Renesans\Quic\WebTransport\Http2\Http2WebTransportAdapter` — Creates the transport, HTTP/2 connection and WebTransport adapter for a server Connection without entering the pump loop. Listeners registered on this server are bound to the new adapter; a pending CONNECT request that arrives later is dispatched normally.
+- `public function close(): void` — Gracefully closes all attached connections and active sessions.
+- `public function connectionCount(): int` — Number of currently attached connections.
+- `public function onConnectRequest(callable $listener): Renesans\Quic\WebTransport\Http2\Http2WebTransportServer` — Registers a listener for incoming WebTransport extended CONNECT requests. The listener receives the HTTP/2 stream id, the request headers and the adapter that owns the request so it can call acceptSession()/rejectSession(). Two-argument listeners remain compatible at runtime (the third argument is simply ignored by PHP user-defined callables).
+- `public function pump(Renesans\Server\Connection $connection): bool` — Pumps the attached adapter once. Attaches the connection on first use. Inside a coroutine this call suspends until data arrives or the transport reaches EOF/closed state.
+- `public function serve(Renesans\Server\Connection $connection, string $initialData = ''): void` — Attaches the connection and runs its pump loop cooperatively until the HTTP/2 connection or the underlying server connection is closed.
+
 ## `Renesans\Quic\WebTransport\Http2\Http2WebTransportSession`
 
 **final class** · namespace `Renesans\Quic\WebTransport\Http2`
 
-Transport-independent WebTransport-over-HTTP/2 session built on StreamTransport/DatagramTransport primitives. The layer owns capsule framing, extended CONNECT validation, flow control, drain/close semantics and WebTransport stream mapping. A concrete HTTP/2 connection adapter can implement StreamTransport without adding a package dependency on renesans/http2.
+Transport-independent WebTransport-over-HTTP/2 session following draft-ietf-webtrans-http2-16. One HTTP/2 extended CONNECT stream carries all WebTransport capsules: logical streams (QUIC-style stream IDs), datagrams, flow control, resets and session close/drain. Logical WebTransport streams never map to separate HTTP/2 streams.
 
 **Cases / Constants**
 
@@ -2105,6 +2128,8 @@ Transport-independent WebTransport-over-HTTP/2 session built on StreamTransport/
 - `public const string BLOCKED_DATA = 'data'`
 - `public const string BLOCKED_STREAMS_BIDI = 'streams_bidi'`
 - `public const string BLOCKED_STREAMS_UNI = 'streams_uni'`
+- `public const string BLOCKED_STREAM_DATA = 'stream_data'`
+- `public const string HEADER_INIT = 'webtransport-init'`
 - `public const string PROTOCOL = 'webtransport'`
 
 **Properties**
@@ -2114,12 +2139,14 @@ Transport-independent WebTransport-over-HTTP/2 session built on StreamTransport/
 
 **Methods**
 
-- `public function __construct(Renesans\Quic\WebTransport\Http2\StreamTransport $transport, int $sessionId, bool $isServer, int $initialMaxData = 1048576, int $initialMaxStreamsBidi = 100, int $initialMaxStreamsUni = 100, array $connectHeaders = [])`
-- `public function acceptRemoteStream(int $streamId, bool $bidirectional, string $data = '', bool $fin = false): Renesans\Quic\WebTransport\Http2\Http2WebTransportStream`
-- `public static function acceptServer(Renesans\Quic\WebTransport\Http2\StreamTransport $transport, int $sessionId, array $connectHeaders, array $responseHeaders = [], int $status = 200, int $initialMaxData = 1048576, int $initialMaxStreamsBidi = 100, int $initialMaxStreamsUni = 100): Renesans\Quic\WebTransport\Http2\Http2WebTransportSession`
-- `public function assertCanAcceptRemoteStream(int $streamId): void` — Checks whether a remote WebTransport stream can be accepted without mutating the session. Used by adapters to reject streams before sending a successful HTTP/2 response.
+- `public function __construct(Renesans\Quic\WebTransport\Http2\StreamTransport $transport, int $sessionId, bool $isServer, int $initialMaxData = self::DEFAULT_INITIAL_LIMIT, int $initialMaxStreamsBidi = 100, int $initialMaxStreamsUni = 100, array $connectHeaders = [], ?int $initialRecvMaxData = null, ?int $initialRecvMaxStreamsBidi = null, ?int $initialRecvMaxStreamsUni = null, ?int $initialSendStreamDataUni = null, ?int $initialSendStreamDataLocalBidi = null, ?int $initialSendStreamDataRemoteBidi = null, ?int $initialRecvStreamDataUni = null, ?int $initialRecvStreamDataLocalBidi = null, ?int $initialRecvStreamDataRemoteBidi = null)`
+- `public static function acceptServer(Renesans\Quic\WebTransport\Http2\StreamTransport $transport, int $sessionId, array $connectHeaders, array $responseHeaders = [], int $status = 200, ?int $initialMaxData = self::DEFAULT_INITIAL_LIMIT, ?int $initialMaxStreamsBidi = 100, ?int $initialMaxStreamsUni = 100, ?int $recvMaxData = null, ?int $recvMaxStreamsBidi = null, ?int $recvMaxStreamsUni = null, ?int $sendStreamDataUni = null, ?int $sendStreamDataLocalBidi = null, ?int $sendStreamDataRemoteBidi = null, ?int $recvStreamDataUni = null, ?int $recvStreamDataLocalBidi = null, ?int $recvStreamDataRemoteBidi = null): Renesans\Quic\WebTransport\Http2\Http2WebTransportSession`
+- `public function applyReceiveLimits(int $maxData, int $maxStreamsBidi, int $maxStreamsUni, int $streamDataUni, int $streamDataLocalBidi, int $streamDataRemoteBidi): void` — Applies the final initial receive limits computed by the adapter from local SETTINGS acknowledged before the accepting response was sent and the local WebTransport-Init header.
+- `public function assertApplicationErrorCode(int $errorCode): void`
+- `public function assertCanSendStreamData(Renesans\Quic\WebTransport\Http2\Http2WebTransportStream $stream, int $length): void`
 - `public function beforeSendData(int $length): void`
 - `public function blockedDataLimit(): ?int`
+- `public function blockedStreamDataLimit(int $streamId): ?int`
 - `public function blockedStreamsBidiLimit(): ?int`
 - `public function blockedStreamsLimit(bool $bidirectional): ?int`
 - `public function blockedStreamsUniLimit(): ?int`
@@ -2132,20 +2159,20 @@ Transport-independent WebTransport-over-HTTP/2 session built on StreamTransport/
 - `public function drainErrorCode(): ?int`
 - `public function drainReason(): string`
 - `public function grantMaxData(int $maxData): void`
+- `public function grantMaxStreamData(int $streamId, int $maxStreamData): void`
 - `public function grantMaxStreams(bool $bidirectional, int $maxStreams): void`
 - `public function handleCapsule(Renesans\Quic\Http3\Capsule $capsule): void`
-- `public function handleChildStreamClosed(int $streamId): void` — Called when the underlying HTTP/2 child stream left the connection's active stream table (fully closed or reset).
 - `public function handleResponseHeaders(array $headers): void`
-- `public function handleStreamReset(int $streamId, int $errorCode, int $reliableSize = 0): void`
 - `public function isClosed(): bool`
 - `public function isClosedByPeer(): bool`
 - `public function isDraining(): bool`
 - `public function isEstablished(): bool`
+- `public function isRejected(): bool`
 - `public static function isWebTransportConnect(array $headers): bool`
 - `public function lastConnectHeaders(): array`
 - `public function markEstablished(): void`
 - `public function markRejected(): void`
-- `public function markRemoteClosed(?int $errorCode = null, string $reason = ''): void`
+- `public function markRemoteClosed(?int $errorCode = null, string $reason = '', bool $sendEndStream = true): void`
 - `public function markRemoteDraining(?int $errorCode = null, string $reason = ''): void`
 - `public function onBlocked(callable $callback): Renesans\Quic\WebTransport\Http2\Http2WebTransportSession`
 - `public function onClosed(callable $callback): Renesans\Quic\WebTransport\Http2\Http2WebTransportSession`
@@ -2154,23 +2181,36 @@ Transport-independent WebTransport-over-HTTP/2 session built on StreamTransport/
 - `public function onEstablished(callable $callback): Renesans\Quic\WebTransport\Http2\Http2WebTransportSession`
 - `public function onStream(callable $callback): Renesans\Quic\WebTransport\Http2\Http2WebTransportSession`
 - `public function openBidirectionalStream(): Renesans\Quic\WebTransport\Http2\Http2WebTransportStream`
-- `public static function openClient(Renesans\Quic\WebTransport\Http2\StreamTransport $transport, string $authority, string $path, array $headers = [], int $initialMaxData = 1048576, int $initialMaxStreamsBidi = 100, int $initialMaxStreamsUni = 100, ?int $sessionId = null): Renesans\Quic\WebTransport\Http2\Http2WebTransportSession`
+- `public static function openClient(Renesans\Quic\WebTransport\Http2\StreamTransport $transport, string $authority, string $path, array $headers = [], ?int $initialMaxData = self::DEFAULT_INITIAL_LIMIT, ?int $initialMaxStreamsBidi = 100, ?int $initialMaxStreamsUni = 100, ?int $sessionId = null, ?int $recvMaxData = null, ?int $recvMaxStreamsBidi = null, ?int $recvMaxStreamsUni = null, ?int $sendStreamDataUni = null, ?int $sendStreamDataLocalBidi = null, ?int $sendStreamDataRemoteBidi = null, ?int $recvStreamDataUni = null, ?int $recvStreamDataLocalBidi = null, ?int $recvStreamDataRemoteBidi = null): Renesans\Quic\WebTransport\Http2\Http2WebTransportSession`
 - `public function openUnidirectionalStream(): Renesans\Quic\WebTransport\Http2\Http2WebTransportStream`
-- `public function receiveCapsuleData(string $data): void` — Decodes a chunk of coalesced/partial session-stream capsules.
-- `public function receiveStreamData(int $streamId, string $data, bool $fin): bool`
+- `public function protocolErrorCode(): ?int`
+- `public function receiveCapsuleData(string $data): int` — Decodes a chunk of coalesced/partial capsules carried in HTTP/2 DATA frames and returns how many bytes of this chunk were consumed synchronously (and can therefore get HTTP/2 flow-control credit now).
+- `public function receiveMaxData(): int`
+- `public function receiveMaxStreams(bool $bidirectional): int`
 - `public function receivedStream(int $streamId): ?Renesans\Quic\WebTransport\Http2\Http2WebTransportStream`
-- `public function releaseStreamCredit(int $streamId, int $bytes): void`
+- `public function recordSentStreamData(int $length): void`
+- `public function releaseTransportCredit(int $bytes): void`
+- `public function removeStreamIfClosed(Renesans\Quic\WebTransport\Http2\Http2WebTransportStream $stream): void`
 - `public function resetStream(int $streamId, int $errorCode = 0, int $reliableSize = 0): void`
 - `public function sendDataBlocked(?int $limit = null): void`
 - `public function sendDatagram(string $payload): void`
 - `public function sendMaxData(): int`
+- `public function sendMaxStreamData(bool $unidirectional, bool $localBidi): int`
+- `public function sendMaxStreams(bool $bidirectional): int`
+- `public function sendResetStreamCapsule(int $streamId, int $errorCode, int $reliableSize): void`
+- `public function sendStopSendingCapsule(int $streamId, int $errorCode): void`
 - `public function sendStreamData(int $streamId, string $data, bool $fin = false): void`
+- `public function sendStreamDataBlocked(int $streamId, ?int $limit = null): void`
+- `public function sendStreamDataCapsules(int $streamId, string $data, bool $fin = false): void`
+- `public function sendStreamFinCapsule(int $streamId): void`
 - `public function sendStreamsBlocked(bool $bidirectional, ?int $limit = null): void`
 - `public static function validateConnectHeaders(array $headers): void`
 
 ## `Renesans\Quic\WebTransport\Http2\Http2WebTransportStream`
 
 **final class** · namespace `Renesans\Quic\WebTransport\Http2`
+
+Logical WebTransport stream multiplexed inside WT\_STREAM capsules on a single HTTP/2 CONNECT stream (draft-ietf-webtrans-http2-16).
 
 **Cases / Constants**
 
@@ -2179,25 +2219,49 @@ Transport-independent WebTransport-over-HTTP/2 session built on StreamTransport/
 
 **Properties**
 
+- `public readonly bool $bidirectional`
+- `public readonly bool $localInitiated`
 - `public readonly int $sessionId`
 - `public readonly int $streamId`
 
 **Methods**
 
-- `public function __construct(Renesans\Quic\WebTransport\Http2\Http2WebTransportSession $session, int $streamId, int $sessionId, bool $canRead, bool $canWrite)`
+- `public function __construct(Renesans\Quic\WebTransport\Http2\Http2WebTransportSession $session, int $streamId, int $sessionId, bool $canRead, bool $canWrite, bool $localInitiated, bool $bidirectional, int $sendMaxStreamData, int $recvMaxStreamData)`
+- `public function applyInitialReceiveLimit(int $limit): void`
+- `public function blockedSendLimit(): ?int`
 - `public function canRead(): bool`
 - `public function canWrite(): bool`
 - `public function finish(): void`
+- `public function grantReceiveLimit(int $maximumStreamData): void`
+- `public function hasReceivedStopSending(): bool`
+- `public function hasSentStopSending(): bool`
 - `public function id(): int`
+- `public function increaseSendLimit(int $maximumStreamData): void`
+- `public function isBidirectional(): bool`
+- `public function isClosed(): bool`
+- `public function isLocalInitiated(): bool`
+- `public function isLocalReset(): bool`
+- `public function isLocalSendClosed(): bool`
 - `public function isRemoteFinished(): bool`
+- `public function isRemoteReset(): bool`
+- `public function isRemoteSendClosed(): bool`
+- `public function isRemovedFromSession(): bool`
 - `public function isReset(): bool`
-- `public function markReset(int $errorCode, int $reliableSize = 0): void`
+- `public function markRemoteReset(int $errorCode, int $reliableSize): void`
+- `public function markStopSendingReceived(int $errorCode): void`
+- `public function notifySessionStreamClosed(): void`
 - `public function onData(callable $callback): Renesans\Quic\WebTransport\Http2\Http2WebTransportStream`
 - `public function onReset(callable $callback): Renesans\Quic\WebTransport\Http2\Http2WebTransportStream`
-- `public function receive(string $data, bool $fin): bool`
+- `public function receive(string $data, bool $fin, int $creditBytes = 0): bool`
+- `public function receiveMaxStreamData(): int`
+- `public function receivedDataBytes(): int`
+- `public function recordBlockedSendLimit(int $limit): void`
 - `public function reset(int $errorCode = 0): void`
 - `public function resetErrorCode(): ?int`
 - `public function resetReliableSize(): ?int`
+- `public function sendMaxStreamData(): int`
+- `public function sentDataBytes(): int`
+- `public function stopSending(int $errorCode = 0): void`
 - `public function write(string $data, bool $fin = false): void`
 
 ## `Renesans\Quic\WebTransport\Http2\InMemoryStreamTransport`
@@ -2212,17 +2276,36 @@ In-memory StreamTransport/DatagramTransport used to exercise the WebTransport-ov
 
 - `public function __construct(int $firstStreamId = 1)`
 - `public function clearSent(): void`
+- `public function isConnectStreamClosed(int $sessionId): bool`
 - `public function onData(callable $listener): Renesans\Quic\WebTransport\Http2\InMemoryStreamTransport`
 - `public function onDatagram(callable $listener): Renesans\Quic\WebTransport\Http2\InMemoryStreamTransport`
 - `public function onHeaders(callable $listener): Renesans\Quic\WebTransport\Http2\InMemoryStreamTransport`
-- `public function onOpenStream(callable $listener): Renesans\Quic\WebTransport\Http2\InMemoryStreamTransport`
 - `public function onReset(callable $listener): Renesans\Quic\WebTransport\Http2\InMemoryStreamTransport`
-- `public function openStream(int $sessionId, bool $bidirectional = true): int`
+- `public function openConnectStream(): int`
+- `public function releaseStreamCredit(int $sessionId, int $bytes): void`
+- `public function releasedCredit(): array`
 - `public function resetStream(int $sessionId, int $streamId, int $errorCode): void`
 - `public function sendData(int $sessionId, int $streamId, string $data, bool $fin = false): void`
 - `public function sendDatagram(int $sessionId, string $payload): void`
 - `public function sendHeaders(int $streamId, array $headers, bool $endStream = false): void`
 - `public function sent(): array`
+
+## `Renesans\Quic\WebTransport\Http2\ServerConnectionByteTransport`
+
+**final class** · namespace `Renesans\Quic\WebTransport\Http2`
+
+Coroutine-aware ByteTransport backed by Renesans\\Server\\Connection. read() cooperatively suspends the current coroutine inside Connection::read() until data arrives, the peer reaches EOF or the connection is closed. No additional EventLoop watcher is registered on the underlying stream: Connection already owns the readable watcher, so this transport never busy-loops and never competes with the server loop. Must be pumped from inside a coroutine (for example a TcpServer onConnection handler), because Connection::read() requires a coroutine context to suspend.
+
+- Реализует: `Renesans\Quic\WebTransport\Http2\ByteTransport`
+
+**Methods**
+
+- `public function __construct(Renesans\Server\Connection $connection, int $readChunkSize = 65536, string $initialData = '')`
+- `public function close(): void`
+- `public function isClosed(): bool`
+- `public function isEof(): bool`
+- `public function read(): string`
+- `public function write(string $data): int`
 
 ## `Renesans\Quic\WebTransport\Http2\SessionAwareTransport`
 
@@ -2255,14 +2338,60 @@ Non-blocking ByteTransport over a PHP stream resource (TCP loopback, stream\_soc
 
 **interface** · namespace `Renesans\Quic\WebTransport\Http2`
 
-Transport-independent stream primitive for WebTransport over HTTP/2.
+Transport-independent HTTP/2 stream primitive for WebTransport sessions. A session owns exactly one HTTP/2 CONNECT stream; all WebTransport streams are multiplexed as capsules carried in DATA frames on that stream.
 
 **Methods**
 
-- `public function openStream(int $sessionId, bool $bidirectional = true): int`
+- `public function isConnectStreamClosed(int $sessionId): bool`
+- `public function openConnectStream(): int`
+- `public function releaseStreamCredit(int $sessionId, int $bytes): void`
 - `public function resetStream(int $sessionId, int $streamId, int $errorCode): void`
 - `public function sendData(int $sessionId, int $streamId, string $data, bool $fin = false): void`
 - `public function sendHeaders(int $streamId, array $headers, bool $endStream = false): void`
+
+## `Renesans\Quic\WebTransport\Http2\WebTransportHttp2Settings`
+
+**final class** · namespace `Renesans\Quic\WebTransport\Http2`
+
+HTTP/2 SETTINGS identifiers and error codes used by WebTransport over HTTP/2 (draft-ietf-webtrans-http2-16).
+
+**Cases / Constants**
+
+- `public const int ENABLE_CONNECT_PROTOCOL = 8`
+- `public const int MAX_ERROR_CODE = 4294967295`
+- `public const int MAX_STREAM_COUNT = 1152921504606846976`
+- `public const int MAX_VARINT = 4611686018427387903`
+- `public const int WT_ENABLED = 11111`
+- `public const int WT_ERROR = 256` — Draft-16 leaves the WebTransport HTTP/2 error codes as 0xTBD. These explicit values are used for RST\_STREAM of a failing CONNECT stream.
+- `public const int WT_FLOW_CONTROL_ERROR = 258`
+- `public const int WT_INITIAL_MAX_DATA = 11105`
+- `public const int WT_INITIAL_MAX_STREAMS_BIDI = 11109`
+- `public const int WT_INITIAL_MAX_STREAMS_UNI = 11108`
+- `public const int WT_INITIAL_MAX_STREAM_DATA_BIDI_LOCAL = 11107`
+- `public const int WT_INITIAL_MAX_STREAM_DATA_BIDI_REMOTE = 11110`
+- `public const int WT_INITIAL_MAX_STREAM_DATA_UNI = 11106`
+- `public const int WT_STREAM_STATE_ERROR = 257`
+
+**Methods**
+
+- `public static function incomingStreamDataLimits(array $settings, array $init): array` — Maps a WebTransport-Init header dictionary or SETTINGS array (as seen from the endpoint that advertised it) to that endpoint's incoming stream data limits.
+- `public static function isStandardSetting(int $id): bool`
+- `public static function standardSettingIds(): array`
+- `public static function validateValue(int $id, int $value): void`
+- `public static function webTransportServerExtras(array $overrides = []): array`
+
+## `Renesans\Quic\WebTransport\Http2\WebTransportInit`
+
+**final class** · namespace `Renesans\Quic\WebTransport\Http2`
+
+Parser and encoder for the WebTransport-Init Structured Field Dictionary (RFC 9651) defined by draft-ietf-webtrans-http2-16 section 4.3.2.
+
+**Methods**
+
+- `public static function appendHeader(array $headers, array $limits): array`
+- `public static function encode(array $limits): string`
+- `public static function fromHeaders(array $headers): array`
+- `public static function parse(string $value): array`
 
 ## `Renesans\Quic\WebTransport\WebTransportCapsule`
 
@@ -2277,8 +2406,15 @@ Transport-independent stream primitive for WebTransport over HTTP/2.
 - `public const int MAX_DATA = 420171069`
 - `public const int MAX_STREAMS_BIDI = 420171071`
 - `public const int MAX_STREAMS_UNI = 420171072`
+- `public const int MAX_STREAM_DATA = 420171070`
+- `public const int PADDING = 420171064`
+- `public const int RESET_STREAM = 420171065`
+- `public const int STOP_SENDING = 420171066`
+- `public const int STREAM = 420171068`
 - `public const int STREAMS_BLOCKED_BIDI = 420171075`
 - `public const int STREAMS_BLOCKED_UNI = 420171076`
+- `public const int STREAM_DATA_BLOCKED = 420171074`
+- `public const int STREAM_FIN = 420171067`
 
 ## `Renesans\Quic\WebTransport\WebTransportSession`
 

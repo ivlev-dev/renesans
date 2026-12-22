@@ -1,16 +1,19 @@
 # renesans/quic
 
-QUIC v1, TLS 1.3, HTTP/3, WebTransport over HTTP/3 и HTTP/2 для Renesans: проводной кодек, packet/header
+QUIC v1, TLS 1.3, HTTP/3, WebTransport over HTTP/3 и WebTransport over HTTP/2
+(draft-ietf-webtrans-http2-16) для Renesans: проводной кодек, packet/header
 protection AES-128-GCM, Retry integrity, X25519/TLS handshake, QUIC connection поверх UDP,
-HTTP/3 (QPACK dynamic/Huffman, GOAWAY/cancel) и WebTransport-h3 (draft-17), а также адаптер
-WebTransport over HTTP/2. X25519 считается через libsodium при наличии
+HTTP/3 (QPACK dynamic/Huffman, GOAWAY/cancel), WebTransport-h3 (draft-17), а также
+событийный сервер и адаптер WebTransport over HTTP/2 с capsules на одном CONNECT stream.
+X25519 считается через libsodium при наличии
 `ext-sodium` (иначе OpenSSL fallback), публичный ключ сертификата кэшируется в
 `CertificateVerifier` (LRU на 64 DER-сертификата).
 
 Пространство имён: `Renesans\Quic`.
 
 Требования: PHP 8.6, `ext-openssl` (AES-128-GCM/AES-ECB header protection и X25519 fallback),
-пакеты `renesans/server` (UDP-транспорт), `renesans/event-loop` (таймеры PTO) и
+пакеты `renesans/server` (UDP-транспорт и `Connection` для событийного HTTP/2 WebTransport),
+`renesans/event-loop` (таймеры PTO и кооперативный `Connection::read()`) и
 `renesans/http2` (примитивы HTTP/2 для адаптера WebTransport over HTTP/2). `ext-sodium` опционален и ускоряет X25519; при его
 отсутствии автоматически используется OpenSSL fallback (`X25519OpenSsl`).
 
@@ -192,66 +195,107 @@ composer require renesans/quic
   - **Ранние потоки/датаграммы:** потоки и датаграммы, пришедшие до регистрации сессии/
     CONNECT response, буферизуются и доставляются после установления; колбэки ранних
     потоков вызываются после регистрации.
-  - **WebTransport over HTTP/2:** реальный адаптер
-    `WebTransport\Http2\Http2WebTransportAdapter` (`StreamTransport` + `DatagramTransport` +
-    `SessionAwareTransport`) и wire-слой `Http2Connection` поверх примитивов `renesans/http2`
+  - **WebTransport over HTTP/2 (draft-ietf-webtrans-http2-16):** одна сессия занимает
+    ровно один bidirectional extended CONNECT stream (`:protocol webtransport`); все
+    логические WT-потоки, датаграммы, flow-control, reset и close/drain передаются
+    capsules в DATA-фреймах этого CONNECT stream, отдельных дочерних HTTP/2-потоков и
+    `wt-session-id`/`wt-stream-type` больше нет. Логические WT stream ID по QUIC-правилам:
+    client bidi 0,4,...; server bidi 1,5,...; client uni 2,6,...; server uni 3,7,...;
+    неявно открытые младшие ID учитываются в лимитах. `WebTransportCapsule`: `PADDING`
+    0x190B4D38, `RESET_STREAM` 0x190B4D39, `STOP_SENDING` 0x190B4D3A, `STREAM_FIN`
+    0x190B4D3B (FIN bit), `STREAM` 0x190B4D3C, `MAX_DATA` 0x190B4D3D, `MAX_STREAM_DATA`
+    0x190B4D3E, `MAX_STREAMS_BIDI`/`UNI` 0x190B4D3F/40, `DATA_BLOCKED` 0x190B4D41,
+    `STREAM_DATA_BLOCKED` 0x190B4D42, `STREAMS_BLOCKED_BIDI`/`UNI` 0x190B4D43/44,
+    `DATAGRAM` 0x00, `CLOSE_SESSION` 0x2843, `DRAIN_SESSION` 0x78AE. Семантика:
+    `RESET_STREAM` с reliable size, равным числу отправленных/полученных байт `STREAM`
+    (иначе `WT_STREAM_STATE_ERROR`), `STOP_SENDING` и ответный reset, flow-control
+    сессии/потоков/количества потоков (`MAX_*` и blocked capsules, запрет non-increasing
+    MAX), state validation, `CLOSE_SESSION` (UTF-8 reason ≤1024 байт + END_STREAM),
+    `DRAIN_SESSION`, clean END_STREAM close, `DATAGRAM` без flow-control,
+    `PADDING`/unknown capsules игнорируются.
+  - **SETTINGS и WebTransport-Init:** `WebTransportHttp2Settings`: `WT_ENABLED` 0x2b67,
+    `ENABLE_CONNECT_PROTOCOL` 0x08, `WT_INITIAL_MAX_DATA` 0x2b61,
+    `WT_INITIAL_MAX_STREAM_DATA_UNI` 0x2b62, `WT_INITIAL_MAX_STREAM_DATA_BIDI_LOCAL`
+    0x2b63, `WT_INITIAL_MAX_STREAMS_UNI` 0x2b64, `WT_INITIAL_MAX_STREAMS_BIDI` 0x2b65,
+    `WT_INITIAL_MAX_STREAM_DATA_BIDI_REMOTE` 0x2b66; raw/extra SETTINGS при старте,
+    обновлении и частичном обновлении, ACK-снапшоты initial limits новых сессий; значение
+    >1 у `WT_ENABLED`/`ENABLE_CONNECT_PROTOCOL` от peer → connection `PROTOCOL_ERROR`;
+    клиент не шлёт CONNECT до получения обоих `=1`, сервер рекламирует их автоматически.
+    `WebTransportInit` — RFC 9651 Dictionary parser/encoder заголовка `WebTransport-Init`
+    (`u`/`bl`/`br`, unknown keys/params игнорируются, невалидный → reject 4xx/ошибка
+    сессии), merge `max(SETTINGS, header)`. `CapsuleDecoder::pushDetailed()` обрабатывает
+    несколько крупных capsules в одном chunk и отдаёт байты для flow-control; HTTP/2 credit
+    CONNECT stream удерживается до consume буферов WT-потоков и освобождается через
+    `StreamTransport::releaseStreamCredit()`; лимиты pending buffers/streams/sessions.
+    `WebTransportHttp2ProtocolException` и явные коды ошибок `WT_ERROR=0x100`,
+    `WT_STREAM_STATE_ERROR=0x101`, `WT_FLOW_CONTROL_ERROR=0x102` (в draft-16 HTTP/2 error
+    codes помечены `0xTBD`; перед RST_STREAM делается best-effort `WT_CLOSE_SESSION`).
+  - **Wire-слой и адаптер:** `Http2Connection` поверх примитивов `renesans/http2`
     (`FrameParser`/`FrameCodec`/`Settings`/`WindowUpdate`/`RstStream`/`GoAway`/`Ping`/
     `HpackEncoder`/`HpackDecoder`/`ConnectionPreface`): client/server preface, SETTINGS
     handshake + ACK и применение peer settings (initial window delta, max frame size, HPACK
-    table size), HEADERS + CONTINUATION (PADDED/PRIORITY), HPACK, DATA chunking, per-stream и
-    connection flow control, WINDOW_UPDATE, RST_STREAM, GOAWAY, PING ACK, PRIORITY
-    (encode/decode/сохранение), unknown frames игнорируются; non-blocking duplex
-    `ByteTransport` + `StreamByteTransport` поверх stream resource (TCP loopback и т.п.).
-    Адаптер поднимает extended CONNECT `:protocol webtransport` для сессии, принимает/отклоняет
-    её (`acceptSession`/`rejectSession`), открывает клиентские bidi/uni HTTP/2-потоки через
-    HEADERS с привязкой к session ID, обрабатывает серверные ответы/данные на bidi,
-    маршрутизирует DATA/RST_STREAM/close/drain в
-    `Http2WebTransportSession`/`Http2WebTransportStream`, передаёт DATAGRAM capsules (type
-    0x00) на CONNECT stream и безопасно обрабатывает unknown/malformed capsules; сессия
-    подключается через `SessionAwareTransport::bindSession()`, поддержан capsule `DATAGRAM`.
-    Транспортно-независимый слой `Http2WebTransportSession`/`Http2WebTransportStream` +
-    `StreamTransport`/`DatagramTransport` сохранён; `InMemoryStreamTransport` — тестовый/
-    простейший транспорт, реальный адаптер — `Http2WebTransportAdapter` + `Http2Connection` +
-    `StreamByteTransport`.
-  - **Hardening HTTP/2:** проверка `maxConcurrentStreams` (`REFUSED_STREAM` при превышении),
-    лимит сессий адаптера (опциональный `maxSessions`), очистка закрытых/сброшенных потоков
-    и adapter-карт (`sessions`, `requestHeaders`, `streamSessions`, `pending*`) по
-    close/reset/GOAWAY/EOF с ограничением их размеров и очистка `$priorities`. Overflow
-    удалённых потоков и закрытая сессия отклоняются до отправки `:status 200`: адаптер
-    вызывает `assertCanAcceptRemoteStream()`, при ошибке отправляется
-    `RST_STREAM(REFUSED_STREAM)` без `HEADERS` (пустой uni-поток с END_STREAM в пределах
-    лимита принимается). Валидация
-    заголовков и pseudo-заголовков CONNECT/extended CONNECT (порядок, дубли, обязательные
-    pseudo, запрет connection-specific и TE кроме `trailers`) и `:status` дочерних потоков;
-    ошибки → `RST_STREAM(PROTOCOL_ERROR)`/reset без вызова listener. Backpressure: DATA
-    credit возвращается только после доставки приложению (`releaseStreamCredit()`), очереди
-    `pendingEvents` потока (по байтам/числу; переполнение → reset `ENHANCE_YOUR_CALM`) и
-    `pendingDatagrams` ограничены (лишние датаграммы отбрасываются). State machine (SETTINGS
-    первым кадром, DATA только после HEADERS, HEADERS после remote END_STREAM отклоняются),
-    HPACK-прескан блока до декодирования, маппинг ошибок длин кадров на `FRAME_SIZE_ERROR`
-    и корректное завершение close при EOF/closed/broken pipe. `HeaderValidator` строго
-    проверяет имена/значения по RFC 9113 (control-символы 0x00–0x1F/0x7F и ведущие/
-    замыкающие SP/HTAB запрещены) во входящих HEADERS, отправке и `validateConnectHeaders()`.
-    1xx-ответы (кроме `101`: он отклоняется — `markRejected()` на сессии и
-    `RST_STREAM(PROTOCOL_ERROR)` на дочернем потоке адаптера) пропускаются до финального
-    ответа; partial SETTINGS сохраняют прежние значения, delta
-    `INITIAL_WINDOW_SIZE` считается от актуального значения, отсутствие
-    `MAX_CONCURRENT_STREAMS` = unlimited, явный `0` блокирует новые потоки. Закрытие/сброс
-    потоков и сессии возвращают connection flow-control credit и очищают таблицы; лимиты
-    сессии — `MAX_TRACKED_STREAMS=1024`, `MAX_PENDING_INCOMING_STREAMS=256`,
-    `MAX_PENDING_RESETS=256` (переполнение → `Http3Exception`/reset).
-  - **Hardening-тест HTTP/2:** `packages/quic/tests/WebTransportHttp2HardeningTest.php` —
-    лимиты потоков/сессий и adapter-карт, overflow-потоки до ответа 200, очистка,
-    header/pseudo-валидация CONNECT, `:status` дочерних потоков, backpressure/лимиты
-    очередей, state machine, HPACK-прескан, `FRAME_SIZE_ERROR`, close при EOF/reset, возврат
-    flow-control credit при закрытии, partial SETTINGS, строгая валидация заголовков,
-    отклонение 101 и 1xx-ответы; 21 tests / 322 assertions.
-  - **Wire-тест HTTP/2:** `packages/quic/tests/WebTransportHttp2WireTest.php` — реальный
-    loopback TCP с настоящими HTTP/2 байтами (SETTINGS handshake, extended CONNECT
-    success/403, фрагментация HEADERS/CONTINUATION, одновременные bidi/uni потоки, серверный
-    echo, payload 200 KB с flow control/WINDOW_UPDATE, RST_STREAM reset propagation,
-    drain/close capsules, unknown/malformed capsule, повторная сессия и GOAWAY, DATAGRAM
-    capsules, PRIORITY); 7 tests / 127 assertions.
+    table size), HEADERS + CONTINUATION (PADDED/PRIORITY), HPACK, DATA chunking, per-stream
+    и connection flow control, WINDOW_UPDATE, RST_STREAM, GOAWAY, PING ACK, PRIORITY
+    (encode/decode/сохранение), unknown frames игнорируются. `Http2WebTransportAdapter`
+    (`StreamTransport` + `DatagramTransport` + `SessionAwareTransport`): `acceptSession`/
+    `rejectSession`/`openSession`/`onConnectRequest`/`sessions`/`session`/
+    `connectRequestHeaders`/`connection`/`pump`; `Http2WebTransportSession`/
+    `Http2WebTransportStream` — транспортно-независимый слой (`bindSession()`),
+    `InMemoryStreamTransport` остаётся тестовым транспортом. Реальные транспорты:
+    `StreamByteTransport` (stream resource) и `ServerConnectionByteTransport` поверх
+    `Renesans\Server\Connection` — кооперативный `Connection::read($chunkSize, 0.0)` внутри
+    корутины, запись через `Connection::write()`, optional initialData и без второго
+    watcher'а/busy-wait.
+  - **Событийный сервер и HttpServer:** `Http2WebTransportServer` поверх
+    `Connection`/`EventLoop`: `serve(Connection $connection, string $initialData = '')`
+    (в корутине до EOF/close), `attach()`, `pump()`, `onConnectRequest(callable(int
+    $streamId, array $headers, Http2WebTransportAdapter $adapter))`, `adapterFor()`,
+    `connectionCount()`, `close()`, `connectionFactory`; по умолчанию рекламирует
+    `ENABLE_CONNECT_PROTOCOL=1` и `WT_ENABLED=1`. `serve($connection)` без второго аргумента
+    ожидает raw-поток с HTTP/2 preface (`TcpServer::onConnection`); `serve($connection, '')`
+    или строка означают, что preface уже прочитан вызывающим (`HttpServer`); пустая строка —
+    валидный случай. `HttpServer::onWebTransport(callable $handler)` вызывает handler
+    `callable(Connection $connection, string $initialData)` для TLS ALPN h2 и cleartext
+    prior-knowledge после чтения preface вместо встроенного `runHttp2()`; без handler
+    поведение не меняется, HTTP/1.1 и h2c upgrade работают как раньше (h2c upgrade в WT
+    handler не маршрутизируется). При установленном `onWebTransport` все h2-соединения
+    сервера уходят в WebTransport-стек: обычные PSR HTTP/2-запросы по h2 на этом сервере
+    одновременно не обслуживаются, совместного мультиплексирования нет.
+    `WebTransport-Init` и `Origin` адаптер автоматически не добавляет/не проверяет —
+    приложение передаёт/проверяет заголовки и отвечает через `rejectSession()`.
+  - **Hardening HTTP/2:** проверка `maxConcurrentStreams` на CONNECT-потоках
+    (`REFUSED_STREAM` при превышении), лимит сессий адаптера (`maxSessions`), очистка
+    закрытых/сброшенных потоков и adapter-карт (`sessions`, `requestHeaders`,
+    `connectRequests`, `clientOpenMeta`, `pending*`) по close/reset/GOAWAY/EOF с
+    ограничением их размеров и очистка `$priorities`. Лимиты: pending CONNECT-запросов
+    256 и 1 MiB данных до accept, `MAX_PENDING_INCOMING_STREAMS=256`,
+    `MAX_TRACKED_STREAMS=1024`, `pendingDatagrams` (1024 / 1 MiB),
+    `pendingEvents` потока (1024 / 1 MiB; переполнение → reset `ENHANCE_YOUR_CALM`).
+    Валидация заголовков и pseudo-заголовков CONNECT (`HeaderValidator` по RFC 9113:
+    control-символы 0x00–0x1F/0x7F, ведущие/замыкающие SP/HTAB запрещены) и `:status`;
+    ошибки без вызова listener. Backpressure: DATA credit возвращается только после
+    доставки приложению (`releaseStreamCredit()`), state machine (SETTINGS первым кадром,
+    DATA только после HEADERS и т.п.), HPACK-прескан, маппинг ошибок длин кадров на
+    `FRAME_SIZE_ERROR`, корректное close при EOF/closed/broken pipe. 1xx-ответы (кроме
+    `101` — отклоняется) пропускаются до финального ответа; partial SETTINGS сохраняют
+    прежние значения, delta `INITIAL_WINDOW_SIZE` считается от актуального значения,
+    `MAX_CONCURRENT_STREAMS=0` блокирует новые потоки.
+  - **Тесты HTTP/2 WebTransport:** `WebTransportHttp2Draft16Test` — константы draft-16,
+    coalesced крупные capsules в `CapsuleDecoder::pushDetailed()`, `WebTransport-Init`
+    parser/encoder, raw SETTINGS/partial updates/ACK-снапшоты, отклонение `WT_ENABLED>1`
+    (3 tests / 87 assertions); `WebTransportHttp2Test` — extended CONNECT headers,
+    capsule streams/datagrams/blocked/session lifecycle, flow-control, resets/close
+    (7 tests / 206 assertions); `WebTransportHttp2HardeningTest` — лимиты, очистка,
+    header/pseudo-валидация, backpressure/очереди, state machine, HPACK-прескан,
+    `FRAME_SIZE_ERROR`, partial SETTINGS, 1xx/101, ACK-снапшот (23 tests / 1455 assertions);
+    `WebTransportHttp2WireTest` — loopback TCP и реальные HTTP/2 байты: SETTINGS, extended
+    CONNECT success/403, фрагментация HEADERS/CONTINUATION, логические bidi/uni потоки без
+    дочерних HEADERS, payload 200 KB с flow control/WINDOW_UPDATE, resets/drain/close/GOAWAY,
+    DATAGRAM capsules, merge `WebTransport-Init`, неявно открытые ID, close validation,
+    1xx/101, clean END_STREAM (13 tests / 248 assertions);
+    `WebTransportHttp2EventLoopTest` — `TcpServer` + `Http2WebTransportServer` (2 tests /
+    42 assertions); `WebTransportHttp2HttpServerTest` — `HttpServer::onWebTransport()` с
+    prior-knowledge и TLS ALPN h2 (2 tests / 43 assertions).
 
 ```php
 use Renesans\Quic\ConnectionId;
@@ -292,20 +336,30 @@ $decoded = PacketCodec::decode($datagram);
   открытых потоков сверх QUIC transport limits; per-stream priority scheduler в
   `QuicConnection` при этом реализован.
 - WebTransport: спецификации draft-ietf-webtrans-http3-17 и draft-ietf-webtrans-http2-16 (не
-  финальные RFC). WebTransport over HTTP/2 реализует потоки как отдельные HTTP/2-потоки с
-  HEADERS-привязкой (session/stream type), а не через WT_STREAM capsules
-  draft-ietf-webtrans-http2-16 — не wire-совместимо с этим черновиком, но работает поверх
-  абстракции `StreamTransport`/`Http2WebTransportSession`. Сервер-инициируемые HTTP/2-потоки
-  не поддерживаются (RFC 7540 не позволяет серверу открывать потоки вне PUSH_PROMISE:
-  `Http2WebTransportAdapter::openStream()` при серверной стороне и непустом `$sessionId`
-  бросает `Http3Exception`, при `$sessionId === 0` делегирует в
-  `Http2Connection::openStream()`, который на сервере бросает `Http2TransportException`).
-  PRIORITY/веса принимаются,
-  валидируются и сохраняются, но полноценного приоритетного scheduler на HTTP/2-уровне нет.
-  `Http2WebTransportAdapter` требует явного `pump()` на non-blocking транспорте; событийного
-  адаптера `ByteTransport` к `Renesans\Server\Connection`/event loop нет (есть
-  `StreamByteTransport`). Существующий `packages/http/src/Internal/Http2Connection.php` не
-  расширялся — адаптер использует отдельное соединение на примитивах `packages/http2`.
+  финальные RFC). WebTransport over HTTP/2 реализован по draft-16: одна extended CONNECT
+  stream и capsules (WT_STREAM/...); старый format с отдельными HTTP/2-потоками и
+  HEADERS-привязкой удалён и не поддерживается. Коды ошибок в draft-16 помечены `0xTBD` —
+  выбраны явные `WT_ERROR`/`WT_STREAM_STATE_ERROR`/`WT_FLOW_CONTROL_ERROR` 0x100..0x102.
+  Сервер-инициируемые обычные HTTP/2-потоки не поддерживаются (`Http2Connection::openStream()`
+  на сервере бросает `Http2TransportException`; RFC 7540 не позволяет серверу открывать
+  потоки вне PUSH_PROMISE), но серверные WebTransport-логические потоки создаются через
+  WT_STREAM capsules. PRIORITY/веса принимаются, валидируются и сохраняются, но полного
+  приоритетного scheduler на HTTP/2-уровне нет. Стандартные SETTINGS, обновлённые
+  mid-connection, сохраняются в `localSettings`, но `FrameParser`/`HpackDecoder` не
+  пересоздаются под новый `MAX_FRAME_SIZE`/`HEADER_TABLE_SIZE` (WT-лимиты через extra
+  SETTINGS работают). Для очень маленького HTTP/2 stream window (<4096) возможна
+  деградация из-за буфера decoder (типичные 8192/16384/65535 проверены на 200 KB payload).
+  Вне корутины на non-blocking транспорте нужен явный `pump()`; в корутине `serve()`/
+  `pump()` кооперативно читают `Connection::read($chunkSize, 0.0)` без второго watcher'а.
+  При установленном `HttpServer::onWebTransport()` h2-соединения сервера полностью уходят
+  в handler (обычные PSR HTTP/2-запросы одновременно не обслуживаются; HTTP/1.1 и h2c
+  upgrade не затрагиваются, h2c upgrade в WT handler не маршрутизируется).
+  `InMemoryStreamTransport` остаётся тестовым транспортом; реальные —
+  `Http2WebTransportAdapter` + `Http2Connection` + `StreamByteTransport`/
+  `ServerConnectionByteTransport`. `WebTransport-Init` и `Origin` адаптер автоматически не
+  добавляет/не проверяет — это делает приложение. Существующий
+  `packages/http/src/Internal/Http2Connection.php` не расширялся — адаптер использует
+  отдельное соединение на примитивах `packages/http2`.
 - Retry/stateless reset: нет per-CID карты reset-токенов (токен выводится HMAC(secret, DCID))
   и rate-limit на reset-ответы; сервер не обрабатывает входящие Stateless Reset (только
   отправляет, клиент проверяет).
@@ -353,6 +407,57 @@ $http3->onReady(static function () use ($http3, $client): void {
 });
 ```
 
+## Пример WebTransport over HTTP/2
+
+Сервер поверх `TcpServer`/`Connection` (handler выполняется в корутине):
+
+```php
+use Renesans\Http2\Settings;
+use Renesans\Quic\WebTransport\Http2\Http2WebTransportAdapter;
+use Renesans\Quic\WebTransport\Http2\Http2WebTransportServer;
+use Renesans\Server\Connection;
+use Renesans\Server\TcpServer;
+
+$wt = new Http2WebTransportServer(new Settings(maxConcurrentStreams: 64));
+$wt->onConnectRequest(function (int $streamId, array $headers, Http2WebTransportAdapter $adapter): void {
+    $session = $adapter->acceptSession($streamId);
+    $session->onStream(static function ($stream): void {
+        $stream->onData(static function (string $data, bool $fin) use ($stream): void {
+            if ($stream->canWrite()) {
+                $stream->write('echo:' . $data, $fin);
+            }
+        });
+    });
+    $session->onDatagram(static function (string $data) use ($session): void {
+        $session->sendDatagram('echo:' . $data);
+    });
+});
+
+$tcp = new TcpServer('127.0.0.1:0', null, $loop);
+$tcp->onConnection(static function (Connection $connection) use ($wt): void {
+    // Без второго аргумента serve() ожидает raw HTTP/2 preface.
+    $wt->serve($connection);
+});
+```
+
+Прямая интеграция с `HttpServer` (HTTP/1.1 продолжает обслуживаться, h2-соединения
+уходят в WebTransport handler):
+
+```php
+$http = new HttpServer('127.0.0.1:0');
+$http->onWebTransport(static function (Connection $connection, string $initialData) use ($wt): void {
+    // $initialData — буфер после уже прочитанного HttpServer preface (может быть пустым).
+    $wt->serve($connection, $initialData);
+});
+```
+
+Клиентская сторона использует `Http2WebTransportAdapter` + `Http2Connection` с
+`StreamByteTransport` (или `ServerConnectionByteTransport` в корутине):
+`openSession($authority, $path, $headers, ...)` отправляет extended CONNECT, затем
+`openBidirectionalStream()`/`openUnidirectionalStream()` открывают логические WT-потоки
+через `WT_STREAM` capsules, а `sendDatagram()` отправляет `DATAGRAM` capsules. Заголовок
+`WebTransport-Init` и проверка `Origin` — ответственность приложения.
+
 ## Проверка сертификатов
 
 ```php
@@ -388,6 +493,12 @@ capsules/flow-control, RESET_STREAM_AT и буферизацию ранних п
 
 ```bash
 php vendor/bin/phpunit packages/quic/tests
+php vendor/bin/phpunit packages/quic/tests/WebTransportHttp2Draft16Test.php
+php vendor/bin/phpunit packages/quic/tests/WebTransportHttp2Test.php
+php vendor/bin/phpunit packages/quic/tests/WebTransportHttp2WireTest.php
+php vendor/bin/phpunit packages/quic/tests/WebTransportHttp2HardeningTest.php
+php vendor/bin/phpunit packages/quic/tests/WebTransportHttp2EventLoopTest.php
+php vendor/bin/phpunit packages/quic/tests/WebTransportHttp2HttpServerTest.php
 ```
 
 Покрыты граничные значения varint, векторы packet number из RFC 9000 Appendix A, точные

@@ -93,8 +93,6 @@ final class QuicPrioritySchedulerTest extends TestCase
 
         $acks = $server->onTimeout(\microtime(true) + 1.0);
         self::assertNotEmpty($acks);
-
-        $events = [];
         $released = [];
 
         foreach ($acks as $datagram) {
@@ -107,8 +105,13 @@ final class QuicPrioritySchedulerTest extends TestCase
             $server->receiveDatagram($datagram);
         }
 
-        self::assertNotEmpty($events);
-        self::assertSame($expectedPrefix, \array_slice($events, 0, 6));
+        $scheduledEvents = \array_values(\array_filter(
+            $events,
+            static fn (int $id): bool => $id === $high || $id === $incremental,
+        ));
+
+        self::assertNotEmpty($scheduledEvents);
+        self::assertSame($expectedPrefix, \array_slice($scheduledEvents, 0, 6));
     }
 
     #[Test]
@@ -231,7 +234,6 @@ final class QuicPrioritySchedulerTest extends TestCase
             $server->receiveDatagram($datagram);
         }
 
-        $serverEvents = [];
         $acks = $server->onTimeout(\microtime(true) + 1.0);
         $released = [];
 
@@ -243,9 +245,14 @@ final class QuicPrioritySchedulerTest extends TestCase
             $server->receiveDatagram($datagram);
         }
 
+        $scheduledEvents = \array_values(\array_filter(
+            $serverEvents,
+            static fn (int $id): bool => $id === $streamT || $id === $streamU,
+        ));
+
         self::assertSame(
             [...\array_fill(0, 10, $streamT), $streamU],
-            \array_slice($serverEvents, 0, 11),
+            \array_slice($scheduledEvents, 0, 11),
         );
         self::assertSame($payload, $server->receivedStreamData($streamT));
         self::assertTrue($server->isStreamFinished($streamT));

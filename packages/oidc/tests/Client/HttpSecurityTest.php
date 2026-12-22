@@ -231,6 +231,95 @@ final class HttpSecurityTest extends OidcTestCase
     }
 
     #[Test]
+    public function rewrappingTransportNeverWidensAddressPolicy(): void
+    {
+        $strict = OidcHttpTransport::wrap(new HttpClient(new HttpClientOptions()), false);
+        self::assertInstanceOf(OidcHttpTransport::class, $strict);
+        self::assertSame($strict, OidcHttpTransport::wrap($strict, true));
+        $strictEffective = $strict->getEffectiveClient();
+        self::assertInstanceOf(HttpClient::class, $strictEffective);
+        $strictFilter = $strictEffective->getOptions()->addressFilter;
+        self::assertNotNull($strictFilter);
+        self::assertFalse($strictFilter('127.0.0.1'));
+        self::assertFalse($strictFilter('::1'));
+        self::assertTrue($strictFilter('93.184.216.34'));
+
+        $dev = OidcHttpTransport::wrap(new HttpClient(new HttpClientOptions()), true);
+        self::assertInstanceOf(OidcHttpTransport::class, $dev);
+        $devEffective = $dev->getEffectiveClient();
+        self::assertInstanceOf(HttpClient::class, $devEffective);
+        $devFilter = $devEffective->getOptions()->addressFilter;
+        self::assertNotNull($devFilter);
+        self::assertTrue($devFilter('127.0.0.1'));
+
+        $strictened = OidcHttpTransport::wrap($dev, false);
+        self::assertInstanceOf(OidcHttpTransport::class, $strictened);
+        self::assertNotSame($dev, $strictened);
+        $effective = $strictened->getEffectiveClient();
+        self::assertInstanceOf(HttpClient::class, $effective);
+        $options = $effective->getOptions();
+        self::assertFalse($options->followRedirects);
+        self::assertSame(0, $options->maxRedirects);
+        $filter = $options->addressFilter;
+        self::assertNotNull($filter);
+        self::assertFalse($filter('127.0.0.1'));
+        self::assertFalse($filter('::1'));
+        self::assertFalse($filter('10.0.0.1'));
+        self::assertFalse($filter('::ffff:0:127.0.0.1'));
+        self::assertTrue($filter('93.184.216.34'));
+        self::assertTrue($filter('2606:4700::'));
+
+        $makeFiltering = static function (\stdClass $holder): ClientInterface {
+            return new class ($holder) implements ClientInterface, NonRedirectingHttpClientInterface, AddressFilteringHttpClientInterface {
+                public function __construct(private readonly \stdClass $holder)
+                {
+                }
+
+                public function withAddressFilter(\Closure $addressFilter): ClientInterface
+                {
+                    $this->holder->filter = $addressFilter;
+
+                    return $this;
+                }
+
+                public function sendRequest(RequestInterface $request): ResponseInterface
+                {
+                    return new Response(200, ['Content-Type' => 'application/json'], '{}');
+                }
+            };
+        };
+
+        $strictHolder = new \stdClass();
+        $strictHolder->filter = null;
+        $strictCustom = OidcHttpTransport::wrap($makeFiltering($strictHolder), false);
+        self::assertInstanceOf(OidcHttpTransport::class, $strictCustom);
+        self::assertSame($strictCustom, OidcHttpTransport::wrap($strictCustom, true));
+        $strictCustomFilter = $strictHolder->filter;
+        self::assertInstanceOf(\Closure::class, $strictCustomFilter);
+        self::assertFalse($strictCustomFilter('127.0.0.1'));
+        self::assertTrue($strictCustomFilter('93.184.216.34'));
+
+        $devHolder = new \stdClass();
+        $devHolder->filter = null;
+        $devCustom = OidcHttpTransport::wrap($makeFiltering($devHolder), true);
+        self::assertInstanceOf(OidcHttpTransport::class, $devCustom);
+        $devCustomFilter = $devHolder->filter;
+        self::assertInstanceOf(\Closure::class, $devCustomFilter);
+        self::assertTrue($devCustomFilter('127.0.0.1'));
+        self::assertTrue($devCustomFilter('::1'));
+
+        $strictenedCustom = OidcHttpTransport::wrap($devCustom, false);
+        self::assertInstanceOf(OidcHttpTransport::class, $strictenedCustom);
+        self::assertNotSame($devCustom, $strictenedCustom);
+        $strictenedFilter = $devHolder->filter;
+        self::assertInstanceOf(\Closure::class, $strictenedFilter);
+        self::assertFalse($strictenedFilter('127.0.0.1'));
+        self::assertFalse($strictenedFilter('::1'));
+        self::assertFalse($strictenedFilter('10.0.0.1'));
+        self::assertTrue($strictenedFilter('93.184.216.34'));
+    }
+
+    #[Test]
     public function redirectResponsesAreRejectedWithoutFollowingLocation(): void
     {
         $options = $this->oidcOptions();

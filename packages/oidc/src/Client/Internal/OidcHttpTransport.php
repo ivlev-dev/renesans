@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Renesans\Oidc\Client\Internal;
 
+use Closure;
 use InvalidArgumentException;
 use Psr\Http\Client\ClientInterface;
 use Psr\Http\Message\RequestInterface;
@@ -26,12 +27,24 @@ use Throwable;
  * injected through withAddressFilter()), or explicitly opt in with
  * allowUnsafeRedirectingClient: true (development only); callers still reject
  * any 3xx response.
+ *
+ * Re-wrapping an already wrapped transport never widens its policy:
+ * allowInsecureHttp can only become stricter (true -> false), in which case a
+ * new transport with the stricter address policy is created.
+ *
+ * @internal
  */
 final class OidcHttpTransport implements ClientInterface, NonRedirectingHttpClientInterface
 {
+    /**
+     * @param (Closure(string): bool)|null $addressFilter
+     */
     private function __construct(
         private readonly ClientInterface $client,
         private readonly ?HttpClient $ownedClient = null,
+        private readonly bool $allowInsecureHttp = false,
+        private readonly ?AddressFilteringHttpClientInterface $filteringClient = null,
+        private readonly ?Closure $addressFilter = null,
     ) {
     }
 
@@ -41,7 +54,35 @@ final class OidcHttpTransport implements ClientInterface, NonRedirectingHttpClie
         bool $allowUnsafeRedirectingClient = false,
     ): ClientInterface {
         if ($client instanceof self) {
-            return $client;
+            if (!$client->allowInsecureHttp || $allowInsecureHttp) {
+                return $client;
+            }
+
+            if ($client->ownedClient !== null) {
+                return self::wrap($client->ownedClient, false);
+            }
+
+            if ($client->filteringClient !== null && $client->addressFilter !== null) {
+                $previousFilter = $client->addressFilter;
+                $strictFilter = static fn (string $ip): bool => $previousFilter($ip)
+                    && EndpointAddressPolicy::isAllowedAddress($ip, false);
+                $filtered = $client->filteringClient->withAddressFilter($strictFilter);
+
+                if (!$filtered instanceof NonRedirectingHttpClientInterface) {
+                    throw new InvalidArgumentException(sprintf(
+                        'OIDC HTTP client %s returned a redirecting client from withAddressFilter(); '
+                        . 'the filtered client must implement %s.',
+                        get_debug_type($client->filteringClient),
+                        NonRedirectingHttpClientInterface::class,
+                    ));
+                }
+
+                return new self($filtered, null, false, $client->filteringClient, $strictFilter);
+            }
+
+            throw new InvalidArgumentException(
+                'OIDC HTTP transport cannot be re-wrapped with a stricter address policy.',
+            );
         }
 
         if ($client instanceof HttpClient) {
@@ -58,7 +99,7 @@ final class OidcHttpTransport implements ClientInterface, NonRedirectingHttpClie
                 $options->withRedirectsDisabled()->withAddressFilter($addressFilter),
             );
 
-            return new self($owned, $owned);
+            return new self($owned, $owned, $allowInsecureHttp);
         }
 
         if (
@@ -80,7 +121,7 @@ final class OidcHttpTransport implements ClientInterface, NonRedirectingHttpClie
                 ));
             }
 
-            return new self($filtered);
+            return new self($filtered, null, $allowInsecureHttp, $client, $addressFilter);
         }
 
         if ($allowUnsafeRedirectingClient) {

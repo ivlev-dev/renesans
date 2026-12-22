@@ -182,6 +182,8 @@ final class QuicConnection
 
     private int $ackSampleCounter = 0;
 
+    private ?float $untimedPacketSince = null;
+
     private float $smoothedRtt = 0.0;
 
     private float $rttVariance = 0.0;
@@ -1108,6 +1110,8 @@ final class QuicConnection
 
         $earliest = null;
 
+        $hasUntimed = false;
+
         foreach ($this->sentPackets as $level => $packets) {
             if ($packets === []) {
                 continue;
@@ -1116,12 +1120,29 @@ final class QuicConnection
             $timeout = $this->ptoTimeout($level);
 
             foreach ($packets as $packet) {
+                if ($packet['sentAt'] === null) {
+                    $hasUntimed = true;
+
+                    continue;
+                }
+
                 $deadline = $packet['sentAt'] + $timeout;
 
                 if ($earliest === null || $deadline < $earliest) {
                     $earliest = $deadline;
                 }
             }
+        }
+
+        if ($hasUntimed) {
+            $this->untimedPacketSince ??= $now;
+            $deadline = $this->untimedPacketSince + self::ACK_DELAY;
+
+            if ($earliest === null || $deadline < $earliest) {
+                $earliest = $deadline;
+            }
+        } else {
+            $this->untimedPacketSince = null;
         }
 
         if ($this->pendingSendFrames !== []) {
@@ -1199,6 +1220,8 @@ final class QuicConnection
         if ($congestionLoss) {
             $this->congestion->onCongestionEvent();
         }
+
+        $this->untimedPacketSince = null;
 
         foreach ($due as [$level, $frames]) {
             $this->retransmissions++;
@@ -1542,7 +1565,8 @@ final class QuicConnection
 
         $ackEliciting ??= self::framesAreAckEliciting($frames);
         $numberSpace = self::packetNumberSpace($level);
-        $needsTimestamp = $ackEliciting;
+        $needsTimestamp = $ackEliciting
+            && ($numberSpace !== self::LEVEL_APPLICATION || $retransmittable !== []);
 
         if ($needsTimestamp && $now === null) {
             $now = \microtime(true);
@@ -1631,7 +1655,7 @@ final class QuicConnection
         $ackPayload = $this->buildAckPayload(self::LEVEL_APPLICATION);
         $payload = ($ackPayload ?? '') . FrameCodec::encode($frame);
         $retransmittable = $frame instanceof StreamFrame;
-        $timestamp = \microtime(true);
+        $timestamp = $retransmittable ? \microtime(true) : null;
 
         if (!$this->canSendApplicationPacket(\strlen($payload) + 64, $timestamp)) {
             return false;

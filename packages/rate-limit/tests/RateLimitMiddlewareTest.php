@@ -49,7 +49,7 @@ final class RateLimitMiddlewareTest extends TestCase
 
     private function handler(ResponseInterface $response, ?Closure $onHandle = null): RequestHandlerInterface
     {
-        return new class($response, $onHandle) implements RequestHandlerInterface {
+        return new class ($response, $onHandle) implements RequestHandlerInterface {
             public function __construct(
                 private readonly ResponseInterface $response,
                 private readonly ?Closure $onHandle,
@@ -410,7 +410,7 @@ final class RateLimitMiddlewareTest extends TestCase
         $middleware = new RateLimitMiddleware(
             $this->limiter(),
             new RateLimitRule('login', 1, 60),
-            new class implements \Renesans\RateLimit\RateLimitKeyResolverInterface {
+            new class () implements \Renesans\RateLimit\RateLimitKeyResolverInterface {
                 public function resolve(ServerRequestInterface $request): string
                 {
                     return '   ';

@@ -137,7 +137,7 @@ final class MigrationRepository
     public function getPending(array $knownVersions): array
     {
         $pending = array_values(array_diff($knownVersions, $this->loggedVersions()));
-        $pending = array_values(array_unique(array_map(static fn(mixed $version): string => (string) $version, $pending)));
+        $pending = array_values(array_unique(array_map(static fn (mixed $version): string => (string) $version, $pending)));
         sort($pending, \SORT_STRING);
 
         return $pending;

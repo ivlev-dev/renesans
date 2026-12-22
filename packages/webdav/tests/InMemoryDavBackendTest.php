@@ -104,7 +104,7 @@ final class InMemoryDavBackendTest extends TestCase
         $children = $this->backend->list('/dir');
         $this->assertCount(2, $children);
         $this->assertSame(['/dir/a.txt', '/dir/sub'], \array_map(
-            static fn($resource): string => $resource->path,
+            static fn ($resource): string => $resource->path,
             $children,
         ));
         $this->assertSame(ResourceType::File, $children[0]->type);

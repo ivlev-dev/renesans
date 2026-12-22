@@ -17,7 +17,7 @@ final class CoroutineRunnerTest extends DatabaseTestCase
     #[Test]
     public function itRunsCallbackAndReturnsResult(): void
     {
-        $result = CoroutineRunner::run(static fn(): string => 'result', $this->loop);
+        $result = CoroutineRunner::run(static fn (): string => 'result', $this->loop);
 
         self::assertSame('result', $result);
     }
@@ -69,7 +69,7 @@ final class CoroutineRunnerTest extends DatabaseTestCase
         $caught = null;
         $this->loop->queue(function () use (&$caught): void {
             try {
-                CoroutineRunner::run(static fn(): int => 1, $this->loop);
+                CoroutineRunner::run(static fn (): int => 1, $this->loop);
             } catch (\LogicException $error) {
                 $caught = $error;
             }

@@ -8,6 +8,7 @@ use PHPUnit\Framework\Attributes\Test;
 use Renesans\Coroutine\Deferred;
 use Renesans\Coroutine\Exception\OperationCancelledException;
 use Renesans\Coroutine\TaskGroup;
+
 use function Renesans\Coroutine\async;
 use function Renesans\Coroutine\await;
 use function Renesans\Coroutine\delay;
@@ -95,7 +96,7 @@ final class TaskGroupTest extends CoroutineTestCase
         }
 
         $this->expectException(\LogicException::class);
-        $group->spawn(static fn(): string => 'late');
+        $group->spawn(static fn (): string => 'late');
     }
 
     #[Test]
@@ -127,7 +128,7 @@ final class TaskGroupTest extends CoroutineTestCase
         }
 
         $this->expectException(\LogicException::class);
-        $group->spawn(static fn(): string => 'late');
+        $group->spawn(static fn (): string => 'late');
     }
 
     #[Test]
@@ -142,7 +143,7 @@ final class TaskGroupTest extends CoroutineTestCase
             delay(0.005);
             return 2;
         });
-        $waiter = async(static fn(): array => $group->await());
+        $waiter = async(static fn (): array => $group->await());
         $group->close();
 
         $this->runLoop();
@@ -151,7 +152,7 @@ final class TaskGroupTest extends CoroutineTestCase
         $this->assertLoopIdle();
 
         $this->expectException(\LogicException::class);
-        $group->spawn(static fn(): int => 3);
+        $group->spawn(static fn (): int => 3);
     }
 
     #[Test]
@@ -167,7 +168,7 @@ final class TaskGroupTest extends CoroutineTestCase
             return 'parent';
         });
 
-        $waiter = async(static fn(): array => $group->await());
+        $waiter = async(static fn (): array => $group->await());
         $this->runLoop();
 
         $this->assertSame(['parent', 'nested'], await($waiter));
@@ -179,7 +180,7 @@ final class TaskGroupTest extends CoroutineTestCase
     public function emptyGroupAwaitReturnsEmptyArray(): void
     {
         $group = new TaskGroup();
-        $waiter = async(static fn(): array => $group->await());
+        $waiter = async(static fn (): array => $group->await());
         $this->runLoop();
 
         $this->assertSame([], await($waiter));
@@ -203,7 +204,7 @@ final class TaskGroupTest extends CoroutineTestCase
             return 'never';
         });
         $group->cancel();
-        $waiter = async(static fn(): array => $group->await());
+        $waiter = async(static fn (): array => $group->await());
         $this->runLoop();
 
         $this->assertTrue($child->isRejected());

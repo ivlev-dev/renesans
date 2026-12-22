@@ -19,6 +19,7 @@ use Renesans\Http\HttpServerOptions;
 use Renesans\Http\Message\Request;
 use Renesans\Http\Message\Response;
 use Time\Duration;
+
 use function Renesans\Coroutine\async;
 
 final class HttpCompressionCacheIntegrationTest extends TestCase

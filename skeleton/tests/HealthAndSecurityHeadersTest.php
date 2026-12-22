@@ -137,7 +137,7 @@ final class HealthAndSecurityHeadersTest extends TestCase
 
         $middleware = $this->app()->get(SecurityHeadersMiddleware::class);
         self::assertInstanceOf(SecurityHeadersMiddleware::class, $middleware);
-        $inner = new class implements RequestHandlerInterface {
+        $inner = new class () implements RequestHandlerInterface {
             public function handle(ServerRequestInterface $request): ResponseInterface
             {
                 return new Response(200, ['Server' => 'test-server', 'X-Powered-By' => 'PHP'], 'ok');

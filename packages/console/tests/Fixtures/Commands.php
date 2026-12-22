@@ -47,7 +47,7 @@ final class GreetCommand extends AbstractCommand
         $tags = $input->getOption('tag');
 
         if (is_array($tags) && $tags !== []) {
-            $text .= ' [' . implode(',', array_map(static fn(mixed $tag): string => (string) $tag, $tags)) . ']';
+            $text .= ' [' . implode(',', array_map(static fn (mixed $tag): string => (string) $tag, $tags)) . ']';
         }
 
         $times = (int) $input->getOption('times');

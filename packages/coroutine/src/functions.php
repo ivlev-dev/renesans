@@ -104,7 +104,7 @@ function delay(Duration|int|float $seconds, ?CancellationToken $token = null): v
         return;
     }
 
-    $state = new class {
+    $state = new class () {
         public bool $cancelled = false;
         public ?Timer $timer = null;
         public ?int $tokenId = null;
@@ -250,7 +250,7 @@ function awaitStream(mixed $stream, bool $readable, ?CancellationToken $token): 
 
     $loop = $coroutine->getLoop();
     $active = true;
-    $tokenState = new class {
+    $tokenState = new class () {
         public ?int $id = null;
     };
 

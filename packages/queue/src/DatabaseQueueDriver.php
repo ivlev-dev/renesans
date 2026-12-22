@@ -84,7 +84,7 @@ final class DatabaseQueueDriver implements QueueDriverInterface, FailedJobRetryI
         $this->failedTable = QueueSchema::quoteIdentifier($this->schema->failedTable(), $this->driver);
 
         $driver = $this->driver;
-        $quote = static fn(string $name): string => QueueSchema::quoteIdentifier($name, $driver);
+        $quote = static fn (string $name): string => QueueSchema::quoteIdentifier($name, $driver);
         $cols = static function (array $names) use ($quote): string {
             $quoted = [];
 

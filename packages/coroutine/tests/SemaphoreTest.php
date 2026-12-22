@@ -8,6 +8,7 @@ use PHPUnit\Framework\Attributes\Test;
 use Renesans\Coroutine\CancellationSource;
 use Renesans\Coroutine\Exception\OperationCancelledException;
 use Renesans\Coroutine\Semaphore;
+
 use function Renesans\Coroutine\async;
 use function Renesans\Coroutine\await;
 use function Renesans\Coroutine\delay;

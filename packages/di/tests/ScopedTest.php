@@ -27,18 +27,18 @@ final class ScopedTest extends ContainerTestCase
     public function itIsolatesScopedServicesPerCoroutineWhileSharingSingletons(): void
     {
         $container = new Container();
-        $container->singleton('singleton.obj', static fn(): \stdClass => new \stdClass());
-        $container->scoped('scoped.obj', static fn(): \stdClass => new \stdClass());
+        $container->singleton('singleton.obj', static fn (): \stdClass => new \stdClass());
+        $container->scoped('scoped.obj', static fn (): \stdClass => new \stdClass());
         $container->scoped(AttributeScoped::class);
 
         $results = $this->runConcurrently([
-            static fn(): array => [
+            static fn (): array => [
                 'a' => $container->get('scoped.obj'),
                 'a2' => $container->get('scoped.obj'),
                 'attribute' => $container->get(AttributeScoped::class),
                 'singleton' => $container->get('singleton.obj'),
             ],
-            static fn(): array => [
+            static fn (): array => [
                 'a' => $container->get('scoped.obj'),
                 'a2' => $container->get('scoped.obj'),
                 'attribute' => $container->get(AttributeScoped::class),
@@ -61,7 +61,7 @@ final class ScopedTest extends ContainerTestCase
         $container->value('recorder', $recorder);
         $container->scoped(
             'scoped.sync',
-            static fn(): SyncDisposable => new SyncDisposable($recorder, 'scoped'),
+            static fn (): SyncDisposable => new SyncDisposable($recorder, 'scoped'),
         );
 
         $result = $this->runInCoroutine(static function () use ($container, $recorder): array {
@@ -99,12 +99,12 @@ final class ScopedTest extends ContainerTestCase
         $recorder = new DisposalRecorder();
         $container->scoped(
             'scoped.sync',
-            static fn(): SyncDisposable => new SyncDisposable($recorder, 'outer'),
+            static fn (): SyncDisposable => new SyncDisposable($recorder, 'outer'),
         );
 
         $result = $this->runInCoroutine(static function () use ($container): bool {
             $outer = $container->get('scoped.sync');
-            $inner = $container->withScope(static fn(): string => 'empty');
+            $inner = $container->withScope(static fn (): string => 'empty');
             $after = $container->get('scoped.sync');
 
             return $inner === 'empty' && $outer === $after;
@@ -121,7 +121,7 @@ final class ScopedTest extends ContainerTestCase
         $recorder = new DisposalRecorder();
         $container->scoped(
             'scoped.async',
-            static fn(): AsyncDisposableOnly => new AsyncDisposableOnly($recorder, 'outside', 0.005),
+            static fn (): AsyncDisposableOnly => new AsyncDisposableOnly($recorder, 'outside', 0.005),
         );
 
         $result = $container->withScope(static function () use ($container): string {
@@ -142,7 +142,7 @@ final class ScopedTest extends ContainerTestCase
         $recorder = new DisposalRecorder();
         $container->scoped(
             'scoped.sync',
-            static fn(): SyncDisposable => new SyncDisposable($recorder, 'failed'),
+            static fn (): SyncDisposable => new SyncDisposable($recorder, 'failed'),
         );
 
         $this->runInCoroutine(static function () use ($container): void {
@@ -166,7 +166,7 @@ final class ScopedTest extends ContainerTestCase
         $container = new Container();
         $container->scoped(
             'scoped.throwing',
-            static fn(): ThrowingDisposable => new ThrowingDisposable('dispose failed'),
+            static fn (): ThrowingDisposable => new ThrowingDisposable('dispose failed'),
         );
 
         try {
@@ -190,11 +190,11 @@ final class ScopedTest extends ContainerTestCase
         $recorder = new DisposalRecorder();
         $container->scoped(
             'first',
-            static fn(): SyncDisposable => new SyncDisposable($recorder, 'first'),
+            static fn (): SyncDisposable => new SyncDisposable($recorder, 'first'),
         );
         $container->scoped(
             'second',
-            static fn(): SyncDisposable => new SyncDisposable($recorder, 'second'),
+            static fn (): SyncDisposable => new SyncDisposable($recorder, 'second'),
         );
 
         $this->runInCoroutine(static function () use ($container): void {
@@ -212,7 +212,7 @@ final class ScopedTest extends ContainerTestCase
         $recorder = new DisposalRecorder();
         $container->scoped(
             'both',
-            static fn(): BothDisposable => new BothDisposable($recorder, 'both'),
+            static fn (): BothDisposable => new BothDisposable($recorder, 'both'),
         );
         $container->alias('both.alias', 'both');
 
@@ -231,7 +231,7 @@ final class ScopedTest extends ContainerTestCase
         $recorder = new DisposalRecorder();
         $container->scoped(
             'async.scoped',
-            static fn(): AsyncDisposableOnly => new AsyncDisposableOnly($recorder, 'auto', 0.005),
+            static fn (): AsyncDisposableOnly => new AsyncDisposableOnly($recorder, 'auto', 0.005),
         );
 
         $this->runInCoroutine(static function () use ($container): void {
@@ -250,10 +250,10 @@ final class ScopedTest extends ContainerTestCase
         });
 
         $container = new Container();
-        $container->scoped('throwing.sync', static fn(): ThrowingDisposable => new ThrowingDisposable('sync dispose'));
+        $container->scoped('throwing.sync', static fn (): ThrowingDisposable => new ThrowingDisposable('sync dispose'));
         $container->scoped(
             'throwing.async',
-            static fn(): ThrowingAsyncDisposable => new ThrowingAsyncDisposable('async dispose'),
+            static fn (): ThrowingAsyncDisposable => new ThrowingAsyncDisposable('async dispose'),
         );
 
         $this->runInCoroutine(static function () use ($container): void {
@@ -262,7 +262,7 @@ final class ScopedTest extends ContainerTestCase
         });
 
         self::assertCount(2, $errors);
-        $messages = array_map(static fn(\Throwable $error): string => $error->getMessage(), $errors);
+        $messages = array_map(static fn (\Throwable $error): string => $error->getMessage(), $errors);
         sort($messages);
         self::assertSame(['async dispose', 'sync dispose'], $messages);
     }
@@ -274,7 +274,7 @@ final class ScopedTest extends ContainerTestCase
         $caught = null;
         $this->loop->delay(0.001, static function () use ($container, &$caught): void {
             try {
-                $container->withScope(static fn(): int => 1);
+                $container->withScope(static fn (): int => 1);
             } catch (\Throwable $error) {
                 $caught = $error;
             }
@@ -292,7 +292,7 @@ final class ScopedTest extends ContainerTestCase
         $recorder = new DisposalRecorder();
         $container->scoped(
             'root.scoped',
-            static fn(): SyncDisposable => new SyncDisposable($recorder, 'root'),
+            static fn (): SyncDisposable => new SyncDisposable($recorder, 'root'),
         );
 
         $first = $container->get('root.scoped');
@@ -317,7 +317,7 @@ final class ScopedTest extends ContainerTestCase
         $recorder = new DisposalRecorder();
         $container->scoped(
             'root.async',
-            static fn(): AsyncDisposableOnly => new AsyncDisposableOnly($recorder, 'root', 0.005),
+            static fn (): AsyncDisposableOnly => new AsyncDisposableOnly($recorder, 'root', 0.005),
         );
 
         $container->get('root.async');
@@ -332,11 +332,11 @@ final class ScopedTest extends ContainerTestCase
         $container = new Container();
         $first = new \stdClass();
         $second = new \stdClass();
-        $container->scoped('replaceable', static fn(): \stdClass => $first);
+        $container->scoped('replaceable', static fn (): \stdClass => $first);
 
         self::assertSame($first, $container->get('replaceable'));
 
-        $container->scoped('replaceable', static fn(): \stdClass => $second);
+        $container->scoped('replaceable', static fn (): \stdClass => $second);
 
         self::assertSame($second, $container->get('replaceable'));
     }
@@ -388,11 +388,11 @@ final class ScopedTest extends ContainerTestCase
         $recorder = new DisposalRecorder();
         $container->scoped(
             'scoped.async',
-            static fn(): AsyncDisposableOnly => new AsyncDisposableOnly($recorder, 'driver', 0.001),
+            static fn (): AsyncDisposableOnly => new AsyncDisposableOnly($recorder, 'driver', 0.001),
         );
 
         for ($i = 0; $i < 2; $i++) {
-            $value = $container->withScope(static fn(): object => $container->get('scoped.async'));
+            $value = $container->withScope(static fn (): object => $container->get('scoped.async'));
 
             self::assertInstanceOf(AsyncDisposableOnly::class, $value);
             self::assertTrue($this->loop->isIdle());

@@ -389,12 +389,12 @@ final class SqliteConnectionIntegrationTest extends SqliteTestCase
         $this->assertFalse($db->isClosed());
 
         foreach ([
-            fn() => $db->query('SELECT 1'),
-            fn() => $db->execute('SELECT 1'),
-            fn() => $db->beginTransaction(),
-            fn() => $db->commit(),
-            fn() => $db->rollBack(),
-            fn() => $db->transaction(static fn() => null),
+            fn () => $db->query('SELECT 1'),
+            fn () => $db->execute('SELECT 1'),
+            fn () => $db->beginTransaction(),
+            fn () => $db->commit(),
+            fn () => $db->rollBack(),
+            fn () => $db->transaction(static fn () => null),
         ] as $operation) {
             try {
                 $operation();

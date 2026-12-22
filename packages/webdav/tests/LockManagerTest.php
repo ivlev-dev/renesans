@@ -160,16 +160,16 @@ final class LockManagerTest extends TestCase
         $other = $manager->create('/ab', LockScope::Exclusive, Lock::DEPTH_INFINITY, '');
 
         $applicable = $manager->getApplicableLocks('/a/b/c');
-        $this->assertSame([$deep->token], \array_map(static fn(Lock $l): string => $l->token, $applicable));
+        $this->assertSame([$deep->token], \array_map(static fn (Lock $l): string => $l->token, $applicable));
 
         $exact = $manager->getApplicableLocks('/a/b');
         $this->assertSame(
             [$deep->token, $zero->token],
-            \array_map(static fn(Lock $l): string => $l->token, $exact),
+            \array_map(static fn (Lock $l): string => $l->token, $exact),
         );
 
         $this->assertSame([$other->token], \array_map(
-            static fn(Lock $l): string => $l->token,
+            static fn (Lock $l): string => $l->token,
             $manager->getApplicableLocks('/ab/c'),
         ));
     }
@@ -186,7 +186,7 @@ final class LockManagerTest extends TestCase
         $sibling = $manager->create('/ab', LockScope::Exclusive, Lock::DEPTH_ZERO, '');
 
         $tokens = \array_map(
-            static fn(Lock $l): string => $l->token,
+            static fn (Lock $l): string => $l->token,
             $manager->getDescendantLocks('/a'),
         );
         $this->assertSame([$child->token, $grandchild->token], $tokens);
@@ -218,7 +218,7 @@ final class LockManagerTest extends TestCase
 
         $result = $manager->activeLocks();
 
-        $this->assertSame([$active->token], \array_map(static fn(Lock $l): string => $l->token, $result));
+        $this->assertSame([$active->token], \array_map(static fn (Lock $l): string => $l->token, $result));
         $this->assertNull($store->get($expired->token));
     }
 

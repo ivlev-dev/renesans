@@ -13,6 +13,7 @@ use Renesans\Dns\RecordClass;
 use Renesans\Dns\RecordType;
 use Renesans\Dns\ResourceRecord;
 use Renesans\Dns\Tests\Support\LocalUdpDnsServer;
+
 use function Renesans\Coroutine\async;
 
 require_once __DIR__ . '/DnsTestCase.php';

@@ -177,7 +177,7 @@ XML;
 
         $loader = new XmlMappingLoader([$fileA, $fileB]);
 
-        $this->assertMappingFailure(static fn() => $loader->load());
+        $this->assertMappingFailure(static fn () => $loader->load());
     }
 
     #[Test]
@@ -195,7 +195,7 @@ XML;
 
         foreach ($cases as $xml) {
             $loader = new XmlMappingLoader([$this->xmlFile($xml)]);
-            $this->assertMappingFailure(static fn() => $loader->load());
+            $this->assertMappingFailure(static fn () => $loader->load());
         }
     }
 
@@ -233,7 +233,7 @@ XML;
 
         foreach ($cases as $xml) {
             $loader = new XmlMappingLoader([$this->xmlFile($xml)]);
-            $this->assertMappingFailure(static fn() => $loader->load());
+            $this->assertMappingFailure(static fn () => $loader->load());
         }
     }
 
@@ -253,7 +253,7 @@ XML;
 
         foreach ($cases as $xml) {
             $loader = new XmlMappingLoader([$this->xmlFile($xml)]);
-            $this->assertMappingFailure(static fn() => $loader->load());
+            $this->assertMappingFailure(static fn () => $loader->load());
         }
     }
 
@@ -261,16 +261,16 @@ XML;
     public function itRejectsMissingPaths(): void
     {
         $missing = sys_get_temp_dir() . '/renesans-missing-' . bin2hex(random_bytes(8)) . '.xml';
-        $this->assertMappingFailure(static fn() => new XmlMappingLoader([$missing]));
-        $this->assertMappingFailure(static fn() => new XmlMappingLoader(['']));
-        $this->assertMappingFailure(static fn() => new XmlMappingLoader([123]));
+        $this->assertMappingFailure(static fn () => new XmlMappingLoader([$missing]));
+        $this->assertMappingFailure(static fn () => new XmlMappingLoader(['']));
+        $this->assertMappingFailure(static fn () => new XmlMappingLoader([123]));
     }
 
     #[Test]
     public function itThrowsForMissingRawMapping(): void
     {
         $loader = new XmlMappingLoader([$this->xmlFile($this->simpleEntityXml('App\\Entity\\A', 'as'))]);
-        $this->assertMappingFailure(static fn() => $loader->getRaw('App\\Entity\\Missing'));
+        $this->assertMappingFailure(static fn () => $loader->getRaw('App\\Entity\\Missing'));
     }
 
     private function fullXml(): string

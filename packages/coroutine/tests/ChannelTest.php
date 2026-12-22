@@ -9,6 +9,7 @@ use Renesans\Coroutine\CancellationSource;
 use Renesans\Coroutine\Channel;
 use Renesans\Coroutine\Exception\ChannelClosedException;
 use Renesans\Coroutine\Future;
+
 use function Renesans\Coroutine\async;
 use function Renesans\Coroutine\await;
 use function Renesans\Coroutine\delay;

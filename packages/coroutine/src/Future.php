@@ -97,7 +97,7 @@ final class Future
     public function catch(callable $onRejected): Future
     {
         return $this->then(
-            static fn(mixed $value): mixed => $value,
+            static fn (mixed $value): mixed => $value,
             $onRejected,
         );
     }

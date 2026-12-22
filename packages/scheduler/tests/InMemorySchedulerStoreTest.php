@@ -90,16 +90,16 @@ final class InMemorySchedulerStoreTest extends TestCase
         $store = new InMemorySchedulerStore();
 
         foreach ([
-            static fn() => $store->claimRun('', 1),
-            static fn() => $store->claimRun('   ', 1),
-            static fn() => $store->lastRun(''),
-            static fn() => $store->clearRun(''),
-            static fn() => $store->acquireLock('task', '', 10),
-            static fn() => $store->acquireLock('task', 'owner', 0),
-            static fn() => $store->acquireLock('task', 'owner', -5),
-            static fn() => $store->releaseLock('', 'owner'),
-            static fn() => $store->releaseLock('task', ''),
-            static fn() => $store->isLocked(''),
+            static fn () => $store->claimRun('', 1),
+            static fn () => $store->claimRun('   ', 1),
+            static fn () => $store->lastRun(''),
+            static fn () => $store->clearRun(''),
+            static fn () => $store->acquireLock('task', '', 10),
+            static fn () => $store->acquireLock('task', 'owner', 0),
+            static fn () => $store->acquireLock('task', 'owner', -5),
+            static fn () => $store->releaseLock('', 'owner'),
+            static fn () => $store->releaseLock('task', ''),
+            static fn () => $store->isLocked(''),
         ] as $callback) {
             try {
                 $callback();
@@ -109,7 +109,7 @@ final class InMemorySchedulerStoreTest extends TestCase
             }
         }
 
-        $badClock = new InMemorySchedulerStore(static fn(): string => 'not-an-int');
+        $badClock = new InMemorySchedulerStore(static fn (): string => 'not-an-int');
 
         try {
             $badClock->acquireLock('task', 'owner', 5);

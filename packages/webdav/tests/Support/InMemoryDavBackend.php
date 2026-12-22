@@ -112,7 +112,7 @@ final class InMemoryDavBackend implements DavBackendInterface
 
         \usort(
             $resources,
-            static fn(DavResource $left, DavResource $right): int => \strcmp($left->path, $right->path),
+            static fn (DavResource $left, DavResource $right): int => \strcmp($left->path, $right->path),
         );
 
         return $resources;

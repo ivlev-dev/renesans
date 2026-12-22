@@ -161,11 +161,11 @@ final class ValueObjectsTest extends TestCase
     public function lockValidatesConstructorArguments(): void
     {
         $cases = [
-            static fn(): Lock => new Lock('', '/a', LockScope::Exclusive),
-            static fn(): Lock => new Lock('token', 'a', LockScope::Exclusive),
-            static fn(): Lock => new Lock('token', '/a', LockScope::Exclusive, 1),
-            static fn(): Lock => new Lock('token', '/a', LockScope::Exclusive, Lock::DEPTH_ZERO, '', 0),
-            static fn(): Lock => new Lock('token', '/a', LockScope::Exclusive, Lock::DEPTH_INFINITY, '', -5),
+            static fn (): Lock => new Lock('', '/a', LockScope::Exclusive),
+            static fn (): Lock => new Lock('token', 'a', LockScope::Exclusive),
+            static fn (): Lock => new Lock('token', '/a', LockScope::Exclusive, 1),
+            static fn (): Lock => new Lock('token', '/a', LockScope::Exclusive, Lock::DEPTH_ZERO, '', 0),
+            static fn (): Lock => new Lock('token', '/a', LockScope::Exclusive, Lock::DEPTH_INFINITY, '', -5),
         ];
 
         foreach ($cases as $case) {

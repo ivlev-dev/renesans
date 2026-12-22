@@ -9,6 +9,7 @@ use Renesans\Coroutine\Deferred;
 use Renesans\StateMachine\Exception\AsyncActionOutsideCoroutineException;
 use Renesans\StateMachine\StateMachine;
 use Renesans\StateMachine\TransitionContext;
+
 use function Renesans\Coroutine\async;
 use function Renesans\Coroutine\delay;
 use function Renesans\Coroutine\go;
@@ -70,10 +71,10 @@ final class AsyncStateMachineTest extends StateMachineTestCase
         $machine = StateMachine::define('idle')
             ->state('idle')
             ->state('done')
-            ->transition('idle', 'done', 'go', static fn() => $deferred->getFuture())
+            ->transition('idle', 'done', 'go', static fn () => $deferred->getFuture())
             ->build();
 
-        $fire = async(static fn() => $machine->fire('go'));
+        $fire = async(static fn () => $machine->fire('go'));
 
         async(static function () use ($deferred): void {
             delay(0.002);
@@ -112,7 +113,7 @@ final class AsyncStateMachineTest extends StateMachineTestCase
             ->onEnter('b', $asyncLog('enter:b'))
             ->build();
 
-        $future = async(static fn() => $machine->fire('go'));
+        $future = async(static fn () => $machine->fire('go'));
 
         $this->runLoop();
         $result = $future->await();
@@ -138,7 +139,7 @@ final class AsyncStateMachineTest extends StateMachineTestCase
         $machine = StateMachine::define('idle')
             ->state('idle')
             ->state('done')
-            ->transition('idle', 'done', 'go', static fn() => async(static fn(): bool => true))
+            ->transition('idle', 'done', 'go', static fn () => async(static fn (): bool => true))
             ->build();
 
         try {
@@ -159,7 +160,7 @@ final class AsyncStateMachineTest extends StateMachineTestCase
         $machine = StateMachine::define('idle')
             ->state('idle')
             ->state('done')
-            ->transition('idle', 'done', 'go', null, static fn() => async(static function (): void {
+            ->transition('idle', 'done', 'go', null, static fn () => async(static function (): void {
                 delay(0);
             }))
             ->build();
@@ -243,7 +244,7 @@ final class AsyncStateMachineTest extends StateMachineTestCase
         $machine = StateMachine::define('idle')
             ->state('idle')
             ->state('done')
-            ->transition('idle', 'done', 'go', static fn() => async(static fn(): bool => true))
+            ->transition('idle', 'done', 'go', static fn () => async(static fn (): bool => true))
             ->build();
 
         $this->expectException(AsyncActionOutsideCoroutineException::class);
@@ -382,7 +383,7 @@ final class AsyncStateMachineTest extends StateMachineTestCase
         $this->assertLoopIdle();
 
         $machine->setContext(null);
-        $result = async(static fn() => $machine->fire('unknown'));
+        $result = async(static fn () => $machine->fire('unknown'));
         $this->runLoop();
         $this->assertNull($result->await());
         $this->assertLoopIdle();
@@ -442,7 +443,7 @@ final class AsyncStateMachineTest extends StateMachineTestCase
         $this->assertSame('idle', $machine->getState());
         $this->assertLoopIdle();
 
-        $retry = async(static fn() => $machine->fire('unknown'));
+        $retry = async(static fn () => $machine->fire('unknown'));
         $this->runLoop();
         $this->assertNull($retry->await());
         $this->assertLoopIdle();

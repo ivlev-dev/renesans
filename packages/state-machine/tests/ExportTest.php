@@ -18,7 +18,7 @@ final class ExportTest extends StateMachineTestCase
             ->state('idle')
             ->state('done')
             ->finalState('done')
-            ->transition('idle', 'done', 'go', static fn(): bool => true, static function (): void {
+            ->transition('idle', 'done', 'go', static fn (): bool => true, static function (): void {
             }, priority: 3)
             ->transition('idle', 'idle', 'ping')
             ->build();
@@ -45,7 +45,7 @@ final class ExportTest extends StateMachineTestCase
             ->state('idle')
             ->state('done')
             ->finalState('done')
-            ->transition('idle', 'done', 'go', static fn(): bool => true)
+            ->transition('idle', 'done', 'go', static fn (): bool => true)
             ->build();
 
         $mermaid = $machine->toMermaid();
@@ -86,7 +86,7 @@ final class ExportTest extends StateMachineTestCase
             ->state('idle')
             ->state('weird"state')
             ->finalState('weird"state')
-            ->transition('idle', 'weird"state', 'go "now"', static fn(): bool => true)
+            ->transition('idle', 'weird"state', 'go "now"', static fn (): bool => true)
             ->build();
 
         $dot = $machine->toDot();

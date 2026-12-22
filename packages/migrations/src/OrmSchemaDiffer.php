@@ -39,7 +39,7 @@ final class OrmSchemaDiffer
      */
     public function diff(bool $dropExtraColumns = false): array
     {
-        return CoroutineRunner::run(fn(): array => $this->diffInternal($dropExtraColumns));
+        return CoroutineRunner::run(fn (): array => $this->diffInternal($dropExtraColumns));
     }
 
     /**

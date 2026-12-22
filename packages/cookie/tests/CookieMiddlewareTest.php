@@ -92,8 +92,7 @@ final class CookieMiddlewareTest extends TestCase
 
     private function handler(\Closure $callable): RequestHandlerInterface
     {
-        return new class ($callable) implements RequestHandlerInterface
-        {
+        return new class ($callable) implements RequestHandlerInterface {
             public function __construct(private readonly \Closure $callable)
             {
             }

@@ -26,7 +26,7 @@ final class HealthTest extends TestCase
 
     private function check(string $name, HealthCheckResult|Throwable $result): HealthCheckInterface
     {
-        return new class($name, $result) implements HealthCheckInterface {
+        return new class ($name, $result) implements HealthCheckInterface {
             public function __construct(
                 private readonly string $name,
                 private readonly HealthCheckResult|Throwable $result,

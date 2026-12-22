@@ -319,7 +319,7 @@ final class DpopFlowTest extends OAuthTestCase
         $accessToken = $tokens['access_token'];
         self::assertIsString($accessToken);
 
-        $capture = new class implements RequestHandlerInterface {
+        $capture = new class () implements RequestHandlerInterface {
             public ?ServerRequestInterface $request = null;
 
             public function handle(ServerRequestInterface $request): ResponseInterface

@@ -9,6 +9,7 @@ use Renesans\Coroutine\CancellationSource;
 use Renesans\Coroutine\Coroutine;
 use Renesans\Coroutine\Exception\OperationCancelledException;
 use Renesans\Coroutine\Mutex;
+
 use function Renesans\Coroutine\async;
 use function Renesans\Coroutine\await;
 use function Renesans\Coroutine\delay;
@@ -173,7 +174,7 @@ final class MutexTest extends CoroutineTestCase
     public function synchronizedReturnsCallbackResult(): void
     {
         $mutex = new Mutex();
-        $result = $mutex->synchronized(static fn(): string => 'result');
+        $result = $mutex->synchronized(static fn (): string => 'result');
         $this->assertSame('result', $result);
         $this->assertFalse($mutex->isLocked());
     }

@@ -13,6 +13,7 @@ use Renesans\Coroutine\Mutex;
 use Renesans\Coroutine\Semaphore;
 use Renesans\Coroutine\TaskGroup;
 use Renesans\Coroutine\WaitGroup;
+
 use function Renesans\Coroutine\async;
 use function Renesans\Coroutine\await;
 use function Renesans\Coroutine\delay;

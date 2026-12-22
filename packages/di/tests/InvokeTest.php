@@ -42,7 +42,7 @@ final class InvokeTest extends ContainerTestCase
         self::assertSame('logger:4:ok', $result);
 
         $defaulted = $container->invoke(
-            static fn(int $value = 9): int => $value * 2,
+            static fn (int $value = 9): int => $value * 2,
         );
         self::assertSame(18, $defaulted);
     }
@@ -78,7 +78,7 @@ final class InvokeTest extends ContainerTestCase
         self::assertSame(2, $container->invoke(new InvokableHandler()));
         self::assertSame(2, $container->invoke(new InvokableHandler(), ['value' => 1]));
         self::assertSame('function:7', $container->invoke('Renesans\\DI\\Tests\\Fixtures\\fixture_function'));
-        self::assertSame(15, $container->invoke(fn(int $x = 15): int => $x));
+        self::assertSame(15, $container->invoke(fn (int $x = 15): int => $x));
     }
 
     #[Test]
@@ -125,14 +125,14 @@ final class InvokeTest extends ContainerTestCase
 
         $result = $this->runInCoroutine(static function () use ($container): string {
             return (string) $container->invoke(
-                static fn(AsyncDep $dep): string => 'got:' . $dep->value,
+                static fn (AsyncDep $dep): string => 'got:' . $dep->value,
             );
         });
 
         self::assertSame('got:dep', $result);
 
         try {
-            $container->invoke(static fn(AsyncDep $dep): string => 'got:' . $dep->value);
+            $container->invoke(static fn (AsyncDep $dep): string => 'got:' . $dep->value);
             self::fail('Expected CoroutineRequiredException');
         } catch (CoroutineRequiredException $exception) {
             self::assertStringContainsString('requires a coroutine', $exception->getMessage());
@@ -172,7 +172,7 @@ final class InvokeTest extends ContainerTestCase
         $container = new Container();
 
         $this->expectException(UnresolvableParameterException::class);
-        $container->invoke(static fn(int $required): int => $required);
+        $container->invoke(static fn (int $required): int => $required);
     }
 
     #[Test]

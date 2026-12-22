@@ -94,7 +94,7 @@ final class Migrator
      */
     public function reset(): array
     {
-        return CoroutineRunner::run(fn(): array => $this->resetInternal());
+        return CoroutineRunner::run(fn (): array => $this->resetInternal());
     }
 
     /**
@@ -104,7 +104,7 @@ final class Migrator
      */
     public function refresh(): array
     {
-        return CoroutineRunner::run(fn(): array => array_merge(
+        return CoroutineRunner::run(fn (): array => array_merge(
             $this->resetInternal(),
             $this->migrateInternal(null, false),
         ));
@@ -119,7 +119,7 @@ final class Migrator
             throw new InvalidArgumentException('Migration limit must be greater than or equal to zero');
         }
 
-        return CoroutineRunner::run(fn(): array => $this->migrateInternal($limit, $dryRun));
+        return CoroutineRunner::run(fn (): array => $this->migrateInternal($limit, $dryRun));
     }
 
     /**
@@ -131,7 +131,7 @@ final class Migrator
             throw new InvalidArgumentException('Rollback steps must be greater than or equal to zero');
         }
 
-        return CoroutineRunner::run(fn(): array => $this->rollbackInternal($steps, $dryRun));
+        return CoroutineRunner::run(fn (): array => $this->rollbackInternal($steps, $dryRun));
     }
 
     /**

@@ -582,7 +582,7 @@ final class DocumentMapper
 
             return $this->mapOperatorValues(
                 $value,
-                fn(mixed $item): mixed => $this->normalizeIdForQuery($metadata, $item),
+                fn (mixed $item): mixed => $this->normalizeIdForQuery($metadata, $item),
             );
         }
 
@@ -599,7 +599,7 @@ final class DocumentMapper
             if ($this->isOperatorArray($value)) {
                 return $this->mapOperatorValues(
                     $value,
-                    fn(mixed $item): mixed => $this->mapReferenceCriteriaItem($item),
+                    fn (mixed $item): mixed => $this->mapReferenceCriteriaItem($item),
                 );
             }
 

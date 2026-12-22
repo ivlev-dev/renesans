@@ -36,11 +36,11 @@ final class RedisSchedulerStoreTest extends SchedulerRedisTestCase
             $futures = [];
 
             for ($index = 0; $index < 8; $index++) {
-                $futures[] = async(static fn(): bool => $storeA->claimRun('task', $timestamp + $index));
+                $futures[] = async(static fn (): bool => $storeA->claimRun('task', $timestamp + $index));
             }
 
             $outcomes = await(Future::all($futures));
-            $winners = \count(\array_filter($outcomes, static fn(mixed $won): bool => $won === true));
+            $winners = \count(\array_filter($outcomes, static fn (mixed $won): bool => $won === true));
             $lastAfterConcurrent = $storeB->lastRun('task');
             $secondClientClaim = $storeB->claimRun('task', $timestamp + 30);
             $nextMinuteClaim = $storeB->claimRun('task', $timestamp + 60);
@@ -143,13 +143,13 @@ final class RedisSchedulerStoreTest extends SchedulerRedisTestCase
         $store = $this->store($this->createClient(), 'errors:');
 
         foreach ([
-            static fn() => $store->claimRun('', 1),
-            static fn() => $store->lastRun(''),
-            static fn() => $store->clearRun(''),
-            static fn() => $store->acquireLock('task', '', 5),
-            static fn() => $store->acquireLock('task', 'owner', 0),
-            static fn() => $store->releaseLock('task', ''),
-            static fn() => $store->isLocked(''),
+            static fn () => $store->claimRun('', 1),
+            static fn () => $store->lastRun(''),
+            static fn () => $store->clearRun(''),
+            static fn () => $store->acquireLock('task', '', 5),
+            static fn () => $store->acquireLock('task', 'owner', 0),
+            static fn () => $store->releaseLock('task', ''),
+            static fn () => $store->isLocked(''),
         ] as $callback) {
             try {
                 $callback();
@@ -214,7 +214,7 @@ final class RedisSchedulerStoreTest extends SchedulerRedisTestCase
         self::assertCount(1, $result['nextMinute']);
         self::assertSame(TaskStatus::Success, $result['nextMinute'][0]->status);
         self::assertSame(2, $calls);
-        self::assertFalse($this->runInCoroutine(static fn(): bool => $storeA->isLocked('shared')));
+        self::assertFalse($this->runInCoroutine(static fn (): bool => $storeA->isLocked('shared')));
     }
 
     private function utcTimestamp(string $dateTime): int

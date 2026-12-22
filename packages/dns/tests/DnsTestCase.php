@@ -9,6 +9,7 @@ use Renesans\Coroutine\Future;
 use Renesans\EventLoop\EventLoop;
 use Renesans\EventLoop\Loop;
 use Time\Duration;
+
 use function Renesans\Coroutine\await;
 
 require_once __DIR__ . '/Support/LocalUdpDnsServer.php';
@@ -52,7 +53,7 @@ abstract class DnsTestCase extends TestCase
      */
     protected function resolveFuture(Future $future, float $timeoutSeconds = 5.0): mixed
     {
-        $this->driveUntil(static fn(): bool => !$future->isPending(), $timeoutSeconds);
+        $this->driveUntil(static fn (): bool => !$future->isPending(), $timeoutSeconds);
 
         return await($future);
     }

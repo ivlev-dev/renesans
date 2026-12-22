@@ -596,7 +596,7 @@ final class OAuth2ClientTokenTest extends OAuth2ClientTestCase
     public function testRefreshTokenWithoutNewRefreshTokenKeepsOldAndPersistsOnce(): void
     {
         $http = new FakeHttpClient();
-        $store = new class implements \Renesans\OAuth2\Client\TokenStoreInterface {
+        $store = new class () implements \Renesans\OAuth2\Client\TokenStoreInterface {
             public int $saves = 0;
 
             private ?OAuth2Token $token = null;

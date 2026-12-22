@@ -10,6 +10,7 @@ use Renesans\Coroutine\Future;
 use Renesans\EventLoop\EventLoop;
 use Renesans\EventLoop\Loop;
 use Renesans\StateMachine\Exception\AsyncActionOutsideCoroutineException;
+
 use function Renesans\Coroutine\await;
 
 final class StateMachine

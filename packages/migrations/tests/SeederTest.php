@@ -135,7 +135,7 @@ final class SeederTest extends TestCase
     #[Test]
     public function itSupportsInstancesCustomResolverAndDirectCalls(): void
     {
-        $instance = new class extends \Renesans\Migrations\Seeder\Seeder {
+        $instance = new class () extends \Renesans\Migrations\Seeder\Seeder {
             public function run(): void
             {
                 SeederTrace::add('resolved');
@@ -193,7 +193,7 @@ final class SeederTest extends TestCase
     #[Test]
     public function itRejectsCallingSeederWithoutRunner(): void
     {
-        $seeder = new class extends \Renesans\Migrations\Seeder\Seeder {
+        $seeder = new class () extends \Renesans\Migrations\Seeder\Seeder {
             public function run(): void
             {
                 $this->call(ChildSeeder::class);

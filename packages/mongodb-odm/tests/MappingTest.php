@@ -179,7 +179,7 @@ final class MappingTest extends TestCase
     {
         $metadata = $this->factory->getMetadata(EmbeddedDoc::class);
         $object = (new ReflectionClass(EmbeddedDoc::class))->newInstanceWithoutConstructor();
-        $dateLike = new class {
+        $dateLike = new class () {
             public function toDateTime(): DateTime
             {
                 return new DateTime('2024-02-03 04:05:06');

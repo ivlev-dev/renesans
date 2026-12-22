@@ -42,7 +42,7 @@ final class RecordingConnection implements ConnectionInterface
 
     public function transaction(callable $callback): mixed
     {
-        return $this->inner->transaction(fn(): mixed => $callback($this));
+        return $this->inner->transaction(fn (): mixed => $callback($this));
     }
 
     public function beginTransaction(): void

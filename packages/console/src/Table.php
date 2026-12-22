@@ -97,7 +97,7 @@ final class Table
             }
         }
 
-        $border = '+' . implode('+', array_map(static fn(int $width): string => str_repeat('-', $width + 2), $widths)) . '+';
+        $border = '+' . implode('+', array_map(static fn (int $width): string => str_repeat('-', $width + 2), $widths)) . '+';
 
         $output->writeln($border);
 

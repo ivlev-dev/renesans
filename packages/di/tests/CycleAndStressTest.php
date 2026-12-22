@@ -94,7 +94,7 @@ final class CycleAndStressTest extends ContainerTestCase
         $callbacks = [];
 
         for ($i = 0; $i < 6; $i++) {
-            $callbacks[] = static fn(): mixed => $container->get(ServiceWithDeps::class);
+            $callbacks[] = static fn (): mixed => $container->get(ServiceWithDeps::class);
         }
 
         for ($i = 0; $i < 6; $i++) {
@@ -151,7 +151,7 @@ final class CycleAndStressTest extends ContainerTestCase
         $recorder = new DisposalRecorder();
         $container->scoped(
             'stress.scoped',
-            static fn(): SyncDisposable => new SyncDisposable($recorder, 'stress'),
+            static fn (): SyncDisposable => new SyncDisposable($recorder, 'stress'),
         );
 
         $futures = [];

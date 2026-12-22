@@ -40,7 +40,7 @@ final class SecurityHeadersMiddlewareTest extends TestCase
      */
     private function handler(ResponseInterface $response, ?callable $onHandle = null): RequestHandlerInterface
     {
-        return new class($response, $onHandle) implements RequestHandlerInterface {
+        return new class ($response, $onHandle) implements RequestHandlerInterface {
             public function __construct(
                 private readonly ResponseInterface $response,
                 private readonly mixed $onHandle,

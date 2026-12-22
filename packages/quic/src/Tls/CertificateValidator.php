@@ -485,161 +485,11 @@ final class CertificateValidator
             $subject = $chain[$subjectIndex];
             $issuer = $chain[$subjectIndex + 1];
             $isLeaf = $subjectIndex === 0;
-            $crls = $this->crls;
-
-            if ($canFetch) {
-                $rawUrls = [...$subject->crlDistributionPointUris(), ...$subject->freshestCrlUris()];
-                $urls = [];
-
-                foreach ($rawUrls as $url) {
-                    if ($this->isUrlAllowedForFetch($url)) {
-                        $urls[$url] = true;
-                    }
-                }
-
-                $fetchCount = 0;
-
-                foreach (\array_keys($urls) as $url) {
-                    if ($fetchCount >= self::MAX_CRL_FETCHES_PER_CERTIFICATE) {
-                        break;
-                    }
-
-                    $fetchCount++;
-                    $fetched = $this->fetchCrls($url, $timestamp);
-
-                    foreach ($fetched['crls'] as $crl) {
-                        $crls[] = $crl;
-                    }
-
-                    if ($fetched['pendingCache'] !== null) {
-                        $pendingCaches[] = $fetched['pendingCache'];
-                    }
-                }
-
-                if ($this->strictRevocation && $rawUrls !== [] && $staticCrlCount === 0 && \count($crls) === 0) {
-                    throw new QuicException('Unable to fetch CRL for certificate');
-                }
-            }
-
-            $bases = [];
-            $deltas = [];
-
-            foreach ($crls as $index => $crl) {
-                $isFetched = $index >= $staticCrlCount;
-                $signer = self::resolveCrlSigner($crl, $issuer);
-
-                if ($signer === null) {
-                    if ($isFetched) {
-                        throw new QuicException('Fetched CRL is not signed by the certificate issuer');
-                    }
-
-                    if (self::crlIssuerMatchesIssuer($crl, $issuer)) {
-                        throw new QuicException('CRL signature is invalid');
-                    }
-
-                    continue;
-                }
-
-                self::assertCrlFresh($crl, $timestamp, $isFetched || $this->strictRevocation);
-
-                if ($crl->isDelta()) {
-                    $deltas[] = $crl;
-                } else {
-                    $bases[] = $crl;
-                }
-            }
-
-            $serial = self::normalizedSerial($subject->parsed);
-
-            foreach ($bases as $base) {
-                $revoked = \array_fill_keys($base->revokedSerials, true);
-                $applicableDeltas = [];
-
-                foreach ($deltas as $delta) {
-                    if (
-                        $base->crlNumber !== null
-                        && $delta->deltaBaseCrlNumber === $base->crlNumber
-                    ) {
-                        $applicableDeltas[] = $delta;
-                    }
-                }
-
-                \usort(
-                    $applicableDeltas,
-                    static fn (CertificateRevocationList $left, CertificateRevocationList $right): int => ($left->crlNumber ?? 0) <=> ($right->crlNumber ?? 0),
-                );
-
-                foreach ($applicableDeltas as $delta) {
-                    if (
-                        $base->crlNumber !== null
-                        && $delta->crlNumber !== null
-                        && $delta->crlNumber <= $base->crlNumber
-                    ) {
-                        throw new QuicException('Delta CRL number is not greater than base CRL number');
-                    }
-
-                    foreach ($delta->removedSerials as $removedSerial) {
-                        unset($revoked[$removedSerial]);
-                    }
-
-                    foreach ($delta->revokedSerials as $revokedSerial) {
-                        $revoked[$revokedSerial] = true;
-                    }
-                }
-
-                if (isset($revoked[$serial])) {
-                    throw new QuicException('Certificate is revoked by CRL');
-                }
-            }
-
-            foreach ($deltas as $delta) {
-                $matched = false;
-
-                foreach ($bases as $base) {
-                    if ($base->crlNumber !== null && $delta->deltaBaseCrlNumber === $base->crlNumber) {
-                        $matched = true;
-                        break;
-                    }
-                }
-
-                if (!$matched) {
-                    throw new QuicException('Delta CRL base CRL is missing');
-                }
-            }
-
+            $crls = $this->collectCrls($subject, $timestamp, $staticCrlCount, $canFetch, $pendingCaches);
+            $classified = $this->classifyCrls($crls, $issuer, $timestamp, $staticCrlCount);
+            $this->assertNotRevokedByCrls($classified['bases'], $classified['deltas'], $subject);
             $responseDer = $isLeaf ? $ocspResponseDer : null;
-            $ocspUris = $subject->ocspUris();
-
-            if (($responseDer === null || $responseDer === '') && $canFetch && $ocspUris !== []) {
-                $requestDer = OcspRequest::build($issuer, $subject);
-                $ocspAttempts = 0;
-
-                foreach ($ocspUris as $uri) {
-                    if (!$this->isUrlAllowedForFetch($uri)) {
-                        continue;
-                    }
-
-                    if ($ocspAttempts >= self::MAX_OCSP_FETCHES_PER_CERTIFICATE) {
-                        break;
-                    }
-
-                    $ocspAttempts++;
-                    $fetched = $this->fetchOcspResponse($uri, $issuer, $subject, $requestDer, $timestamp);
-                    $responseDer = $fetched['responseDer'];
-
-                    if ($responseDer !== null && $responseDer !== '') {
-                        if ($fetched['pendingCache'] !== null) {
-                            $pendingCaches[] = $fetched['pendingCache'];
-                        }
-
-                        break;
-                    }
-                }
-
-                if (($responseDer === null || $responseDer === '') && $this->strictRevocation) {
-                    throw new QuicException('Unable to fetch OCSP response');
-                }
-            }
+            $responseDer = $this->fetchOcspIfNeeded($subject, $issuer, $responseDer, $timestamp, $canFetch, $pendingCaches);
 
             if ($responseDer !== null && $responseDer !== '') {
                 $response = OcspResponse::fromDer($responseDer);
@@ -650,6 +500,213 @@ final class CertificateValidator
         foreach ($pendingCaches as $pendingCache) {
             $this->cachePut($pendingCache['key'], $pendingCache['value'], $pendingCache['ttl']);
         }
+    }
+
+    /**
+     * @param list<array{key: string, value: string, ttl: int}> $pendingCaches
+     * @return list<CertificateRevocationList>
+     */
+    private function collectCrls(
+        CertificateData $subject,
+        int $timestamp,
+        int $staticCrlCount,
+        bool $canFetch,
+        array &$pendingCaches,
+    ): array {
+        $crls = $this->crls;
+
+        if (!$canFetch) {
+            return $crls;
+        }
+
+        $rawUrls = [...$subject->crlDistributionPointUris(), ...$subject->freshestCrlUris()];
+        $urls = [];
+
+        foreach ($rawUrls as $url) {
+            if ($this->isUrlAllowedForFetch($url)) {
+                $urls[$url] = true;
+            }
+        }
+
+        $fetchCount = 0;
+
+        foreach (\array_keys($urls) as $url) {
+            if ($fetchCount >= self::MAX_CRL_FETCHES_PER_CERTIFICATE) {
+                break;
+            }
+
+            $fetchCount++;
+            $fetched = $this->fetchCrls($url, $timestamp);
+
+            foreach ($fetched['crls'] as $crl) {
+                $crls[] = $crl;
+            }
+
+            if ($fetched['pendingCache'] !== null) {
+                $pendingCaches[] = $fetched['pendingCache'];
+            }
+        }
+
+        if ($this->strictRevocation && $rawUrls !== [] && $staticCrlCount === 0 && \count($crls) === 0) {
+            throw new QuicException('Unable to fetch CRL for certificate');
+        }
+
+        return $crls;
+    }
+
+    /**
+     * @param list<CertificateRevocationList> $crls
+     * @return array{bases: list<CertificateRevocationList>, deltas: list<CertificateRevocationList>}
+     */
+    private function classifyCrls(
+        array $crls,
+        CertificateData $issuer,
+        int $timestamp,
+        int $staticCrlCount,
+    ): array {
+        $bases = [];
+        $deltas = [];
+
+        foreach ($crls as $index => $crl) {
+            $isFetched = $index >= $staticCrlCount;
+            $signer = self::resolveCrlSigner($crl, $issuer);
+
+            if ($signer === null) {
+                if ($isFetched) {
+                    throw new QuicException('Fetched CRL is not signed by the certificate issuer');
+                }
+
+                if (self::crlIssuerMatchesIssuer($crl, $issuer)) {
+                    throw new QuicException('CRL signature is invalid');
+                }
+
+                continue;
+            }
+
+            self::assertCrlFresh($crl, $timestamp, $isFetched || $this->strictRevocation);
+
+            if ($crl->isDelta()) {
+                $deltas[] = $crl;
+            } else {
+                $bases[] = $crl;
+            }
+        }
+
+        return ['bases' => $bases, 'deltas' => $deltas];
+    }
+
+    /**
+     * @param list<CertificateRevocationList> $bases
+     * @param list<CertificateRevocationList> $deltas
+     */
+    private function assertNotRevokedByCrls(array $bases, array $deltas, CertificateData $subject): void
+    {
+        $serial = self::normalizedSerial($subject->parsed);
+
+        foreach ($bases as $base) {
+            $revoked = \array_fill_keys($base->revokedSerials, true);
+            $applicableDeltas = [];
+
+            foreach ($deltas as $delta) {
+                if (
+                    $base->crlNumber !== null
+                    && $delta->deltaBaseCrlNumber === $base->crlNumber
+                ) {
+                    $applicableDeltas[] = $delta;
+                }
+            }
+
+            \usort(
+                $applicableDeltas,
+                static fn (CertificateRevocationList $left, CertificateRevocationList $right): int => ($left->crlNumber ?? 0) <=> ($right->crlNumber ?? 0),
+            );
+
+            foreach ($applicableDeltas as $delta) {
+                if (
+                    $base->crlNumber !== null
+                    && $delta->crlNumber !== null
+                    && $delta->crlNumber <= $base->crlNumber
+                ) {
+                    throw new QuicException('Delta CRL number is not greater than base CRL number');
+                }
+
+                foreach ($delta->removedSerials as $removedSerial) {
+                    unset($revoked[$removedSerial]);
+                }
+
+                foreach ($delta->revokedSerials as $revokedSerial) {
+                    $revoked[$revokedSerial] = true;
+                }
+            }
+
+            if (isset($revoked[$serial])) {
+                throw new QuicException('Certificate is revoked by CRL');
+            }
+        }
+
+        foreach ($deltas as $delta) {
+            $matched = false;
+
+            foreach ($bases as $base) {
+                if ($base->crlNumber !== null && $delta->deltaBaseCrlNumber === $base->crlNumber) {
+                    $matched = true;
+                    break;
+                }
+            }
+
+            if (!$matched) {
+                throw new QuicException('Delta CRL base CRL is missing');
+            }
+        }
+    }
+
+    /**
+     * @param list<array{key: string, value: string, ttl: int}> $pendingCaches
+     */
+    private function fetchOcspIfNeeded(
+        CertificateData $subject,
+        CertificateData $issuer,
+        ?string $responseDer,
+        int $timestamp,
+        bool $canFetch,
+        array &$pendingCaches,
+    ): ?string {
+        $ocspUris = $subject->ocspUris();
+
+        if (($responseDer !== null && $responseDer !== '') || !$canFetch || $ocspUris === []) {
+            return $responseDer;
+        }
+
+        $requestDer = OcspRequest::build($issuer, $subject);
+        $ocspAttempts = 0;
+
+        foreach ($ocspUris as $uri) {
+            if (!$this->isUrlAllowedForFetch($uri)) {
+                continue;
+            }
+
+            if ($ocspAttempts >= self::MAX_OCSP_FETCHES_PER_CERTIFICATE) {
+                break;
+            }
+
+            $ocspAttempts++;
+            $fetched = $this->fetchOcspResponse($uri, $issuer, $subject, $requestDer, $timestamp);
+            $responseDer = $fetched['responseDer'];
+
+            if ($responseDer !== null && $responseDer !== '') {
+                if ($fetched['pendingCache'] !== null) {
+                    $pendingCaches[] = $fetched['pendingCache'];
+                }
+
+                break;
+            }
+        }
+
+        if (($responseDer === null || $responseDer === '') && $this->strictRevocation) {
+            throw new QuicException('Unable to fetch OCSP response');
+        }
+
+        return $responseDer;
     }
 
     /**

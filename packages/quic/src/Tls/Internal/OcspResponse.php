@@ -41,7 +41,49 @@ final readonly class OcspResponse
         }
 
         $parts = Der::children($root['value']);
+        $basic = self::parseBasicResponse(self::extractBasicDer($parts));
+        $tbs = $basic['tbs'];
+        $algorithmParts = $basic['algorithmParts'];
+        $tbsParts = Der::children($tbs['value']);
+        $position = 0;
 
+        if (isset($tbsParts[$position]) && $tbsParts[$position]['tag'] === 0xA0) {
+            $position++;
+        }
+
+        $responder = self::parseResponder($tbsParts, $position);
+        $producedAt = self::parseProducedAt($tbsParts, $position);
+        $singleParts = self::parseFirstSingleResponse($tbsParts, $position);
+        $certId = self::parseCertId($singleParts);
+        $status = self::parseCertStatus($singleParts);
+        $thisUpdate = self::parseThisUpdate($singleParts);
+        $nextUpdate = self::parseNextUpdate($singleParts);
+
+        return new self(
+            $tbs['raw'],
+            Der::oidHex($algorithmParts[0]['value']),
+            \substr($basic['signature'], 1),
+            Der::normalizeSerialHex($certId['serialRaw']),
+            $status['status'],
+            Der::oidHex($certId['hashAlgorithmDer']),
+            $certId['issuerNameHash'],
+            $certId['issuerKeyHash'],
+            $responder['type'],
+            $responder['nameDer'],
+            $responder['keyHash'],
+            $producedAt,
+            $thisUpdate,
+            $nextUpdate,
+            $basic['certificates'],
+            $status['revokedAt'],
+        );
+    }
+
+    /**
+     * @param list<array{tag: int, value: string, raw: string, next: int}> $parts
+     */
+    private static function extractBasicDer(array $parts): string
+    {
         if (\count($parts) < 2 || $parts[0]['tag'] !== 0x0A || $parts[0]['value'] !== "\x00") {
             throw new QuicException('OCSP response is not successful');
         }
@@ -66,7 +108,19 @@ final readonly class OcspResponse
             throw new QuicException('Unsupported OCSP response type');
         }
 
-        $basicDer = $responseBytes[1]['value'];
+        return $responseBytes[1]['value'];
+    }
+
+    /**
+     * @return array{
+     *     tbs: array{tag: int, value: string, raw: string, next: int},
+     *     algorithmParts: list<array{tag: int, value: string, raw: string, next: int}>,
+     *     signature: string,
+     *     certificates: list<string>
+     * }
+     */
+    private static function parseBasicResponse(string $basicDer): array
+    {
         $basicOffset = 0;
         $basicRoot = Der::read($basicDer, $basicOffset);
 
@@ -98,14 +152,20 @@ final readonly class OcspResponse
             $certificatesDer = self::parseCertificates($basicParts[3]['value']);
         }
 
-        $tbs = $basicParts[0];
-        $tbsParts = Der::children($tbs['value']);
-        $position = 0;
+        return [
+            'tbs' => $basicParts[0],
+            'algorithmParts' => $algorithmParts,
+            'signature' => $signatureBitString,
+            'certificates' => $certificatesDer,
+        ];
+    }
 
-        if (isset($tbsParts[$position]) && $tbsParts[$position]['tag'] === 0xA0) {
-            $position++;
-        }
-
+    /**
+     * @param list<array{tag: int, value: string, raw: string, next: int}> $tbsParts
+     * @return array{type: string, nameDer: ?string, keyHash: ?string}
+     */
+    private static function parseResponder(array $tbsParts, int &$position): array
+    {
         if (!isset($tbsParts[$position]) || !\in_array($tbsParts[$position]['tag'], [0xA1, 0xA2], true)) {
             throw new QuicException('OCSP responderID is invalid');
         }
@@ -135,6 +195,18 @@ final readonly class OcspResponse
             }
         }
 
+        return [
+            'type' => $responderNameType,
+            'nameDer' => $responderNameDer,
+            'keyHash' => $responderKeyHash,
+        ];
+    }
+
+    /**
+     * @param list<array{tag: int, value: string, raw: string, next: int}> $tbsParts
+     */
+    private static function parseProducedAt(array $tbsParts, int &$position): int
+    {
         if (!isset($tbsParts[$position]) || !\in_array($tbsParts[$position]['tag'], [0x17, 0x18], true)) {
             throw new QuicException('OCSP producedAt is invalid');
         }
@@ -142,6 +214,15 @@ final readonly class OcspResponse
         $producedAt = Der::parseTime($tbsParts[$position]['tag'], $tbsParts[$position]['value']);
         $position++;
 
+        return $producedAt;
+    }
+
+    /**
+     * @param list<array{tag: int, value: string, raw: string, next: int}> $tbsParts
+     * @return list<array{tag: int, value: string, raw: string, next: int}>
+     */
+    private static function parseFirstSingleResponse(array $tbsParts, int $position): array
+    {
         if (!isset($tbsParts[$position]) || $tbsParts[$position]['tag'] !== 0x30) {
             throw new QuicException('OCSP SingleResponse is missing');
         }
@@ -158,6 +239,15 @@ final readonly class OcspResponse
             throw new QuicException('OCSP SingleResponse structure is invalid');
         }
 
+        return $singleParts;
+    }
+
+    /**
+     * @param list<array{tag: int, value: string, raw: string, next: int}> $singleParts
+     * @return array{hashAlgorithmDer: string, issuerNameHash: string, issuerKeyHash: string, serialRaw: string}
+     */
+    private static function parseCertId(array $singleParts): array
+    {
         $certIdParts = Der::children($singleParts[0]['value']);
 
         if (
@@ -176,6 +266,20 @@ final readonly class OcspResponse
             throw new QuicException('OCSP CertID hash algorithm is invalid');
         }
 
+        return [
+            'hashAlgorithmDer' => $certIdAlgorithmParts[0]['value'],
+            'issuerNameHash' => $certIdParts[1]['value'],
+            'issuerKeyHash' => $certIdParts[2]['value'],
+            'serialRaw' => $certIdParts[3]['value'],
+        ];
+    }
+
+    /**
+     * @param list<array{tag: int, value: string, raw: string, next: int}> $singleParts
+     * @return array{status: int, revokedAt: ?int}
+     */
+    private static function parseCertStatus(array $singleParts): array
+    {
         $statusTag = $singleParts[1]['tag'];
 
         if (!\in_array($statusTag, [0x80, 0x81, 0xA1, 0x82, 0xA2], true)) {
@@ -206,13 +310,26 @@ final readonly class OcspResponse
             }
         }
 
+        return ['status' => $certStatus, 'revokedAt' => $revokedAt];
+    }
+
+    /**
+     * @param list<array{tag: int, value: string, raw: string, next: int}> $singleParts
+     */
+    private static function parseThisUpdate(array $singleParts): int
+    {
         if (!\in_array($singleParts[2]['tag'], [0x17, 0x18], true)) {
             throw new QuicException('OCSP thisUpdate is invalid');
         }
 
-        $thisUpdate = Der::parseTime($singleParts[2]['tag'], $singleParts[2]['value']);
-        $nextUpdate = null;
+        return Der::parseTime($singleParts[2]['tag'], $singleParts[2]['value']);
+    }
 
+    /**
+     * @param list<array{tag: int, value: string, raw: string, next: int}> $singleParts
+     */
+    private static function parseNextUpdate(array $singleParts): ?int
+    {
         for ($index = 3; $index < \count($singleParts); $index++) {
             if ($singleParts[$index]['tag'] !== 0xA0) {
                 continue;
@@ -224,28 +341,10 @@ final readonly class OcspResponse
                 throw new QuicException('OCSP nextUpdate is invalid');
             }
 
-            $nextUpdate = Der::parseTime($nextUpdateChildren[0]['tag'], $nextUpdateChildren[0]['value']);
-            break;
+            return Der::parseTime($nextUpdateChildren[0]['tag'], $nextUpdateChildren[0]['value']);
         }
 
-        return new self(
-            $tbs['raw'],
-            Der::oidHex($algorithmParts[0]['value']),
-            \substr($signatureBitString, 1),
-            Der::normalizeSerialHex($certIdParts[3]['value']),
-            $certStatus,
-            Der::oidHex($certIdAlgorithmParts[0]['value']),
-            $certIdParts[1]['value'],
-            $certIdParts[2]['value'],
-            $responderNameType,
-            $responderNameDer,
-            $responderKeyHash,
-            $producedAt,
-            $thisUpdate,
-            $nextUpdate,
-            $certificatesDer,
-            $revokedAt,
-        );
+        return null;
     }
 
     /**

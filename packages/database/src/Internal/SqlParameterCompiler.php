@@ -21,49 +21,10 @@ final class SqlParameterCompiler
             ];
         }
 
+        $isList = \array_is_list($params);
+
         if (\strpbrk($sql, "'\"`/:") === false && !\str_contains($sql, '--')) {
-            if (!\str_contains($sql, '?')) {
-                return [
-                    'sql' => $sql,
-                    'params' => [],
-                ];
-            }
-
-            if (!\array_is_list($params)) {
-                throw new DatabaseException('Positional parameters must be a list');
-            }
-
-            $placeholderCount = \substr_count($sql, '?');
-            $paramCount = \count($params);
-
-            if ($placeholderCount > $paramCount) {
-                throw new DatabaseException('Missing positional parameter at index ' . $paramCount);
-            }
-
-            if ($placeholderCount < $paramCount) {
-                throw new DatabaseException('Extra positional parameters provided');
-            }
-
-            if (!$numbered) {
-                return [
-                    'sql' => $sql,
-                    'params' => $params,
-                ];
-            }
-
-            $output = '';
-            $offset = 0;
-            $number = 0;
-
-            while (($position = \strpos($sql, '?', $offset)) !== false) {
-                $output .= \substr($sql, $offset, $position - $offset) . '$' . (++$number);
-                $offset = $position + 1;
-            }
-
-            return [
-                'sql' => $output . \substr($sql, $offset),
-                'params' => $params,
-            ];
+            return self::compileSimplePositional($sql, $params, $numbered);
         }
 
         if (
@@ -74,8 +35,66 @@ final class SqlParameterCompiler
             return self::compileNamedSimple($sql, $params, $numbered);
         }
 
+        return self::compileComplex($sql, $params, $numbered, $isList);
+    }
+
+    /**
+     * @param array<int|string, mixed> $params
+     * @return array{sql: string, params: list<mixed>}
+     */
+    private static function compileSimplePositional(string $sql, array $params, bool $numbered): array
+    {
+        if (!\str_contains($sql, '?')) {
+            return [
+                'sql' => $sql,
+                'params' => [],
+            ];
+        }
+
+        if (!\array_is_list($params)) {
+            throw new DatabaseException('Positional parameters must be a list');
+        }
+
+        $placeholderCount = \substr_count($sql, '?');
+        $paramCount = \count($params);
+
+        if ($placeholderCount > $paramCount) {
+            throw new DatabaseException('Missing positional parameter at index ' . $paramCount);
+        }
+
+        if ($placeholderCount < $paramCount) {
+            throw new DatabaseException('Extra positional parameters provided');
+        }
+
+        if (!$numbered) {
+            return [
+                'sql' => $sql,
+                'params' => $params,
+            ];
+        }
+
+        $output = '';
+        $offset = 0;
+        $number = 0;
+
+        while (($position = \strpos($sql, '?', $offset)) !== false) {
+            $output .= \substr($sql, $offset, $position - $offset) . '$' . (++$number);
+            $offset = $position + 1;
+        }
+
+        return [
+            'sql' => $output . \substr($sql, $offset),
+            'params' => $params,
+        ];
+    }
+
+    /**
+     * @param array<int|string, mixed> $params
+     * @return array{sql: string, params: list<mixed>}
+     */
+    private static function compileComplex(string $sql, array $params, bool $numbered, bool $isList): array
+    {
         $length = \strlen($sql);
-        $isList = \array_is_list($params);
         $output = '';
         $compiledParams = [];
         $style = null;
@@ -105,30 +124,14 @@ final class SqlParameterCompiler
             }
 
             if ($char === '-' && $index + 1 < $length && $sql[$index + 1] === '-') {
-                $end = strpos($sql, "\n", $index);
-
-                if ($end === false) {
-                    $output .= substr($sql, $index);
-                    $index = $length;
-                } else {
-                    $output .= substr($sql, $index, $end - $index + 1);
-                    $index = $end + 1;
-                }
-
+                [$chunk, $index] = self::copyLineComment($sql, $index, $length);
+                $output .= $chunk;
                 continue;
             }
 
             if ($char === '/' && $index + 1 < $length && $sql[$index + 1] === '*') {
-                $end = strpos($sql, '*/', $index + 2);
-
-                if ($end === false) {
-                    $output .= substr($sql, $index);
-                    $index = $length;
-                } else {
-                    $output .= substr($sql, $index, $end - $index + 2);
-                    $index = $end + 2;
-                }
-
+                [$chunk, $index] = self::copyBlockComment($sql, $index, $length);
+                $output .= $chunk;
                 continue;
             }
 
@@ -139,44 +142,29 @@ final class SqlParameterCompiler
             }
 
             if ($char === '?') {
-                if ($style === 'named') {
-                    throw new DatabaseException('Cannot mix positional and named parameters');
-                }
-
-                $style = 'positional';
-
-                if (!$isList) {
-                    throw new DatabaseException('Positional parameters must be a list');
-                }
-
-                if (!array_key_exists($position, $params)) {
-                    throw new DatabaseException('Missing positional parameter at index ' . $position);
-                }
-
-                $compiledParams[] = $params[$position];
-                $position++;
-                $number++;
-                $output .= $numbered ? '$' . $number : '?';
-                $index++;
+                [$output, $index, $style, $position, $number] = self::compilePositional(
+                    $sql,
+                    $params,
+                    $output,
+                    $index,
+                    $style,
+                    $position,
+                    $number,
+                    $numbered,
+                    $isList,
+                    $compiledParams,
+                );
                 continue;
             }
 
             if ($char === ':') {
-                $start = $index + 1;
+                $named = self::parseNamedPlaceholder($sql, $index, $length);
 
-                if ($start >= $length || !self::isIdentifierStart($sql[$start])) {
+                if ($named === null) {
                     $output .= $char;
                     $index++;
                     continue;
                 }
-
-                $end = $start + 1;
-
-                while ($end < $length && self::isIdentifierPart($sql[$end])) {
-                    $end++;
-                }
-
-                $name = substr($sql, $start, $end - $start);
 
                 if ($style === 'positional') {
                     throw new DatabaseException('Cannot mix positional and named parameters');
@@ -188,15 +176,15 @@ final class SqlParameterCompiler
                     throw new DatabaseException('Named parameters must be an associative array');
                 }
 
-                if (!array_key_exists($name, $params)) {
-                    throw new DatabaseException('Missing named parameter: :' . $name);
+                if (!array_key_exists($named['name'], $params)) {
+                    throw new DatabaseException('Missing named parameter: :' . $named['name']);
                 }
 
-                $usedNamed[$name] = true;
-                $compiledParams[] = $params[$name];
+                $usedNamed[$named['name']] = true;
+                $compiledParams[] = $params[$named['name']];
                 $number++;
                 $output .= $numbered ? '$' . $number : '?';
-                $index = $end;
+                $index = $named['end'];
                 continue;
             }
 
@@ -204,6 +192,110 @@ final class SqlParameterCompiler
             $index++;
         }
 
+        self::assertNoExtraParameters($style, $position, $params, $usedNamed);
+
+        return [
+            'sql' => $output,
+            'params' => $compiledParams,
+        ];
+    }
+
+    /**
+     * @return array{0: string, 1: int}
+     */
+    private static function copyLineComment(string $sql, int $index, int $length): array
+    {
+        $end = strpos($sql, "\n", $index);
+
+        if ($end === false) {
+            return [substr($sql, $index), $length];
+        }
+
+        return [substr($sql, $index, $end - $index + 1), $end + 1];
+    }
+
+    /**
+     * @return array{0: string, 1: int}
+     */
+    private static function copyBlockComment(string $sql, int $index, int $length): array
+    {
+        $end = strpos($sql, '*/', $index + 2);
+
+        if ($end === false) {
+            return [substr($sql, $index), $length];
+        }
+
+        return [substr($sql, $index, $end - $index + 2), $end + 2];
+    }
+
+    /**
+     * @param array<int|string, mixed> $params
+     * @param list<mixed> $compiledParams
+     * @return array{0: string, 1: int, 2: ?string, 3: int, 4: int}
+     */
+    private static function compilePositional(
+        string $sql,
+        array $params,
+        string $output,
+        int $index,
+        ?string $style,
+        int $position,
+        int $number,
+        bool $numbered,
+        bool $isList,
+        array &$compiledParams,
+    ): array {
+        if ($style === 'named') {
+            throw new DatabaseException('Cannot mix positional and named parameters');
+        }
+
+        $style = 'positional';
+
+        if (!$isList) {
+            throw new DatabaseException('Positional parameters must be a list');
+        }
+
+        if (!array_key_exists($position, $params)) {
+            throw new DatabaseException('Missing positional parameter at index ' . $position);
+        }
+
+        $compiledParams[] = $params[$position];
+        $position++;
+        $number++;
+        $output .= $numbered ? '$' . $number : '?';
+
+        return [$output, $index + 1, $style, $position, $number];
+    }
+
+    /**
+     * @return array{name: string, end: int}|null
+     */
+    private static function parseNamedPlaceholder(string $sql, int $index, int $length): ?array
+    {
+        $start = $index + 1;
+
+        if ($start >= $length || !self::isIdentifierStart($sql[$start])) {
+            return null;
+        }
+
+        $end = $start + 1;
+
+        while ($end < $length && self::isIdentifierPart($sql[$end])) {
+            $end++;
+        }
+
+        return [
+            'name' => substr($sql, $start, $end - $start),
+            'end' => $end,
+        ];
+    }
+
+    /**
+     * @param array<int|string, mixed> $params
+     * @param array<string, true> $usedNamed
+     */
+    private static function assertNoExtraParameters(?string $style, int $position, array $params, array $usedNamed): void
+    {
         if ($style === 'positional' && $position !== count($params)) {
             throw new DatabaseException('Extra positional parameters provided');
         }
@@ -215,11 +307,6 @@ final class SqlParameterCompiler
                 }
             }
         }
-
-        return [
-            'sql' => $output,
-            'params' => $compiledParams,
-        ];
     }
 
     /**

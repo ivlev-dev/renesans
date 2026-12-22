@@ -89,17 +89,19 @@ final class JsonStreamDecoder extends AbstractStreamDecoder
      */
     private function scanSequence(mixed $source): Generator
     {
-        $state = 'idle';
-        $raw = '';
-        $rawOffset = 0;
-        $rawLine = 1;
-        $offset = 0;
-        $line = 1;
-        $depth = 0;
-        $inString = false;
-        $escaped = false;
-        $literal = '';
-        $literalIndex = 0;
+        $state = [
+            'state' => 'idle',
+            'raw' => '',
+            'rawOffset' => 0,
+            'rawLine' => 1,
+            'literal' => '',
+            'literalIndex' => 0,
+            'depth' => 0,
+            'inString' => false,
+            'escaped' => false,
+            'offset' => 0,
+            'line' => 1,
+        ];
 
         foreach ($this->chunks($source) as $chunk) {
             $length = strlen($chunk);
@@ -107,151 +109,318 @@ final class JsonStreamDecoder extends AbstractStreamDecoder
             for ($i = 0; $i < $length; $i++) {
                 $char = $chunk[$i];
 
-                if ($state === 'number' && !self::isNumberChar($char)) {
-                    $entry = ['raw' => $raw, 'offset' => $rawOffset, 'line' => $rawLine];
-                    $raw = '';
-                    $state = 'idle';
+                if ($state['state'] === 'number' && !self::isNumberChar($char)) {
+                    $entry = self::stateEntry($state);
+                    $state['raw'] = '';
+                    $state['state'] = 'idle';
                     yield $entry;
                 }
 
-                if ($state === 'idle') {
-                    if (self::isWhitespace($char)) {
-                    } elseif ($char === '"') {
-                        $raw = $char;
-                        $rawOffset = $offset;
-                        $rawLine = $line;
-                        $inString = true;
-                        $escaped = false;
-                        $state = 'string';
-                    } elseif ($char === '{' || $char === '[') {
-                        $raw = $char;
-                        $rawOffset = $offset;
-                        $rawLine = $line;
-                        $depth = 1;
-                        $inString = false;
-                        $escaped = false;
-                        $state = 'container';
-                    } elseif ($char === 't' || $char === 'f' || $char === 'n') {
-                        $literal = match ($char) {
-                            't' => 'true',
-                            'f' => 'false',
-                            default => 'null',
-                        };
-                        $raw = $char;
-                        $rawOffset = $offset;
-                        $rawLine = $line;
-                        $literalIndex = 1;
-                        $state = 'literal';
-                    } elseif ($char === '-' || ($char >= '0' && $char <= '9')) {
-                        $raw = $char;
-                        $rawOffset = $offset;
-                        $rawLine = $line;
-                        $state = 'number';
-                    } else {
-                        throw new MalformedPayloadException(sprintf(
-                            'Malformed JSON stream at line %d (byte %d): unexpected character "%s"',
-                            $line,
-                            $offset,
-                            $char,
-                        ));
-                    }
-                } elseif ($state === 'string') {
-                    $raw .= $char;
+                $entry = $this->processSequenceChar($char, $state);
 
-                    if (strlen($raw) > $this->maxItemBytes) {
-                        throw $this->itemTooLarge($rawLine, $rawOffset);
-                    }
-
-                    if ($escaped) {
-                        $escaped = false;
-                    } elseif ($char === '\\') {
-                        $escaped = true;
-                    } elseif ($char === '"') {
-                        $entry = ['raw' => $raw, 'offset' => $rawOffset, 'line' => $rawLine];
-                        $raw = '';
-                        $state = 'idle';
-                        yield $entry;
-                    }
-                } elseif ($state === 'container') {
-                    $raw .= $char;
-
-                    if (strlen($raw) > $this->maxItemBytes) {
-                        throw $this->itemTooLarge($rawLine, $rawOffset);
-                    }
-
-                    if ($inString) {
-                        if ($escaped) {
-                            $escaped = false;
-                        } elseif ($char === '\\') {
-                            $escaped = true;
-                        } elseif ($char === '"') {
-                            $inString = false;
-                        }
-                    } elseif ($char === '"') {
-                        $inString = true;
-                        $escaped = false;
-                    } elseif ($char === '{' || $char === '[') {
-                        $depth++;
-                    } elseif ($char === '}' || $char === ']') {
-                        $depth--;
-
-                        if ($depth === 0) {
-                            $entry = ['raw' => $raw, 'offset' => $rawOffset, 'line' => $rawLine];
-                            $raw = '';
-                            $state = 'idle';
-                            yield $entry;
-                        }
-                    }
-                } elseif ($state === 'literal') {
-                    $expected = $literal[$literalIndex] ?? '';
-
-                    if ($char !== $expected) {
-                        throw new MalformedPayloadException(sprintf(
-                            'Malformed JSON stream at line %d (byte %d): unexpected character "%s" in literal',
-                            $line,
-                            $offset,
-                            $char,
-                        ));
-                    }
-
-                    $raw .= $char;
-                    $literalIndex++;
-
-                    if ($literalIndex === strlen($literal)) {
-                        $entry = ['raw' => $raw, 'offset' => $rawOffset, 'line' => $rawLine];
-                        $raw = '';
-                        $state = 'idle';
-                        yield $entry;
-                    }
-                } elseif ($state === 'number') {
-                    $raw .= $char;
-
-                    if (strlen($raw) > $this->maxItemBytes) {
-                        throw $this->itemTooLarge($rawLine, $rawOffset);
-                    }
+                if ($entry !== null) {
+                    yield $entry;
                 }
 
-                $offset++;
+                $state['offset']++;
 
                 if ($char === "\n") {
-                    $line++;
+                    $state['line']++;
                 }
             }
         }
 
-        if ($state === 'number') {
-            yield ['raw' => $raw, 'offset' => $rawOffset, 'line' => $rawLine];
+        if ($state['state'] === 'number') {
+            yield self::stateEntry($state);
 
             return;
         }
 
-        if ($state !== 'idle') {
+        if ($state['state'] !== 'idle') {
             throw new MalformedPayloadException(sprintf(
                 'Malformed JSON stream at line %d (byte %d): unexpected end of input',
-                $line,
-                $offset,
+                $state['line'],
+                $state['offset'],
             ));
         }
+    }
+
+    /**
+     * @param array{
+     *     state: string,
+     *     raw: string,
+     *     rawOffset: int,
+     *     rawLine: int,
+     *     literal: string,
+     *     literalIndex: int,
+     *     depth: int,
+     *     inString: bool,
+     *     escaped: bool,
+     *     offset: int,
+     *     line: int
+     * } $state
+     * @return array{raw: string, offset: int, line: int}|null
+     */
+    private function processSequenceChar(string $char, array &$state): ?array
+    {
+        if ($state['state'] === 'idle') {
+            $this->processIdleChar($char, $state);
+
+            return null;
+        }
+
+        if ($state['state'] === 'string') {
+            return $this->processStringChar($char, $state);
+        }
+
+        if ($state['state'] === 'container') {
+            return $this->processContainerChar($char, $state);
+        }
+
+        if ($state['state'] === 'literal') {
+            return $this->processLiteralChar($char, $state);
+        }
+
+        if ($state['state'] === 'number') {
+            $state['raw'] .= $char;
+
+            if (strlen($state['raw']) > $this->maxItemBytes) {
+                throw $this->itemTooLarge($state['rawLine'], $state['rawOffset']);
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * @param array{
+     *     state: string,
+     *     raw: string,
+     *     rawOffset: int,
+     *     rawLine: int,
+     *     literal: string,
+     *     literalIndex: int,
+     *     depth: int,
+     *     inString: bool,
+     *     escaped: bool,
+     *     offset: int,
+     *     line: int
+     * } $state
+     */
+    private function processIdleChar(string $char, array &$state): void
+    {
+        if (self::isWhitespace($char)) {
+            return;
+        }
+
+        if ($char === '"') {
+            $state['raw'] = $char;
+            $state['rawOffset'] = $state['offset'];
+            $state['rawLine'] = $state['line'];
+            $state['inString'] = true;
+            $state['escaped'] = false;
+            $state['state'] = 'string';
+
+            return;
+        }
+
+        if ($char === '{' || $char === '[') {
+            $state['raw'] = $char;
+            $state['rawOffset'] = $state['offset'];
+            $state['rawLine'] = $state['line'];
+            $state['depth'] = 1;
+            $state['inString'] = false;
+            $state['escaped'] = false;
+            $state['state'] = 'container';
+
+            return;
+        }
+
+        if ($char === 't' || $char === 'f' || $char === 'n') {
+            $state['literal'] = match ($char) {
+                't' => 'true',
+                'f' => 'false',
+                default => 'null',
+            };
+            $state['raw'] = $char;
+            $state['rawOffset'] = $state['offset'];
+            $state['rawLine'] = $state['line'];
+            $state['literalIndex'] = 1;
+            $state['state'] = 'literal';
+
+            return;
+        }
+
+        if ($char === '-' || ($char >= '0' && $char <= '9')) {
+            $state['raw'] = $char;
+            $state['rawOffset'] = $state['offset'];
+            $state['rawLine'] = $state['line'];
+            $state['state'] = 'number';
+
+            return;
+        }
+
+        throw new MalformedPayloadException(sprintf(
+            'Malformed JSON stream at line %d (byte %d): unexpected character "%s"',
+            $state['line'],
+            $state['offset'],
+            $char,
+        ));
+    }
+
+    /**
+     * @param array{
+     *     state: string,
+     *     raw: string,
+     *     rawOffset: int,
+     *     rawLine: int,
+     *     literal: string,
+     *     literalIndex: int,
+     *     depth: int,
+     *     inString: bool,
+     *     escaped: bool,
+     *     offset: int,
+     *     line: int
+     * } $state
+     * @return array{raw: string, offset: int, line: int}|null
+     */
+    private function processStringChar(string $char, array &$state): ?array
+    {
+        $state['raw'] .= $char;
+
+        if (strlen($state['raw']) > $this->maxItemBytes) {
+            throw $this->itemTooLarge($state['rawLine'], $state['rawOffset']);
+        }
+
+        if ($state['escaped']) {
+            $state['escaped'] = false;
+        } elseif ($char === '\\') {
+            $state['escaped'] = true;
+        } elseif ($char === '"') {
+            $entry = self::stateEntry($state);
+            $state['raw'] = '';
+            $state['state'] = 'idle';
+
+            return $entry;
+        }
+
+        return null;
+    }
+
+    /**
+     * @param array{
+     *     state: string,
+     *     raw: string,
+     *     rawOffset: int,
+     *     rawLine: int,
+     *     literal: string,
+     *     literalIndex: int,
+     *     depth: int,
+     *     inString: bool,
+     *     escaped: bool,
+     *     offset: int,
+     *     line: int
+     * } $state
+     * @return array{raw: string, offset: int, line: int}|null
+     */
+    private function processContainerChar(string $char, array &$state): ?array
+    {
+        $state['raw'] .= $char;
+
+        if (strlen($state['raw']) > $this->maxItemBytes) {
+            throw $this->itemTooLarge($state['rawLine'], $state['rawOffset']);
+        }
+
+        if ($state['inString']) {
+            if ($state['escaped']) {
+                $state['escaped'] = false;
+            } elseif ($char === '\\') {
+                $state['escaped'] = true;
+            } elseif ($char === '"') {
+                $state['inString'] = false;
+            }
+        } elseif ($char === '"') {
+            $state['inString'] = true;
+            $state['escaped'] = false;
+        } elseif ($char === '{' || $char === '[') {
+            $state['depth']++;
+        } elseif ($char === '}' || $char === ']') {
+            $state['depth']--;
+
+            if ($state['depth'] === 0) {
+                $entry = self::stateEntry($state);
+                $state['raw'] = '';
+                $state['state'] = 'idle';
+
+                return $entry;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * @param array{
+     *     state: string,
+     *     raw: string,
+     *     rawOffset: int,
+     *     rawLine: int,
+     *     literal: string,
+     *     literalIndex: int,
+     *     depth: int,
+     *     inString: bool,
+     *     escaped: bool,
+     *     offset: int,
+     *     line: int
+     * } $state
+     * @return array{raw: string, offset: int, line: int}|null
+     */
+    private function processLiteralChar(string $char, array &$state): ?array
+    {
+        $expected = $state['literal'][$state['literalIndex']] ?? '';
+
+        if ($char !== $expected) {
+            throw new MalformedPayloadException(sprintf(
+                'Malformed JSON stream at line %d (byte %d): unexpected character "%s" in literal',
+                $state['line'],
+                $state['offset'],
+                $char,
+            ));
+        }
+
+        $state['raw'] .= $char;
+        $state['literalIndex']++;
+
+        if ($state['literalIndex'] === strlen($state['literal'])) {
+            $entry = self::stateEntry($state);
+            $state['raw'] = '';
+            $state['state'] = 'idle';
+
+            return $entry;
+        }
+
+        return null;
+    }
+
+    /**
+     * @param array{
+     *     state: string,
+     *     raw: string,
+     *     rawOffset: int,
+     *     rawLine: int,
+     *     literal: string,
+     *     literalIndex: int,
+     *     depth: int,
+     *     inString: bool,
+     *     escaped: bool,
+     *     offset: int,
+     *     line: int
+     * } $state
+     * @return array{raw: string, offset: int, line: int}
+     */
+    private static function stateEntry(array $state): array
+    {
+        return ['raw' => $state['raw'], 'offset' => $state['rawOffset'], 'line' => $state['rawLine']];
     }
 
     /**

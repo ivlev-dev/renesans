@@ -75,6 +75,40 @@ final readonly class JarmResponse
             throw new OAuth2ClientException('JARM response validation failed: ' . $exception->getMessage(), 0, $exception);
         }
 
+        $algorithm = self::resolveAlgorithm($header);
+        $key = self::resolveKey($header, $algorithm, $keys);
+
+        try {
+            $valid = self::verifySignature($key, $algorithm, $parts[0] . '.' . $parts[1], $signature);
+        } catch (JwtException $exception) {
+            throw new OAuth2ClientException('JARM response validation failed: ' . $exception->getMessage(), 0, $exception);
+        }
+
+        if (!$valid) {
+            throw new OAuth2ClientException('JARM response validation failed: Invalid token signature');
+        }
+
+        self::validateClaims($claims, $issuer, $clientId, $now, $leeway);
+
+        $claimCode = $claims['code'] ?? null;
+        $claimError = $claims['error'] ?? null;
+        $claimState = $claims['state'] ?? null;
+        $claimErrorDescription = $claims['error_description'] ?? null;
+
+        return new self(
+            $claims,
+            is_string($claimCode) ? $claimCode : null,
+            is_string($claimState) ? $claimState : null,
+            is_string($claimError) ? $claimError : null,
+            is_string($claimErrorDescription) ? $claimErrorDescription : null,
+        );
+    }
+
+    /**
+     * @param array<string, mixed> $header
+     */
+    private static function resolveAlgorithm(array $header): Algorithm
+    {
         $headerAlg = $header['alg'] ?? null;
 
         if (!is_string($headerAlg) || $headerAlg === '') {
@@ -91,6 +125,14 @@ final readonly class JarmResponse
             throw new OAuth2ClientException('JARM response algorithm must be asymmetric');
         }
 
+        return $algorithm;
+    }
+
+    /**
+     * @param array<string, mixed> $header
+     */
+    private static function resolveKey(array $header, Algorithm $algorithm, KeySet $keys): KeyInterface
+    {
         $kid = null;
 
         if (array_key_exists('kid', $header) && $header['kid'] !== null) {
@@ -102,21 +144,28 @@ final readonly class JarmResponse
         }
 
         try {
-            $key = $keys->resolve($kid, $headerAlg);
-
-            if (!$key->supportsAlgorithm($algorithm)) {
-                throw new OAuth2ClientException('JARM response validation failed: Key is not compatible with algorithm ' . $algorithm->value);
-            }
-
-            $valid = self::verifySignature($key, $algorithm, $parts[0] . '.' . $parts[1], $signature);
+            $key = $keys->resolve($kid, $algorithm->value);
         } catch (JwtException $exception) {
             throw new OAuth2ClientException('JARM response validation failed: ' . $exception->getMessage(), 0, $exception);
         }
 
-        if (!$valid) {
-            throw new OAuth2ClientException('JARM response validation failed: Invalid token signature');
+        if (!$key->supportsAlgorithm($algorithm)) {
+            throw new OAuth2ClientException('JARM response validation failed: Key is not compatible with algorithm ' . $algorithm->value);
         }
 
+        return $key;
+    }
+
+    /**
+     * @param array<string, mixed> $claims
+     */
+    private static function validateClaims(
+        array $claims,
+        string $issuer,
+        string $clientId,
+        int $now,
+        int $leeway,
+    ): void {
         if (array_key_exists('sub', $claims) && !is_string($claims['sub'])) {
             throw new OAuth2ClientException('JARM response validation failed: Claim "sub" must be a string');
         }
@@ -131,6 +180,16 @@ final readonly class JarmResponse
             throw new OAuth2ClientException('JARM response issuer does not match');
         }
 
+        self::validateAudience($claims, $clientId);
+        self::validateTimeClaims($claims, $now, $leeway);
+        self::validatePayloadClaims($claims);
+    }
+
+    /**
+     * @param array<string, mixed> $claims
+     */
+    private static function validateAudience(array $claims, string $clientId): void
+    {
         $audience = $claims['aud'] ?? null;
 
         if (is_string($audience)) {
@@ -152,7 +211,13 @@ final readonly class JarmResponse
         if (!in_array($clientId, $audiences, true)) {
             throw new OAuth2ClientException('JARM response audience does not include this client');
         }
+    }
 
+    /**
+     * @param array<string, mixed> $claims
+     */
+    private static function validateTimeClaims(array $claims, int $now, int $leeway): void
+    {
         $expiration = $claims['exp'] ?? null;
 
         if (!is_int($expiration)) {
@@ -186,7 +251,13 @@ final readonly class JarmResponse
                 throw new OAuth2ClientException('JARM response is not valid yet');
             }
         }
+    }
 
+    /**
+     * @param array<string, mixed> $claims
+     */
+    private static function validatePayloadClaims(array $claims): void
+    {
         $error = $claims['error'] ?? null;
 
         if ($error !== null && (!is_string($error) || $error === '')) {
@@ -214,14 +285,6 @@ final readonly class JarmResponse
         if ($state !== null && !is_string($state)) {
             throw new OAuth2ClientException('JARM response state must be a string');
         }
-
-        return new self(
-            $claims,
-            $code,
-            $state,
-            is_string($error) ? $error : null,
-            $errorDescription,
-        );
     }
 
     /**

@@ -192,54 +192,125 @@ final class ConnectionLossRecovery
         $lowestAcknowledged = $largestAcknowledged - $ack->firstAckRange;
         $hasExtraRanges = $ack->ackRanges !== [];
 
-        if (!$hasExtraRanges && \count($this->sentPackets[$level]) === 1) {
-            $packetNumber = \array_key_first($this->sentPackets[$level]);
+        if ($this->handleSingleAck($level, $ack, $largestAcknowledged, $lowestAcknowledged, $hasExtraRanges, $now)) {
+            return;
+        }
 
-            if ($packetNumber >= $lowestAcknowledged && $packetNumber <= $largestAcknowledged) {
-                $packet = $this->sentPackets[$level][$packetNumber];
-                unset($this->sentPackets[$level][$packetNumber]);
+        $ranges = self::buildAckRanges($ack, $lowestAcknowledged, $largestAcknowledged);
+        $acknowledged = $this->removeAcknowledgedPackets(
+            $level,
+            $lowestAcknowledged,
+            $largestAcknowledged,
+            $hasExtraRanges,
+            $ranges,
+        );
+        $acknowledgedBytes = $acknowledged['bytes'];
+        $largestSentAt = $acknowledged['largestSentAt'];
 
-                if ($level === self::LEVEL_APPLICATION) {
-                    $this->congestion->onPacketsAcked($packet['size']);
-                }
+        if ($acknowledgedBytes > 0) {
+            $this->pacer->onAck($acknowledgedBytes);
+        }
 
-                $this->pacer->onAck($packet['size']);
+        if ($largestSentAt !== null) {
+            $this->ackSampleCounter++;
 
-                if ($packet['sentAt'] !== null) {
-                    $this->ackSampleCounter++;
-
-                    if (!$this->rttInitialized || $this->ackSampleCounter % 8 === 0) {
-                        $sampleNow = $now ?? \microtime(true);
-                        $this->updateRtt(\max(0.0, $sampleNow - $packet['sentAt']));
-                    }
-                }
-
-                $this->ptoCount[$level] = 0;
-                ($this->flushPending)($now);
-
-                return;
+            if (!$this->rttInitialized || $this->ackSampleCounter % 8 === 0) {
+                $sampleNow = $now ?? \microtime(true);
+                $this->updateRtt(\max(0.0, $sampleNow - $largestSentAt));
             }
         }
 
-        $ranges = [];
+        if ($this->sentPackets[$level] !== []) {
+            $this->detectLostPackets($level, $largestAcknowledged, $now);
+        }
 
-        if ($hasExtraRanges) {
-            $ranges = [[$lowestAcknowledged, $largestAcknowledged]];
-            $nextLargest = $lowestAcknowledged - 2;
+        if ($this->sentPackets[$level] === []) {
+            $this->ptoCount[$level] = 0;
+        }
 
-            foreach ($ack->ackRanges as $range) {
-                $rangeLargest = $nextLargest - $range['gap'];
-                $rangeSmallest = $rangeLargest - $range['length'];
+        ($this->flushPending)($now);
+    }
 
-                if ($rangeSmallest < 0) {
-                    break;
-                }
+    private function handleSingleAck(
+        int $level,
+        AckFrame $ack,
+        int $largestAcknowledged,
+        int $lowestAcknowledged,
+        bool $hasExtraRanges,
+        ?float $now,
+    ): bool {
+        if ($hasExtraRanges || \count($this->sentPackets[$level]) !== 1) {
+            return false;
+        }
 
-                $ranges[] = [$rangeSmallest, $rangeLargest];
-                $nextLargest = $rangeSmallest - 2;
+        $packetNumber = \array_key_first($this->sentPackets[$level]);
+
+        if ($packetNumber < $lowestAcknowledged || $packetNumber > $largestAcknowledged) {
+            return false;
+        }
+
+        $packet = $this->sentPackets[$level][$packetNumber];
+        unset($this->sentPackets[$level][$packetNumber]);
+
+        if ($level === self::LEVEL_APPLICATION) {
+            $this->congestion->onPacketsAcked($packet['size']);
+        }
+
+        $this->pacer->onAck($packet['size']);
+
+        if ($packet['sentAt'] !== null) {
+            $this->ackSampleCounter++;
+
+            if (!$this->rttInitialized || $this->ackSampleCounter % 8 === 0) {
+                $sampleNow = $now ?? \microtime(true);
+                $this->updateRtt(\max(0.0, $sampleNow - $packet['sentAt']));
             }
         }
 
+        $this->ptoCount[$level] = 0;
+        ($this->flushPending)($now);
+
+        return true;
+    }
+
+    /**
+     * @return list<array{0: int, 1: int}>
+     */
+    private static function buildAckRanges(AckFrame $ack, int $lowestAcknowledged, int $largestAcknowledged): array
+    {
+        if ($ack->ackRanges === []) {
+            return [];
+        }
+
+        $ranges = [[$lowestAcknowledged, $largestAcknowledged]];
+        $nextLargest = $lowestAcknowledged - 2;
+
+        foreach ($ack->ackRanges as $range) {
+            $rangeLargest = $nextLargest - $range['gap'];
+            $rangeSmallest = $rangeLargest - $range['length'];
+
+            if ($rangeSmallest < 0) {
+                break;
+            }
+
+            $ranges[] = [$rangeSmallest, $rangeLargest];
+            $nextLargest = $rangeSmallest - 2;
+        }
+
+        return $ranges;
+    }
+
+    /**
+     * @param list<array{0: int, 1: int}> $ranges
+     * @return array{bytes: int, largestSentAt: ?float}
+     */
+    private function removeAcknowledgedPackets(
+        int $level,
+        int $lowestAcknowledged,
+        int $largestAcknowledged,
+        bool $hasExtraRanges,
+        array $ranges,
+    ): array {
         $acknowledgedBytes = 0;
         $largestSentAt = null;
 
@@ -272,74 +343,58 @@ final class ConnectionLossRecovery
             unset($this->sentPackets[$level][$packetNumber]);
         }
 
-        if ($acknowledgedBytes > 0) {
-            $this->pacer->onAck($acknowledgedBytes);
-        }
+        return ['bytes' => $acknowledgedBytes, 'largestSentAt' => $largestSentAt];
+    }
 
-        if ($largestSentAt !== null) {
-            $this->ackSampleCounter++;
+    private function detectLostPackets(int $level, int $largestAcknowledged, ?float $now): void
+    {
+        $lossDelay = \max(
+            self::TIME_THRESHOLD * \max($this->smoothedRtt, $this->latestRtt),
+            self::GRANULARITY,
+        );
+        $lossNow = $now;
+        $lost = [];
 
-            if (!$this->rttInitialized || $this->ackSampleCounter % 8 === 0) {
-                $sampleNow = $now ?? \microtime(true);
-                $this->updateRtt(\max(0.0, $sampleNow - $largestSentAt));
-            }
-        }
+        foreach ($this->sentPackets[$level] as $packetNumber => $packet) {
+            $packetLost = $packetNumber <= $largestAcknowledged - self::PACKET_THRESHOLD;
 
-        if ($this->sentPackets[$level] !== []) {
-            $lossDelay = \max(
-                self::TIME_THRESHOLD * \max($this->smoothedRtt, $this->latestRtt),
-                self::GRANULARITY,
-            );
-            $lossNow = $now;
-            $lost = [];
-
-            foreach ($this->sentPackets[$level] as $packetNumber => $packet) {
-                $packetLost = $packetNumber <= $largestAcknowledged - self::PACKET_THRESHOLD;
-
-                if (!$packetLost && $packet['sentAt'] !== null && $packetNumber <= $largestAcknowledged) {
-                    if ($lossNow === null) {
-                        $lossNow = \microtime(true);
-                    }
-
-                    $packetLost = $packet['sentAt'] <= $lossNow - $lossDelay;
+            if (!$packetLost && $packet['sentAt'] !== null && $packetNumber <= $largestAcknowledged) {
+                if ($lossNow === null) {
+                    $lossNow = \microtime(true);
                 }
 
-                if (!$packetLost) {
-                    continue;
-                }
-
-                $this->packetsLost++;
-
-                if ($level === self::LEVEL_APPLICATION) {
-                    $this->congestion->onPacketsLost($packet['size']);
-                }
-
-                if ($packet['frames'] !== []) {
-                    $retransmitLevel = ($this->retransmissionLevel)($packet['level']);
-
-                    if ($retransmitLevel !== null) {
-                        $lost[] = [$retransmitLevel, $packet['frames']];
-                    }
-                }
-
-                unset($this->sentPackets[$level][$packetNumber]);
+                $packetLost = $packet['sentAt'] <= $lossNow - $lossDelay;
             }
 
-            if ($lost !== []) {
-                $this->congestion->onCongestionEvent();
+            if (!$packetLost) {
+                continue;
+            }
 
-                foreach ($lost as [$lostLevel, $frames]) {
-                    $this->retransmissions++;
-                    ($this->queuePacket)($lostLevel, $frames);
+            $this->packetsLost++;
+
+            if ($level === self::LEVEL_APPLICATION) {
+                $this->congestion->onPacketsLost($packet['size']);
+            }
+
+            if ($packet['frames'] !== []) {
+                $retransmitLevel = ($this->retransmissionLevel)($packet['level']);
+
+                if ($retransmitLevel !== null) {
+                    $lost[] = [$retransmitLevel, $packet['frames']];
                 }
             }
+
+            unset($this->sentPackets[$level][$packetNumber]);
         }
 
-        if ($this->sentPackets[$level] === []) {
-            $this->ptoCount[$level] = 0;
-        }
+        if ($lost !== []) {
+            $this->congestion->onCongestionEvent();
 
-        ($this->flushPending)($now);
+            foreach ($lost as [$lostLevel, $frames]) {
+                $this->retransmissions++;
+                ($this->queuePacket)($lostLevel, $frames);
+            }
+        }
     }
 
     public function discardEarlySentPackets(): void

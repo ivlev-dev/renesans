@@ -21,97 +21,14 @@ final class ResponseReader
         $maxHeaderBytes = $this->options->maxHeaderBytes;
 
         while (true) {
-            $statusLine = $connection->readLine($deadline, $maxHeaderBytes + 1);
-
-            if ($statusLine === null) {
-                throw new TransportException('Connection closed before response status line');
-            }
-
-            $headerBytes += strlen($statusLine) + 2;
-
-            if ($headerBytes > $maxHeaderBytes) {
-                throw new ProtocolException('Response header size limit exceeded');
-            }
-
-            $length = strlen($statusLine);
-
-            if (
-                $length < 12
-                || !str_starts_with($statusLine, 'HTTP/1.')
-                || ($statusLine[7] !== '0' && $statusLine[7] !== '1')
-                || $statusLine[8] !== ' '
-                || ($length > 12 && $statusLine[12] !== ' ')
-                || !ctype_digit(substr($statusLine, 9, 3))
-            ) {
-                throw new ProtocolException('Malformed HTTP status line');
-            }
-
-            $version = '1.' . $statusLine[7];
-            $status = (int) substr($statusLine, 9, 3);
-
-            if ($status < 100 || $status > 599) {
-                throw new ProtocolException('Invalid HTTP status code');
-            }
-
-            $reason = $length > 13 ? substr($statusLine, 13) : '';
-            $headers = [];
-            $index = [];
-            $transferEncoding = null;
-            $contentLength = null;
-
-            while (true) {
-                $line = $connection->readLine($deadline, $maxHeaderBytes + 1);
-
-                if ($line === null) {
-                    throw new TransportException('Connection closed while reading response headers');
-                }
-
-                $headerBytes += strlen($line) + 2;
-
-                if ($headerBytes > $maxHeaderBytes) {
-                    throw new ProtocolException('Response header size limit exceeded');
-                }
-
-                if ($line === '') {
-                    break;
-                }
-
-                $first = $line[0];
-
-                if ($first === ' ' || $first === "\t") {
-                    throw new ProtocolException('Obsolete header folding is not supported');
-                }
-
-                $colon = strpos($line, ':');
-
-                if ($colon === false || $colon === 0) {
-                    throw new ProtocolException('Malformed response header');
-                }
-
-                $name = substr($line, 0, $colon);
-
-                if (strspn($name, self::TOKEN_CHARS) !== strlen($name)) {
-                    throw new ProtocolException('Invalid response header name');
-                }
-
-                $value = trim(substr($line, $colon + 1), " \t");
-                $lower = strtolower($name);
-
-                if (isset($index[$lower])) {
-                    $headers[$index[$lower]][] = $value;
-                } else {
-                    $index[$lower] = $name;
-                    $headers[$name] = [$value];
-                }
-
-                if ($lower === 'transfer-encoding') {
-                    $transferEncoding ??= [];
-                    $transferEncoding[] = $value;
-                } elseif ($lower === 'content-length') {
-                    $contentLength ??= [];
-                    $contentLength[] = $value;
-                }
-            }
+            $statusLine = $this->readStatusLine($connection, $deadline, $maxHeaderBytes, $headerBytes);
+            $version = $statusLine['version'];
+            $status = $statusLine['status'];
+            $reason = $statusLine['reason'];
+            $parsedHeaders = $this->readHeaders($connection, $deadline, $maxHeaderBytes, $headerBytes);
+            $headers = $parsedHeaders['headers'];
+            $transferEncoding = $parsedHeaders['transferEncoding'];
+            $contentLength = $parsedHeaders['contentLength'];
 
             if ($status < 200) {
                 continue;
@@ -171,6 +88,133 @@ final class ResponseReader
         }
 
         return new ParsedResponse($status, $version, $reason, $headers, $body, $bounded, $extra);
+    }
+
+    /**
+     * @return array{version: string, status: int, reason: string}
+     */
+    private function readStatusLine(
+        Connection $connection,
+        ?int $deadline,
+        int $maxHeaderBytes,
+        int &$headerBytes,
+    ): array {
+        $statusLine = $connection->readLine($deadline, $maxHeaderBytes + 1);
+
+        if ($statusLine === null) {
+            throw new TransportException('Connection closed before response status line');
+        }
+
+        $headerBytes += strlen($statusLine) + 2;
+
+        if ($headerBytes > $maxHeaderBytes) {
+            throw new ProtocolException('Response header size limit exceeded');
+        }
+
+        $length = strlen($statusLine);
+
+        if (
+            $length < 12
+            || !str_starts_with($statusLine, 'HTTP/1.')
+            || ($statusLine[7] !== '0' && $statusLine[7] !== '1')
+            || $statusLine[8] !== ' '
+            || ($length > 12 && $statusLine[12] !== ' ')
+            || !ctype_digit(substr($statusLine, 9, 3))
+        ) {
+            throw new ProtocolException('Malformed HTTP status line');
+        }
+
+        $version = '1.' . $statusLine[7];
+        $status = (int) substr($statusLine, 9, 3);
+
+        if ($status < 100 || $status > 599) {
+            throw new ProtocolException('Invalid HTTP status code');
+        }
+
+        return [
+            'version' => $version,
+            'status' => $status,
+            'reason' => $length > 13 ? substr($statusLine, 13) : '',
+        ];
+    }
+
+    /**
+     * @return array{
+     *     headers: array<string, list<string>>,
+     *     transferEncoding: ?list<string>,
+     *     contentLength: ?list<string>
+     * }
+     */
+    private function readHeaders(
+        Connection $connection,
+        ?int $deadline,
+        int $maxHeaderBytes,
+        int &$headerBytes,
+    ): array {
+        $headers = [];
+        $index = [];
+        $transferEncoding = null;
+        $contentLength = null;
+
+        while (true) {
+            $line = $connection->readLine($deadline, $maxHeaderBytes + 1);
+
+            if ($line === null) {
+                throw new TransportException('Connection closed while reading response headers');
+            }
+
+            $headerBytes += strlen($line) + 2;
+
+            if ($headerBytes > $maxHeaderBytes) {
+                throw new ProtocolException('Response header size limit exceeded');
+            }
+
+            if ($line === '') {
+                break;
+            }
+
+            $first = $line[0];
+
+            if ($first === ' ' || $first === "\t") {
+                throw new ProtocolException('Obsolete header folding is not supported');
+            }
+
+            $colon = strpos($line, ':');
+
+            if ($colon === false || $colon === 0) {
+                throw new ProtocolException('Malformed response header');
+            }
+
+            $name = substr($line, 0, $colon);
+
+            if (strspn($name, self::TOKEN_CHARS) !== strlen($name)) {
+                throw new ProtocolException('Invalid response header name');
+            }
+
+            $value = trim(substr($line, $colon + 1), " \t");
+            $lower = strtolower($name);
+
+            if (isset($index[$lower])) {
+                $headers[$index[$lower]][] = $value;
+            } else {
+                $index[$lower] = $name;
+                $headers[$name] = [$value];
+            }
+
+            if ($lower === 'transfer-encoding') {
+                $transferEncoding ??= [];
+                $transferEncoding[] = $value;
+            } elseif ($lower === 'content-length') {
+                $contentLength ??= [];
+                $contentLength[] = $value;
+            }
+        }
+
+        return [
+            'headers' => $headers,
+            'transferEncoding' => $transferEncoding,
+            'contentLength' => $contentLength,
+        ];
     }
 
     /**

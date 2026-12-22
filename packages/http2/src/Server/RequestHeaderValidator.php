@@ -22,6 +22,64 @@ final class RequestHeaderValidator
      */
     public static function validate(array $headers): RequestHead
     {
+        $collected = self::collectHeaders($headers);
+        $method = $collected['method'];
+        $scheme = $collected['scheme'];
+        $path = $collected['path'];
+
+        if ($method === null || $method === '') {
+            throw new HeaderException('Missing :method pseudo-header');
+        }
+
+        if ($method !== 'GET' && $method !== 'POST' && $method !== 'HEAD' && \strspn($method, self::METHOD_CHARS) !== \strlen($method)) {
+            throw new HeaderException('Invalid :method pseudo-header');
+        }
+
+        if ($scheme !== 'http' && $scheme !== 'https') {
+            throw new HeaderException('Invalid :scheme pseudo-header');
+        }
+
+        if ($path === null || $path === '') {
+            throw new HeaderException('Missing :path pseudo-header');
+        }
+
+        if ($path === '*') {
+            if (\strtoupper($method) !== 'OPTIONS') {
+                throw new HeaderException('Asterisk path is only allowed for OPTIONS');
+            }
+        } elseif ($path !== '/') {
+            if (\strcspn($path, self::PATH_FORBIDDEN) !== \strlen($path) || $path[0] !== '/') {
+                throw new HeaderException('Invalid :path pseudo-header');
+            }
+        }
+
+        $authority = self::resolveAuthority($collected['authority'], $collected['hostValues']);
+
+        return new RequestHead(
+            $method,
+            $scheme,
+            $authority,
+            $path,
+            $collected['regular'],
+            $collected['normalizedContentLength'] === null ? null : (int) $collected['normalizedContentLength'],
+            true,
+        );
+    }
+
+    /**
+     * @param list<array<int, mixed>> $headers
+     * @return array{
+     *     method: ?string,
+     *     scheme: ?string,
+     *     authority: ?string,
+     *     path: ?string,
+     *     regular: list<array{0: string, 1: string}>,
+     *     normalizedContentLength: ?string,
+     *     hostValues: ?list<string>
+     * }
+     */
+    private static function collectHeaders(array $headers): array
+    {
         $method = null;
         $scheme = null;
         $authority = null;
@@ -108,32 +166,22 @@ final class RequestHeaderValidator
             $regular[] = [$name, $value];
         }
 
-        if ($method === null || $method === '') {
-            throw new HeaderException('Missing :method pseudo-header');
-        }
+        return [
+            'method' => $method,
+            'scheme' => $scheme,
+            'authority' => $authority,
+            'path' => $path,
+            'regular' => $regular,
+            'normalizedContentLength' => $normalizedContentLength,
+            'hostValues' => $hostValues,
+        ];
+    }
 
-        if ($method !== 'GET' && $method !== 'POST' && $method !== 'HEAD' && \strspn($method, self::METHOD_CHARS) !== \strlen($method)) {
-            throw new HeaderException('Invalid :method pseudo-header');
-        }
-
-        if ($scheme !== 'http' && $scheme !== 'https') {
-            throw new HeaderException('Invalid :scheme pseudo-header');
-        }
-
-        if ($path === null || $path === '') {
-            throw new HeaderException('Missing :path pseudo-header');
-        }
-
-        if ($path === '*') {
-            if (\strtoupper($method) !== 'OPTIONS') {
-                throw new HeaderException('Asterisk path is only allowed for OPTIONS');
-            }
-        } elseif ($path !== '/') {
-            if (\strcspn($path, self::PATH_FORBIDDEN) !== \strlen($path) || $path[0] !== '/') {
-                throw new HeaderException('Invalid :path pseudo-header');
-            }
-        }
-
+    /**
+     * @param ?list<string> $hostValues
+     */
+    private static function resolveAuthority(?string $authority, ?array $hostValues): string
+    {
         if ($authority !== null) {
             self::validateAuthority($authority);
         }
@@ -156,15 +204,7 @@ final class RequestHeaderValidator
             throw new HeaderException('Missing :authority pseudo-header');
         }
 
-        return new RequestHead(
-            $method,
-            $scheme,
-            $authority,
-            $path,
-            $regular,
-            $normalizedContentLength === null ? null : (int) $normalizedContentLength,
-            true,
-        );
+        return $authority;
     }
 
     private static function validateContentLength(string $value): string

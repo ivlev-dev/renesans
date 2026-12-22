@@ -61,6 +61,15 @@ final class ObservabilityServiceProvider implements ServiceProviderInterface
         $container = $app->getContainer();
         $preRegisteredOtlpProcessor = $container->isRegistered(OtlpSpanExporter::class);
 
+        self::registerHealth($app);
+        self::registerMetrics($app);
+        self::registerTracing($app, $preRegisteredOtlpProcessor);
+        self::registerAccessLog($app);
+        self::registerInstrumentation($app);
+    }
+
+    private static function registerHealth(Application $app): void
+    {
         self::registerSingleton($app, HealthRegistry::class, static function () use ($app): HealthRegistry {
             $health = self::section(self::config($app), 'health');
             $registry = new HealthRegistry();
@@ -92,7 +101,10 @@ final class ObservabilityServiceProvider implements ServiceProviderInterface
 
             return new ReadinessHandler($registry, $includeMessages, $includeDetails);
         });
+    }
 
+    private static function registerMetrics(Application $app): void
+    {
         self::registerSingleton($app, MetricsRegistry::class, static fn (): MetricsRegistry => new MetricsRegistry());
         self::registerSingleton($app, MetricsHandler::class, static function () use ($app): MetricsHandler {
             return new MetricsHandler(self::resolve($app, MetricsRegistry::class, MetricsRegistry::class));
@@ -145,7 +157,10 @@ final class ObservabilityServiceProvider implements ServiceProviderInterface
 
             return new MetricsMiddleware($registry, $options);
         });
+    }
 
+    private static function registerTracing(Application $app, bool $preRegisteredOtlpProcessor): void
+    {
         self::registerSingleton(
             $app,
             TraceContextPropagator::class,
@@ -250,7 +265,10 @@ final class ObservabilityServiceProvider implements ServiceProviderInterface
 
             return new TracingMiddleware($tracer, $propagator, $injectResponseHeader);
         });
+    }
 
+    private static function registerAccessLog(Application $app): void
+    {
         self::registerSingleton(
             $app,
             AccessLogOptions::class,
@@ -294,8 +312,6 @@ final class ObservabilityServiceProvider implements ServiceProviderInterface
 
             return new AccessLogMiddleware($logger, $options);
         });
-
-        self::registerInstrumentation($app);
     }
 
     public function boot(Application $app): void

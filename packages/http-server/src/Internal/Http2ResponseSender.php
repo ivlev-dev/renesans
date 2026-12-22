@@ -6,6 +6,7 @@ namespace Renesans\Http\Internal;
 
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
+use Psr\Http\Message\StreamInterface;
 use Renesans\Coroutine\Deferred;
 use Renesans\Http\Compression\ResponseCompressor;
 use Renesans\Http\HttpServerOptions;
@@ -85,17 +86,78 @@ final class Http2ResponseSender
 
         $status = $response->getStatusCode();
         $statusAllowsBody = $status >= 200 && $status !== 204 && $status !== 205 && $status !== 304;
+        $headerMap = $this->collectHeaderMap($response);
+        $prepared = $this->prepareBody($stream, $response, $method, $statusAllowsBody);
 
-        if (\method_exists($response, 'getHeaderMap')) {
-            $headerMap = $response->getHeaderMap();
-        } else {
-            $headerMap = [];
-
-            foreach ($response->getHeaders() as $name => $values) {
-                $headerMap[\strtolower($name)] = ['name' => $name, 'values' => $values];
-            }
+        if ($prepared === null) {
+            return;
         }
 
+        $body = $prepared['body'];
+        $size = $prepared['size'];
+        $sendBody = $prepared['sendBody'];
+        $prefetched = $prepared['prefetched'];
+        $hasPrefetched = $prepared['hasPrefetched'];
+        $sent = 0;
+        $finished = false;
+        $this->writer->lockHeaders();
+
+        try {
+            if (!$this->streamWritable($stream)) {
+                return;
+            }
+
+            $block = $this->buildHeaderBlock($headerMap, $status, $statusAllowsBody, $sendBody, $size);
+            $this->writer->writeHeadersLocked(
+                $stream->id,
+                $block,
+                $sendBody ? 0 : Flags::END_STREAM,
+            );
+
+            if ($hasPrefetched && $prefetched !== '') {
+                [$sent, $hasPrefetched, $finished] = $this->writePrefetchedLocked($stream, $prefetched, $size);
+            }
+        } finally {
+            $this->writer->unlockHeaders();
+        }
+
+        if ($finished || !$sendBody) {
+            return;
+        }
+
+        $this->sendBody($stream, $body, $prefetched, $hasPrefetched, $size, $sent);
+    }
+
+    /**
+     * @return array<string, array{name: string, values: array<int|string, mixed>}>
+     */
+    private function collectHeaderMap(ResponseInterface $response): array
+    {
+        if (\method_exists($response, 'getHeaderMap')) {
+            /** @var array<string, array{name: string, values: array<int|string, mixed>}> $headerMap */
+            $headerMap = $response->getHeaderMap();
+
+            return $headerMap;
+        }
+
+        $headerMap = [];
+
+        foreach ($response->getHeaders() as $name => $values) {
+            $headerMap[\strtolower($name)] = ['name' => (string) $name, 'values' => $values];
+        }
+
+        return $headerMap;
+    }
+
+    /**
+     * @return array{body: StreamInterface, size: ?int, sendBody: bool, prefetched: string, hasPrefetched: bool}|null
+     */
+    private function prepareBody(
+        Http2Stream $stream,
+        ResponseInterface $response,
+        string $method,
+        bool $statusAllowsBody,
+    ): ?array {
         $body = $response->getBody();
         $size = $body->getSize();
         $isHead = \strcasecmp($method, 'HEAD') === 0;
@@ -111,7 +173,7 @@ final class Http2ResponseSender
             } catch (Throwable) {
                 ($this->resetStream)($stream, ErrorCode::INTERNAL_ERROR);
 
-                return;
+                return null;
             }
         }
 
@@ -127,85 +189,98 @@ final class Http2ResponseSender
             }
         }
 
-        $sent = 0;
-        $finished = false;
-        $this->writer->lockHeaders();
+        return [
+            'body' => $body,
+            'size' => $size,
+            'sendBody' => $sendBody,
+            'prefetched' => $prefetched,
+            'hasPrefetched' => $hasPrefetched,
+        ];
+    }
 
-        try {
-            if (!$this->streamWritable($stream)) {
-                return;
+    /**
+     * @param array<string, array{name: string, values: array<int|string, mixed>}> $headerMap
+     */
+    private function buildHeaderBlock(
+        array $headerMap,
+        int $status,
+        bool $statusAllowsBody,
+        bool $sendBody,
+        ?int $size,
+    ): string {
+        $block = $this->encoder->beginBlock();
+        $block .= $this->encoder->encodeHeader(':status', (string) $status);
+        $hasContentLength = false;
+        $hasDate = false;
+
+        foreach ($headerMap as $lower => $header) {
+            if (isset(self::FORBIDDEN_RESPONSE_HEADERS[$lower])) {
+                continue;
             }
 
-            $block = $this->encoder->beginBlock();
-            $block .= $this->encoder->encodeHeader(':status', (string) $status);
-            $hasContentLength = false;
-            $hasDate = false;
-
-            foreach ($headerMap as $lower => $header) {
-                if (isset(self::FORBIDDEN_RESPONSE_HEADERS[$lower])) {
-                    continue;
-                }
-
-                if ($lower === 'content-length') {
-                    $hasContentLength = true;
-                } elseif ($lower === 'date') {
-                    $hasDate = true;
-                }
-
-                foreach ($header['values'] as $value) {
-                    $block .= $this->encoder->encodeHeader($lower, (string) $value);
-                }
+            if ($lower === 'content-length') {
+                $hasContentLength = true;
+            } elseif ($lower === 'date') {
+                $hasDate = true;
             }
 
-            if ($statusAllowsBody && !$hasContentLength && $size !== null) {
-                $block .= $this->encoder->encodeHeader('content-length', (string) $size);
+            foreach ($header['values'] as $value) {
+                $block .= $this->encoder->encodeHeader($lower, (string) $value);
             }
-
-            if ($this->options->includeDateHeader && !$hasDate) {
-                $now = \time();
-
-                if ($now !== self::$dateSecond) {
-                    self::$dateSecond = $now;
-                    self::$dateHeader = \gmdate('D, d M Y H:i:s', $now) . ' GMT';
-                }
-
-                $block .= $this->encoder->encodeHeader('date', self::$dateHeader);
-            }
-
-            $this->writer->writeHeadersLocked(
-                $stream->id,
-                $block,
-                $sendBody ? 0 : Flags::END_STREAM,
-            );
-
-            if ($hasPrefetched && $prefetched !== '') {
-                $chunkLength = \strlen($prefetched);
-
-                if (
-                    $chunkLength <= $this->writer->getPeerMaxFrameSize()
-                    && $chunkLength <= $this->flow->connectionSendWindow()
-                    && $chunkLength <= $stream->sendWindow
-                ) {
-                    $isLast = $chunkLength >= $size;
-                    $this->flow->consumeSend($stream, $chunkLength);
-                    $this->writer->writeDataFrameLocked(
-                        $stream->id,
-                        $isLast ? Flags::END_STREAM : 0,
-                        $prefetched,
-                    );
-                    $sent = $chunkLength;
-                    $hasPrefetched = false;
-                    $finished = $isLast;
-                }
-            }
-        } finally {
-            $this->writer->unlockHeaders();
         }
 
-        if ($finished || !$sendBody) {
-            return;
+        if ($statusAllowsBody && !$hasContentLength && $size !== null) {
+            $block .= $this->encoder->encodeHeader('content-length', (string) $size);
         }
 
+        if ($this->options->includeDateHeader && !$hasDate) {
+            $now = \time();
+
+            if ($now !== self::$dateSecond) {
+                self::$dateSecond = $now;
+                self::$dateHeader = \gmdate('D, d M Y H:i:s', $now) . ' GMT';
+            }
+
+            $block .= $this->encoder->encodeHeader('date', self::$dateHeader);
+        }
+
+        return $block;
+    }
+
+    /**
+     * @return array{0: int, 1: bool, 2: bool}
+     */
+    private function writePrefetchedLocked(Http2Stream $stream, string $prefetched, ?int $size): array
+    {
+        $chunkLength = \strlen($prefetched);
+
+        if (
+            $chunkLength > $this->writer->getPeerMaxFrameSize()
+            || $chunkLength > $this->flow->connectionSendWindow()
+            || $chunkLength > $stream->sendWindow
+        ) {
+            return [0, true, false];
+        }
+
+        $isLast = $chunkLength >= (int) $size;
+        $this->flow->consumeSend($stream, $chunkLength);
+        $this->writer->writeDataFrameLocked(
+            $stream->id,
+            $isLast ? Flags::END_STREAM : 0,
+            $prefetched,
+        );
+
+        return [$chunkLength, false, $isLast];
+    }
+
+    private function sendBody(
+        Http2Stream $stream,
+        StreamInterface $body,
+        string $prefetched,
+        bool $hasPrefetched,
+        ?int $size,
+        int $sent,
+    ): void {
         try {
             while (true) {
                 if (!$this->streamWritable($stream)) {

@@ -209,45 +209,85 @@ final class RedisOptions
             }
         }
 
+        $config = self::parseHostAndDatabase($scheme, $parts);
+        $config += self::parseAuthOptions($parts);
+        $queryConfig = self::parseQueryOptions((string) ($parts['query'] ?? ''));
+
+        if ($scheme === 'rediss') {
+            if (\array_key_exists('tls', $queryConfig) && !self::parseBool($queryConfig['tls'], 'tls')) {
+                throw new \InvalidArgumentException('Redis DSN scheme rediss cannot be combined with tls=false');
+            }
+
+            $config['tls'] = true;
+        }
+
+        foreach ($queryConfig as $key => $value) {
+            $config[$key] = $value;
+        }
+
+        $config = self::applyOverrides($config, $overrides, $scheme);
+
+        return self::fromArray($config);
+    }
+
+    /**
+     * @param array<string, mixed> $parts
+     * @return array<string, mixed>
+     */
+    private static function parseHostAndDatabase(string $scheme, array $parts): array
+    {
         $config = [];
 
         if ($scheme === 'unix' || $scheme === 'redis+unix') {
-            $path = \rawurldecode($parts['path']);
+            $path = \rawurldecode((string) $parts['path']);
 
             if ($path === '' || $path[0] !== '/') {
                 throw new \InvalidArgumentException('Redis Unix DSN path must be absolute');
             }
 
             $config['host'] = $path;
-        } else {
-            $host = $parts['host'] ?? null;
 
-            if (!\is_string($host) || $host === '') {
-                throw new \InvalidArgumentException('Redis DSN host is required');
-            }
-
-            if (\str_starts_with($host, '[') && \str_ends_with($host, ']')) {
-                $host = \substr($host, 1, -1);
-            }
-
-            $config['host'] = $host;
-
-            if (isset($parts['port'])) {
-                $config['port'] = $parts['port'];
-            }
-
-            $path = (string) ($parts['path'] ?? '');
-
-            if ($path !== '' && $path !== '/') {
-                $rawDatabase = \rawurldecode($path);
-
-                if (\preg_match('/^\/?[0-9]+$/', $rawDatabase) !== 1) {
-                    throw new \InvalidArgumentException('Redis database in DSN must be a non-negative integer');
-                }
-
-                $config['database'] = \ltrim($rawDatabase, '/');
-            }
+            return $config;
         }
+
+        $host = $parts['host'] ?? null;
+
+        if (!\is_string($host) || $host === '') {
+            throw new \InvalidArgumentException('Redis DSN host is required');
+        }
+
+        if (\str_starts_with($host, '[') && \str_ends_with($host, ']')) {
+            $host = \substr($host, 1, -1);
+        }
+
+        $config['host'] = $host;
+
+        if (isset($parts['port'])) {
+            $config['port'] = $parts['port'];
+        }
+
+        $path = (string) ($parts['path'] ?? '');
+
+        if ($path !== '' && $path !== '/') {
+            $rawDatabase = \rawurldecode($path);
+
+            if (\preg_match('/^\/?[0-9]+$/', $rawDatabase) !== 1) {
+                throw new \InvalidArgumentException('Redis database in DSN must be a non-negative integer');
+            }
+
+            $config['database'] = \ltrim($rawDatabase, '/');
+        }
+
+        return $config;
+    }
+
+    /**
+     * @param array<string, mixed> $parts
+     * @return array<string, mixed>
+     */
+    private static function parseAuthOptions(array $parts): array
+    {
+        $config = [];
 
         if (isset($parts['user'])) {
             $user = \rawurldecode((string) $parts['user']);
@@ -265,64 +305,71 @@ final class RedisOptions
             }
         }
 
+        return $config;
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    private static function parseQueryOptions(string $query): array
+    {
         $queryConfig = [];
-        $query = (string) ($parts['query'] ?? '');
 
-        if ($query !== '') {
-            foreach (\explode('&', $query) as $pair) {
-                if ($pair === '') {
-                    continue;
-                }
-
-                $segments = \explode('=', $pair, 2);
-                $rawKey = \rawurldecode($segments[0]);
-                $key = \strtolower($rawKey);
-                $value = \rawurldecode($segments[1] ?? '');
-                $canonical = match ($key) {
-                    'tls', 'ssl' => 'tls',
-                    'tls_ca_file', 'ca' => 'tls_ca_file',
-                    'tls_cert' => 'tls_cert',
-                    'tls_key' => 'tls_key',
-                    'tls_passphrase' => 'tls_passphrase',
-                    'tls_peer_name' => 'tls_peer_name',
-                    'tls_verify_peer' => 'tls_verify_peer',
-                    'tls_verify_peer_name' => 'tls_verify_peer_name',
-                    'tls_min_version' => 'tls_min_version',
-                    'db', 'database' => 'database',
-                    'auth' => 'auth',
-                    'username' => 'username',
-                    'password' => 'password',
-                    'connect_timeout' => 'connect_timeout',
-                    'command_timeout' => 'command_timeout',
-                    'client_name' => 'client_name',
-                    'max_response_bytes' => 'max_response_bytes',
-                    default => throw new \InvalidArgumentException(
-                        \sprintf('Unsupported Redis DSN option "%s"', $rawKey),
-                    ),
-                };
-
-                if (\array_key_exists($canonical, $queryConfig) && $queryConfig[$canonical] !== $value) {
-                    throw new \InvalidArgumentException(
-                        \sprintf('Conflicting Redis DSN option "%s"', $rawKey),
-                    );
-                }
-
-                $queryConfig[$canonical] = $value;
-            }
+        if ($query === '') {
+            return $queryConfig;
         }
 
-        if ($scheme === 'rediss') {
-            if (\array_key_exists('tls', $queryConfig) && !self::parseBool($queryConfig['tls'], 'tls')) {
-                throw new \InvalidArgumentException('Redis DSN scheme rediss cannot be combined with tls=false');
+        foreach (\explode('&', $query) as $pair) {
+            if ($pair === '') {
+                continue;
             }
 
-            $config['tls'] = true;
+            $segments = \explode('=', $pair, 2);
+            $rawKey = \rawurldecode($segments[0]);
+            $key = \strtolower($rawKey);
+            $value = \rawurldecode($segments[1] ?? '');
+            $canonical = match ($key) {
+                'tls', 'ssl' => 'tls',
+                'tls_ca_file', 'ca' => 'tls_ca_file',
+                'tls_cert' => 'tls_cert',
+                'tls_key' => 'tls_key',
+                'tls_passphrase' => 'tls_passphrase',
+                'tls_peer_name' => 'tls_peer_name',
+                'tls_verify_peer' => 'tls_verify_peer',
+                'tls_verify_peer_name' => 'tls_verify_peer_name',
+                'tls_min_version' => 'tls_min_version',
+                'db', 'database' => 'database',
+                'auth' => 'auth',
+                'username' => 'username',
+                'password' => 'password',
+                'connect_timeout' => 'connect_timeout',
+                'command_timeout' => 'command_timeout',
+                'client_name' => 'client_name',
+                'max_response_bytes' => 'max_response_bytes',
+                default => throw new \InvalidArgumentException(
+                    \sprintf('Unsupported Redis DSN option "%s"', $rawKey),
+                ),
+            };
+
+            if (\array_key_exists($canonical, $queryConfig) && $queryConfig[$canonical] !== $value) {
+                throw new \InvalidArgumentException(
+                    \sprintf('Conflicting Redis DSN option "%s"', $rawKey),
+                );
+            }
+
+            $queryConfig[$canonical] = $value;
         }
 
-        foreach ($queryConfig as $key => $value) {
-            $config[$key] = $value;
-        }
+        return $queryConfig;
+    }
 
+    /**
+     * @param array<string, mixed> $config
+     * @param array<string, mixed> $overrides
+     * @return array<string, mixed>
+     */
+    private static function applyOverrides(array $config, array $overrides, string $scheme): array
+    {
         foreach ($overrides as $key => $value) {
             if (
                 $scheme === 'rediss'
@@ -336,7 +383,7 @@ final class RedisOptions
             $config[$key] = $value;
         }
 
-        return self::fromArray($config);
+        return $config;
     }
 
     /**

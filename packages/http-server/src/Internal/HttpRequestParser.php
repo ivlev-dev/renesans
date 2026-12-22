@@ -58,80 +58,16 @@ final class HttpRequestParser
             self::deadlineAfter($this->options->requestHeaderTimeout),
             $requestDeadline,
         );
+        $requestLine = $this->readRequestLine($reader, $headerDeadline);
 
-        try {
-            $emptyLines = 0;
-
-            while (true) {
-                $requestLine = $reader->readLine(
-                    $this->options->maxRequestLineBytes,
-                    414,
-                    0.0,
-                    $headerDeadline,
-                );
-
-                if ($requestLine === null) {
-                    return null;
-                }
-
-                if ($requestLine !== '') {
-                    break;
-                }
-
-                $emptyLines++;
-
-                if ($emptyLines > $this->options->maxLeadingEmptyLines) {
-                    throw new HttpException(400, 'Too many empty lines before request line');
-                }
-            }
-        } catch (TimeoutException) {
+        if ($requestLine === null) {
             return null;
         }
 
-        $parts = \explode(' ', $requestLine);
-
-        if (\count($parts) !== 3 || $parts[0] === '' || $parts[1] === '') {
-            throw new HttpException(400, 'Malformed request line');
-        }
-
-        $method = $parts[0];
-        $target = $parts[1];
-        $versionToken = $parts[2];
-
-        if (\strspn($method, self::TOKEN_CHARS) !== \strlen($method)) {
-            throw new HttpException(400, 'Malformed request line');
-        }
-
-        if ($versionToken === 'HTTP/1.1') {
-            $protocolVersion = '1.1';
-        } elseif ($versionToken === 'HTTP/1.0') {
-            $protocolVersion = '1.0';
-        } else {
-            if (!\str_starts_with($versionToken, 'HTTP/')) {
-                throw new HttpException(400, 'Malformed request line');
-            }
-
-            $version = \substr($versionToken, 5);
-            $dot = \strpos($version, '.');
-            $versionLength = \strlen($version);
-
-            if (
-                $dot === false
-                || $dot === 0
-                || $dot === $versionLength - 1
-                || \strspn($version, '0123456789.', 0, $dot) !== $dot
-                || \strspn($version, '0123456789', $dot + 1) !== $versionLength - $dot - 1
-            ) {
-                throw new HttpException(400, 'Malformed HTTP version');
-            }
-
-            if ($version !== '1.1' && $version !== '1.0') {
-                throw new HttpException(505, 'HTTP version not supported');
-            }
-
-            $protocolVersion = $version;
-        }
-
+        $line = $this->parseRequestLine($requestLine);
+        $method = $line['method'];
+        $target = $line['target'];
+        $protocolVersion = $line['protocolVersion'];
         $headerBlock = $reader->readHeaderBlock(
             $this->options->maxHeaderBytes,
             431,
@@ -144,45 +80,18 @@ final class HttpRequestParser
         // HTTP/2 :scheme validation lives in Http2RequestBuilder and is intentionally not handled here.
         $requestScheme = $connection->isTls() ? 'https' : 'http';
         [$uri, $requestUri] = $this->buildUri($method, $target, $hostAuthority, $requestScheme);
-
         $contentTypeHeader = $headers['content-type']['values'][0] ?? '';
         $isFormContentType = $this->isFormContentType($contentTypeHeader);
         $isMultipart = MultipartParser::isMultipartFormData($contentTypeHeader);
-
-        if (!isset($headers['transfer-encoding']) && !isset($headers['content-length'])) {
-            $body = new EmptyStream();
-        } else {
-            [$chunked, $contentLength] = $this->resolveBodyFraming($headers);
-            $hasBody = $chunked || ($contentLength !== null && $contentLength > 0);
-
-            if (
-                $hasBody
-                && $protocolVersion === '1.1'
-                && isset($headers['expect'])
-                && $this->expectsContinue($headers)
-            ) {
-                $connection->write("HTTP/1.1 100 Continue\r\n\r\n");
-            }
-
-            if (!$hasBody) {
-                $body = new EmptyStream();
-            } else {
-                $streamingBody = new Http1BodyStream(
-                    $reader,
-                    $chunked,
-                    $contentLength,
-                    $this->options->maxBodyBytes,
-                    $requestDeadline,
-                );
-
-                if ($isFormContentType || $isMultipart) {
-                    $rawBody = $streamingBody->getContents();
-                    $body = new Stream($rawBody);
-                } else {
-                    $body = $streamingBody;
-                }
-            }
-        }
+        $body = $this->readRequestBody(
+            $reader,
+            $connection,
+            $headers,
+            $protocolVersion,
+            $requestDeadline,
+            $isFormContentType,
+            $isMultipart,
+        );
         [$remoteAddress, $remotePort] = $this->remoteParts ??= self::splitAddress($connection->getRemoteAddress());
         [$localAddress, $localPort] = $this->localParts ??= self::splitAddress($connection->getLocalAddress());
 
@@ -222,6 +131,137 @@ final class HttpRequestParser
         }
 
         return $request;
+    }
+
+    private function readRequestLine(ConnectionReader $reader, ?int $headerDeadline): ?string
+    {
+        try {
+            $emptyLines = 0;
+
+            while (true) {
+                $requestLine = $reader->readLine(
+                    $this->options->maxRequestLineBytes,
+                    414,
+                    0.0,
+                    $headerDeadline,
+                );
+
+                if ($requestLine === null) {
+                    return null;
+                }
+
+                if ($requestLine !== '') {
+                    return $requestLine;
+                }
+
+                $emptyLines++;
+
+                if ($emptyLines > $this->options->maxLeadingEmptyLines) {
+                    throw new HttpException(400, 'Too many empty lines before request line');
+                }
+            }
+        } catch (TimeoutException) {
+            return null;
+        }
+    }
+
+    /**
+     * @return array{method: string, target: string, protocolVersion: string}
+     */
+    private function parseRequestLine(string $requestLine): array
+    {
+        $parts = \explode(' ', $requestLine);
+
+        if (\count($parts) !== 3 || $parts[0] === '' || $parts[1] === '') {
+            throw new HttpException(400, 'Malformed request line');
+        }
+
+        $method = $parts[0];
+        $target = $parts[1];
+        $versionToken = $parts[2];
+
+        if (\strspn($method, self::TOKEN_CHARS) !== \strlen($method)) {
+            throw new HttpException(400, 'Malformed request line');
+        }
+
+        if ($versionToken === 'HTTP/1.1') {
+            return ['method' => $method, 'target' => $target, 'protocolVersion' => '1.1'];
+        }
+
+        if ($versionToken === 'HTTP/1.0') {
+            return ['method' => $method, 'target' => $target, 'protocolVersion' => '1.0'];
+        }
+
+        if (!\str_starts_with($versionToken, 'HTTP/')) {
+            throw new HttpException(400, 'Malformed request line');
+        }
+
+        $version = \substr($versionToken, 5);
+        $dot = \strpos($version, '.');
+        $versionLength = \strlen($version);
+
+        if (
+            $dot === false
+            || $dot === 0
+            || $dot === $versionLength - 1
+            || \strspn($version, '0123456789.', 0, $dot) !== $dot
+            || \strspn($version, '0123456789', $dot + 1) !== $versionLength - $dot - 1
+        ) {
+            throw new HttpException(400, 'Malformed HTTP version');
+        }
+
+        if ($version !== '1.1' && $version !== '1.0') {
+            throw new HttpException(505, 'HTTP version not supported');
+        }
+
+        return ['method' => $method, 'target' => $target, 'protocolVersion' => $version];
+    }
+
+    /**
+     * @param array<string, array{name: string, values: list<string>}> $headers
+     */
+    private function readRequestBody(
+        ConnectionReader $reader,
+        Connection $connection,
+        array $headers,
+        string $protocolVersion,
+        ?int $requestDeadline,
+        bool $isFormContentType,
+        bool $isMultipart,
+    ): StreamInterface {
+        if (!isset($headers['transfer-encoding']) && !isset($headers['content-length'])) {
+            return new EmptyStream();
+        }
+
+        [$chunked, $contentLength] = $this->resolveBodyFraming($headers);
+        $hasBody = $chunked || ($contentLength !== null && $contentLength > 0);
+
+        if (
+            $hasBody
+            && $protocolVersion === '1.1'
+            && isset($headers['expect'])
+            && $this->expectsContinue($headers)
+        ) {
+            $connection->write("HTTP/1.1 100 Continue\r\n\r\n");
+        }
+
+        if (!$hasBody) {
+            return new EmptyStream();
+        }
+
+        $streamingBody = new Http1BodyStream(
+            $reader,
+            $chunked,
+            $contentLength,
+            $this->options->maxBodyBytes,
+            $requestDeadline,
+        );
+
+        if ($isFormContentType || $isMultipart) {
+            return new Stream($streamingBody->getContents());
+        }
+
+        return $streamingBody;
     }
 
     private function isFormContentType(string $contentType): bool

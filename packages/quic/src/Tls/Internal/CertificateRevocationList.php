@@ -114,93 +114,128 @@ final readonly class CertificateRevocationList
             $index++;
         }
 
-        $revoked = [];
-        $removed = [];
-
-        if (isset($tbsParts[$index]) && $tbsParts[$index]['tag'] === 0x30) {
-            foreach (Der::children($tbsParts[$index]['value']) as $entry) {
-                if ($entry['tag'] !== 0x30) {
-                    continue;
-                }
-
-                $entryParts = Der::children($entry['value']);
-
-                if (!isset($entryParts[0]) || $entryParts[0]['tag'] !== 0x02) {
-                    continue;
-                }
-
-                $serial = Der::normalizeSerialHex($entryParts[0]['value']);
-                $reason = null;
-
-                if (isset($entryParts[2]) && $entryParts[2]['tag'] === 0x30) {
-                    $entryExtensions = self::parseExtensionsSequence($entryParts[2]['value']);
-                    $reasonValue = $entryExtensions[self::EXT_REASON_CODE] ?? null;
-
-                    if ($reasonValue !== null) {
-                        $reasonOffset = 0;
-                        $reasonDer = Der::read($reasonValue, $reasonOffset);
-
-                        if ($reasonDer['tag'] === 0x0A) {
-                            $reason = Der::decodeUnsignedInt($reasonDer['value']);
-                        }
-                    }
-                }
-
-                if ($reason === 8) {
-                    $removed[] = $serial;
-                } else {
-                    $revoked[] = $serial;
-                }
-            }
-
-            $index++;
-        }
-
-        $crlNumber = null;
-        $deltaBaseCrlNumber = null;
-
-        if (isset($tbsParts[$index]) && $tbsParts[$index]['tag'] === 0xA0) {
-            $wrapper = Der::children($tbsParts[$index]['value']);
-
-            if (\count($wrapper) === 1 && $wrapper[0]['tag'] === 0x30) {
-                $extensions = self::parseExtensionsSequence($wrapper[0]['value']);
-
-                if (isset($extensions[self::EXT_CRL_NUMBER])) {
-                    $numberOffset = 0;
-                    $numberDer = Der::read($extensions[self::EXT_CRL_NUMBER], $numberOffset);
-
-                    if ($numberDer['tag'] !== 0x02) {
-                        throw new QuicException('Invalid CRL number');
-                    }
-
-                    $crlNumber = Der::decodeUnsignedInt($numberDer['value']);
-                }
-
-                if (isset($extensions[self::EXT_DELTA_CRL_INDICATOR])) {
-                    $baseOffset = 0;
-                    $baseDer = Der::read($extensions[self::EXT_DELTA_CRL_INDICATOR], $baseOffset);
-
-                    if ($baseDer['tag'] !== 0x02) {
-                        throw new QuicException('Invalid delta CRL indicator');
-                    }
-
-                    $deltaBaseCrlNumber = Der::decodeUnsignedInt($baseDer['value']);
-                }
-            }
-        }
+        $entries = self::parseRevokedEntries($tbsParts, $index);
+        $extensions = self::parseCrlExtensions($tbsParts, $index);
 
         return new self(
             $tbs['raw'],
             Der::oidHex($algorithmParts[0]['value']),
             $signature,
-            $revoked,
+            $entries['revoked'],
             $issuerDer,
             $thisUpdate,
             $nextUpdate,
-            $crlNumber,
-            $deltaBaseCrlNumber,
-            $removed,
+            $extensions['crlNumber'],
+            $extensions['deltaBaseCrlNumber'],
+            $entries['removed'],
         );
+    }
+
+    /**
+     * @param list<array{tag: int, value: string, raw: string, next: int}> $tbsParts
+     * @return array{revoked: list<string>, removed: list<string>}
+     */
+    private static function parseRevokedEntries(array $tbsParts, int &$index): array
+    {
+        $revoked = [];
+        $removed = [];
+
+        if (!isset($tbsParts[$index]) || $tbsParts[$index]['tag'] !== 0x30) {
+            return ['revoked' => $revoked, 'removed' => $removed];
+        }
+
+        foreach (Der::children($tbsParts[$index]['value']) as $entry) {
+            if ($entry['tag'] !== 0x30) {
+                continue;
+            }
+
+            $entryParts = Der::children($entry['value']);
+
+            if (!isset($entryParts[0]) || $entryParts[0]['tag'] !== 0x02) {
+                continue;
+            }
+
+            $serial = Der::normalizeSerialHex($entryParts[0]['value']);
+            $reason = self::parseRevocationReason($entryParts);
+
+            if ($reason === 8) {
+                $removed[] = $serial;
+            } else {
+                $revoked[] = $serial;
+            }
+        }
+
+        $index++;
+
+        return ['revoked' => $revoked, 'removed' => $removed];
+    }
+
+    /**
+     * @param list<array{tag: int, value: string, raw: string, next: int}> $entryParts
+     */
+    private static function parseRevocationReason(array $entryParts): ?int
+    {
+        if (!isset($entryParts[2]) || $entryParts[2]['tag'] !== 0x30) {
+            return null;
+        }
+
+        $entryExtensions = self::parseExtensionsSequence($entryParts[2]['value']);
+        $reasonValue = $entryExtensions[self::EXT_REASON_CODE] ?? null;
+
+        if ($reasonValue === null) {
+            return null;
+        }
+
+        $reasonOffset = 0;
+        $reasonDer = Der::read($reasonValue, $reasonOffset);
+
+        return $reasonDer['tag'] === 0x0A ? Der::decodeUnsignedInt($reasonDer['value']) : null;
+    }
+
+    /**
+     * @param list<array{tag: int, value: string, raw: string, next: int}> $tbsParts
+     * @return array{crlNumber: ?int, deltaBaseCrlNumber: ?int}
+     */
+    private static function parseCrlExtensions(array $tbsParts, int $index): array
+    {
+        $crlNumber = null;
+        $deltaBaseCrlNumber = null;
+
+        if (!isset($tbsParts[$index]) || $tbsParts[$index]['tag'] !== 0xA0) {
+            return ['crlNumber' => null, 'deltaBaseCrlNumber' => null];
+        }
+
+        $wrapper = Der::children($tbsParts[$index]['value']);
+
+        if (\count($wrapper) !== 1 || $wrapper[0]['tag'] !== 0x30) {
+            return ['crlNumber' => null, 'deltaBaseCrlNumber' => null];
+        }
+
+        $extensions = self::parseExtensionsSequence($wrapper[0]['value']);
+
+        if (isset($extensions[self::EXT_CRL_NUMBER])) {
+            $numberOffset = 0;
+            $numberDer = Der::read($extensions[self::EXT_CRL_NUMBER], $numberOffset);
+
+            if ($numberDer['tag'] !== 0x02) {
+                throw new QuicException('Invalid CRL number');
+            }
+
+            $crlNumber = Der::decodeUnsignedInt($numberDer['value']);
+        }
+
+        if (isset($extensions[self::EXT_DELTA_CRL_INDICATOR])) {
+            $baseOffset = 0;
+            $baseDer = Der::read($extensions[self::EXT_DELTA_CRL_INDICATOR], $baseOffset);
+
+            if ($baseDer['tag'] !== 0x02) {
+                throw new QuicException('Invalid delta CRL indicator');
+            }
+
+            $deltaBaseCrlNumber = Der::decodeUnsignedInt($baseDer['value']);
+        }
+
+        return ['crlNumber' => $crlNumber, 'deltaBaseCrlNumber' => $deltaBaseCrlNumber];
     }
 
     public function revokes(string $serialHex): bool

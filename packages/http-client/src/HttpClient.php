@@ -795,32 +795,10 @@ final class HttpClient implements ClientInterface
         $retried = false;
 
         while (true) {
-            $h2 = $this->http2Pool->acquire($origin);
-            $this->reconcileHttp2Slots();
+            $response = $this->trySendPooledH2c($request, $body, $origin, $deadline, $method, $retried);
 
-            if ($h2 !== null) {
-                try {
-                    return $this->sendHttp2Attempt($request, $body, $origin, $h2, $deadline);
-                } catch (TransportException $error) {
-                    $this->discardHttp2($origin, $h2);
-
-                    if (
-                        !$retried
-                        && !$error->isTimeout()
-                        && self::isIdempotent($method)
-                        && $body->rewind()
-                    ) {
-                        $retried = true;
-
-                        continue;
-                    }
-
-                    throw $this->mapTransportException($error, $request);
-                } catch (ProtocolException $error) {
-                    $this->discardHttp2($origin, $h2);
-
-                    throw new HttpClientException($error->getMessage(), 0, $error);
-                }
+            if ($response !== null) {
+                return $response;
             }
 
             $connection = $this->pool->acquire($origin);
@@ -843,169 +821,347 @@ final class HttpClient implements ClientInterface
                 continue;
             }
 
-            $pending = new Deferred($this->loop);
-            $this->pendingConnections[$key] = $pending;
-            $connection = null;
-            $h2 = null;
-            $slotReserved = false;
-            $reusedConnection = false;
-            $source = null;
+            return $this->performH2cUpgrade($request, $body, $origin, $deadline, $method, $key);
+        }
+    }
+
+    private function trySendPooledH2c(
+        RequestInterface $request,
+        RequestBody $body,
+        Origin $origin,
+        ?int $deadline,
+        string $method,
+        bool &$retried,
+    ): ?ResponseInterface {
+        while (true) {
+            $h2 = $this->http2Pool->acquire($origin);
+            $this->reconcileHttp2Slots();
+
+            if ($h2 === null) {
+                return null;
+            }
 
             try {
-                while (true) {
-                    $this->reconcileHttp2Slots();
+                return $this->sendHttp2Attempt($request, $body, $origin, $h2, $deadline);
+            } catch (TransportException $error) {
+                $this->discardHttp2($origin, $h2);
 
-                    if ($this->pool->tryReserve($origin)) {
-                        $slotReserved = true;
-                        break;
-                    }
+                if (
+                    !$retried
+                    && !$error->isTimeout()
+                    && self::isIdempotent($method)
+                    && $body->rewind()
+                ) {
+                    $retried = true;
 
-                    $this->pool->waitForAvailability($origin, $deadline);
-                    $this->reconcileHttp2Slots();
-                    $connection = $this->pool->acquire($origin);
-
-                    if ($connection !== null) {
-                        $reusedConnection = true;
-                        break;
-                    }
+                    continue;
                 }
 
-                if ($reusedConnection) {
-                    if (!$pending->isSettled()) {
-                        $pending->resolve(null);
-                    }
-                } else {
-                    $connectDeadline = $this->connectDeadline($deadline);
+                throw $this->mapTransportException($error, $request);
+            } catch (ProtocolException $error) {
+                $this->discardHttp2($origin, $h2);
 
-                    try {
-                        $connection = Connection::connect(
-                            $origin,
-                            $this->options,
-                            $connectDeadline,
-                            $this->loop,
-                            $this->timeouts,
-                            [],
-                            $this->resolver,
-                        );
-                    } catch (\Throwable $error) {
-                        $slotReserved = false;
-                        $this->pool->releaseReservation($origin);
-
-                        throw $error;
-                    }
-
-                    $connection->setHoldOpen(true);
-                    $settingsPayload = Http2Connection::createLocalSettings($this->options)->toFrame()->payload;
-                    $encodedSettings = rtrim(strtr(base64_encode($settingsPayload), '+/', '-_'), '=');
-                    $length = $body->getLength();
-                    $chunked = $length === null;
-                    $serialized = RequestSerializer::buildHead(
-                        $request,
-                        $this->options,
-                        $length,
-                        $chunked,
-                        'Upgrade, HTTP2-Settings',
-                        'h2c',
-                        $encodedSettings,
-                        $origin,
-                    );
-                    $connection->writeAll($serialized->data, $deadline);
-                    [$head, $bodyWritten] = $this->exchangeH2cUpgradeHead(
-                        $request,
-                        $connection,
-                        $body,
-                        $length,
-                        $chunked,
-                        $method,
-                        $deadline,
-                    );
-
-                    if ($head->status === 101) {
-                        if (!$bodyWritten) {
-                            throw new ProtocolException('Server switched protocols before request body was fully sent');
-                        }
-
-                        if (
-                            $head->version !== '1.1'
-                            || !self::hasHeaderToken($head->headers, 'upgrade', 'h2c')
-                            || !self::hasHeaderToken($head->headers, 'connection', 'upgrade')
-                        ) {
-                            throw new ProtocolException('Invalid HTTP/1.1 101 response for h2c upgrade');
-                        }
-
-                        $h2 = new Http2Connection(
-                            $connection,
-                            $this->options,
-                            $this->loop,
-                            $this->dispatchPush(...),
-                            $origin,
-                        );
-                        $upgradeStream = $h2->beginUpgrade($request, $connectDeadline);
-                        $this->registerHttp2($origin, $h2);
-                        $slotReserved = false;
-
-                        if (!$pending->isSettled()) {
-                            $pending->resolve(null);
-                        }
-
-                        unset($this->pendingConnections[$key]);
-                        $response = $h2->awaitUpgradedResponse($upgradeStream, $deadline);
-
-                        return $this->buildHttp2Response($request, $origin, $h2, $response, $deadline);
-                    }
-
-                    $this->pool->trackReserved($connection, $origin);
-                    $slotReserved = false;
-                    $baseReusable = $bodyWritten && $this->canReuseHttp1Base($serialized, $head);
-                    $source = new Http1ResponseSource(
-                        $connection,
-                        $head,
-                        $this->options,
-                        $baseReusable,
-                        $this->pool,
-                        $origin,
-                    );
-
-                    if (!$pending->isSettled()) {
-                        $pending->resolve(null);
-                    }
-                }
-            } catch (\Throwable $error) {
-                if ($slotReserved) {
-                    $this->pool->releaseReservation($origin);
-                    $slotReserved = false;
-                }
-
-                if ($h2 !== null) {
-                    $this->discardHttp2($origin, $h2);
-                } elseif ($connection !== null) {
-                    $connection->close();
-                    $this->pool->discard($origin, $connection);
-                }
-
-                if (!$pending->isSettled()) {
-                    $pending->reject($error);
-                }
-
-                $this->throwMappedConnectionError($error, $request);
-            } finally {
-                unset($this->pendingConnections[$key]);
+                throw new HttpClientException($error->getMessage(), 0, $error);
             }
+        }
+    }
+
+    private function performH2cUpgrade(
+        RequestInterface $request,
+        RequestBody $body,
+        Origin $origin,
+        ?int $deadline,
+        string $method,
+        string $key,
+    ): ResponseInterface {
+        $pending = new Deferred($this->loop);
+        $this->pendingConnections[$key] = $pending;
+        $connection = null;
+        $h2 = null;
+        $slotReserved = false;
+        $reusedConnection = false;
+        $source = null;
+
+        try {
+            $slot = $this->acquireH2cSlot($origin, $deadline);
+            $connection = $slot['connection'];
+            $slotReserved = $slot['slotReserved'];
+            $reusedConnection = $slot['reusedConnection'];
 
             if ($reusedConnection) {
-                return $this->sendHttp1Once($request, $body, $origin, $deadline, $connection, true);
+                if (!$pending->isSettled()) {
+                    $pending->resolve(null);
+                }
+            } else {
+                $connectDeadline = $this->connectDeadline($deadline);
+                $opened = $this->openH2cUpgradeStream(
+                    $request,
+                    $body,
+                    $origin,
+                    $deadline,
+                    $connectDeadline,
+                    $method,
+                    $slotReserved,
+                );
+                $connection = $opened['connection'];
+                $head = $opened['head'];
+                $bodyWritten = $opened['bodyWritten'];
+                $serialized = $opened['serialized'];
+
+                if ($head->status === 101) {
+                    return $this->completeH2cUpgrade(
+                        $request,
+                        $origin,
+                        $deadline,
+                        $connectDeadline,
+                        $key,
+                        $pending,
+                        $connection,
+                        $head,
+                        $bodyWritten,
+                        $h2,
+                        $slotReserved,
+                    );
+                }
+
+                $this->pool->trackReserved($connection, $origin);
+                $slotReserved = false;
+                $baseReusable = $bodyWritten && $this->canReuseHttp1Base($serialized, $head);
+                $source = new Http1ResponseSource(
+                    $connection,
+                    $head,
+                    $this->options,
+                    $baseReusable,
+                    $this->pool,
+                    $origin,
+                );
+
+                if (!$pending->isSettled()) {
+                    $pending->resolve(null);
+                }
+            }
+        } catch (\Throwable $error) {
+            if ($slotReserved) {
+                $this->pool->releaseReservation($origin);
+                $slotReserved = false;
             }
 
-            return $this->buildResponseFromSource(
+            if ($h2 !== null) {
+                $this->discardHttp2($origin, $h2);
+            } elseif ($connection !== null) {
+                $connection->close();
+                $this->pool->discard($origin, $connection);
+            }
+
+            if (!$pending->isSettled()) {
+                $pending->reject($error);
+            }
+
+            $this->throwMappedConnectionError($error, $request);
+        } finally {
+            unset($this->pendingConnections[$key]);
+        }
+
+        if ($reusedConnection) {
+            return $this->sendHttp1Once($request, $body, $origin, $deadline, $connection, true);
+        }
+
+        return $this->buildResponseFromSource(
+            $request,
+            $head->status,
+            $head->version,
+            $head->reason,
+            $head->headers,
+            $source,
+            $deadline,
+        );
+    }
+
+    /**
+     * @return array{connection: ?Connection, slotReserved: bool, reusedConnection: bool}
+     */
+    private function acquireH2cSlot(Origin $origin, ?int $deadline): array
+    {
+        $slotReserved = false;
+        $reusedConnection = false;
+        $connection = null;
+
+        while (true) {
+            $this->reconcileHttp2Slots();
+
+            if ($this->pool->tryReserve($origin)) {
+                $slotReserved = true;
+                break;
+            }
+
+            $this->pool->waitForAvailability($origin, $deadline);
+            $this->reconcileHttp2Slots();
+            $connection = $this->pool->acquire($origin);
+
+            if ($connection !== null) {
+                $reusedConnection = true;
+                break;
+            }
+        }
+
+        return [
+            'connection' => $connection,
+            'slotReserved' => $slotReserved,
+            'reusedConnection' => $reusedConnection,
+        ];
+    }
+
+    /**
+     * @return array{
+     *     connection: Connection,
+     *     head: Http1ResponseHead,
+     *     bodyWritten: bool,
+     *     serialized: SerializedRequest
+     * }
+     */
+    private function openH2cUpgradeStream(
+        RequestInterface $request,
+        RequestBody $body,
+        Origin $origin,
+        ?int $deadline,
+        ?int $connectDeadline,
+        string $method,
+        bool &$slotReserved,
+    ): array {
+        try {
+            $connection = Connection::connect(
+                $origin,
+                $this->options,
+                $connectDeadline,
+                $this->loop,
+                $this->timeouts,
+                [],
+                $this->resolver,
+            );
+        } catch (\Throwable $error) {
+            $slotReserved = false;
+            $this->pool->releaseReservation($origin);
+
+            throw $error;
+        }
+
+        try {
+            $connection->setHoldOpen(true);
+            $settingsPayload = Http2Connection::createLocalSettings($this->options)->toFrame()->payload;
+            $encodedSettings = rtrim(strtr(base64_encode($settingsPayload), '+/', '-_'), '=');
+            $length = $body->getLength();
+            $chunked = $length === null;
+            $serialized = RequestSerializer::buildHead(
                 $request,
-                $head->status,
-                $head->version,
-                $head->reason,
-                $head->headers,
-                $source,
+                $this->options,
+                $length,
+                $chunked,
+                'Upgrade, HTTP2-Settings',
+                'h2c',
+                $encodedSettings,
+                $origin,
+            );
+            $connection->writeAll($serialized->data, $deadline);
+            [$head, $bodyWritten] = $this->exchangeH2cUpgradeHead(
+                $request,
+                $connection,
+                $body,
+                $length,
+                $chunked,
+                $method,
                 $deadline,
             );
+        } catch (\Throwable $error) {
+            if ($slotReserved) {
+                $this->pool->releaseReservation($origin);
+                $slotReserved = false;
+            }
+
+            $connection->close();
+            $this->pool->discard($origin, $connection);
+
+            throw $error;
         }
+
+        return [
+            'connection' => $connection,
+            'head' => $head,
+            'bodyWritten' => $bodyWritten,
+            'serialized' => $serialized,
+        ];
+    }
+
+    /**
+     * @param Deferred<mixed> $pending
+     * @param-out Http2Connection $h2
+     */
+    private function completeH2cUpgrade(
+        RequestInterface $request,
+        Origin $origin,
+        ?int $deadline,
+        ?int $connectDeadline,
+        string $key,
+        Deferred $pending,
+        Connection $connection,
+        Http1ResponseHead $head,
+        bool $bodyWritten,
+        ?Http2Connection &$h2,
+        bool &$slotReserved,
+    ): ResponseInterface {
+        if (!$bodyWritten) {
+            throw new ProtocolException('Server switched protocols before request body was fully sent');
+        }
+
+        if (
+            $head->version !== '1.1'
+            || !self::hasHeaderToken($head->headers, 'upgrade', 'h2c')
+            || !self::hasHeaderToken($head->headers, 'connection', 'upgrade')
+        ) {
+            throw new ProtocolException('Invalid HTTP/1.1 101 response for h2c upgrade');
+        }
+
+        $h2 = new Http2Connection(
+            $connection,
+            $this->options,
+            $this->loop,
+            $this->dispatchPush(...),
+            $origin,
+        );
+        $response = $this->awaitH2cUpgrade($request, $origin, $h2, $connectDeadline, $deadline, $key, $pending, $slotReserved);
+
+        return $this->buildHttp2Response(
+            $request,
+            $origin,
+            $h2,
+            $response,
+            $deadline,
+        );
+    }
+
+    /**
+     * @param Deferred<mixed> $pending
+     */
+    private function awaitH2cUpgrade(
+        RequestInterface $request,
+        Origin $origin,
+        Http2Connection $h2,
+        ?int $connectDeadline,
+        ?int $deadline,
+        string $key,
+        Deferred $pending,
+        bool &$slotReserved,
+    ): Http2Response {
+        $upgradeStream = $h2->beginUpgrade($request, $connectDeadline);
+        $this->registerHttp2($origin, $h2);
+        $slotReserved = false;
+
+        if (!$pending->isSettled()) {
+            $pending->resolve(null);
+        }
+
+        unset($this->pendingConnections[$key]);
+
+        return $h2->awaitUpgradedResponse($upgradeStream, $deadline);
     }
 
     /**

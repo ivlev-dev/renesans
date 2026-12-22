@@ -9,6 +9,7 @@ use Renesans\Jwt\Algorithm;
 use Renesans\Jwt\Base64Url;
 use Renesans\Jwt\Exception\JwtException;
 use Renesans\Jwt\Key\JwkSet;
+use Renesans\Jwt\Key\KeyInterface;
 use Renesans\OAuth2\Server\Support\AsymmetricSignature;
 
 final readonly class DpopProof
@@ -44,6 +45,40 @@ final readonly class DpopProof
         ?string $expectedJkt = null,
         ?string $expectedNonce = null,
     ): self {
+        [$parts, $header, $claims] = self::parseProof($proof);
+        [$algorithm, $jkt, $key, $jwk] = self::resolveKeyMaterial($parts[0], $header);
+
+        if ($expectedJkt !== null && !hash_equals($expectedJkt, $jkt)) {
+            throw new DpopException('DPoP proof key does not match the expected key');
+        }
+
+        self::verifySignature($key, $algorithm, $parts[0] . '.' . $parts[1], $parts[2]);
+        self::validateStandardClaims($claims, $now, $leeway);
+        $required = self::validateRequiredClaims($claims, $method, $url, $now, $leeway, $accessToken, $expectedNonce, $algorithm);
+
+        return new self(
+            jkt: $jkt,
+            jti: $required['jti'],
+            htm: $required['htm'],
+            htu: $required['htu'],
+            iat: $required['iat'],
+            algorithm: $algorithm,
+            jwk: $jwk,
+            header: $header,
+            claims: $claims,
+            nonce: $required['nonce'],
+        );
+    }
+
+    /**
+     * @return array{
+     *     0: array{0: string, 1: string, 2: string},
+     *     1: array<string, mixed>,
+     *     2: array<string, mixed>
+     * }
+     */
+    private static function parseProof(string $proof): array
+    {
         if ($proof === '' || strpbrk($proof, " \t\r\n\f\v") !== false) {
             throw new DpopException('DPoP proof must be a compact JWT without whitespace');
         }
@@ -58,80 +93,92 @@ final readonly class DpopProof
             throw new DpopException('DPoP proof segments must not be empty');
         }
 
-        [$header, $claims] = self::decodeParts($parts[0], $parts[1]);
-        $headerSegment = $parts[0];
+        $decoded = self::decodeParts($parts[0], $parts[1]);
+
+        /** @var array{0: string, 1: string, 2: string} $parts */
+        return [$parts, $decoded[0], $decoded[1]];
+    }
+
+    /**
+     * @param array<string, mixed> $header
+     * @return array{0: Algorithm, 1: string, 2: KeyInterface, 3: array<string, mixed>}
+     */
+    private static function resolveKeyMaterial(string $headerSegment, array $header): array
+    {
         $cached = DpopProofMaterialCache::get($headerSegment);
 
         if ($cached !== null) {
-            $algorithm = $cached['algorithm'];
-            $jkt = $cached['jkt'];
-            $key = $cached['key'];
-            $jwk = $cached['jwk'];
-        } else {
-            $typ = $header['typ'] ?? null;
-
-            if (!is_string($typ) || strtolower($typ) !== 'dpop+jwt') {
-                throw new DpopException('DPoP proof header "typ" must be "dpop+jwt"');
-            }
-
-            $algName = $header['alg'] ?? null;
-
-            if (!is_string($algName) || !in_array($algName, self::ALLOWED_ALGORITHMS, true)) {
-                throw new DpopException('DPoP proof uses an unsupported algorithm');
-            }
-
-            $algorithm = Algorithm::from($algName);
-
-            if ($algorithm->isHmac() || !$algorithm->isAsymmetric()) {
-                throw new DpopException('DPoP proof algorithm must be asymmetric');
-            }
-
-            $jwk = $header['jwk'] ?? null;
-
-            if (!is_array($jwk) || $jwk === [] || array_is_list($jwk)) {
-                throw new DpopException('DPoP proof header must contain a public JWK');
-            }
-
-            foreach ($jwk as $name => $_) {
-                if (!is_string($name)) {
-                    throw new DpopException('DPoP proof JWK members must be strings');
-                }
-            }
-
-            /** @var array<string, mixed> $jwk */
-            $jkt = DpopKeyThumbprint::fromJwk($jwk);
-            $keyJwk = $jwk;
-            $headerKid = $header['kid'] ?? null;
-
-            if ($headerKid !== null) {
-                if (!is_string($headerKid) || $headerKid === '') {
-                    throw new DpopException('DPoP proof header "kid" must be a string');
-                }
-
-                $keyJwk['kid'] = $headerKid;
-            }
-
-            try {
-                $key = JwkSet::fromArray(['keys' => [$keyJwk]])->toKeySet()->resolve($headerKid, $algName);
-            } catch (JwtException $exception) {
-                throw new DpopException('DPoP proof signature or claims are invalid: ' . $exception->getMessage(), 'invalid_dpop_proof', 400, [], $exception);
-            }
-
-            DpopProofMaterialCache::put($headerSegment, [
-                'algorithm' => $algorithm,
-                'jkt' => $jkt,
-                'key' => $key,
-                'jwk' => $jwk,
-            ]);
+            return [$cached['algorithm'], $cached['jkt'], $cached['key'], $cached['jwk']];
         }
 
-        if ($expectedJkt !== null && !hash_equals($expectedJkt, $jkt)) {
-            throw new DpopException('DPoP proof key does not match the expected key');
+        $typ = $header['typ'] ?? null;
+
+        if (!is_string($typ) || strtolower($typ) !== 'dpop+jwt') {
+            throw new DpopException('DPoP proof header "typ" must be "dpop+jwt"');
+        }
+
+        $algName = $header['alg'] ?? null;
+
+        if (!is_string($algName) || !in_array($algName, self::ALLOWED_ALGORITHMS, true)) {
+            throw new DpopException('DPoP proof uses an unsupported algorithm');
+        }
+
+        $algorithm = Algorithm::from($algName);
+
+        if ($algorithm->isHmac() || !$algorithm->isAsymmetric()) {
+            throw new DpopException('DPoP proof algorithm must be asymmetric');
+        }
+
+        $jwk = $header['jwk'] ?? null;
+
+        if (!is_array($jwk) || $jwk === [] || array_is_list($jwk)) {
+            throw new DpopException('DPoP proof header must contain a public JWK');
+        }
+
+        foreach ($jwk as $name => $_) {
+            if (!is_string($name)) {
+                throw new DpopException('DPoP proof JWK members must be strings');
+            }
+        }
+
+        /** @var array<string, mixed> $jwk */
+        $jkt = DpopKeyThumbprint::fromJwk($jwk);
+        $keyJwk = $jwk;
+        $headerKid = $header['kid'] ?? null;
+
+        if ($headerKid !== null) {
+            if (!is_string($headerKid) || $headerKid === '') {
+                throw new DpopException('DPoP proof header "kid" must be a string');
+            }
+
+            $keyJwk['kid'] = $headerKid;
         }
 
         try {
-            $signature = Base64Url::decode($parts[2]);
-            $valid = AsymmetricSignature::verify($key, $algorithm, $headerSegment . '.' . $parts[1], $signature);
+            $key = JwkSet::fromArray(['keys' => [$keyJwk]])->toKeySet()->resolve($headerKid, $algName);
+        } catch (JwtException $exception) {
+            throw new DpopException('DPoP proof signature or claims are invalid: ' . $exception->getMessage(), 'invalid_dpop_proof', 400, [], $exception);
+        }
+
+        DpopProofMaterialCache::put($headerSegment, [
+            'algorithm' => $algorithm,
+            'jkt' => $jkt,
+            'key' => $key,
+            'jwk' => $jwk,
+        ]);
+
+        return [$algorithm, $jkt, $key, $jwk];
+    }
+
+    private static function verifySignature(
+        KeyInterface $key,
+        Algorithm $algorithm,
+        string $signingInput,
+        string $signatureSegment,
+    ): void {
+        try {
+            $signature = Base64Url::decode($signatureSegment);
+            $valid = AsymmetricSignature::verify($key, $algorithm, $signingInput, $signature);
         } catch (JwtException $exception) {
             throw new DpopException('DPoP proof signature or claims are invalid: ' . $exception->getMessage(), 'invalid_dpop_proof', 400, [], $exception);
         }
@@ -139,9 +186,22 @@ final readonly class DpopProof
         if (!$valid) {
             throw new DpopException('DPoP proof signature or claims are invalid: Invalid token signature', 'invalid_dpop_proof', 400);
         }
+    }
 
-        self::validateStandardClaims($claims, $now, $leeway);
-
+    /**
+     * @param array<string, mixed> $claims
+     * @return array{jti: string, htm: string, htu: string, iat: int, nonce: ?string}
+     */
+    private static function validateRequiredClaims(
+        array $claims,
+        string $method,
+        string $url,
+        int $now,
+        int $leeway,
+        ?string $accessToken,
+        ?string $expectedNonce,
+        Algorithm $algorithm,
+    ): array {
         $jti = $claims['jti'] ?? null;
 
         if (!is_string($jti) || trim($jti) === '' || strlen($jti) > 256) {
@@ -177,6 +237,23 @@ final readonly class DpopProof
             throw new DpopException('DPoP proof "iat" is outside the accepted time window');
         }
 
+        $nonce = self::validateNonce($claims, $expectedNonce);
+        self::validateAccessTokenHash($claims, $accessToken, $algorithm);
+
+        return [
+            'jti' => $jti,
+            'htm' => strtoupper($htm),
+            'htu' => $actualHtu,
+            'iat' => $iat,
+            'nonce' => $nonce,
+        ];
+    }
+
+    /**
+     * @param array<string, mixed> $claims
+     */
+    private static function validateNonce(array $claims, ?string $expectedNonce): ?string
+    {
         $nonce = $claims['nonce'] ?? null;
 
         if ($nonce !== null && !is_string($nonce)) {
@@ -189,36 +266,33 @@ final readonly class DpopProof
             }
         }
 
+        return $nonce;
+    }
+
+    /**
+     * @param array<string, mixed> $claims
+     */
+    private static function validateAccessTokenHash(array $claims, ?string $accessToken, Algorithm $algorithm): void
+    {
         $ath = $claims['ath'] ?? null;
 
         if ($ath !== null && !is_string($ath)) {
             throw new DpopException('DPoP proof "ath" must be a string');
         }
 
-        if ($accessToken !== null) {
-            if ($ath === null || $ath === '') {
-                throw new DpopException('DPoP proof is missing the "ath" claim');
-            }
-
-            $expectedAth = DpopKeyThumbprint::accessTokenHash($algorithm, $accessToken);
-
-            if (!hash_equals($expectedAth, $ath)) {
-                throw new DpopException('DPoP proof "ath" does not match the access token');
-            }
+        if ($accessToken === null) {
+            return;
         }
 
-        return new self(
-            jkt: $jkt,
-            jti: $jti,
-            htm: strtoupper($htm),
-            htu: $actualHtu,
-            iat: $iat,
-            algorithm: $algorithm,
-            jwk: $jwk,
-            header: $header,
-            claims: $claims,
-            nonce: $nonce,
-        );
+        if ($ath === null || $ath === '') {
+            throw new DpopException('DPoP proof is missing the "ath" claim');
+        }
+
+        $expectedAth = DpopKeyThumbprint::accessTokenHash($algorithm, $accessToken);
+
+        if (!hash_equals($expectedAth, $ath)) {
+            throw new DpopException('DPoP proof "ath" does not match the access token');
+        }
     }
 
     public static function normalizeHtu(string $url): ?string

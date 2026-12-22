@@ -43,159 +43,255 @@ final class SchemaConstraintsApplier
             }
 
             if ($constraint instanceof NotBlank) {
-                $current = isset($schema['minLength']) && is_int($schema['minLength']) ? $schema['minLength'] : 0;
-
-                if ($current < 1) {
-                    $schema['minLength'] = 1;
-                }
-
+                $schema = self::applyNotBlank($schema);
                 continue;
             }
 
             if ($constraint instanceof Length) {
-                if ($constraint->min !== null) {
-                    $schema['minLength'] = $constraint->min;
-                }
-
-                if ($constraint->max !== null) {
-                    $schema['maxLength'] = $constraint->max;
-                }
-
+                $schema = self::applyLength($schema, $constraint);
                 continue;
             }
 
             if ($constraint instanceof Range) {
-                if ($constraint->min !== null) {
-                    $schema['minimum'] = $constraint->min;
-                }
-
-                if ($constraint->max !== null) {
-                    $schema['maximum'] = $constraint->max;
-                }
-
+                $schema = self::applyRange($schema, $constraint);
                 continue;
             }
 
             if ($constraint instanceof Email) {
-                $schema['format'] = 'email';
-
-                if (!isset($schema['type']) && !isset($schema['$ref'])) {
-                    $schema['type'] = 'string';
-                }
-
+                $schema = self::applyEmail($schema);
                 continue;
             }
 
             if ($constraint instanceof Url) {
-                $schema['format'] = 'uri';
-
-                if (!isset($schema['type']) && !isset($schema['$ref'])) {
-                    $schema['type'] = 'string';
-                }
-
+                $schema = self::applyUrl($schema);
                 continue;
             }
 
             if ($constraint instanceof Regex) {
-                $schema['pattern'] = $this->normalizePattern($constraint->pattern);
-
-                if (!isset($schema['type']) && !isset($schema['$ref'])) {
-                    $schema['type'] = 'string';
-                }
-
+                $schema = self::applyRegex($schema, $constraint);
                 continue;
             }
 
             if ($constraint instanceof Choice) {
                 $schema['enum'] = array_values($constraint->choices);
-
                 continue;
             }
 
             if ($constraint instanceof Integer) {
                 $schema['type'] = 'integer';
-
                 continue;
             }
 
             if ($constraint instanceof Numeric) {
                 $schema['type'] = 'number';
-
                 continue;
             }
 
             if ($constraint instanceof Positive) {
-                if ($constraint->allowZero) {
-                    $schema['minimum'] = 0;
-                } else {
-                    $schema['exclusiveMinimum'] = 0;
-                }
-
+                $schema = self::applyPositive($schema, $constraint);
                 continue;
             }
 
             if ($constraint instanceof Boolean) {
                 $schema['type'] = 'boolean';
-
                 continue;
             }
 
             if ($constraint instanceof DateTimeConstraint) {
                 $schema['type'] = 'string';
                 $schema['format'] = 'date-time';
-
                 continue;
             }
 
             if ($constraint instanceof Uuid) {
-                if (!isset($schema['type']) && !isset($schema['$ref'])) {
-                    $schema['type'] = 'string';
-                }
-
-                $schema['format'] = 'uuid';
-
+                $schema = self::applyUuid($schema);
                 continue;
             }
 
             if ($constraint instanceof Count) {
-                if (!isset($schema['type']) && !isset($schema['$ref'])) {
-                    $schema['type'] = 'array';
-                }
-
-                if ($constraint->min > 0) {
-                    $schema['minItems'] = $constraint->min;
-                }
-
-                if ($constraint->max !== null) {
-                    $schema['maxItems'] = $constraint->max;
-                }
-
+                $schema = self::applyCount($schema, $constraint);
                 continue;
             }
 
             if ($constraint instanceof Each) {
-                if (!isset($schema['type']) && !isset($schema['$ref'])) {
-                    $schema['type'] = 'array';
-                }
-
-                $items = $schema['items'] ?? [];
-
-                if (!is_array($items)) {
-                    $items = [];
-                }
-
-                /** @var array<string, mixed> $items */
-                $nested = [];
-
-                foreach ($constraint->constraints as $itemConstraint) {
-                    if ($itemConstraint instanceof ConstraintInterface) {
-                        $nested[] = $itemConstraint;
-                    }
-                }
-
-                $schema['items'] = $this->apply($items, $nested);
+                $schema = self::applyEach($schema, $constraint);
             }
         }
+
+        return $schema;
+    }
+
+    /**
+     * @param array<string, mixed> $schema
+     * @return array<string, mixed>
+     */
+    private static function applyNotBlank(array $schema): array
+    {
+        $current = isset($schema['minLength']) && is_int($schema['minLength']) ? $schema['minLength'] : 0;
+
+        if ($current < 1) {
+            $schema['minLength'] = 1;
+        }
+
+        return $schema;
+    }
+
+    /**
+     * @param array<string, mixed> $schema
+     * @return array<string, mixed>
+     */
+    private static function applyLength(array $schema, Length $constraint): array
+    {
+        if ($constraint->min !== null) {
+            $schema['minLength'] = $constraint->min;
+        }
+
+        if ($constraint->max !== null) {
+            $schema['maxLength'] = $constraint->max;
+        }
+
+        return $schema;
+    }
+
+    /**
+     * @param array<string, mixed> $schema
+     * @return array<string, mixed>
+     */
+    private static function applyRange(array $schema, Range $constraint): array
+    {
+        if ($constraint->min !== null) {
+            $schema['minimum'] = $constraint->min;
+        }
+
+        if ($constraint->max !== null) {
+            $schema['maximum'] = $constraint->max;
+        }
+
+        return $schema;
+    }
+
+    /**
+     * @param array<string, mixed> $schema
+     * @return array<string, mixed>
+     */
+    private static function applyEmail(array $schema): array
+    {
+        $schema['format'] = 'email';
+
+        if (!isset($schema['type']) && !isset($schema['$ref'])) {
+            $schema['type'] = 'string';
+        }
+
+        return $schema;
+    }
+
+    /**
+     * @param array<string, mixed> $schema
+     * @return array<string, mixed>
+     */
+    private static function applyUrl(array $schema): array
+    {
+        $schema['format'] = 'uri';
+
+        if (!isset($schema['type']) && !isset($schema['$ref'])) {
+            $schema['type'] = 'string';
+        }
+
+        return $schema;
+    }
+
+    /**
+     * @param array<string, mixed> $schema
+     * @return array<string, mixed>
+     */
+    private static function applyRegex(array $schema, Regex $constraint): array
+    {
+        $schema['pattern'] = self::normalizePattern($constraint->pattern);
+
+        if (!isset($schema['type']) && !isset($schema['$ref'])) {
+            $schema['type'] = 'string';
+        }
+
+        return $schema;
+    }
+
+    /**
+     * @param array<string, mixed> $schema
+     * @return array<string, mixed>
+     */
+    private static function applyPositive(array $schema, Positive $constraint): array
+    {
+        if ($constraint->allowZero) {
+            $schema['minimum'] = 0;
+        } else {
+            $schema['exclusiveMinimum'] = 0;
+        }
+
+        return $schema;
+    }
+
+    /**
+     * @param array<string, mixed> $schema
+     * @return array<string, mixed>
+     */
+    private static function applyUuid(array $schema): array
+    {
+        if (!isset($schema['type']) && !isset($schema['$ref'])) {
+            $schema['type'] = 'string';
+        }
+
+        $schema['format'] = 'uuid';
+
+        return $schema;
+    }
+
+    /**
+     * @param array<string, mixed> $schema
+     * @return array<string, mixed>
+     */
+    private static function applyCount(array $schema, Count $constraint): array
+    {
+        if (!isset($schema['type']) && !isset($schema['$ref'])) {
+            $schema['type'] = 'array';
+        }
+
+        if ($constraint->min > 0) {
+            $schema['minItems'] = $constraint->min;
+        }
+
+        if ($constraint->max !== null) {
+            $schema['maxItems'] = $constraint->max;
+        }
+
+        return $schema;
+    }
+
+    /**
+     * @param array<string, mixed> $schema
+     * @return array<string, mixed>
+     */
+    private function applyEach(array $schema, Each $constraint): array
+    {
+        if (!isset($schema['type']) && !isset($schema['$ref'])) {
+            $schema['type'] = 'array';
+        }
+
+        $items = $schema['items'] ?? [];
+
+        if (!is_array($items)) {
+            $items = [];
+        }
+
+        /** @var array<string, mixed> $items */
+        $nested = [];
+
+        foreach ($constraint->constraints as $itemConstraint) {
+            if ($itemConstraint instanceof ConstraintInterface) {
+                $nested[] = $itemConstraint;
+            }
+        }
+
+        $schema['items'] = $this->apply($items, $nested);
 
         return $schema;
     }
@@ -244,7 +340,7 @@ final class SchemaConstraintsApplier
         return $schema;
     }
 
-    private function normalizePattern(string $pattern): string
+    private static function normalizePattern(string $pattern): string
     {
         if ($pattern === '') {
             return $pattern;

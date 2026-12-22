@@ -166,6 +166,298 @@ final class WebTransportAdvancedTest extends TestCase
         self::assertTrue($serverSession instanceof WebTransportSession);
     }
 
+    #[Test]
+    public function sendsBlockedCapsulesAndExposesIncomingBlockedState(): void
+    {
+        [$privateKey, $certificatePem] = self::generateCertificate();
+        $clientQuic = QuicConnection::client();
+        $serverQuic = QuicConnection::server($certificatePem, $privateKey);
+        $serverSettings = [
+            Http3Setting::ENABLE_CONNECT_PROTOCOL => 1,
+            Http3Setting::H3_DATAGRAM => 1,
+            Http3Setting::WT_ENABLED => 1,
+            Http3Setting::WT_INITIAL_MAX_STREAMS_UNI => 1,
+            Http3Setting::WT_INITIAL_MAX_STREAMS_BIDI => 1,
+            Http3Setting::WT_INITIAL_MAX_DATA => 4,
+        ];
+        $server = new Http3Connection($serverQuic, true, $serverSettings);
+        $client = new Http3Connection($clientQuic, false);
+        $serverSession = null;
+        $server->onRequest(static function (Http3Request $request) use ($server, &$serverSession): void {
+            $serverSession = $server->acceptWebTransport($request);
+        });
+
+        $this->pump($clientQuic, $serverQuic, $clientQuic->start());
+        $session = $client->openWebTransportSession('localhost', '/wt');
+        $this->pump($clientQuic, $serverQuic);
+        self::assertTrue($session->isEstablished());
+        self::assertInstanceOf(WebTransportSession::class, $serverSession);
+
+        $blockedEvents = [];
+        $serverSession->onBlocked(static function (string $kind, int $limit) use (&$blockedEvents): void {
+            $blockedEvents[] = [$kind, $limit];
+        });
+
+        $bidi = $session->openBidirectionalStream();
+        $uni = $session->openUnidirectionalStream();
+
+        try {
+            $session->openBidirectionalStream();
+            self::fail('Bidi stream limit must be enforced');
+        } catch (Http3Exception) {
+            $this->addToAssertionCount(1);
+        }
+
+        // Duplicate blocked signal at the same limit is deduplicated.
+        try {
+            $session->openBidirectionalStream();
+            self::fail('Bidi stream limit must still be enforced');
+        } catch (Http3Exception) {
+            $this->addToAssertionCount(1);
+        }
+
+        try {
+            $session->openUnidirectionalStream();
+            self::fail('Uni stream limit must be enforced');
+        } catch (Http3Exception) {
+            $this->addToAssertionCount(1);
+        }
+
+        try {
+            $bidi->write('12345', false);
+            self::fail('Data limit must be enforced');
+        } catch (Http3Exception) {
+            $this->addToAssertionCount(1);
+        }
+
+        $this->pump($clientQuic, $serverQuic);
+
+        self::assertSame(3, \count($blockedEvents));
+        self::assertContains([WebTransportSession::BLOCKED_STREAMS_BIDI, 1], $blockedEvents);
+        self::assertContains([WebTransportSession::BLOCKED_STREAMS_UNI, 1], $blockedEvents);
+        self::assertContains([WebTransportSession::BLOCKED_DATA, 4], $blockedEvents);
+        self::assertSame(4, $serverSession->blockedDataLimit());
+        self::assertSame(1, $serverSession->blockedStreamsBidiLimit());
+        self::assertSame(1, $serverSession->blockedStreamsUniLimit());
+        self::assertSame(1, $serverSession->blockedStreamsLimit(false));
+        self::assertSame(1, $serverSession->blockedStreamsLimit(true));
+        self::assertInstanceOf(WebTransportStream::class, $uni);
+        self::assertSame(4, $bidi->streamId);
+    }
+
+    #[Test]
+    public function distinguishesDrainAndCloseSessions(): void
+    {
+        [$privateKey, $certificatePem] = self::generateCertificate();
+        $clientQuic = QuicConnection::client();
+        $serverQuic = QuicConnection::server($certificatePem, $privateKey);
+        $server = new Http3Connection($serverQuic, true);
+        $client = new Http3Connection($clientQuic, false);
+        $serverSession = null;
+        $serverReceived = [];
+        $server->onRequest(static function (Http3Request $request) use ($server, &$serverSession, &$serverReceived): void {
+            $serverSession = $server->acceptWebTransport($request);
+            $serverSession->onStream(static function (WebTransportStream $stream) use (&$serverReceived): void {
+                $stream->onData(static function (string $data, bool $fin) use (&$serverReceived): void {
+                    $serverReceived[] = [$data, $fin];
+                });
+            });
+        });
+
+        $this->pump($clientQuic, $serverQuic, $clientQuic->start());
+        $clientSession = $client->openWebTransportSession('localhost', '/wt');
+        $this->pump($clientQuic, $serverQuic);
+        self::assertTrue($clientSession->isEstablished());
+        self::assertInstanceOf(WebTransportSession::class, $serverSession);
+
+        $existing = $clientSession->openBidirectionalStream();
+
+        $clientDraining = 0;
+        $clientClosed = 0;
+        $clientSession->onDraining(static function () use (&$clientDraining): void {
+            $clientDraining++;
+        });
+        $clientSession->onClosed(static function () use (&$clientClosed): void {
+            $clientClosed++;
+        });
+
+        $serverSession->drain();
+        self::assertTrue($serverSession->isDraining());
+        self::assertFalse($serverSession->isClosed());
+        $this->pump($clientQuic, $serverQuic);
+
+        self::assertTrue($clientSession->isDraining());
+        self::assertFalse($clientSession->isClosed());
+        self::assertSame(1, $clientDraining);
+        self::assertSame(0, $clientClosed);
+
+        try {
+            $clientSession->openBidirectionalStream();
+            self::fail('Draining session must not open new streams');
+        } catch (Http3Exception) {
+            $this->addToAssertionCount(1);
+        }
+
+        // Existing streams and datagrams remain usable while draining.
+        $existing->write('after-drain', true);
+        $clientSession->sendDatagram('during-drain');
+
+        // Direct capsule handling parses optional drain payload as error code + reason.
+        $clientSession->handleCapsule(new Capsule(WebTransportCapsule::DRAIN_SESSION, \pack('N', 9) . 'grace'));
+        self::assertSame(9, $clientSession->drainErrorCode());
+        self::assertSame('grace', $clientSession->drainReason());
+
+        // Ensure the stream data written after drain is delivered before closing.
+        $this->pump($clientQuic, $serverQuic);
+        self::assertContains(['after-drain', true], $serverReceived);
+
+        $serverSession->close(42, 'done');
+        $this->pump($clientQuic, $serverQuic);
+
+        self::assertTrue($clientSession->isClosed());
+        self::assertTrue($clientSession->isClosedByPeer());
+        self::assertSame(42, $clientSession->closeErrorCode());
+        self::assertSame('done', $clientSession->closeReason());
+        self::assertSame(1, $clientClosed);
+        self::assertTrue($serverSession->isClosed());
+        self::assertSame(42, $serverSession->closeErrorCode());
+        self::assertSame('done', $serverSession->closeReason());
+    }
+
+    #[Test]
+    public function propagatesStreamResetsToWebTransportStreamCallbacks(): void
+    {
+        [$privateKey, $certificatePem] = self::generateCertificate();
+        $clientQuic = QuicConnection::client();
+        $serverQuic = QuicConnection::server($certificatePem, $privateKey);
+        $server = new Http3Connection($serverQuic, true);
+        $client = new Http3Connection($clientQuic, false);
+        $serverSession = null;
+        $serverStreams = [];
+        $server->onRequest(static function (Http3Request $request) use ($server, &$serverSession, &$serverStreams): void {
+            $serverSession = $server->acceptWebTransport($request);
+            $serverSession->onStream(static function (WebTransportStream $stream) use (&$serverStreams): void {
+                $serverStreams[$stream->id()] = $stream;
+            });
+        });
+
+        $this->pump($clientQuic, $serverQuic, $clientQuic->start());
+        $session = $client->openWebTransportSession('localhost', '/wt');
+        $this->pump($clientQuic, $serverQuic);
+        self::assertInstanceOf(WebTransportSession::class, $serverSession);
+
+        $stream = $session->openBidirectionalStream();
+        $stream->write('partial');
+        $stream->reset(7);
+        $this->pump($clientQuic, $serverQuic);
+
+        $serverStream = $serverStreams[$stream->streamId] ?? null;
+        self::assertInstanceOf(WebTransportStream::class, $serverStream);
+        self::assertFalse($serverStream->isReset());
+
+        $resetEvents = [];
+        $serverStream->onReset(static function (int $errorCode, int $reliableSize) use (&$resetEvents): void {
+            $resetEvents[] = [$errorCode, $reliableSize];
+        });
+
+        $server->pollStreamCancellations();
+        self::assertTrue($serverStream->isReset());
+        self::assertTrue($serverStream->isRemoteFinished());
+        self::assertCount(1, $resetEvents);
+
+        $stream2 = $session->openBidirectionalStream();
+        $stream2->write('partial-2');
+        $this->pump($clientQuic, $serverQuic);
+        $serverStream2 = $serverStreams[$stream2->streamId] ?? null;
+        self::assertInstanceOf(WebTransportStream::class, $serverStream2);
+        $delivered = [];
+        $serverStream2->onReset(static function (int $errorCode, int $reliableSize) use (&$delivered): void {
+            $delivered[] = [$errorCode, $reliableSize];
+        });
+        $server->handleStreamReset($stream2->streamId, 33, 7);
+        self::assertSame(33, $serverStream2->resetErrorCode());
+        self::assertSame(7, $serverStream2->resetReliableSize());
+        self::assertSame([[33, 7]], $delivered);
+    }
+
+    #[Test]
+    public function keepsWebTransportSessionWorkingAcrossCidRotationAndPathValidation(): void
+    {
+        [$privateKey, $certificatePem] = self::generateCertificate();
+        $clientQuic = QuicConnection::client();
+        $serverQuic = QuicConnection::server($certificatePem, $privateKey);
+        $server = new Http3Connection($serverQuic, true);
+        $client = new Http3Connection($clientQuic, false);
+        $serverSession = null;
+        $serverMessages = [];
+        $serverDatagrams = [];
+        $server->onRequest(static function (Http3Request $request) use ($server, &$serverSession, &$serverMessages, &$serverDatagrams): void {
+            $serverSession = $server->acceptWebTransport($request);
+            $serverSession->onStream(static function (WebTransportStream $stream) use (&$serverMessages): void {
+                if (!$stream->canWrite()) {
+                    return;
+                }
+
+                $stream->onData(static function (string $data, bool $fin) use ($stream, &$serverMessages): void {
+                    $serverMessages[] = [$data, $fin];
+                    $stream->write('echo:' . $data, $fin);
+                });
+            });
+            $serverSession->onDatagram(static function (string $data) use ($serverSession, &$serverDatagrams): void {
+                $serverDatagrams[] = $data;
+                $serverSession->sendDatagram('echo:' . $data);
+            });
+        });
+
+        $this->pump($clientQuic, $serverQuic, $clientQuic->start());
+        $session = $client->openWebTransportSession('localhost', '/wt');
+        $this->pump($clientQuic, $serverQuic);
+        self::assertTrue($session->isEstablished());
+
+        $serverQuic->issueNewConnectionId();
+        $this->pump($clientQuic, $serverQuic);
+        $retireDatagrams = $clientQuic->rotatePeerConnectionId();
+
+        foreach ($retireDatagrams as $datagram) {
+            $serverQuic->receiveDatagram($datagram);
+        }
+
+        $this->pump($clientQuic, $serverQuic);
+
+        $challengeDatagrams = $clientQuic->initiatePathChallenge('abcdefgh');
+        $responses = [];
+
+        foreach ($challengeDatagrams as $datagram) {
+            $responses = [...$responses, ...$serverQuic->receiveDatagram($datagram)];
+        }
+
+        foreach ($responses as $datagram) {
+            $clientQuic->receiveDatagram($datagram);
+        }
+
+        $this->pump($clientQuic, $serverQuic);
+        self::assertTrue($clientQuic->isPathValidated());
+
+        $clientDatagrams = [];
+        $session->onDatagram(static function (string $data) use (&$clientDatagrams): void {
+            $clientDatagrams[] = $data;
+        });
+
+        $stream = $session->openBidirectionalStream();
+        $received = [];
+        $stream->onData(static function (string $data, bool $fin) use (&$received): void {
+            $received[] = [$data, $fin];
+        });
+        $stream->write('after-migration', true);
+        $session->sendDatagram('migrated-datagram');
+        $this->pump($clientQuic, $serverQuic);
+
+        self::assertContains(['after-migration', true], $serverMessages);
+        self::assertContains(['echo:after-migration', true], $received);
+        self::assertContains('migrated-datagram', $serverDatagrams);
+        self::assertContains('echo:migrated-datagram', $clientDatagrams);
+    }
+
     private function pump(QuicConnection $client, QuicConnection $server, array $initial = []): void
     {
         $toServer = [...$initial, ...$client->flush()];

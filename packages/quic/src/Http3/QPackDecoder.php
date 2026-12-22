@@ -1,0 +1,497 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Renesans\Quic\Http3;
+
+/**
+ * Stateful QPACK decoder with dynamic table, encoder stream instruction
+ * processing, blocked field sections and decoder stream feedback (RFC 9204).
+ */
+final class QPackDecoder
+{
+    private QPackDynamicTable $table;
+
+    private int $maxTableCapacity;
+
+    private string $encoderStreamBuffer = '';
+
+    private string $decoderInstructions = '';
+
+    private int $insertCountReported = 0;
+
+    /** @var array<int, array{block: string, required: int}> */
+    private array $blocked = [];
+
+    public function __construct(int $maxTableCapacity = 0)
+    {
+        if ($maxTableCapacity < 0) {
+            throw new Http3Exception('QPACK max table capacity must not be negative');
+        }
+
+        $this->maxTableCapacity = $maxTableCapacity;
+        $this->table = new QPackDynamicTable(0);
+    }
+
+    public function table(): QPackDynamicTable
+    {
+        return $this->table;
+    }
+
+    public function maxTableCapacity(): int
+    {
+        return $this->maxTableCapacity;
+    }
+
+    public function tableCapacity(): int
+    {
+        return $this->table->capacity();
+    }
+
+    public function insertCount(): int
+    {
+        return $this->table->insertCount();
+    }
+
+    public function setMaxTableCapacity(int $maxTableCapacity): void
+    {
+        if ($maxTableCapacity < 0) {
+            throw new Http3Exception('QPACK max table capacity must not be negative');
+        }
+
+        $this->maxTableCapacity = $maxTableCapacity;
+
+        if ($this->table->capacity() > $maxTableCapacity) {
+            $this->table->setCapacity($maxTableCapacity);
+        }
+    }
+
+    public function hasPendingDecoderInstructions(): bool
+    {
+        return $this->decoderInstructions !== '';
+    }
+
+    public function takeDecoderInstructions(): string
+    {
+        $instructions = $this->decoderInstructions;
+        $this->decoderInstructions = '';
+
+        return $instructions;
+    }
+
+    /**
+     * @return array<int, int> Blocked stream ID => required insert count.
+     */
+    public function blockedStreams(): array
+    {
+        $result = [];
+
+        foreach ($this->blocked as $streamId => $entry) {
+            $result[$streamId] = $entry['required'];
+        }
+
+        return $result;
+    }
+
+    public function isBlocked(int $streamId): bool
+    {
+        return isset($this->blocked[$streamId]);
+    }
+
+    public function feedEncoderStream(string $data): void
+    {
+        $this->encoderStreamBuffer .= $data;
+        $length = \strlen($this->encoderStreamBuffer);
+        $offset = 0;
+
+        while ($offset < $length) {
+            $first = \ord($this->encoderStreamBuffer[$offset]);
+
+            if (($first & 0xE0) === 0x20) {
+                $next = 0;
+                $capacity = self::tryDecodeInt($this->encoderStreamBuffer, $offset, 5, $next);
+
+                if ($capacity === null) {
+                    break;
+                }
+
+                if ($capacity > $this->maxTableCapacity) {
+                    throw new Http3Exception('QPACK encoder set dynamic table capacity above negotiated maximum');
+                }
+
+                $this->table->setCapacity($capacity);
+                $offset = $next;
+
+                continue;
+            }
+
+            if (($first & 0x80) !== 0) {
+                $next = 0;
+                $index = self::tryDecodeInt($this->encoderStreamBuffer, $offset, 6, $next);
+
+                if ($index === null) {
+                    break;
+                }
+
+                $valueNext = 0;
+                $value = self::tryDecodeString($this->encoderStreamBuffer, $next, 7, 0x80, $valueNext);
+
+                if ($value === null) {
+                    break;
+                }
+
+                $isStatic = ($first & 0x40) !== 0;
+                $name = $isStatic ? QPack::staticEntry($index)[0] : $this->table->get($index)[0];
+                $this->table->insert($name, $value);
+                $offset = $valueNext;
+
+                continue;
+            }
+
+            if (($first & 0xC0) === 0x40) {
+                $next = 0;
+                $name = self::tryDecodeString($this->encoderStreamBuffer, $offset, 5, 0x20, $next);
+
+                if ($name === null) {
+                    break;
+                }
+
+                $valueNext = 0;
+                $value = self::tryDecodeString($this->encoderStreamBuffer, $next, 7, 0x80, $valueNext);
+
+                if ($value === null) {
+                    break;
+                }
+
+                $this->table->insert($name, $value);
+                $offset = $valueNext;
+
+                continue;
+            }
+
+            if (($first & 0xE0) === 0x00) {
+                $next = 0;
+                $index = self::tryDecodeInt($this->encoderStreamBuffer, $offset, 5, $next);
+
+                if ($index === null) {
+                    break;
+                }
+
+                [$name, $value] = $this->table->get($index);
+                $this->table->insert($name, $value);
+                $offset = $next;
+
+                continue;
+            }
+
+            throw new Http3Exception('Unknown QPACK encoder stream instruction');
+        }
+
+        if ($offset > 0) {
+            $this->encoderStreamBuffer = \substr($this->encoderStreamBuffer, $offset);
+        }
+
+        $newInserts = $this->table->insertCount() - $this->insertCountReported;
+
+        if ($newInserts > 0) {
+            $this->decoderInstructions .= QPack::encodeInt($newInserts, 6, 0x00);
+            $this->insertCountReported = $this->table->insertCount();
+        }
+    }
+
+    /**
+     * @return list<array{0: string, 1: string}>
+     */
+    public function tryDecode(string $block, int $streamId = 0): ?array
+    {
+        try {
+            return $this->decode($block, $streamId);
+        } catch (QPackBlockedException) {
+            return null;
+        }
+    }
+
+    /**
+     * @return list<array{0: string, 1: string}>
+     */
+    public function resumeStream(int $streamId): ?array
+    {
+        $blocked = $this->blocked[$streamId] ?? null;
+
+        if ($blocked === null) {
+            return null;
+        }
+
+        return $this->tryDecode($blocked['block'], $streamId);
+    }
+
+    /**
+     * @return list<array{streamId: int, headers: list<array{0: string, 1: string}>}>
+     */
+    public function resumeBlocked(): array
+    {
+        $decoded = [];
+
+        foreach (\array_keys($this->blocked) as $streamId) {
+            $headers = $this->resumeStream($streamId);
+
+            if ($headers !== null) {
+                $decoded[] = ['streamId' => $streamId, 'headers' => $headers];
+            }
+        }
+
+        return $decoded;
+    }
+
+    /**
+     * @return list<array{0: string, 1: string}>
+     */
+    public function decode(string $block, int $streamId = 0): array
+    {
+        $offset = 0;
+        $length = \strlen($block);
+
+        if ($length < 1) {
+            throw new Http3Exception('Empty QPACK field section');
+        }
+
+        $encodedInsertCount = QPack::decodeInt($block, $offset, 8);
+        $requiredInsertCount = $this->reconstructRequiredInsertCount($encodedInsertCount);
+        $base = 0;
+
+        if ($offset >= $length) {
+            throw new Http3Exception('Truncated QPACK prefix');
+        }
+
+        $firstBase = \ord($block[$offset]);
+        $negativeBase = ($firstBase & 0x80) !== 0;
+        $deltaBase = QPack::decodeInt($block, $offset, 7);
+        $base = $negativeBase
+            ? $requiredInsertCount - $deltaBase - 1
+            : $requiredInsertCount + $deltaBase;
+
+        if ($base < 0) {
+            throw new Http3Exception('Invalid QPACK delta base');
+        }
+
+        if ($requiredInsertCount > $this->table->insertCount()) {
+            $this->blocked[$streamId] = ['block' => $block, 'required' => $requiredInsertCount];
+
+            throw new QPackBlockedException($streamId, $requiredInsertCount);
+        }
+
+        $headers = [];
+        $maxReferencedAbs = -1;
+
+        while ($offset < $length) {
+            $first = \ord($block[$offset]);
+
+            if (($first & 0x80) !== 0) {
+                $offset++;
+                $isStatic = ($first & 0x40) !== 0;
+                $index = QPack::decodeIntFromByte($block, $offset, 6, $first);
+
+                if ($isStatic) {
+                    $headers[] = QPack::staticEntry($index);
+
+                    continue;
+                }
+
+                $absoluteIndex = $base - $index - 1;
+                $headers[] = $this->table->get($absoluteIndex);
+                $maxReferencedAbs = \max($maxReferencedAbs, $absoluteIndex);
+
+                continue;
+            }
+
+            if (($first & 0xF0) === 0x10) {
+                $offset++;
+                $index = QPack::decodeIntFromByte($block, $offset, 4, $first);
+                $absoluteIndex = $base + $index;
+                $headers[] = $this->table->get($absoluteIndex);
+                $maxReferencedAbs = \max($maxReferencedAbs, $absoluteIndex);
+
+                continue;
+            }
+
+            if (($first & 0xC0) === 0x40) {
+                $offset++;
+                $isStatic = ($first & 0x10) !== 0;
+                $index = QPack::decodeIntFromByte($block, $offset, 4, $first);
+                $value = QPack::decodeString($block, $offset, 7, 0x80);
+
+                if ($isStatic) {
+                    $name = QPack::staticEntry($index)[0];
+                } else {
+                    $absoluteIndex = $base - $index - 1;
+                    $name = $this->table->get($absoluteIndex)[0];
+                    $maxReferencedAbs = \max($maxReferencedAbs, $absoluteIndex);
+                }
+
+                $headers[] = [$name, $value];
+
+                continue;
+            }
+
+            if (($first & 0xE0) === 0x20) {
+                $offset++;
+                $huffmanName = ($first & 0x08) !== 0;
+                $nameLength = QPack::decodeIntFromByte($block, $offset, 3, $first);
+
+                if ($offset + $nameLength > $length) {
+                    throw new Http3Exception('Truncated QPACK field name');
+                }
+
+                $rawName = \substr($block, $offset, $nameLength);
+                $offset += $nameLength;
+                $name = $huffmanName ? QPackHuffman::decode($rawName) : $rawName;
+                $value = QPack::decodeString($block, $offset, 7, 0x80);
+                $headers[] = [$name, $value];
+
+                continue;
+            }
+
+            if (($first & 0xF0) === 0x00) {
+                $offset++;
+                $index = QPack::decodeIntFromByte($block, $offset, 3, $first);
+                $absoluteIndex = $base + $index;
+                $name = $this->table->get($absoluteIndex)[0];
+                $maxReferencedAbs = \max($maxReferencedAbs, $absoluteIndex);
+                $value = QPack::decodeString($block, $offset, 7, 0x80);
+                $headers[] = [$name, $value];
+
+                continue;
+            }
+
+            throw new Http3Exception('Unsupported QPACK field line representation');
+        }
+
+        if ($maxReferencedAbs >= $requiredInsertCount && $maxReferencedAbs >= 0) {
+            throw new Http3Exception('QPACK Required Insert Count does not cover all dynamic references');
+        }
+
+        unset($this->blocked[$streamId]);
+
+        if ($requiredInsertCount > 0 && $streamId >= 0) {
+            $this->decoderInstructions .= QPack::encodeInt($streamId, 7, 0x80);
+        }
+
+        return $headers;
+    }
+
+    private function reconstructRequiredInsertCount(int $encodedInsertCount): int
+    {
+        if ($encodedInsertCount === 0) {
+            return 0;
+        }
+
+        $maxEntries = \intdiv($this->maxTableCapacity, QPackDynamicTable::ENTRY_OVERHEAD);
+
+        if ($maxEntries <= 0) {
+            throw new Http3Exception('Dynamic QPACK table is not enabled');
+        }
+
+        $fullRange = 2 * $maxEntries;
+
+        if ($encodedInsertCount > $fullRange) {
+            throw new Http3Exception('Invalid QPACK Required Insert Count');
+        }
+
+        $totalInserts = $this->table->insertCount();
+        $maxValue = $totalInserts + $maxEntries;
+        $maxWrapped = \intdiv($maxValue, $fullRange) * $fullRange;
+        $requiredInsertCount = $maxWrapped + $encodedInsertCount - 1;
+
+        if ($requiredInsertCount > $maxValue) {
+            if ($requiredInsertCount <= $fullRange) {
+                throw new Http3Exception('Invalid QPACK Required Insert Count');
+            }
+
+            $requiredInsertCount -= $fullRange;
+        }
+
+        if ($requiredInsertCount === 0) {
+            throw new Http3Exception('Invalid QPACK Required Insert Count');
+        }
+
+        return $requiredInsertCount;
+    }
+
+    private static function tryDecodeInt(string $data, int $offset, int $prefixBits, int &$next): ?int
+    {
+        $length = \strlen($data);
+
+        if ($offset >= $length) {
+            $next = $offset;
+
+            return null;
+        }
+
+        $first = \ord($data[$offset]);
+        $max = (1 << $prefixBits) - 1;
+        $value = $first & $max;
+        $position = $offset + 1;
+
+        if ($value < $max) {
+            $next = $position;
+
+            return $value;
+        }
+
+        $shift = 0;
+
+        while (true) {
+            if ($position >= $length) {
+                $next = $offset;
+
+                return null;
+            }
+
+            $byte = \ord($data[$position++]);
+            $value += ($byte & 0x7F) << $shift;
+
+            if (($byte & 0x80) === 0) {
+                $next = $position;
+
+                return $value;
+            }
+
+            $shift += 7;
+
+            if ($shift > 56) {
+                throw new Http3Exception('QPACK integer is too large');
+            }
+        }
+    }
+
+    private static function tryDecodeString(string $data, int $offset, int $prefixBits, int $huffmanBit, int &$next): ?string
+    {
+        if ($offset >= \strlen($data)) {
+            $next = $offset;
+
+            return null;
+        }
+
+        $first = \ord($data[$offset]);
+        $huffman = ($first & $huffmanBit) !== 0;
+        $position = 0;
+        $length = self::tryDecodeInt($data, $offset, $prefixBits, $position);
+
+        if ($length === null) {
+            $next = $offset;
+
+            return null;
+        }
+
+        if ($position + $length > \strlen($data)) {
+            $next = $offset;
+
+            return null;
+        }
+
+        $string = \substr($data, $position, $length);
+        $next = $position + $length;
+
+        return $huffman ? QPackHuffman::decode($string) : $string;
+    }
+}

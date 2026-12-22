@@ -19,6 +19,8 @@ final class Http3Request
         public readonly array $headers,
         public string $body = '',
         public bool $finished = false,
+        public bool $cancelled = false,
+        public ?int $cancelErrorCode = null,
     ) {
     }
 

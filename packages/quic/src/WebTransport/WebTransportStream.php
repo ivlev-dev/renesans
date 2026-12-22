@@ -15,7 +15,16 @@ final class WebTransportStream
     /** @var list<array{0: string, 1: bool}> */
     private array $pendingEvents = [];
 
+    /** @var list<callable(int, int): void> */
+    private array $resetCallbacks = [];
+
     private bool $remoteFinished = false;
+
+    private bool $reset = false;
+
+    private ?int $resetErrorCode = null;
+
+    private ?int $resetReliableSize = null;
 
     private int $bytesWritten = 0;
 
@@ -48,6 +57,53 @@ final class WebTransportStream
     public function isRemoteFinished(): bool
     {
         return $this->remoteFinished;
+    }
+
+    public function isReset(): bool
+    {
+        return $this->reset;
+    }
+
+    public function resetErrorCode(): ?int
+    {
+        return $this->resetErrorCode;
+    }
+
+    public function resetReliableSize(): ?int
+    {
+        return $this->resetReliableSize;
+    }
+
+    /**
+     * @param callable(int, int): void $callback Receives error code and reliable size.
+     */
+    public function onReset(callable $callback): self
+    {
+        $this->resetCallbacks[] = $callback;
+
+        if ($this->reset) {
+            $callback($this->resetErrorCode ?? 0, $this->resetReliableSize ?? 0);
+        }
+
+        return $this;
+    }
+
+    public function markReset(int $errorCode, int $reliableSize = 0): void
+    {
+        if ($this->reset) {
+            return;
+        }
+
+        $this->reset = true;
+        $this->resetErrorCode = $errorCode;
+        $this->resetReliableSize = $reliableSize;
+        $this->remoteFinished = true;
+
+        foreach ($this->resetCallbacks as $callback) {
+            $callback($errorCode, $reliableSize);
+        }
+
+        $this->resetCallbacks = [];
     }
 
     /**

@@ -1,0 +1,335 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Renesans\Quic\Http3;
+
+final class QPackHuffman
+{
+    public const int EOS = 256;
+
+    /**
+     * @var list<array{0: int, 1: int}>
+     */
+    private const array TABLE = [
+        [8184, 13], [8388568, 23], [268435426, 28], [268435427, 28], [268435428, 28], [268435429, 28], [268435430, 28], [268435431, 28],
+        [268435432, 28], [16777194, 24], [1073741820, 30], [268435433, 28], [268435434, 28], [1073741821, 30], [268435435, 28], [268435436, 28],
+        [268435437, 28], [268435438, 28], [268435439, 28], [268435440, 28], [268435441, 28], [268435442, 28], [1073741822, 30], [268435443, 28],
+        [268435444, 28], [268435445, 28], [268435446, 28], [268435447, 28], [268435448, 28], [268435449, 28], [268435450, 28], [268435451, 28],
+        [20, 6], [1016, 10], [1017, 10], [4090, 12], [8185, 13], [21, 6], [248, 8], [2042, 11],
+        [1018, 10], [1019, 10], [249, 8], [2043, 11], [250, 8], [22, 6], [23, 6], [24, 6],
+        [0, 5], [1, 5], [2, 5], [25, 6], [26, 6], [27, 6], [28, 6], [29, 6],
+        [30, 6], [31, 6], [92, 7], [251, 8], [32764, 15], [32, 6], [4091, 12], [1020, 10],
+        [8186, 13], [33, 6], [93, 7], [94, 7], [95, 7], [96, 7], [97, 7], [98, 7],
+        [99, 7], [100, 7], [101, 7], [102, 7], [103, 7], [104, 7], [105, 7], [106, 7],
+        [107, 7], [108, 7], [109, 7], [110, 7], [111, 7], [112, 7], [113, 7], [114, 7],
+        [252, 8], [115, 7], [253, 8], [8187, 13], [524272, 19], [8188, 13], [16380, 14], [34, 6],
+        [32765, 15], [3, 5], [35, 6], [4, 5], [36, 6], [5, 5], [37, 6], [38, 6],
+        [39, 6], [6, 5], [116, 7], [117, 7], [40, 6], [41, 6], [42, 6], [7, 5],
+        [43, 6], [118, 7], [44, 6], [8, 5], [9, 5], [45, 6], [119, 7], [120, 7],
+        [121, 7], [122, 7], [123, 7], [32766, 15], [2044, 11], [16381, 14], [8189, 13], [268435452, 28],
+        [1048550, 20], [4194258, 22], [1048551, 20], [1048552, 20], [4194259, 22], [4194260, 22], [4194261, 22], [8388569, 23],
+        [4194262, 22], [8388570, 23], [8388571, 23], [8388572, 23], [8388573, 23], [8388574, 23], [16777195, 24], [8388575, 23],
+        [16777196, 24], [16777197, 24], [4194263, 22], [8388576, 23], [16777198, 24], [8388577, 23], [8388578, 23], [8388579, 23],
+        [8388580, 23], [2097116, 21], [4194264, 22], [8388581, 23], [4194265, 22], [8388582, 23], [8388583, 23], [16777199, 24],
+        [4194266, 22], [2097117, 21], [1048553, 20], [4194267, 22], [4194268, 22], [8388584, 23], [8388585, 23], [2097118, 21],
+        [8388586, 23], [4194269, 22], [4194270, 22], [16777200, 24], [2097119, 21], [4194271, 22], [8388587, 23], [8388588, 23],
+        [2097120, 21], [2097121, 21], [4194272, 22], [2097122, 21], [8388589, 23], [4194273, 22], [8388590, 23], [8388591, 23],
+        [1048554, 20], [4194274, 22], [4194275, 22], [4194276, 22], [8388592, 23], [4194277, 22], [4194278, 22], [8388593, 23],
+        [67108832, 26], [67108833, 26], [1048555, 20], [524273, 19], [4194279, 22], [8388594, 23], [4194280, 22], [33554412, 25],
+        [67108834, 26], [67108835, 26], [67108836, 26], [134217694, 27], [134217695, 27], [67108837, 26], [16777201, 24], [33554413, 25],
+        [524274, 19], [2097123, 21], [67108838, 26], [134217696, 27], [134217697, 27], [67108839, 26], [134217698, 27], [16777202, 24],
+        [2097124, 21], [2097125, 21], [67108840, 26], [67108841, 26], [268435453, 28], [134217699, 27], [134217700, 27], [134217701, 27],
+        [1048556, 20], [16777203, 24], [1048557, 20], [2097126, 21], [4194281, 22], [2097127, 21], [2097128, 21], [8388595, 23],
+        [4194282, 22], [4194283, 22], [33554414, 25], [33554415, 25], [16777204, 24], [16777205, 24], [67108842, 26], [8388596, 23],
+        [67108843, 26], [134217702, 27], [67108844, 26], [67108845, 26], [134217703, 27], [134217704, 27], [134217705, 27], [134217706, 27],
+        [134217707, 27], [268435454, 28], [134217708, 27], [134217709, 27], [134217710, 27], [134217711, 27], [134217712, 27], [67108846, 26],
+        [1073741823, 30],
+    ];
+
+    /**
+     * @var array<int, int>
+     */
+    private static array $encodeTable = [];
+
+    /**
+     * @var \SplFixedArray<int>|null
+     */
+    private static ?\SplFixedArray $byteTable = null;
+
+    /**
+     * @var array<int, string>
+     */
+    private static array $chars = [];
+
+    /**
+     * @var array<string, string>
+     */
+    private static array $encodeCache = [];
+
+    /**
+     * @var array<string, string>
+     */
+    private static array $decodeCache = [];
+
+    private const int CACHE_LIMIT = 4096;
+
+    private const int CACHE_MAX_INPUT = 128;
+
+    public static function encode(string $data): string
+    {
+        $length = \strlen($data);
+        if ($length === 0) {
+            return '';
+        }
+        if ($length <= self::CACHE_MAX_INPUT) {
+            $cached = self::$encodeCache[$data] ?? null;
+            if ($cached !== null) {
+                return $cached;
+            }
+        }
+        if (self::$encodeTable === []) {
+            self::initEncode();
+        }
+        $table = self::$encodeTable;
+        $buffer = 0;
+        $bits = 0;
+        $output = '';
+        for ($i = 0; $i < $length; $i++) {
+            $entry = $table[ord($data[$i])];
+            $codeLength = $entry >> 32;
+            $buffer = ($buffer << $codeLength) | ($entry & 0xFFFFFFFF);
+            $bits += $codeLength;
+            while ($bits >= 8) {
+                $bits -= 8;
+                $output .= chr(($buffer >> $bits) & 0xFF);
+            }
+            $buffer &= (1 << $bits) - 1;
+        }
+        if ($bits > 0) {
+            $padding = 8 - $bits;
+            $output .= chr((($buffer << $padding) | ((1 << $padding) - 1)) & 0xFF);
+        }
+        if ($length <= self::CACHE_MAX_INPUT) {
+            if (\count(self::$encodeCache) >= self::CACHE_LIMIT) {
+                self::$encodeCache = [];
+            }
+            self::$encodeCache[$data] = $output;
+        }
+
+        return $output;
+    }
+
+    public static function decode(string $data): string
+    {
+        $dataLength = \strlen($data);
+        if ($dataLength === 0) {
+            return '';
+        }
+        if ($dataLength <= self::CACHE_MAX_INPUT) {
+            $cached = self::$decodeCache[$data] ?? null;
+            if ($cached !== null) {
+                return $cached;
+            }
+        }
+        $table = self::byteTable();
+        $chars = self::$chars;
+        $length = $dataLength;
+        $node = 0;
+        $output = '';
+        $pendingBits = 0;
+        $pendingAllOnes = true;
+
+        for ($i = 0; $i < $length; $i++) {
+            $byte = ord($data[$i]);
+            $entry = $table[($node << 8) | $byte];
+            $symbol1 = ($entry >> 10) & 0x1FF;
+            if ($symbol1 > 256) {
+                throw new Http3Exception($symbol1 === 258 ? 'EOS symbol is not allowed in Huffman data' : 'Invalid Huffman code');
+            }
+            $symbol2 = ($entry >> 19) & 0x1FF;
+            if ($symbol1 !== 0) {
+                $output .= $chars[$symbol1];
+            }
+            if ($symbol2 !== 0) {
+                $output .= $chars[$symbol2];
+            }
+            if (($symbol1 | $symbol2) !== 0) {
+                $pendingBits = ($entry >> 28) & 0x7;
+                $pendingAllOnes = (($entry >> 31) & 1) !== 0;
+            } else {
+                $pendingBits += 8;
+                if ($byte !== 0xFF) {
+                    $pendingAllOnes = false;
+                }
+            }
+            $node = $entry & 0x3FF;
+        }
+
+        if ($node !== 0 && ($pendingBits > 7 || !$pendingAllOnes)) {
+            throw new Http3Exception('Invalid Huffman padding');
+        }
+        if ($dataLength <= self::CACHE_MAX_INPUT) {
+            if (\count(self::$decodeCache) >= self::CACHE_LIMIT) {
+                self::$decodeCache = [];
+            }
+            self::$decodeCache[$data] = $output;
+        }
+
+        return $output;
+    }
+
+    /**
+     * @return \SplFixedArray<int>
+     */
+    private static function byteTable(): \SplFixedArray
+    {
+        if (self::$byteTable === null) {
+            self::init();
+        }
+
+        $table = self::$byteTable;
+
+        if ($table === null) {
+            throw new Http3Exception('Unable to initialize Huffman table');
+        }
+
+        return $table;
+    }
+
+    private static function initEncode(): void
+    {
+        $table = [];
+        foreach (self::TABLE as $symbol => [$code, $codeLength]) {
+            $table[$symbol] = $code | ($codeLength << 32);
+        }
+        self::$encodeTable = $table;
+    }
+
+    private static function init(): void
+    {
+        $child0 = [-1];
+        $child1 = [-1];
+        $symbol = [-1];
+        foreach (self::TABLE as $sym => [$code, $codeLength]) {
+            $node = 0;
+            for ($bit = $codeLength - 1; $bit >= 0; $bit--) {
+                $isOne = (($code >> $bit) & 1) === 1;
+                if ($isOne) {
+                    if ($child1[$node] === -1) {
+                        $next = count($child0);
+                        $child0[$next] = -1;
+                        $child1[$next] = -1;
+                        $symbol[$next] = -1;
+                        $child1[$node] = $next;
+                    }
+                    $node = $child1[$node];
+                } else {
+                    if ($child0[$node] === -1) {
+                        $next = count($child0);
+                        $child0[$next] = -1;
+                        $child1[$next] = -1;
+                        $symbol[$next] = -1;
+                        $child0[$node] = $next;
+                    }
+                    $node = $child0[$node];
+                }
+            }
+            $symbol[$node] = $sym;
+        }
+        $nibble = [];
+        $nodeCount = count($child0);
+        for ($start = 0; $start < $nodeCount; $start++) {
+            for ($nib = 0; $nib < 16; $nib++) {
+                $node = $start;
+                $emitted = 0;
+                $bitsAfter = 0;
+                $allOnesAfter = 1;
+                $error = 0;
+                for ($bit = 3; $bit >= 0; $bit--) {
+                    $isOne = (($nib >> $bit) & 1) === 1;
+                    $node = $isOne ? $child1[$node] : $child0[$node];
+                    if ($node < 0) {
+                        $error = 257;
+                        break;
+                    }
+                    if ($emitted === 0) {
+                        $leaf = $symbol[$node];
+                        if ($leaf >= 0) {
+                            if ($leaf === self::EOS) {
+                                $error = 258;
+                                break;
+                            }
+                            if ($leaf > 0xFF) {
+                                $error = 257;
+                                break;
+                            }
+                            $emitted = $leaf + 1;
+                            $bitsAfter = 0;
+                            $allOnesAfter = 1;
+                            $node = 0;
+                        }
+                    } else {
+                        $bitsAfter++;
+                        if (!$isOne) {
+                            $allOnesAfter = 0;
+                        }
+                    }
+                }
+                if ($error !== 0) {
+                    $nibble[($start << 4) | $nib] = $error << 10;
+                } else {
+                    $nibble[($start << 4) | $nib] = $node
+                        | ($emitted << 10)
+                        | ($bitsAfter << 19)
+                        | ($allOnesAfter << 21);
+                }
+            }
+        }
+        $byteTable = [];
+        $index = 0;
+        for ($start = 0; $start < $nodeCount; $start++) {
+            for ($byte = 0; $byte < 256; $byte++) {
+                $entry1 = $nibble[($start << 4) | ($byte >> 4)];
+                $symbol1 = ($entry1 >> 10) & 0x1FF;
+                if ($symbol1 > 256) {
+                    $byteTable[$index++] = $symbol1 << 10;
+                    continue;
+                }
+                $node1 = $entry1 & 0x3FF;
+                $low = $byte & 0xF;
+                $entry2 = $nibble[($node1 << 4) | $low];
+                $symbol2 = ($entry2 >> 10) & 0x1FF;
+                if ($symbol2 > 256) {
+                    $byteTable[$index++] = $symbol2 << 10;
+                    continue;
+                }
+                $node2 = $entry2 & 0x3FF;
+                if ($symbol2 !== 0) {
+                    $trailingBits = ($entry2 >> 19) & 0x3;
+                    $allOnes = ($entry2 >> 21) & 0x1;
+                    $byteTable[$index++] = $node2
+                        | ($symbol1 << 10)
+                        | ($symbol2 << 19)
+                        | ($trailingBits << 28)
+                        | ($allOnes << 31);
+                } elseif ($symbol1 !== 0) {
+                    $trailingBits = (($entry1 >> 19) & 0x3) + 4;
+                    $allOnes = (($entry1 >> 21) & 0x1) & ($low === 15 ? 1 : 0);
+                    $byteTable[$index++] = $node2
+                        | ($symbol1 << 10)
+                        | ($trailingBits << 28)
+                        | ($allOnes << 31);
+                } else {
+                    $byteTable[$index++] = $node2;
+                }
+            }
+        }
+        self::$byteTable = \SplFixedArray::fromArray($byteTable, false);
+        $chars = [];
+        for ($i = 0; $i < 256; $i++) {
+            $chars[$i + 1] = chr($i);
+        }
+        self::$chars = $chars;
+    }
+}

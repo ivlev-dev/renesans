@@ -15,6 +15,8 @@ final class Http3Response
         public readonly array $headers,
         public string $body = '',
         public bool $finished = false,
+        public bool $cancelled = false,
+        public ?int $cancelErrorCode = null,
     ) {
     }
 

@@ -7,7 +7,6 @@ namespace Renesans\Quic\Http3;
 use Renesans\Quic\QuicConnection;
 use Renesans\Quic\QuicException;
 use Renesans\Quic\VarInt;
-use Renesans\Quic\WebTransport\WebTransportCapsule;
 use Renesans\Quic\WebTransport\WebTransportSession;
 
 /**
@@ -21,6 +20,8 @@ final class Http3Connection
     private const string KIND_REQUEST = 'request';
     private const string KIND_WT = 'wt';
     private const string KIND_IGNORED = 'ignored';
+    private const string KIND_QPACK_ENCODER = 'qpack_encoder';
+    private const string KIND_QPACK_DECODER = 'qpack_decoder';
 
     private bool $initialized = false;
 
@@ -77,6 +78,37 @@ final class Http3Connection
     private array $capsuleBuffers = [];
 
     private ?WebTransportSession $pendingClientWtSession = null;
+
+    private ?QPackEncoder $qpackEncoder = null;
+
+    private ?QPackDecoder $qpackDecoder = null;
+
+    private ?int $qpackEncoderStreamId = null;
+
+    private ?int $qpackDecoderStreamId = null;
+
+    /** @var array<int, string> Stream ID => buffered HEADERS payload waiting for QPACK inserts. */
+    private array $blockedHeaderBlocks = [];
+
+    private ?int $localGoAwayStreamId = null;
+
+    private int $localGoAwayErrorCode = 0;
+
+    private ?int $peerGoAwayStreamId = null;
+
+    private int $peerGoAwayErrorCode = 0;
+
+    /** @var list<callable(int, int): void> */
+    private array $goAwayCallbacks = [];
+
+    /** @var array<int, int> Stream ID => cancellation error code. */
+    private array $cancelledStreams = [];
+
+    /** @var array<int, int> Stream ID => STOP_SENDING error code. */
+    private array $stoppedStreams = [];
+
+    /** @var list<callable(int, int): void> */
+    private array $cancelCallbacks = [];
 
     /**
      * @param array<int, int>|null $settings
@@ -178,6 +210,11 @@ final class Http3Connection
         bool $schemeHttps = true,
     ): int {
         $this->assertInitialized();
+
+        if ($this->localGoAwayStreamId !== null || $this->peerGoAwayStreamId !== null) {
+            throw new Http3Exception('HTTP/3 connection is going away');
+        }
+
         $streamId = $this->quic->openBidirectionalStream();
         $pairs = [
             [':method', $method],
@@ -194,7 +231,7 @@ final class Http3Connection
             $pairs[] = $pair;
         }
 
-        $bytes = Http3FrameCodec::encodeFrame(Http3FrameType::HEADERS, QPack::encode($pairs));
+        $bytes = Http3FrameCodec::encodeFrame(Http3FrameType::HEADERS, $this->encodeHeaderSection($pairs));
 
         if ($body !== '') {
             $bytes .= Http3FrameCodec::encodeFrame(Http3FrameType::DATA, $body);
@@ -222,13 +259,159 @@ final class Http3Connection
             $pairs[] = $pair;
         }
 
-        $bytes = Http3FrameCodec::encodeFrame(Http3FrameType::HEADERS, QPack::encode($pairs));
+        $bytes = Http3FrameCodec::encodeFrame(Http3FrameType::HEADERS, $this->encodeHeaderSection($pairs));
 
         if ($body !== '') {
             $bytes .= Http3FrameCodec::encodeFrame(Http3FrameType::DATA, $body);
         }
 
         $this->quic->writeStream($streamId, $bytes, $fin);
+    }
+
+    /**
+     * Sends an HTTP/3 GOAWAY frame and rejects new locally initiated requests.
+     */
+    public function goAway(int $id, int $errorCode = 0): void
+    {
+        if ($id < 0 || $errorCode < 0) {
+            throw new Http3Exception('GOAWAY identifiers and error codes must not be negative');
+        }
+
+        $this->assertInitialized();
+        $payload = VarInt::encode($id) . VarInt::encode($errorCode);
+        $this->quic->writeStream(
+            $this->controlStreamId,
+            Http3FrameCodec::encodeFrame(Http3FrameType::GOAWAY, $payload),
+            false,
+        );
+        $this->localGoAwayStreamId = $id;
+        $this->localGoAwayErrorCode = $errorCode;
+    }
+
+    /**
+     * @param callable(int, int): void $callback Receives GOAWAY stream ID and error code.
+     */
+    public function onGoAway(callable $callback): self
+    {
+        $this->goAwayCallbacks[] = $callback;
+
+        if ($this->peerGoAwayStreamId !== null) {
+            $callback($this->peerGoAwayStreamId, $this->peerGoAwayErrorCode);
+        }
+
+        return $this;
+    }
+
+    public function isGoingAway(): bool
+    {
+        return $this->localGoAwayStreamId !== null || $this->peerGoAwayStreamId !== null;
+    }
+
+    public function localGoAwayStreamId(): ?int
+    {
+        return $this->localGoAwayStreamId;
+    }
+
+    public function localGoAwayErrorCode(): int
+    {
+        return $this->localGoAwayErrorCode;
+    }
+
+    public function peerGoAwayStreamId(): ?int
+    {
+        return $this->peerGoAwayStreamId;
+    }
+
+    public function peerGoAwayErrorCode(): int
+    {
+        return $this->peerGoAwayErrorCode;
+    }
+
+    /**
+     * @param callable(int, int): void $callback Receives cancelled stream ID and error code.
+     */
+    public function onCancel(callable $callback): self
+    {
+        $this->cancelCallbacks[] = $callback;
+
+        return $this;
+    }
+
+    public function cancelStream(int $streamId, int $errorCode = 0): void
+    {
+        $this->assertInitialized();
+        $this->quic->resetStream($streamId, $errorCode);
+        $this->propagateStreamReset($streamId, $errorCode, 0);
+    }
+
+    public function stopStream(int $streamId, int $errorCode = 0): void
+    {
+        $this->assertInitialized();
+        $this->quic->stopSending($streamId, $errorCode);
+        $this->handleStopSending($streamId, $errorCode);
+    }
+
+    public function handleStreamReset(int $streamId, int $errorCode, int $reliableSize = 0): void
+    {
+        $this->propagateStreamReset($streamId, $errorCode, $reliableSize);
+    }
+
+    public function handleStopSending(int $streamId, int $errorCode = 0): void
+    {
+        $this->stoppedStreams[$streamId] = $errorCode;
+        $this->propagateStreamReset($streamId, $errorCode, 0);
+    }
+
+    /**
+     * Propagates RESET_STREAM/RESET_STREAM_AT observed by QuicConnection to HTTP/3
+     * request callbacks and WebTransport streams.
+     */
+    public function pollStreamCancellations(): void
+    {
+        $streamIds = [
+            ...\array_keys($this->requests),
+            ...\array_keys($this->responses),
+            ...\array_keys($this->streamSessions),
+        ];
+
+        foreach ($this->streamKinds as $streamId => $kind) {
+            if ($kind === self::KIND_REQUEST || $kind === self::KIND_WT) {
+                $streamIds[] = $streamId;
+            }
+        }
+
+        foreach (\array_unique($streamIds) as $streamId) {
+            if (isset($this->cancelledStreams[$streamId])) {
+                continue;
+            }
+
+            if ($this->quic->isStreamReset($streamId)) {
+                $this->handleStreamReset($streamId, 0, 0);
+            }
+        }
+    }
+
+    public function isStreamCancelled(int $streamId): bool
+    {
+        return isset($this->cancelledStreams[$streamId]);
+    }
+
+    public function cancelledErrorCode(int $streamId): ?int
+    {
+        return $this->cancelledStreams[$streamId] ?? null;
+    }
+
+    public function isStreamStopped(int $streamId): bool
+    {
+        return isset($this->stoppedStreams[$streamId]);
+    }
+
+    /**
+     * @return array<int, int>
+     */
+    public function cancelledStreams(): array
+    {
+        return $this->cancelledStreams;
     }
 
     /**
@@ -452,6 +635,18 @@ final class Http3Connection
             return;
         }
 
+        if ($kind === self::KIND_QPACK_ENCODER) {
+            $this->processQpackEncoderData($data);
+
+            return;
+        }
+
+        if ($kind === self::KIND_QPACK_DECODER) {
+            $this->qpackEncoder()->feedDecoderStream($data);
+
+            return;
+        }
+
         if ($kind === self::KIND_REQUEST) {
             $this->processRequestStreamData($streamId, $data, $fin);
         }
@@ -486,6 +681,24 @@ final class Http3Connection
                 $remaining = \substr($buffer, $consumed);
                 unset($this->streamBuffers[$streamId], $this->streamFins[$streamId]);
                 $this->processControlData($streamId, $remaining);
+
+                return;
+            }
+
+            if ($first === 0x02) {
+                $this->streamKinds[$streamId] = self::KIND_QPACK_ENCODER;
+                $remaining = \substr($buffer, $consumed);
+                unset($this->streamBuffers[$streamId], $this->streamFins[$streamId]);
+                $this->processQpackEncoderData($remaining);
+
+                return;
+            }
+
+            if ($first === 0x03) {
+                $this->streamKinds[$streamId] = self::KIND_QPACK_DECODER;
+                $remaining = \substr($buffer, $consumed);
+                unset($this->streamBuffers[$streamId], $this->streamFins[$streamId]);
+                $this->qpackEncoder()->feedDecoderStream($remaining);
 
                 return;
             }
@@ -566,6 +779,12 @@ final class Http3Connection
 
     private function routeWebTransportData(int $streamId, string $data, bool $fin): void
     {
+        if ($this->quic->isStreamReset($streamId) && !isset($this->cancelledStreams[$streamId])) {
+            $this->handleStreamReset($streamId, 0, 0);
+
+            return;
+        }
+
         $sessionId = $this->streamSessions[$streamId] ?? null;
 
         if ($sessionId === null) {
@@ -599,11 +818,39 @@ final class Http3Connection
                 $this->peerSettings = Http3Settings::decode($frame->payload);
                 $this->ready = true;
 
+                if ($this->qpackEncoder !== null) {
+                    $this->qpackEncoder->setMaxTableCapacity(
+                        $this->peerSettings[Http3Setting::QPACK_MAX_TABLE_CAPACITY] ?? 0,
+                    );
+                }
+
                 foreach ($this->readyCallbacks as $callback) {
                     $callback($this);
                 }
 
                 $this->readyCallbacks = [];
+            }
+
+            if ($frame->type === Http3FrameType::GOAWAY) {
+                $offset = 0;
+
+                try {
+                    $goAwayId = VarInt::decode($frame->payload, $offset);
+                    $goAwayErrorCode = VarInt::decode($frame->payload, $offset);
+                } catch (QuicException) {
+                    throw new Http3Exception('Malformed HTTP/3 GOAWAY frame');
+                }
+
+                if ($offset !== \strlen($frame->payload)) {
+                    throw new Http3Exception('Trailing bytes in HTTP/3 GOAWAY frame');
+                }
+
+                $this->peerGoAwayStreamId = $goAwayId;
+                $this->peerGoAwayErrorCode = $goAwayErrorCode;
+
+                foreach ($this->goAwayCallbacks as $callback) {
+                    $callback($goAwayId, $goAwayErrorCode);
+                }
             }
         }
     }
@@ -615,7 +862,11 @@ final class Http3Connection
 
         foreach ($parser->push($data) as $frame) {
             if ($frame->type === Http3FrameType::HEADERS) {
-                $this->handleHeadersFrame($streamId, QPack::decode($frame->payload));
+                $headers = $this->decodeHeaderSection($streamId, $frame->payload);
+
+                if ($headers !== null) {
+                    $this->handleHeadersFrame($streamId, $headers);
+                }
 
                 continue;
             }
@@ -768,14 +1019,13 @@ final class Http3Connection
         $offset = 0;
 
         while (($capsule = CapsuleCodec::decodeFrom($buffer, $offset)) !== null) {
-            if ($capsule->type === WebTransportCapsule::CLOSE_SESSION
-                || $capsule->type === WebTransportCapsule::DRAIN_SESSION) {
-                $session->markRemoteClosed();
+            $session->handleCapsule($capsule);
+
+            if ($session->isClosed()) {
+                $this->capsuleBuffers[$streamId] = '';
 
                 return;
             }
-
-            $session->handleCapsule($capsule);
         }
 
         $this->capsuleBuffers[$streamId] = \substr($buffer, $offset);
@@ -802,6 +1052,150 @@ final class Http3Connection
         }
 
         $session->deliverDatagram($applicationPayload);
+    }
+
+    /**
+     * @param list<array{0: string, 1: string}> $pairs
+     */
+    private function encodeHeaderSection(array $pairs): string
+    {
+        $block = $this->qpackEncoder()->encode($pairs);
+        $this->flushQpackEncoderInstructions();
+
+        return $block;
+    }
+
+    /**
+     * @return list<array{0: string, 1: string}>|null
+     */
+    private function decodeHeaderSection(int $streamId, string $payload): ?array
+    {
+        $decoder = $this->qpackDecoder();
+
+        try {
+            $headers = $decoder->decode($payload, $streamId);
+        } catch (QPackBlockedException) {
+            $this->blockedHeaderBlocks[$streamId] = $payload;
+            $this->flushQpackDecoderInstructions();
+
+            return null;
+        }
+
+        unset($this->blockedHeaderBlocks[$streamId]);
+        $this->flushQpackDecoderInstructions();
+
+        return $headers;
+    }
+
+    private function qpackEncoder(): QPackEncoder
+    {
+        if ($this->qpackEncoder === null) {
+            $capacity = $this->peerSettings[Http3Setting::QPACK_MAX_TABLE_CAPACITY] ?? 0;
+            $blocked = $this->peerSettings[Http3Setting::QPACK_BLOCKED_STREAMS] ?? 0;
+            $this->qpackEncoder = new QPackEncoder($capacity, true, $blocked);
+        }
+
+        return $this->qpackEncoder;
+    }
+
+    private function qpackDecoder(): QPackDecoder
+    {
+        if ($this->qpackDecoder === null) {
+            $capacity = $this->localSettings[Http3Setting::QPACK_MAX_TABLE_CAPACITY] ?? 0;
+            $this->qpackDecoder = new QPackDecoder($capacity);
+        }
+
+        return $this->qpackDecoder;
+    }
+
+    private function flushQpackEncoderInstructions(): void
+    {
+        if ($this->qpackEncoder === null || !$this->qpackEncoder->hasPendingEncoderInstructions()) {
+            return;
+        }
+
+        $instructions = $this->qpackEncoder->takeEncoderInstructions();
+
+        if ($this->qpackEncoderStreamId === null) {
+            $streamId = $this->quic->openUnidirectionalStream();
+            $this->qpackEncoderStreamId = $streamId;
+            $this->streamKinds[$streamId] = self::KIND_IGNORED;
+            $this->quic->writeStream($streamId, VarInt::encode(0x02), false);
+        }
+
+        $this->quic->writeStream($this->qpackEncoderStreamId, $instructions, false);
+    }
+
+    private function flushQpackDecoderInstructions(): void
+    {
+        if ($this->qpackDecoder === null || !$this->qpackDecoder->hasPendingDecoderInstructions()) {
+            return;
+        }
+
+        $instructions = $this->qpackDecoder->takeDecoderInstructions();
+
+        if ($this->qpackDecoderStreamId === null) {
+            $streamId = $this->quic->openUnidirectionalStream();
+            $this->qpackDecoderStreamId = $streamId;
+            $this->streamKinds[$streamId] = self::KIND_IGNORED;
+            $this->quic->writeStream($streamId, VarInt::encode(0x03), false);
+        }
+
+        $this->quic->writeStream($this->qpackDecoderStreamId, $instructions, false);
+    }
+
+    private function processQpackEncoderData(string $data): void
+    {
+        $decoder = $this->qpackDecoder();
+        $decoder->feedEncoderStream($data);
+        $this->flushQpackDecoderInstructions();
+
+        foreach ($decoder->resumeBlocked() as $entry) {
+            $streamId = $entry['streamId'];
+
+            if (!isset($this->blockedHeaderBlocks[$streamId])) {
+                continue;
+            }
+
+            unset($this->blockedHeaderBlocks[$streamId]);
+            $this->handleHeadersFrame($streamId, $entry['headers']);
+        }
+
+        $this->flushQpackDecoderInstructions();
+    }
+
+    private function propagateStreamReset(int $streamId, int $errorCode, int $reliableSize): void
+    {
+        $previous = $this->cancelledStreams[$streamId] ?? null;
+        $this->cancelledStreams[$streamId] = $errorCode;
+
+        if (isset($this->requests[$streamId])) {
+            $this->requests[$streamId]->cancelled = true;
+            $this->requests[$streamId]->cancelErrorCode = $errorCode;
+        }
+
+        if (isset($this->responses[$streamId])) {
+            $this->responses[$streamId]->cancelled = true;
+            $this->responses[$streamId]->cancelErrorCode = $errorCode;
+        }
+
+        $sessionId = $this->streamSessions[$streamId] ?? null;
+
+        if ($sessionId !== null) {
+            $session = $this->webTransportSessions[$sessionId] ?? null;
+
+            if ($session !== null) {
+                $session->handleStreamReset($streamId, $errorCode, $reliableSize);
+            }
+        } elseif (isset($this->webTransportSessions[$streamId])) {
+            $this->webTransportSessions[$streamId]->markRemoteClosed($errorCode, '');
+        }
+
+        if ($previous === null) {
+            foreach ($this->cancelCallbacks as $callback) {
+                $callback($streamId, $errorCode);
+            }
+        }
     }
 
     private function assertInitialized(): void

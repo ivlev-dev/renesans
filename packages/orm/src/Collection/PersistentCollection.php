@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Renesans\Orm\Collection;
 
 use ArrayIterator;
+use Renesans\Orm\Collection\Internal\ElementIndex;
 use Closure;
 use Renesans\Orm\EntityManager;
 use Renesans\Orm\Internal\ReflectionHelper;
@@ -24,6 +25,8 @@ final class PersistentCollection implements Collection
     /** @var list<object> */
     private array $pendingRemoved = [];
 
+    private readonly ElementIndex $index;
+
     private readonly ?Closure $loader;
 
     public function __construct(
@@ -33,6 +36,7 @@ final class PersistentCollection implements Collection
         ?Closure $loader = null,
     ) {
         $this->loader = $loader;
+        $this->index = new ElementIndex();
         $this->initialized = $loader === null;
     }
 
@@ -42,6 +46,7 @@ final class PersistentCollection implements Collection
     public function initializeWith(array $elements): void
     {
         $this->elements = $elements;
+        $this->index->rebuild($elements);
         $this->initialized = true;
     }
 
@@ -56,6 +61,7 @@ final class PersistentCollection implements Collection
         if ($this->loader !== null) {
             $loaded = ($this->loader)();
             $this->elements = is_array($loaded) ? array_values($loaded) : [];
+            $this->index->rebuild($this->elements);
         }
     }
 
@@ -73,6 +79,7 @@ final class PersistentCollection implements Collection
         }
 
         $this->elements[] = $element;
+        $this->index->add($element);
         $this->handleAdd($element);
 
         return true;
@@ -87,6 +94,7 @@ final class PersistentCollection implements Collection
                 $elements = $this->elements;
                 unset($elements[$index]);
                 $this->elements = array_values($elements);
+                $this->index->remove($candidate);
                 $this->handleRemove($element);
 
                 return $element;
@@ -100,16 +108,18 @@ final class PersistentCollection implements Collection
     {
         $this->initialize();
 
-        return in_array($element, $this->elements, true);
+        return $this->index->contains($element, $this->elements);
     }
 
     public function clear(): void
     {
         $this->initialize();
         $elements = $this->elements;
+        $this->elements = [];
+        $this->index->clear();
 
         foreach ($elements as $element) {
-            $this->remove($element);
+            $this->handleRemove($element);
         }
     }
 
@@ -202,6 +212,7 @@ final class PersistentCollection implements Collection
         if ($offset === null) {
             if (!$this->contains($value)) {
                 $this->elements[] = $value;
+                $this->index->add($value);
                 $this->handleAdd($value);
             }
 
@@ -209,14 +220,23 @@ final class PersistentCollection implements Collection
         }
 
         if (is_int($offset)) {
-            if (isset($this->elements[$offset]) && $this->elements[$offset] !== $value) {
-                $this->handleRemove($this->elements[$offset]);
+            $hasReplaced = array_key_exists($offset, $this->elements);
+            $replaced = $hasReplaced ? $this->elements[$offset] : null;
+
+            if ($hasReplaced && $replaced !== $value) {
+                $this->handleRemove($replaced);
             }
 
             $elements = $this->elements;
             $elements[$offset] = $value;
             ksort($elements);
             $this->elements = array_values($elements);
+
+            if ($hasReplaced) {
+                $this->index->remove($replaced);
+            }
+
+            $this->index->add($value);
             $this->handleAdd($value);
         }
     }
@@ -233,6 +253,7 @@ final class PersistentCollection implements Collection
             $elements = $this->elements;
             unset($elements[$offset]);
             $this->elements = array_values($elements);
+            $this->index->remove($element);
             $this->handleRemove($element);
         }
     }

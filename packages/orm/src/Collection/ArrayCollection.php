@@ -5,27 +5,32 @@ declare(strict_types=1);
 namespace Renesans\Orm\Collection;
 
 use ArrayIterator;
+use Renesans\Orm\Collection\Internal\ElementIndex;
 
 final class ArrayCollection implements Collection
 {
     /** @var list<mixed> */
-    private array $elements;
+    private array $elements = [];
+
+    private readonly ElementIndex $index;
 
     /**
      * @param iterable<int, mixed> $elements
      */
     public function __construct(iterable $elements = [])
     {
-        $this->elements = [];
+        $this->index = new ElementIndex();
 
         foreach ($elements as $element) {
             $this->elements[] = $element;
+            $this->index->add($element);
         }
     }
 
     public function add(mixed $element): bool
     {
         $this->elements[] = $element;
+        $this->index->add($element);
 
         return true;
     }
@@ -37,6 +42,7 @@ final class ArrayCollection implements Collection
                 $elements = $this->elements;
                 unset($elements[$index]);
                 $this->elements = array_values($elements);
+                $this->index->remove($candidate);
 
                 return $element;
             }
@@ -47,12 +53,13 @@ final class ArrayCollection implements Collection
 
     public function contains(mixed $element): bool
     {
-        return in_array($element, $this->elements, true);
+        return $this->index->contains($element, $this->elements);
     }
 
     public function clear(): void
     {
         $this->elements = [];
+        $this->index->clear();
     }
 
     /**
@@ -123,15 +130,24 @@ final class ArrayCollection implements Collection
     {
         if ($offset === null) {
             $this->elements[] = $value;
+            $this->index->add($value);
 
             return;
         }
 
         if (is_int($offset)) {
+            $hasReplaced = array_key_exists($offset, $this->elements);
+            $replaced = $hasReplaced ? $this->elements[$offset] : null;
             $elements = $this->elements;
             $elements[$offset] = $value;
             ksort($elements);
             $this->elements = array_values($elements);
+
+            if ($hasReplaced) {
+                $this->index->remove($replaced);
+            }
+
+            $this->index->add($value);
         }
     }
 
@@ -141,9 +157,11 @@ final class ArrayCollection implements Collection
     public function offsetUnset(mixed $offset): void
     {
         if (is_int($offset) && isset($this->elements[$offset])) {
+            $removed = $this->elements[$offset];
             $elements = $this->elements;
             unset($elements[$offset]);
             $this->elements = array_values($elements);
+            $this->index->remove($removed);
         }
     }
 }

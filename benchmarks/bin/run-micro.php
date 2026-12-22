@@ -1,0 +1,460 @@
+#!/usr/bin/env php
+<?php
+
+declare(strict_types=1);
+
+/**
+ * Микробенчмарки горячих путей пакетов.
+ *
+ * Использование:
+ *   php benchmarks/bin/run-micro.php --list
+ *   php benchmarks/bin/run-micro.php <case> [--rounds=5]
+ *   php benchmarks/bin/run-micro.php all
+ *
+ * Каждый запуск печатает JSON-строки с CPU-временем (getrusage), wall-временем
+ * (hrtime) и пиковой памятью. Для A/B-сравнения запускайте скрипт из baseline-
+ * и candidate-checkout чередующимися отдельными процессами (N=7) и сравнивайте
+ * медиану/минимум ns_per_op (пример методики — benchmarks/README.md).
+ */
+
+$root = dirname(__DIR__, 2);
+require $root . '/vendor/autoload.php';
+
+use Psr\Http\Message\ResponseInterface;
+use Psr\Http\Message\ServerRequestInterface;
+use Psr\Http\Server\MiddlewareInterface;
+use Psr\Http\Server\RequestHandlerInterface;
+use Renesans\Cache\Store\FileStore;
+use Renesans\Cache\Store\RedisStore;
+use Renesans\Http\Cors\CorsMiddleware;
+use Renesans\Http\Cors\CorsOptions;
+use Renesans\Http\Message\Request;
+use Renesans\Http\Message\Response;
+use Renesans\Http\Message\ServerRequest;
+use Renesans\Http\Router;
+use Renesans\Http2\Hpack\HpackHuffman;
+use Renesans\Observability\Dev\InMemoryProfileStore;
+use Renesans\Observability\Dev\RequestProfile;
+use Renesans\Observability\Metrics\Histogram;
+use Renesans\Orm\Collection\ArrayCollection;
+use Renesans\Orm\Collection\PersistentCollection;
+use Renesans\Redis\RedisClient;
+use Renesans\Redis\RedisOptions;
+use Renesans\Scheduler\CronExpression;
+use Renesans\Security\ContentSecurityPolicy;
+use Renesans\Security\Internal\IpAddress;
+use Renesans\Security\TrustedProxies;
+use Renesans\Testing\FakeHttpClient;
+
+final class MicroBenchItem
+{
+    public function __construct(public readonly int $id)
+    {
+    }
+}
+
+function cpuSeconds(): float
+{
+    $r = getrusage();
+
+    return $r['ru_utime.tv_sec'] + $r['ru_utime.tv_usec'] / 1_000_000
+        + $r['ru_stime.tv_sec'] + $r['ru_stime.tv_usec'] / 1_000_000;
+}
+
+/**
+ * @param callable(): void $fn
+ * @param array<string, mixed> $extra
+ */
+function stats(string $case, callable $fn, int $iterations, int $rounds = 5, array $extra = []): void
+{
+    $fn();
+
+    $times = [];
+    for ($r = 0; $r < $rounds; $r++) {
+        $startWall = hrtime(true);
+        $startCpu = cpuSeconds();
+        for ($i = 0; $i < $iterations; $i++) {
+            $fn();
+        }
+        $cpu = cpuSeconds() - $startCpu;
+        $times[] = ['cpu_ns' => $cpu * 1_000_000_000, 'wall_ns' => hrtime(true) - $startWall];
+    }
+
+    usort($times, static fn (array $a, array $b): int => $a['cpu_ns'] <=> $b['cpu_ns']);
+    $medianCpu = $times[intdiv(count($times), 2)]['cpu_ns'];
+    usort($times, static fn (array $a, array $b): int => $a['wall_ns'] <=> $b['wall_ns']);
+    $medianWall = $times[intdiv(count($times), 2)]['wall_ns'];
+    $nsPerOp = $medianCpu / $iterations;
+
+    echo json_encode([
+        'case' => $case,
+        'iterations' => $iterations,
+        'rounds' => $rounds,
+        'cpu_ms' => round($medianCpu / 1_000_000, 3),
+        'ns_per_op' => round($nsPerOp, 1),
+        'ops_per_sec' => round(1_000_000_000 / max(1.0, $nsPerOp), 0),
+        'wall_ms' => round($medianWall / 1_000_000, 3),
+        'peak_mb' => round(memory_get_peak_usage(true) / 1048576, 2),
+    ] + $extra, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), "\n";
+}
+
+$cases = [
+    'router' => static function (int $rounds): void {
+        $response = new Response(201, ['Content-Type' => 'application/json'], '{"ok":true}');
+        $handler = new class ($response) implements RequestHandlerInterface {
+            public function __construct(private readonly ResponseInterface $response)
+            {
+            }
+            public function handle(ServerRequestInterface $request): ResponseInterface
+            {
+                return $this->response;
+            }
+        };
+        $middleware = new class () implements MiddlewareInterface {
+            public function process(ServerRequestInterface $request, RequestHandlerInterface $handler): ResponseInterface
+            {
+                return $handler->handle($request);
+            }
+        };
+        $router = new Router();
+        for ($i = 0; $i < 200; $i++) {
+            $router->get('/static/' . $i, $handler);
+        }
+        for ($i = 0; $i < 100; $i++) {
+            $router->addRoute('GET', '/api/items/{id:\d+}/' . $i, $handler, [$middleware, $middleware, $middleware]);
+        }
+        $request = new ServerRequest('GET', 'http://localhost/api/items/123/50');
+        stats('router:dynamic+3mw', static function () use ($router, $request): void {
+            $router->handle($request);
+        }, 30000, $rounds);
+    },
+    'cors' => static function (int $rounds): void {
+        $origins = [];
+        for ($i = 0; $i < 80; $i++) {
+            $origins[] = 'https://app' . $i . '.example.com';
+        }
+        for ($i = 0; $i < 20; $i++) {
+            $origins[] = 'https://*.preview' . $i . '.example.com';
+        }
+        $options = new CorsOptions(
+            allowedOrigins: $origins,
+            allowedMethods: ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+            allowedHeaders: ['Content-Type', 'Authorization', 'X-Request-Id', 'X-Custom-1', 'X-Custom-2', 'X-Custom-3', 'X-Custom-4', 'X-Custom-5'],
+            exposedHeaders: ['X-Request-Id', 'X-Custom-1', 'Retry-After'],
+            allowCredentials: true,
+            maxAge: 600,
+        );
+        $middleware = new CorsMiddleware($options);
+        $response = new Response(200, ['Content-Type' => 'application/json'], '{}');
+        $handler = new class ($response) implements RequestHandlerInterface {
+            public function __construct(private readonly ResponseInterface $response)
+            {
+            }
+            public function handle(ServerRequestInterface $request): ResponseInterface
+            {
+                return $this->response;
+            }
+        };
+        $actual = new ServerRequest('GET', 'http://localhost/resource', [
+            'Origin' => 'https://app79.example.com',
+            'Accept' => 'application/json',
+        ]);
+        $preflight = new ServerRequest('OPTIONS', 'http://localhost/resource', [
+            'Origin' => 'https://app79.example.com',
+            'Access-Control-Request-Method' => 'POST',
+            'Access-Control-Request-Headers' => 'content-type, authorization, x-custom-5',
+        ]);
+        stats('cors:actual', static function () use ($middleware, $actual, $handler): void {
+            $middleware->process($actual, $handler);
+        }, 40000, $rounds);
+        stats('cors:preflight', static function () use ($middleware, $preflight, $handler): void {
+            $middleware->process($preflight, $handler);
+        }, 40000, $rounds);
+    },
+    'hpack' => static function (int $rounds): void {
+        $payload = str_repeat('abcdefghijklmnopqrstuvwxyz0123456789', 16);
+        $encoded = HpackHuffman::encode($payload);
+        $before = memory_get_usage();
+        $decoded = HpackHuffman::decode($encoded);
+        $after = memory_get_usage();
+        if ($decoded !== $payload) {
+            throw new RuntimeException('Huffman roundtrip failed');
+        }
+        stats('hpack:decode', static function () use ($encoded): void {
+            HpackHuffman::decode($encoded);
+        }, 20000, $rounds, [
+            'encoded_bytes' => strlen($encoded),
+            'memory_after_init_mb' => round(memory_get_usage() / 1048576, 2),
+            'static_table_delta_kb' => round(($after - $before) / 1024, 1),
+        ]);
+    },
+    'filestore' => static function (int $rounds): void {
+        $dir = sys_get_temp_dir() . '/renesans-bench-fs-' . bin2hex(random_bytes(4));
+        $store = new FileStore($dir);
+        $path = Closure::bind(function (string $key): string {
+            return $this->path($key);
+        }, $store, FileStore::class);
+        $i = 0;
+        stats('filestore:path_cache_eviction', static function () use ($path, &$i): void {
+            $path('key-' . $i++);
+        }, 20000, $rounds);
+        foreach (glob($dir . '/*') ?: [] as $file) {
+            @unlink($file);
+        }
+        @rmdir($dir);
+    },
+    'redisstore' => static function (int $rounds): void {
+        $client = new RedisClient(new RedisOptions(host: '127.0.0.1', port: 6379));
+        $store = new RedisStore($client, 'renesans:bench:');
+        $redisKey = Closure::bind(function (string $key): string {
+            return $this->redisKey($key);
+        }, $store, RedisStore::class);
+        $glob = Closure::bind(function (): string {
+            return $this->globPattern();
+        }, $store, RedisStore::class);
+        $i = 0;
+        stats('redisstore:key_cache_eviction', static function () use ($redisKey, &$i): void {
+            $redisKey('key-' . $i++);
+        }, 20000, $rounds);
+        stats('redisstore:glob_pattern', static function () use ($glob): void {
+            $glob();
+        }, 50000, $rounds);
+    },
+    'fakehttp' => static function (int $rounds): void {
+        $request = new Request('GET', 'http://fake.local/test');
+        $times = [];
+        for ($r = 0; $r < $rounds; $r++) {
+            $client = new FakeHttpClient();
+            for ($i = 0; $i < 5000; $i++) {
+                $client->queue(new Response(200, ['Content-Type' => 'text/plain'], 'ok'));
+            }
+            $start = cpuSeconds();
+            for ($i = 0; $i < 5000; $i++) {
+                $client->sendRequest($request);
+            }
+            $times[] = cpuSeconds() - $start;
+        }
+        sort($times);
+        $median = $times[intdiv(count($times), 2)] * 1_000_000_000;
+        echo json_encode([
+            'case' => 'fakehttp:queue_5000',
+            'iterations' => 5000,
+            'rounds' => $rounds,
+            'cpu_ms' => round($median / 1_000_000, 3),
+            'ns_per_op' => round($median / 5000, 1),
+            'ops_per_sec' => round(5000 / ($median / 1_000_000_000), 0),
+            'peak_mb' => round(memory_get_peak_usage(true) / 1048576, 2),
+        ]), "\n";
+    },
+    'ip' => static function (int $rounds): void {
+        $accesses = [];
+        for ($p = 0; $p < 6; $p++) {
+            $phase = [];
+            for ($i = 0; $i < 512; $i++) {
+                $n = $p * 512 + $i;
+                $phase[] = '10.' . (($n >> 16) & 0xFF) . '.' . (($n >> 8) & 0xFF) . '.' . ($n & 0xFF);
+            }
+            for ($r = 0; $r < 12; $r++) {
+                foreach ($phase as $ip) {
+                    $accesses[] = $ip;
+                }
+            }
+        }
+        $counter = 0;
+        $total = count($accesses);
+        stats('ip:cache_eviction_phases', static function () use ($accesses, $total, &$counter): void {
+            $idx = $counter % $total;
+            $counter++;
+            IpAddress::normalize($accesses[$idx]);
+        }, $total, $rounds);
+    },
+    'trusted' => static function (int $rounds): void {
+        $proxies = new TrustedProxies(['10.0.0.0/8', '192.168.0.0/16', '172.16.0.0/12', '203.0.113.0/24']);
+        $accesses = [];
+        for ($p = 0; $p < 6; $p++) {
+            $phase = [];
+            for ($i = 0; $i < 512; $i++) {
+                $n = $p * 512 + $i;
+                $phase[] = '198.' . (($n >> 16) & 0xFF) . '.' . (($n >> 8) & 0xFF) . '.' . ($n & 0xFF);
+            }
+            for ($r = 0; $r < 12; $r++) {
+                foreach ($phase as $ip) {
+                    $accesses[] = $ip;
+                }
+            }
+        }
+        $counter = 0;
+        $total = count($accesses);
+        stats('trustedproxies:cache_eviction_phases', static function () use ($proxies, $accesses, $total, &$counter): void {
+            $idx = $counter % $total;
+            $counter++;
+            $proxies->isTrusted($accesses[$idx]);
+        }, $total, $rounds);
+    },
+    'csp' => static function (int $rounds): void {
+        $accesses = [];
+        for ($p = 0; $p < 6; $p++) {
+            $phase = [];
+            for ($i = 0; $i < 400; $i++) {
+                $n = $p * 400 + $i;
+                $phase[] = "default-src 'self'; img-src https://cdn{$n}.example.com; script-src 'self' 'nonce-abc{$n}'";
+            }
+            for ($r = 0; $r < 8; $r++) {
+                foreach ($phase as $header) {
+                    $accesses[] = $header;
+                }
+            }
+        }
+        $counter = 0;
+        $total = count($accesses);
+        stats('csp:parse_cache_eviction_phases', static function () use ($accesses, $total, &$counter): void {
+            $idx = $counter % $total;
+            $counter++;
+            ContentSecurityPolicy::fromString($accesses[$idx]);
+        }, $total, $rounds);
+    },
+    'room' => static function (int $rounds): void {
+        require_once dirname(__DIR__, 2) . '/packages/websocket/tests/Support/ScriptedTransport.php';
+        require_once dirname(__DIR__, 2) . '/packages/websocket/tests/Support/HubConnectionFixture.php';
+        $hub = new Renesans\WebSocket\Hub\WebSocketHub();
+        for ($i = 0; $i < 300; $i++) {
+            $fixture = new Renesans\WebSocket\Tests\Support\HubConnectionFixture();
+            $hub->join($fixture->connection, 'main');
+        }
+        $idx = 0;
+        stats('websocket:room_join_with_300_connections', static function () use ($hub, &$idx): void {
+            $fixture = new Renesans\WebSocket\Tests\Support\HubConnectionFixture();
+            $hub->join($fixture->connection, 'side-' . $idx);
+            $idx++;
+        }, 300, $rounds);
+    },
+    'collections' => static function (int $rounds): void {
+        $items = [];
+        for ($i = 0; $i < 5000; $i++) {
+            $items[] = new MicroBenchItem($i);
+        }
+        stats('collections:persistent_add_5000_unique', static function () use ($items): void {
+            $collection = new PersistentCollection();
+            foreach ($items as $item) {
+                $collection->add($item);
+            }
+            if ($collection->count() !== count($items)) {
+                throw new RuntimeException('count');
+            }
+        }, 1, $rounds);
+        stats('collections:array_contains_5000', static function () use ($items): void {
+            $collection = new ArrayCollection($items);
+            $hits = 0;
+            foreach ($items as $item) {
+                if ($collection->contains($item)) {
+                    $hits++;
+                }
+            }
+            if ($hits !== count($items)) {
+                throw new RuntimeException('hits');
+            }
+        }, 1, $rounds);
+        stats('collections:persistent_contains_5000', static function () use ($items): void {
+            $collection = new PersistentCollection();
+            $collection->initializeWith($items);
+            $hits = 0;
+            foreach ($items as $item) {
+                if ($collection->contains($item)) {
+                    $hits++;
+                }
+            }
+            if ($hits !== count($items)) {
+                throw new RuntimeException('hits');
+            }
+        }, 1, $rounds);
+    },
+    'rejected-candidates' => static function (int $rounds): void {
+        $profiles = [];
+        for ($i = 0; $i < 5000; $i++) {
+            $profiles[] = new RequestProfile(
+                token: 'tok-' . $i,
+                method: 'GET',
+                path: '/p/' . $i,
+                status: 200,
+                startedAt: 1.0,
+                finishedAt: 1.001,
+                durationMs: 1.0,
+                memoryPeakBytes: 1024,
+                route: '/p/{id}',
+                handler: null,
+                controller: null,
+                requestId: null,
+                traceId: null,
+                middleware: [],
+                sqlQueries: [],
+                sqlDurationMs: 0.0,
+                httpRequests: [],
+                httpDurationMs: 0.0,
+                queueOperations: [],
+                queueDurationMs: 0.0,
+                logs: [],
+                config: [],
+                timeline: [],
+            );
+        }
+        $store = new InMemoryProfileStore(50, 300.0);
+        $i = 0;
+        stats('profilestore:save_eviction', static function () use ($store, $profiles, &$i): void {
+            $store->save($profiles[$i % 5000]);
+            $i++;
+        }, 30000, $rounds);
+
+        $expressions = [];
+        for ($i = 0; $i < 1440; $i++) {
+            $expressions[] = sprintf('%d %d * * *', $i % 60, intdiv($i, 60) % 24);
+        }
+        $counter = 0;
+        CronExpression::flushCaches();
+        stats('cron:parse_cache_eviction', static function () use ($expressions, &$counter): void {
+            $idx = $counter % 128;
+            $phase = intdiv($counter, 128 * 10) % 8;
+            $counter++;
+            CronExpression::parse($expressions[$phase * 128 + $idx]);
+        }, 10240, $rounds);
+        CronExpression::flushCaches();
+
+        $hist = new Histogram('bench_hist', 'bench', [0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0]);
+        $handle = $hist->withLabels(['method' => 'GET', 'route' => '/bench']);
+        $i = 0;
+        stats('histogram:observe', static function () use ($handle, &$i): void {
+            $handle->observe(($i++ % 100) / 1000);
+        }, 200000, $rounds);
+    },
+];
+
+$args = array_slice($argv, 1);
+$rounds = 5;
+$selected = [];
+foreach ($args as $arg) {
+    if (str_starts_with($arg, '--rounds=')) {
+        $rounds = max(1, (int) substr($arg, 9));
+        continue;
+    }
+    if ($arg === '--list') {
+        echo implode("\n", array_keys($cases)), "\n";
+        exit(0);
+    }
+    if ($arg === 'all') {
+        $selected = array_keys($cases);
+        continue;
+    }
+    $selected[] = $arg;
+}
+
+if ($selected === []) {
+    fwrite(STDERR, "Укажите case, all или --list\n");
+    exit(2);
+}
+
+foreach ($selected as $case) {
+    if (!isset($cases[$case])) {
+        fwrite(STDERR, "Неизвестный case: {$case}\n");
+        exit(2);
+    }
+    $cases[$case]($rounds);
+}

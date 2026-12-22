@@ -58,6 +58,28 @@ php bin/coroutine.php --runtime=openswoole --coroutines=1000 --rounds=100
 
 Если рантайм недоступен (например, OpenSwoole не собрался или пакет Renesans ещё не готов), скрипты печатают `"skipped": true` с причиной, а `run-all.php` продолжает работу и складывает пропуски в секцию `skipped` отчёта.
 
+## Микробенчмарки оптимизаций (`run-micro.php`)
+
+Постоянный набор микробенчмарков горячих путей пакетов (CPU-время через `getrusage()`,
+wall-время через `hrtime()`, пиковая память):
+
+```bash
+php -d opcache.enable_cli=1 benchmarks/bin/run-micro.php --list
+php -d opcache.enable_cli=1 benchmarks/bin/run-micro.php collections --rounds=5
+php -d opcache.enable_cli=1 benchmarks/bin/run-micro.php all --rounds=5
+```
+
+Кейсы: `router` (per-route pipeline cache), `cors` (actual/preflight), `hpack` (decode/память
+таблицы), `filestore`/`redisstore` (O(1)-эвикция кэшей, `globPattern`), `fakehttp` (`SplQueue`),
+`ip`/`trusted`/`csp` (O(1)-эвикция кэшей), `room` (join при 300 соединениях), `collections`
+(ORM-индекс `contains` и add 5000 объектов), `rejected-candidates` (кейсы, отклонённые после
+замеров: `CronExpression`, `InMemoryProfileStore`, `Histogram`).
+
+**Методика «до/после»:** baseline и candidate запускаются в отдельных PHP-процессах с
+одинаковыми опциями, чередуясь парами (`N=7` пар на кейс), после прогрева. Сравниваются медиана
+и минимум `ns_per_op`; изменение принимается только при устойчивом выигрыше по медиане и
+минимуму. Пример результата — в `docs/guides/production.md` и отчётах коммитов.
+
 ## Docker-образ
 
 `benchmarks/docker/Dockerfile` на базе `php:8.6-cli`:

@@ -2,10 +2,13 @@
 
 QUIC v1, TLS 1.3, HTTP/3 и WebTransport over HTTP/3 для Renesans: проводной кодек, packet/header
 protection AES-128-GCM, Retry integrity, X25519/TLS handshake, QUIC connection поверх UDP,
-минимальный HTTP/3 и WebTransport-h3 (draft-17). Есть внешняя зависимость от `renesans/server`
-для `UdpSocket`; остальные протокольные части самодостаточны.
+минимальный HTTP/3 и WebTransport-h3 (draft-17). X25519 считается через libsodium, публичный
+ключ сертификата кэшируется в `CertificateVerifier` (LRU на 64 DER-сертификата).
 
 Пространство имён: `Renesans\Quic`.
+
+Требования: PHP 8.6, `ext-openssl` (AES-128-GCM/AES-ECB header protection), `ext-sodium`
+(X25519), пакет `renesans/server` (UDP-транспорт).
 
 ## Установка
 

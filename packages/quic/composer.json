@@ -6,7 +6,8 @@
     "require": {
         "php": "^8.6",
         "ext-openssl": "*",
-        "renesans/server": "^0.1.0"
+        "renesans/server": "^0.1.0",
+        "ext-sodium": "*"
     },
     "autoload": {
         "psr-4": {

@@ -116,6 +116,13 @@ HEX;
                 $this->addToAssertionCount(1);
             }
         }
+
+        try {
+            $a->sharedSecret(\str_repeat("\0", 32));
+            self::fail('Low-order X25519 public key must be rejected');
+        } catch (\Renesans\Quic\QuicException) {
+            $this->addToAssertionCount(1);
+        }
     }
 
     private function keyPair(string $privateHex, string $publicHex): \Renesans\Quic\Tls\X25519KeyPair

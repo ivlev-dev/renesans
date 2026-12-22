@@ -471,6 +471,9 @@ $cases = [
 
         $client = X25519::generate();
         $server = X25519::generate();
+        stats('quic:tls_x25519_generate', static function (): void {
+            X25519::generate();
+        }, 1000, $rounds);
         stats('quic:tls_x25519_shared_secret', static function () use ($client, $server): void {
             $client->sharedSecret($server->publicKey);
         }, 2000, $rounds);

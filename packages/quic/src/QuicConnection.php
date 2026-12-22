@@ -621,18 +621,12 @@ final class QuicConnection
      */
     private function queuePacket(int $level, array $frames): void
     {
-        $payloadParts = [];
-        $ack = $this->buildAckFrame($level);
-
-        if ($ack !== null) {
-            $payloadParts[] = FrameCodec::encode($ack);
-        }
+        $payload = $this->buildAckPayload($level) ?? '';
 
         foreach ($frames as $frame) {
-            $payloadParts[] = FrameCodec::encode($frame);
+            $payload .= FrameCodec::encode($frame);
         }
 
-        $payload = \implode('', $payloadParts);
         $packetNumber = $this->nextPacketNumber[$level]++;
         $keys = $this->localKeys($level);
         $protected = $this->protectPacket($level, $packetNumber, $payload, $keys);
@@ -800,7 +794,7 @@ final class QuicConnection
         }
     }
 
-    private function buildAckFrame(int $level): ?AckFrame
+    private function buildAckPayload(int $level): ?string
     {
         $largest = $this->largestReceived[$level];
 
@@ -809,7 +803,20 @@ final class QuicConnection
         }
 
         if (\count($this->receivedPacketNumbers[$level]) === $largest + 1) {
-            return new AckFrame($largest, 0, $largest, []);
+            return "\x02" . VarInt::encode($largest) . "\x00\x00" . VarInt::encode($largest);
+        }
+
+        $ack = $this->buildAckFrame($level);
+
+        return $ack === null ? null : FrameCodec::encode($ack);
+    }
+
+    private function buildAckFrame(int $level): ?AckFrame
+    {
+        $largest = $this->largestReceived[$level];
+
+        if ($largest < 0) {
+            return null;
         }
 
         $packetNumbers = \array_keys($this->receivedPacketNumbers[$level]);

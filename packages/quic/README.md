@@ -216,7 +216,11 @@ composer require renesans/quic
   - **Hardening HTTP/2:** проверка `maxConcurrentStreams` (`REFUSED_STREAM` при превышении),
     лимит сессий адаптера (опциональный `maxSessions`), очистка закрытых/сброшенных потоков
     и adapter-карт (`sessions`, `requestHeaders`, `streamSessions`, `pending*`) по
-    close/reset/GOAWAY/EOF с ограничением их размеров и очистка `$priorities`. Валидация
+    close/reset/GOAWAY/EOF с ограничением их размеров и очистка `$priorities`. Overflow
+    удалённых потоков и закрытая сессия отклоняются до отправки `:status 200`: адаптер
+    вызывает `assertCanAcceptRemoteStream()`, при ошибке отправляется
+    `RST_STREAM(REFUSED_STREAM)` без `HEADERS` (пустой uni-поток с END_STREAM в пределах
+    лимита принимается). Валидация
     заголовков и pseudo-заголовков CONNECT/extended CONNECT (порядок, дубли, обязательные
     pseudo, запрет connection-specific и TE кроме `trailers`) и `:status` дочерних потоков;
     ошибки → `RST_STREAM(PROTOCOL_ERROR)`/reset без вызова listener. Backpressure: DATA
@@ -228,18 +232,20 @@ composer require renesans/quic
     и корректное завершение close при EOF/closed/broken pipe. `HeaderValidator` строго
     проверяет имена/значения по RFC 9113 (control-символы 0x00–0x1F/0x7F и ведущие/
     замыкающие SP/HTAB запрещены) во входящих HEADERS, отправке и `validateConnectHeaders()`.
-    1xx-ответы (101 запрещён → `RST_STREAM(PROTOCOL_ERROR)`) не завершают сессию/поток и
-    пропускаются до финального ответа; partial SETTINGS сохраняют прежние значения, delta
+    1xx-ответы (кроме `101`: он отклоняется — `markRejected()` на сессии и
+    `RST_STREAM(PROTOCOL_ERROR)` на дочернем потоке адаптера) пропускаются до финального
+    ответа; partial SETTINGS сохраняют прежние значения, delta
     `INITIAL_WINDOW_SIZE` считается от актуального значения, отсутствие
     `MAX_CONCURRENT_STREAMS` = unlimited, явный `0` блокирует новые потоки. Закрытие/сброс
     потоков и сессии возвращают connection flow-control credit и очищают таблицы; лимиты
     сессии — `MAX_TRACKED_STREAMS=1024`, `MAX_PENDING_INCOMING_STREAMS=256`,
     `MAX_PENDING_RESETS=256` (переполнение → `Http3Exception`/reset).
   - **Hardening-тест HTTP/2:** `packages/quic/tests/WebTransportHttp2HardeningTest.php` —
-    лимиты потоков/сессий и adapter-карт, очистка, header/pseudo-валидация CONNECT,
-    `:status` дочерних потоков, backpressure/лимиты очередей, state machine, HPACK-прескан,
-    `FRAME_SIZE_ERROR`, close при EOF/reset, возврат flow-control credit при закрытии,
-    partial SETTINGS, строгая валидация заголовков и 1xx-ответы; 20 tests / 305 assertions.
+    лимиты потоков/сессий и adapter-карт, overflow-потоки до ответа 200, очистка,
+    header/pseudo-валидация CONNECT, `:status` дочерних потоков, backpressure/лимиты
+    очередей, state machine, HPACK-прескан, `FRAME_SIZE_ERROR`, close при EOF/reset, возврат
+    flow-control credit при закрытии, partial SETTINGS, строгая валидация заголовков,
+    отклонение 101 и 1xx-ответы; 21 tests / 322 assertions.
   - **Wire-тест HTTP/2:** `packages/quic/tests/WebTransportHttp2WireTest.php` — реальный
     loopback TCP с настоящими HTTP/2 байтами (SETTINGS handshake, extended CONNECT
     success/403, фрагментация HEADERS/CONTINUATION, одновременные bidi/uni потоки, серверный

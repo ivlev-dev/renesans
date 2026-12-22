@@ -106,7 +106,9 @@
   Транспортно-независимый слой `Http2WebTransportSession`/`Http2WebTransportStream` +
   `StreamTransport`/`DatagramTransport` сохранён, `InMemoryStreamTransport` остаётся
   тестовым/простейшим транспортом. Hardening: проверка `maxConcurrentStreams`
-  (`REFUSED_STREAM`), опциональный лимит сессий `maxSessions`, очистка закрытых/сброшенных
+  (`REFUSED_STREAM`), overflow удалённых потоков и закрытая сессия отклоняются до отправки
+  `:status 200` (`assertCanAcceptRemoteStream()` → `RST_STREAM(REFUSED_STREAM)` без
+  `HEADERS`), опциональный лимит сессий `maxSessions`, очистка закрытых/сброшенных
   потоков и adapter-карт по close/reset/GOAWAY/EOF, валидация заголовков/pseudo-заголовков
   CONNECT и `:status` дочерних потоков (ошибки → `RST_STREAM(PROTOCOL_ERROR)` без вызова
   listener), backpressure DATA credit только после доставки приложению
@@ -115,8 +117,9 @@
   state machine (SETTINGS первым кадром, DATA только после HEADERS), HPACK-прескан и
   маппинг ошибок длин кадров на `FRAME_SIZE_ERROR`. `HeaderValidator` строго проверяет
   имена/значения по RFC 9113 (control-символы 0x00–0x1F/0x7F и ведущие/замыкающие SP/HTAB
-  запрещены) во входящих HEADERS, отправке и `validateConnectHeaders()`. 1xx-ответы (101 →
-  `RST_STREAM(PROTOCOL_ERROR)`) пропускаются до финального ответа; partial SETTINGS
+  запрещены) во входящих HEADERS, отправке и `validateConnectHeaders()`. 1xx-ответы (кроме
+  `101`: он отклоняется — `markRejected()` на сессии и `RST_STREAM(PROTOCOL_ERROR)` на
+  дочернем потоке адаптера) пропускаются до финального ответа; partial SETTINGS
   сохраняют прежние значения, delta `INITIAL_WINDOW_SIZE` считается от актуального
   значения, отсутствие `MAX_CONCURRENT_STREAMS` = unlimited, явный `0` блокирует новые
   потоки. Закрытие/сброс потоков и сессии возвращают connection flow-control credit и
@@ -124,10 +127,10 @@
   `MAX_PENDING_INCOMING_STREAMS=256`, `MAX_PENDING_RESETS=256` (переполнение →
   `Http3Exception`/reset).
 - HTTP/2 hardening-тест `WebTransportHttp2HardeningTest` — лимиты потоков/сессий и
-  adapter-карт, очистка, header/pseudo-валидация CONNECT, `:status`, backpressure/лимиты
-  очередей, state machine, HPACK-прескан, `FRAME_SIZE_ERROR`, close при EOF/reset,
-  возврат flow-control credit при закрытии, partial SETTINGS, строгая валидация заголовков
-  и 1xx-ответы (20 tests / 305 assertions).
+  adapter-карт, overflow-потоки до ответа 200, очистка, header/pseudo-валидация CONNECT,
+  `:status`, backpressure/лимиты очередей, state machine, HPACK-прескан, `FRAME_SIZE_ERROR`,
+  close при EOF/reset, возврат flow-control credit при закрытии, partial SETTINGS, строгая
+  валидация заголовков и 1xx-ответы с отклонением 101 (21 tests / 322 assertions).
 - HTTP/2 wire-тест `WebTransportHttp2WireTest` — реальный loopback TCP с настоящими HTTP/2
   байтами: SETTINGS handshake, extended CONNECT success/403, фрагментация
   HEADERS/CONTINUATION, несколько одновременных bidi/uni потоков, серверный echo, payload

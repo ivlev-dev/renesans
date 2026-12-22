@@ -2108,6 +2108,7 @@ Transport-independent WebTransport-over-HTTP/2 session built on StreamTransport/
 - `public function __construct(Renesans\Quic\WebTransport\Http2\StreamTransport $transport, int $sessionId, bool $isServer, int $initialMaxData = 1048576, int $initialMaxStreamsBidi = 100, int $initialMaxStreamsUni = 100, array $connectHeaders = [])`
 - `public function acceptRemoteStream(int $streamId, bool $bidirectional, string $data = '', bool $fin = false): Renesans\Quic\WebTransport\Http2\Http2WebTransportStream`
 - `public static function acceptServer(Renesans\Quic\WebTransport\Http2\StreamTransport $transport, int $sessionId, array $connectHeaders, array $responseHeaders = [], int $status = 200, int $initialMaxData = 1048576, int $initialMaxStreamsBidi = 100, int $initialMaxStreamsUni = 100): Renesans\Quic\WebTransport\Http2\Http2WebTransportSession`
+- `public function assertCanAcceptRemoteStream(int $streamId): void` — Checks whether a remote WebTransport stream can be accepted without mutating the session. Used by adapters to reject streams before sending a successful HTTP/2 response.
 - `public function beforeSendData(int $length): void`
 - `public function blockedDataLimit(): ?int`
 - `public function blockedStreamsBidiLimit(): ?int`

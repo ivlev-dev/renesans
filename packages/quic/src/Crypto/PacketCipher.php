@@ -99,14 +99,32 @@ final class PacketCipher
             throw new QuicException('QUIC packet is too short for header protection sample; pad the payload');
         }
 
-        $bytes = $headerBytes . $ciphertext . $tag;
+        $ciphertext .= $tag;
+        $bytes = $headerBytes . $ciphertext;
         $sample = \substr($bytes, $packetNumberOffset + 4, self::SAMPLE_LENGTH);
-        $mask = self::headerMaskUnchecked($sample, $keys->hpKey);
+        $mask = \openssl_encrypt(
+            $sample,
+            'aes-128-ecb',
+            $keys->hpKey,
+            \OPENSSL_RAW_DATA | \OPENSSL_NO_PADDING,
+        );
+
+        if ($mask === false || \strlen($mask) < self::SAMPLE_LENGTH) {
+            throw new QuicException('Failed to calculate header protection mask');
+        }
+
         $bytes[0] = \chr(\ord($bytes[0]) ^ (\ord($mask[0]) & ($isLong ? 0x0F : 0x1F)));
 
-        for ($index = 0; $index < $packetNumberLength; $index++) {
-            $position = $packetNumberOffset + $index;
-            $bytes[$position] = \chr(\ord($bytes[$position]) ^ \ord($mask[1 + $index]));
+        if ($packetNumberLength === 4) {
+            $bytes[$packetNumberOffset] = \chr(\ord($bytes[$packetNumberOffset]) ^ \ord($mask[1]));
+            $bytes[$packetNumberOffset + 1] = \chr(\ord($bytes[$packetNumberOffset + 1]) ^ \ord($mask[2]));
+            $bytes[$packetNumberOffset + 2] = \chr(\ord($bytes[$packetNumberOffset + 2]) ^ \ord($mask[3]));
+            $bytes[$packetNumberOffset + 3] = \chr(\ord($bytes[$packetNumberOffset + 3]) ^ \ord($mask[4]));
+        } else {
+            for ($index = 0; $index < $packetNumberLength; $index++) {
+                $position = $packetNumberOffset + $index;
+                $bytes[$position] = \chr(\ord($bytes[$position]) ^ \ord($mask[1 + $index]));
+            }
         }
 
         return $bytes;
@@ -233,7 +251,17 @@ final class PacketCipher
         }
 
         $sample = \substr($protectedPacket, $packetNumberOffset + 4, self::SAMPLE_LENGTH);
-        $mask = self::headerMaskUnchecked($sample, $keys->hpKey);
+        $mask = \openssl_encrypt(
+            $sample,
+            'aes-128-ecb',
+            $keys->hpKey,
+            \OPENSSL_RAW_DATA | \OPENSSL_NO_PADDING,
+        );
+
+        if ($mask === false || \strlen($mask) < self::SAMPLE_LENGTH) {
+            throw new QuicException('Failed to calculate header protection mask');
+        }
+
         $unprotectedFirst = $protectedFirst ^ (\ord($mask[0]) & ($isLong ? 0x0F : 0x1F));
         $packetNumberLength = ($unprotectedFirst & 0x03) + 1;
         $payloadOffset = $packetNumberOffset + $packetNumberLength;

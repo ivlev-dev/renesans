@@ -12,7 +12,6 @@ use Renesans\Quic\Frame\CryptoFrame;
 use Renesans\Quic\Frame\DataBlockedFrame;
 use Renesans\Quic\Frame\DatagramFrame;
 use Renesans\Quic\Frame\Frame;
-use Renesans\Quic\Frame\FrameType;
 use Renesans\Quic\Frame\HandshakeDoneFrame;
 use Renesans\Quic\Frame\MaxDataFrame;
 use Renesans\Quic\Frame\MaxStreamDataFrame;
@@ -90,15 +89,51 @@ final class FrameCodec
         };
     }
 
+    public static function encodePrefixed(Frame $frame, string $prefix): string
+    {
+        if ($frame instanceof StreamFrame) {
+            $bytes = $prefix . \pack('C', $frame->frameType()) . VarInt::encode($frame->streamId);
+
+            if ($frame->offset > 0) {
+                $bytes .= VarInt::encode($frame->offset);
+            }
+
+            if ($frame->lengthPresent) {
+                $bytes .= VarInt::encode(\strlen($frame->data));
+            }
+
+            return $bytes . $frame->data;
+        }
+
+        if ($frame instanceof DatagramFrame) {
+            if (!$frame->lengthPresent) {
+                return $prefix . "\x30" . $frame->data;
+            }
+
+            return $prefix . "\x31" . VarInt::encode(\strlen($frame->data)) . $frame->data;
+        }
+
+        return $prefix . self::encode($frame);
+    }
+
     public static function decode(string $payload, int &$offset = 0): Frame
     {
-        if ($offset < 0 || $offset >= \strlen($payload)) {
+        $length = \strlen($payload);
+
+        if ($offset < 0 || $offset >= $length) {
             throw new QuicException('Truncated QUIC frame');
         }
 
-        $type = VarInt::decode($payload, $offset);
+        $first = \ord($payload[$offset]);
 
-        if (FrameType::isStreamType($type)) {
+        if ($first < 0x40) {
+            $type = $first;
+            $offset++;
+        } else {
+            $type = VarInt::decode($payload, $offset);
+        }
+
+        if ($type >= 0x08 && $type <= 0x0F) {
             $streamId = VarInt::decode($payload, $offset);
             $streamOffset = ($type & 0x04) !== 0 ? VarInt::decode($payload, $offset) : 0;
             $lengthPresent = ($type & 0x02) !== 0;
@@ -109,7 +144,7 @@ final class FrameCodec
                 $data = self::take($payload, $offset, $length);
             } else {
                 $data = \substr($payload, $offset);
-                $offset = \strlen($payload);
+                $offset = $length;
             }
 
             return new StreamFrame($streamId, $streamOffset, $data, $fin, $lengthPresent);

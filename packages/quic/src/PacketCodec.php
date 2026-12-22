@@ -145,7 +145,9 @@ final class PacketCodec
         int $packetNumberLength,
         int $payloadLength,
     ): string {
-        self::assertVersion($version);
+        if ($version !== self::VERSION_1 && $version !== self::VERSION_2) {
+            throw new InvalidArgumentException('Unsupported QUIC version');
+        }
 
         if ($packetNumberLength < 1 || $packetNumberLength > 4) {
             throw new InvalidArgumentException('Packet number length must be between 1 and 4 bytes');
@@ -186,7 +188,13 @@ final class PacketCodec
             $bytes .= VarInt::encode($lengthField);
         }
 
-        return $bytes . self::packetNumberBytes($packetNumber, $packetNumberLength);
+        if ($packetNumber < 0 || $packetNumber > PacketNumber::MAX) {
+            throw new InvalidArgumentException('Packet number must be between 0 and 2^62 - 1');
+        }
+
+        $packedNumber = \pack('N', $packetNumber & 0xFFFF_FFFF);
+
+        return $bytes . ($packetNumberLength === 4 ? $packedNumber : \substr($packedNumber, -$packetNumberLength));
     }
 
     private static function shortHeaderBytes(ShortPacket $packet): string

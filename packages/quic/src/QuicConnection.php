@@ -881,11 +881,11 @@ final class QuicConnection
 
         $length = \strlen($data);
         $position = 0;
+        $streamLimit = $this->streamSendLimit($streamId);
 
         while ($position < $length) {
             $chunk = \substr($data, $position, 1000);
             $chunkLength = \strlen($chunk);
-            $streamLimit = $this->streamSendLimit($streamId);
 
             if ($offset + $chunkLength > $streamLimit) {
                 throw new QuicException('Stream send flow control limit exceeded');
@@ -1290,6 +1290,10 @@ final class QuicConnection
         $congestionLoss = false;
 
         foreach ($this->sentPackets as $level => $packets) {
+            if ($packets === []) {
+                continue;
+            }
+
             $timeout = $this->ptoTimeout($level);
 
             foreach ($packets as $packetNumber => $packet) {
@@ -1330,7 +1334,9 @@ final class QuicConnection
             $this->queuePacket($level, $frames);
         }
 
-        $this->flushPendingPackets($now);
+        if ($this->pendingSendFrames !== []) {
+            $this->flushPendingPackets($now);
+        }
 
         if ($this->ackPending && ($this->ackDeadline === null || $now >= $this->ackDeadline)) {
             $this->ackDeadline = $now;
@@ -1960,7 +1966,7 @@ final class QuicConnection
     private function sendFastApplicationFrame(DatagramFrame|StreamFrame $frame): bool
     {
         $ackPayload = $this->buildAckPayload(self::LEVEL_APPLICATION);
-        $payload = ($ackPayload ?? '') . FrameCodec::encode($frame);
+        $payload = FrameCodec::encodePrefixed($frame, $ackPayload ?? '');
         $retransmittable = $frame instanceof StreamFrame;
         $timestamp = $retransmittable ? \microtime(true) : null;
 
@@ -2166,14 +2172,11 @@ final class QuicConnection
             return PacketCipher::protectRaw($headerBytes, $payload, $packetNumber, 4, true, $keys);
         }
 
-        $headerBytes = PacketCodec::shortHeaderBytesFor(
-            $this->requirePeerConnectionId(),
-            $packetNumber,
-            4,
-            false,
-            $this->applicationKeyPhase,
-            0,
-        );
+        $peerConnectionId = $this->requirePeerConnectionId();
+        $firstByte = 0x43 | ($this->applicationKeyPhase ? 0x04 : 0);
+        $headerBytes = \chr($firstByte)
+            . $peerConnectionId->bytes
+            . \pack('N', $packetNumber & 0xFFFF_FFFF);
 
         return PacketCipher::protectRaw($headerBytes, $payload, $packetNumber, 4, false, $keys);
     }
@@ -2393,46 +2396,58 @@ final class QuicConnection
 
     private function buildAckFrame(int $level): ?AckFrame
     {
-        $largest = $this->largestReceived[$level];
-
-        if ($largest < 0) {
+        if ($this->largestReceived[$level] < 0) {
             return null;
         }
 
         $packetNumbers = \array_keys($this->receivedPacketNumbers[$level]);
         \rsort($packetNumbers, \SORT_NUMERIC);
-        $groups = [];
+        $count = \count($packetNumbers);
         $start = $packetNumbers[0];
         $end = $start;
+        $firstLargest = $start;
+        $firstRange = 0;
+        $ranges = [];
+        $hasFirstGroup = false;
+        $previousSmallest = 0;
 
-        foreach (\array_slice($packetNumbers, 1) as $packetNumber) {
+        for ($index = 1; $index < $count; $index++) {
+            $packetNumber = $packetNumbers[$index];
+
             if ($packetNumber === $end - 1) {
                 $end = $packetNumber;
 
                 continue;
             }
 
-            $groups[] = [$start, $end];
+            if (!$hasFirstGroup) {
+                $firstLargest = $start;
+                $firstRange = $start - $end;
+                $previousSmallest = $end;
+                $hasFirstGroup = true;
+            } else {
+                $ranges[] = [
+                    'gap' => $previousSmallest - $start - 2,
+                    'length' => $start - $end,
+                ];
+                $previousSmallest = $end;
+            }
+
             $start = $packetNumber;
             $end = $packetNumber;
         }
 
-        $groups[] = [$start, $end];
-        $largest = $groups[0][0];
-        $firstRange = $groups[0][0] - $groups[0][1];
-        $ranges = [];
-
-        for ($index = 1; $index < \count($groups); $index++) {
-            $previousSmallest = $groups[$index - 1][1];
-            $groupLargest = $groups[$index][0];
-            $groupSmallest = $groups[$index][1];
+        if (!$hasFirstGroup) {
+            $firstLargest = $start;
+            $firstRange = $start - $end;
+        } else {
             $ranges[] = [
-                'gap' => $previousSmallest - $groupLargest - 2,
-                'length' => $groupLargest - $groupSmallest,
+                'gap' => $previousSmallest - $start - 2,
+                'length' => $start - $end,
             ];
         }
 
-        return new AckFrame($largest, 0, $firstRange, $ranges);
+        return new AckFrame($firstLargest, 0, $firstRange, $ranges);
     }
 
     /**
@@ -2465,12 +2480,14 @@ final class QuicConnection
 
         $buffer .= $data;
         $appended = $data;
+        $bufferLength = \strlen($buffer);
 
-        while (isset($pending[\strlen($buffer)])) {
-            $next = $pending[\strlen($buffer)];
-            unset($pending[\strlen($buffer)]);
+        while (isset($pending[$bufferLength])) {
+            $next = $pending[$bufferLength];
+            unset($pending[$bufferLength]);
             $buffer .= $next;
             $appended .= $next;
+            $bufferLength += \strlen($next);
         }
 
         return $appended;
@@ -2851,9 +2868,10 @@ final class QuicConnection
             }
         }
 
-        $ranges = [[$lowestAcknowledged, $largestAcknowledged]];
+        $ranges = [];
 
         if ($hasExtraRanges) {
+            $ranges = [[$lowestAcknowledged, $largestAcknowledged]];
             $nextLargest = $lowestAcknowledged - 2;
 
             foreach ($ack->ackRanges as $range) {

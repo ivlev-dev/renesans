@@ -145,6 +145,41 @@ $app->shutdown();
 `Application::boot()` идемпотентен: сначала `register()`, затем `boot()` у всех провайдеров.
 `shutdown()` вызывает shutdown-колбэки в обратном порядке и закрывает контейнер.
 
+## Кэш конфигурации
+
+`ConfigCache` (`renesans/config`) компилирует итоговый массив `Config` в JSON-конверт данных
+(`format: 2`, реализация payload — base64 от `serialize` с последующим
+`unserialize(..., ['allowed_classes' => false])`). Кэш **никогда не подключается** через
+`include`/`require` и не исполняется как PHP: файл читается через `file_get_contents()` и
+декодируется как JSON. Имя файла по умолчанию сохранено для обратной совместимости —
+`storage/cache/config.php`, но содержимое является JSON.
+
+- Каталог/файл кэша создаются атомарно с правами `0700`/`0600`; при чтении проверяются
+  владелец (текущий пользователь) и отсутствие доступа group/others, а symlink отклоняется.
+- `load()`/`loadIfFresh()`/`isFresh()` проверяют свежесть по SHA-256 исходников
+  `config/*.php` и `.env`/`.env.local` (явный `$envFile` переопределяет кандидатов); изменение
+  окружения или конфигов инвалидирует кэш, а `store()`/`compile()` отклоняют
+  замыкания/ресурсы/объекты с путём до проблемного ключа.
+- Старые PHP-кэши (формат 1) не исполняются и игнорируются: `load()` бросает
+  `ConfigException`, `isFresh()` возвращает `false`, `loadIfFresh()` — `null`; пересоберите кэш
+  командой `config:cache` (удалить — `config:clear`).
+- `ext-posix` опционален (`suggest`): при наличии используется `posix_geteuid()`, без расширения
+  применяется безопасный fallback `getmyuid()`.
+
+```php
+<?php
+
+declare(strict_types=1);
+
+use Renesans\Config\ConfigCache;
+use Renesans\Config\Env;
+
+$env = new Env();
+$cachePath = ConfigCache::defaultPath(__DIR__);
+ConfigCache::compile(__DIR__ . '/config', $env, $cachePath);
+$config = ConfigCache::loadIfFresh($cachePath, __DIR__ . '/config');
+```
+
 ## HttpKernel
 
 `HttpKernel` собирает `HttpServer` из секции `http.*` (полные `http.options` для
@@ -270,7 +305,8 @@ exit((new ConsoleKernel($app))->run());
 Встроенные команды: `list`, `help`. Глобальные опции: `--help`, `--quiet`, `--verbose`,
 `--no-interaction`, `--ansi`, `--no-ansi`. Коды возврата: `0` успех, `2` неизвестная команда или
 невалидный ввод, `1` исключение команды. `Application`/`Console` не требуют `ext-pcntl`, а
-`ConfigCache` пишет кэш `0700`/`0600` и инвалидируется при изменении `config/*.php` или
-`.env`/`.env.local`; `LineFormatter` экранирует CR/LF и управляющие символы. Подробнее — в
+`ConfigCache` хранит JSON-кэш (`0700`/`0600`, без исполнения PHP) и инвалидируется при изменении
+`config/*.php` или `.env`/`.env.local`; `LineFormatter` экранирует CR/LF и управляющие символы.
+Подробнее — в
 [`packages/console/README.md`](../../packages/console/README.md) и
 [`packages/application-bindings/README.md`](../../packages/application-bindings/README.md).

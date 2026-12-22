@@ -27,22 +27,29 @@ Russian documentation: [README.md](README.md) · [docs/index.md](docs/index.md).
   client with `addressFilter` IP pinning;
   WebSocket RFC 6455; QUIC v1 / TLS 1.3 / HTTP/3 / WebTransport-h3 / WebTransport over HTTP/2
   with hardened defaults (Retry, per-IP rate limit, connection limits, frame-level enforcement,
-  3× anti-amplification, SAN-only validation, HTTPS-only revocation fetcher, 0-RTT replay-cache
-  contract for multi-worker).
+  3× anti-amplification, SAN-only validation, HTTPS-only/global-unicast revocation fetcher with
+  all-A/AAAA validation and IP pinning, HTTP/3 accepts only authenticated 0-RTT early streams,
+  0-RTT replay-cache contract for multi-worker).
 - **Data** — connection pool, own PostgreSQL/MySQL/SQLite wire drivers (no PDO), MongoDB/ODM,
   RESP3 Redis client, PSR-6/PSR-16 cache, DataMapper ORM, migrations, queues
   (`InMemory`/`Redis`/`Database`) with workers/dead-letter, cron scheduler with distributed locks,
   local and S3/MinIO storage with SigV4 and signed URLs. Remote DB/Redis/MongoDB connections use
   verified TLS by default (loopback remains plaintext; explicit dev opt-out); Qdrant/Manticore/S3
-  require HTTPS by default. `ConfigCache`/`ReflectionCache`/OpenAPI caches use `0700`/`0600`,
-  `allowed_classes=false`/JSON, no PHP execution for reflection/OpenAPI, and `.env` freshness.
+  require HTTPS by default. `ConfigCache`/`ReflectionCache`/OpenAPI caches use `0700`/`0600`;
+  `ConfigCache` stores JSON (`format: 2`) and is never included/required as PHP (symlink/foreign
+  owner/broad permissions rejected, legacy PHP caches ignored/rebuild with `config:cache`);
+  `ReflectionCache`/OpenAPI use `allowed_classes=false`/JSON without PHP execution; all check
+  `.env`/config freshness.
 - **Auth & security** — Argon2id passwords, sessions/cookies/CSRF, session/JWT/API guards,
   Gate/policies (`renesans/auth-rbac`: `Renesans\Auth\Rbac\*`, BC alias `Renesans\Auth\Gate`),
   shared contracts (`renesans/auth-contracts`: `Renesans\Auth\Contracts\{UserInterface,AuthException,
   AuthorizationException}`, BC aliases), remember-me (atomic consume + tombstone reuse detection),
-  password reset/email verification (anti-enumeration dummy work), OAuth2 server/client (PAR,
+  password reset/email verification (anti-enumeration timing alignment: same `save()` +
+  one `deleteByTokenHash()` sequence for known/unknown users), OAuth2 server/client (PAR,
   device grant, DPoP, JAR/JARM), OIDC RP/provider (HTTPS-only issuer/endpoints,
-  `allowedEndpointHosts`), WebAuthn/passkeys (`renesans/auth-passkeys`, `Renesans\Auth\Passkeys\*`),
+  `allowedEndpointHosts`, non-redirecting/IP-pinning transport via
+  `NonRedirectingHttpClientInterface`/`EndpointAddressPolicy`, all `3xx` rejected, discovery-cache
+  revalidation), WebAuthn/passkeys (`renesans/auth-passkeys`, `Renesans\Auth\Passkeys\*`),
   TOTP/HOTP 2FA (secrets
   encrypted at rest via callbacks/AAD, fail-closed without `APP_KEY`), rate limiting
   (`Renesans\RateLimit\ClientIpRateLimitKeyResolver`), auth audit (`renesans/auth-audit`),
@@ -125,7 +132,14 @@ make lint
 make cs
 make docs-api
 php scripts/check-package-dependencies.php
+php scripts/check-code-hygiene.php
 ```
+
+`scripts/check-code-hygiene.php` scans `packages/*/src`: empty `catch` requires a justification
+comment, `@` suppression requires a comment on the same/previous line, language `eval()` is
+forbidden outside the explicit allowlist (`packages/orm/src/Internal/ProxyGenerator.php`), and
+`unserialize()` must limit `allowed_classes` (never `allowed_classes => true`). It runs in the CI
+`static-analysis` job.
 
 `renesans/testing` no longer requires PHPUnit at runtime; PHPUnit helpers live in
 `renesans/testing-phpunit` (`Renesans\Testing\PhpUnit\*`, BC aliases preserved). Integration
@@ -137,8 +151,8 @@ fallback. CI runs
 `composer validate --strict`, `deps:check`, `composer audit --locked`, `php -l`, PHPUnit + PCOV
 and `scripts/check-coverage.php --min-total=20 --min-critical=10` (critical packages: http, quic,
 jwt, auth, security), skeleton tests, PHPStan level 8 (currently excludes `packages/*/tests` —
-documented debt of ~1485 errors in ~400 files), API drift check, PHP-CS-Fixer whole-project
-dry-run, MkDocs `build --strict`, and `thresholds-check`. Benchmarks: `run-packages.php
+documented debt of ~1485 errors in ~400 files), code-hygiene check, API drift check, PHP-CS-Fixer
+whole-project dry-run, MkDocs `build --strict`, and `thresholds-check`. Benchmarks: `run-packages.php
 --only=...` writes partial `packages-<only>-latest.json` without overwriting the full report;
 `run-micro.php --self-test` checks even/odd median; QUIC quick uses 3 rounds vs 5 full;
 `quick_min_ops_per_sec` exists for `latest.json`/`servers-latest.json`; OpenSwoole may be skipped;
@@ -157,12 +171,17 @@ See [docs/en/testing.md](docs/en/testing.md) and CI workflow `.github/workflows/
   requires explicit `allowPlainPkce: true`.
 - **OIDC:** HTTPS-only issuer/endpoints; `http://` only for loopback with explicit
   `allowInsecureHttp: true` (dev); endpoint hosts must match the issuer host or be listed in
-  `allowedEndpointHosts`.
+  `allowedEndpointHosts`; the HTTP transport disables redirects, pins resolved addresses to global
+  unicast (loopback only with `allowInsecureHttp`), rejects arbitrary PSR-18 clients and all `3xx`
+  responses, and revalidates cached/injected metadata.
 - **Skeleton:** `SecurityHeadersMiddleware` is enabled and `/health`, `/health/live`,
   `/health/ready` are wired; `APP_KEY` (>=32 chars) is required for 2FA encryption; production
   defaults to `MAIL_MAILER=smtp` (never `log` for production).
 - **Namespaces/BC:** ServiceProviders, `ConsoleKernel`, commands and `about`/`route:list`/`make:*`
-  moved to `renesans/application-bindings` (`Renesans\Bindings\...`); Runtime adapters are
+  moved to `renesans/application-bindings` (`Renesans\Bindings\...`); old ServiceProvider FQCNs
+  remain BC aliases via `autoload.files` when `application-bindings` is installed (commands and
+  `ConsoleKernel` have no aliases), and `Renesans\Security\ClientIpRateLimitKeyResolver` remains a
+  BC alias of the `Renesans\RateLimit` class; Runtime adapters are
   `Renesans\Application\Runtime\*`; old auth SQL stores work as BC aliases when the matching
   `auth-storage-*` adapter is installed; old `Passkey*` names are BC aliases for
   `Renesans\Auth\Passkeys\*`. `Renesans\Auth\Gate` is a BC alias of `Renesans\Auth\Rbac\Gate` and

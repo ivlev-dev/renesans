@@ -109,9 +109,11 @@ Prometheus scraping and OTLP/HTTP export (`POST <endpoint>/v1/traces`) in stagin
   (`disable` only for loopback/Unix; explicit `sslmode=disable`/`allowInsecure=true` is a dev
   opt-out), Redis/MongoDB TLS enabled for remote hosts (`tls: false` dev opt-out). Qdrant/
   Manticore/S3 require HTTPS by default (`allowInsecureHttp: true` is explicit dev opt-in).
-- Caches/secrets: `ConfigCache`/`ReflectionCache`/OpenAPI cache use `0700`/`0600` (Reflection never
-  executes cache as PHP; ConfigCache invalidates on `.env` changes); `LineFormatter` escapes
-  CR/LF/control characters. `APP_KEY` (>=32 chars) is required for 2FA TOTP secret encryption.
+- Caches/secrets: `ConfigCache`/`ReflectionCache`/OpenAPI cache use `0700`/`0600`; `ConfigCache`
+  stores JSON (`format: 2`), is never included/executed as PHP, rejects symlinks/foreign owners/
+  broad permissions, ignores legacy PHP caches (rebuild with `config:cache`) and invalidates on
+  `.env` changes; Reflection never executes cache as PHP; `LineFormatter` escapes CR/LF/control
+  characters. `APP_KEY` (>=32 chars) is required for 2FA TOTP secret encryption.
 - Files: `LocalFilesystem` (atomic writes, symlink/root protection, signed URLs via `UrlSigner`) and
   `S3Filesystem` (S3/MinIO, SigV4, presigned GET up to 7 days, `UploadManager` limits/types/name
   sanitization). Issue `temporaryUrl()` for private buckets.
@@ -135,7 +137,8 @@ Prometheus scraping and OTLP/HTTP export (`POST <endpoint>/v1/traces`) in stagin
 - OAuth2: confidential clients for server-side apps; PKCE mandatory for public clients, **`S256` is
   the default and `plain` is rejected unless `allowPlainPkce: true`**; rotate refresh tokens with
   reuse detection; use Redis/SQL stores in production (`auth-storage-*` adapters). OIDC requires
-  HTTPS for issuer/endpoints and `allowedEndpointHosts` for non-issuer hosts.
+  HTTPS for issuer/endpoints, `allowedEndpointHosts` for non-issuer hosts, and a non-redirecting/
+  IP-pinning HTTP client (no `allowUnsafeRedirectingClient` in production).
 - 2FA/passkeys: `APP_KEY` >=32 chars for TOTP secret encryption at rest (fail-closed without it;
   re-run `AuthSchema` migration for `auth_remember_token_consumed`, old base64 secrets require
   re-enrollment); WebSocket Hub stays fail-closed (`allowAnonymous: false`); CORS never combines
@@ -147,15 +150,17 @@ Prometheus scraping and OTLP/HTTP export (`POST <endpoint>/v1/traces`) in stagin
   single worker).
 - Rate limiting on login/API via `RedisRateLimitStore` or `DatabaseRateLimitStore`
   (`renesans/auth-storage-rate-limit`); configure `trustedProxies` explicitly for rate limit,
-  access log and security headers; `ClientIpRateLimitKeyResolver` lives in `Renesans\RateLimit`.
+  access log and security headers; `ClientIpRateLimitKeyResolver` lives in `Renesans\RateLimit`
+  (old `Renesans\Security\ClientIpRateLimitKeyResolver` is a BC alias).
 - `SecurityHeadersMiddleware` with strict CSP/nonce, HSTS for HTTPS (not HTTP unless intentional),
   `TrustedProxies`/`ClientIpResolver`; CSRF protection on all state-changing requests.
 - TLS terminated at proxy/edge with HSTS; `reloadTlsCertificates()`/`SIGUSR1` for in-place reload.
 - Secrets from env/secret store, not repository; logs redact tokens/passwords (`Logger` masks known
   secret keys); monitor `/health/ready`, Prometheus metrics, traces and error logs.
 - CI: tests with coverage gate (`scripts/check-coverage.php --min-total=20 --min-critical=10`),
-  PHPStan level 8, whole-project PHP-CS-Fixer, API-drift check, MkDocs strict and benchmark
-  thresholds (`check-thresholds.php --quick`; HTTP client quick run uses `--h2c`).
+  PHPStan level 8, code-hygiene check (`scripts/check-code-hygiene.php`), whole-project
+  PHP-CS-Fixer, API-drift check, MkDocs strict and benchmark thresholds
+  (`check-thresholds.php --quick`; HTTP client quick run uses `--h2c`).
 - 2FA secrets: `APP_KEY` >=32 chars; existing databases re-run `AuthSchema` migration
   (`auth_remember_token_consumed`); `SwaggerUiHandler` pinned `swagger-ui-dist@5.36.0` with SRI.
 

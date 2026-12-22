@@ -224,9 +224,12 @@ sequenceDiagram
   предъявление помеченного selector возвращает `reused($userId)`, после чего `RememberMeManager`
   вызывает `deleteForUser($userId)` (отзыв всех токенов пользователя) и отвечает удаляющей cookie.
 - **PasswordResetManager / EmailVerificationManager** выпускают одноразовые токены (в хранилище
-  SHA-256), инвалидируют прежние токены пользователя, `consume` атомарен. Для неизвестного
-  пользователя выполняется та же dummy-работа (сохранение/удаление токена и аудит `failure`) и
-  возвращается тот же результат, чтобы не раскрывать существование аккаунта (anti-enumeration).
+  SHA-256), инвалидируют прежние токены пользователя, `consume` атомарен. Оба пути (известный и
+  неизвестный пользователь) выполняют одинаковую последовательность: генерация/hash токена,
+  `save()`, затем один `deleteByTokenHash()` — для неизвестного удаляется временный токен и
+  пишется аудит `failure`, для известного удаляется несовпадающий probe-hash (реальный токен
+  остаётся) и пишется аудит `success`; результат той же формы, чтобы не раскрывать существование
+  аккаунта по ответу/времени (anti-enumeration).
 - **RateLimitMiddleware** применяется до handler для login/API; ключ по умолчанию — `REMOTE_ADDR`,
   доверенные прокси задаются явно, `X-Forwarded-For` без доверия игнорируется.
 
@@ -326,6 +329,8 @@ Production-хранилища реализуют те же интерфейсы,
   fail-closed).
 - **Password reset и подтверждение email.** `PasswordResetManager` и `EmailVerificationManager`
   выпускают одноразовые токены (в хранилище SHA-256), инвалидируют прежние токены пользователя;
+  для известного и неизвестного пользователя выполняется одинаковая последовательность
+  `save()` + один `deleteByTokenHash()` (timing/anti-enumeration выравнивание);
   `consume`/`verify` атомарны в Redis (Lua) и SQL (CAS/транзакции), TTL настраивается опциями.
 - **API-токены.** `ApiTokenManager` выпускает `<prefix><selector>.<secret>`, plain-токен
   показывается один раз; `ApiTokenGuard` принимает `Authorization: Bearer` и `X-API-Key`, а
@@ -333,7 +338,8 @@ Production-хранилища реализуют те же интерфейсы,
 - **Rate limiting и CSRF.** `RateLimitMiddleware` стоит до auth/handler на login/API/2FA/passkeys,
   поддерживает `FixedWindow`/`SlidingWindow`/`TokenBucket`, `InMemory`/`Redis`/SQL-хранилища и
   `Renesans\RateLimit\ClientIpRateLimitKeyResolver` (доверенные прокси/`ClientIpResolver` из
-  `renesans/security`; пакет `security` не зависит от `rate-limit`); `CsrfMiddleware`
+  `renesans/security`; старый FQCN `Renesans\Security\ClientIpRateLimitKeyResolver` — BC-алиас;
+  пакет `security` не зависит от `rate-limit`); `CsrfMiddleware`
   проверяет `X-CSRF-Token`/`_token` на небезопасных методах, токен ротируется после входа.
 - **Security-заголовки и прокси.** `SecurityHeadersMiddleware` добавляет CSP с nonce,
   Permissions-Policy, HSTS (с учётом HTTPS за `TrustedProxies`), COOP/CORP и удаляет

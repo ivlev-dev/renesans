@@ -35,9 +35,11 @@ against timing attacks, and `PasswordPolicy::bcryptCompatible()` limits to 72 by
 Argon2id remains the default).
 
 Password reset and email verification are anti-enumeration: for an unknown user ID
-`PasswordResetManager::request()` / `EmailVerificationManager::request()` perform the same dummy
-token store work and return the same result shape (audited as failure). Tokens are one-time
-SHA-256 hashes; `consume` is atomic.
+`PasswordResetManager::request()` / `EmailVerificationManager::request()` perform the same
+token generation and store operation sequence (`save()` + exactly one `deleteByTokenHash()` — for
+an unknown user the transient token is removed, for a known user a non-matching probe hash is
+deleted while the real token remains) and return the same result shape (audited as failure).
+Tokens are one-time SHA-256 hashes; `consume` is atomic.
 
 ## AuthManager, guards and middleware
 
@@ -133,6 +135,15 @@ are revoked, not physically deleted.
   `http://` is allowed only for loopback hosts and only with explicit `allowInsecureHttp: true`
   (dev). Endpoint hosts must match the issuer host or be listed in `allowedEndpointHosts`
   (`OidcOptions`, `ProviderMetadata`, `OidcProviderOptions`, `DiscoveryClient`).
+  **Non-redirecting transport:** `renesans/oidc` requires `renesans/http-client`; `OidcClient`,
+  `DiscoveryClient`, `TokenClient` and `JwksFetcher` wrap `HttpClient` with
+  `followRedirects=false`/`maxRedirects=0` and the `EndpointAddressPolicy` address filter (global
+  unicast only; loopback only with `allowInsecureHttp`), reject arbitrary PSR-18 clients unless
+  they implement `NonRedirectingHttpClientInterface` or the explicit dev opt-in
+  `allowUnsafeRedirectingClient: true` is set, and reject every `3xx` response without following
+  `Location` or resending client secrets/codes/tokens. Cached or injected `ProviderMetadata` is
+  revalidated against the requested issuer and current options; mismatches invalidate the cache
+  entry and trigger fresh discovery.
 
 ### Rate limiting
 
@@ -140,7 +151,8 @@ are revoked, not physically deleted.
 `InMemoryRateLimitStore`, `RedisRateLimitStore` (atomic Lua), `DatabaseRateLimitStore`
 (`renesans/auth-storage-rate-limit`); returns `429` with `Retry-After` and `RateLimit-*` headers.
 Key resolvers include `Renesans\RateLimit\ClientIpRateLimitKeyResolver` (with trusted proxies;
-`renesans/security` no longer depends on rate-limit), `UserOrIpKeyResolver`, `CallableKeyResolver`.
+old `Renesans\Security\ClientIpRateLimitKeyResolver` remains a BC alias; `renesans/security` no
+longer depends on rate-limit), `UserOrIpKeyResolver`, `CallableKeyResolver`.
 
 ## Security headers and trusted proxies
 
@@ -193,17 +205,29 @@ CSRF on unsafe methods, HTTPS with HSTS on the edge, explicit trusted proxies.
   loopback/Unix sockets (`sslmode=disable`/`allowInsecure=true` are explicit dev opt-outs);
   Redis/MongoDB enable verified TLS for remote hosts by default (`tls: false` dev opt-out);
   Qdrant/Manticore/S3 require HTTPS by default (`allowInsecureHttp: true` explicit dev opt-in).
-- **Logs/caches:** `LineFormatter` escapes CR/LF and control characters; `ConfigCache`,
-  `ReflectionCache` and the OpenAPI cache use `0700`/`0600` (no unsafe `unserialize`/PHP execution
-  for reflection/OpenAPI).
+- **Logs/caches:** `LineFormatter` escapes CR/LF and control characters; `ConfigCache` is
+  a JSON data cache (`format: 2`, never included/required as PHP, symlink and foreign/group-readable
+  files rejected, old PHP caches ignored/rebuild), `ReflectionCache` and the OpenAPI cache use
+  `0700`/`0600` (no unsafe `unserialize`/PHP execution for reflection/OpenAPI).
 - **Swagger UI:** pinned to `swagger-ui-dist@5.36.0` with SRI (`integrity` +
   `crossorigin="anonymous"`).
 - **QUIC:** see [Russian QUIC guide](../guides/quic.md); `QuicServer` defaults to `requireRetry=true`,
   per-IP rate limit (100 pps/burst 200), `maxConnections=1024`, `maxConnectionsPerPeer=8`, callbacks
   after validation; server connections start `addressValidated=false` with 3× anti-amplification,
-  frame-level enforcement, HTTP/3 callbacks after ready; revocation/AIA fetcher is HTTPS-only/public
-  IP by default with SAN-only hostname validation; use `ServerTicketStore::forMultiWorker()`/
+  frame-level enforcement, HTTP/3 callbacks after ready (authenticated 0-RTT streams accepted via
+  `QuicConnection::isEarlyDataAuthenticated()`, pre-auth Initial/Handshake rejected);
+  revocation/AIA fetcher allows global unicast only (all A/AAAA validated, IP pinning; IPv4-mapped/
+  translated, NAT64, 6to4, Teredo, ULA/link-local/site-local/multicast and special IPv4 ranges
+  rejected) with SAN-only hostname validation; use `ServerTicketStore::forMultiWorker()`/
   `requireSharedReplayCache: true` for multi-worker 0-RTT.
+
+## Security review
+
+An internal security review closed **21/21** findings (19 initial plus follow-ups N-01/N-02) with
+regression tests, including QUIC `FetchUrlPolicy` IPv6/IPv4 special-purpose hardening, the OIDC
+non-redirecting/IP-pinning transport and discovery-cache revalidation, the JSON-only `ConfigCache`
+and password-reset/email-verification timing alignment. This is not a guarantee that no other
+vulnerabilities exist; report issues privately via [`SECURITY.md`](../../SECURITY.md).
 
 ## Limitations
 

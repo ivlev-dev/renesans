@@ -189,6 +189,16 @@ sequenceDiagram
   только при явном `allowInsecureHttp: true` (dev). Хосты endpoint-ов должны совпадать с хостом
   issuer либо входить в явный allowlist `allowedEndpointHosts` (`OidcOptions`, `ProviderMetadata`,
   `OidcProviderOptions`); иначе — ошибка discovery/конфигурации.
+- **HTTP-транспорт без редиректов:** `renesans/oidc` требует `renesans/http-client`;
+  `OidcClient`/`DiscoveryClient`/`TokenClient`/`JwksFetcher` оборачивают `HttpClient` с
+  `followRedirects=false`/`maxRedirects=0` и `addressFilter` (`EndpointAddressPolicy` — только
+  global unicast, loopback лишь при `allowInsecureHttp`), отклоняют произвольный PSR-18 клиент без
+  `NonRedirectingHttpClientInterface`/`allowUnsafeRedirectingClient: true` и любые ответы `3xx`
+  без перехода по `Location`/повторной отправки секретов или кодов.
+- **Перевалидация metadata:** cached/injected `ProviderMetadata` перепроверяется `DiscoveryClient`
+  под запрошенный `issuer` и текущие `allowedEndpointHosts`/`allowInsecureHttp`; при несовпадении
+  запись кеша удаляется и выполняется свежий discovery (`InMemoryDiscoveryCache`/
+  `RedisDiscoveryCache` также проверяют совпадение `issuer` ключу).
 
 ## OIDC Provider
 

@@ -56,14 +56,23 @@
     (нарушение → `PROTOCOL_VIOLATION` 0x0A до доставки); application callbacks для 0-RTT
     вызываются только после проверки ticket/replay-cache; 1-RTT application-фреймы до завершения
     handshake буферизуются (лимит 256 фреймов / 1 MiB). HTTP/3 `onRequest` вызывается только после
-    `isReady`/готовности соединения, `HANDSHAKE_DONE`/`NEW_TOKEN` принимаются только клиентом.
+    `isReady`/готовности соединения, при этом аутентифицированные 0-RTT STREAM/запросы принимаются
+    после проверки ticket/replay-cache (`QuicConnection::isEarlyDataAuthenticated()`); pre-auth
+    Initial/Handshake STREAM не доставляются. `HANDSHAKE_DONE`/`NEW_TOKEN` принимаются только
+    клиентом.
   - `CertificateValidator`: hostname по умолчанию сверяется **только по SAN** (CN fallback —
     только явный legacy `allowCommonNameFallback: true`); неподдерживаемые critical-расширения
     отклоняются; CRL/delta CRL/OCSP проверяются для leaf **и всех промежуточных CA** цепочки;
-    URL отзыва/AIA проходят `FetchUrlPolicy` (HTTPS-only и public IP по умолчанию, private/
-    loopback/metadata/mapped IP и `file`/`http` блокируются, `allowInsecureRevocationUrls: true`
-    — только dev opt-in; редиректы по умолчанию запрещены/перепроверяются, запросы rate-limit'ятся,
-    IP пиннится).
+    URL отзыва/AIA проходят `FetchUrlPolicy` (HTTPS-only и только global unicast по умолчанию:
+    special-purpose IPv4 ranges, включая `192.31.196.0/24`, `192.88.99.0/24`, `192.175.48.0/24`,
+    private/loopback/link-local/metadata/CGNAT/multicast, а также IPv6 вне `2000::/3` —
+    ULA/link-local/site-local/multicast, IPv4-mapped `::ffff:0:0/96`, IPv4-translated
+    `::ffff:0:0:0/96`, NAT64 `64:ff9b::/96` и `64:ff9b:1::/48`, 6to4 `2002::/16`, Teredo
+    `2001::/32`, ORCHID/ORCHIDv2, documentation `2001:db8::/32`/`3fff::/20`, AS112
+    `2620:4f:8000::/48`, SRv6 `5f00::/16`, и decimal/octal/hex формы IPv4 — блокируются;
+    проверяются все A/AAAA-ответы DNS и выполняется IP pinning; `file`/`http` и
+    private/loopback допускаются только явным dev opt-in `allowInsecureRevocationUrls: true`;
+    редиректы по умолчанию запрещены (`maxRedirects: 0`), запросы rate-limit'ятся).
   - 0-RTT replay-cache: `InMemoryEarlyDataReplayCache` подходит только для одного процесса
     (single-worker/тесты). В multi-worker деплое используйте
     `ServerTicketStore::forMultiWorker($sharedCache)` или
@@ -82,9 +91,12 @@
   Certificate/CertificateVerify.
 - 0-RTT — `early_data` extension, early keys, `ZeroRttPacket`, общий Application Data packet
   number space, ранние STREAM/DATAGRAM, учёт в congestion/pacer/loss recovery и переотправка
-  потерянного 0-RTT STREAM в 1-RTT, `isEarlyDataAccepted()`, `issueNewSessionTicket()`,
+  потерянного 0-RTT STREAM в 1-RTT, `isEarlyDataAccepted()`, `isEarlyDataAuthenticated()`
+  (сервер: ticket/replay-cache проверены и выведены early traffic keys), `issueNewSessionTicket()`,
   `resumptionTicket()`, `client(resumptionTicket: ...)`/`server(ticketStore: ...)`;
-  `ServerTicketStore::consumeEarlyData()` + `EarlyDataReplayCache`
+  HTTP/3 принимает аутентифицированные 0-RTT STREAM/запросы до завершения handshake (буферизует
+  потоки до SETTINGS и обрабатывает их без потери), а Initial/Handshake STREAM без аутентификации
+  по-прежнему отклоняет; `ServerTicketStore::consumeEarlyData()` + `EarlyDataReplayCache`
   (`InMemoryEarlyDataReplayCache`/`RedisEarlyDataReplayCache` callable adapter).
 - `CertificateValidator` — RFC 5280: `pathLenConstraint`, `keyUsage`/`extendedKeyUsage`,
   политики (`certificatePolicies`/`anyPolicy`/`policyMappings`/`policyConstraints`/

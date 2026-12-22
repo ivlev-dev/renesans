@@ -176,8 +176,14 @@ docker compose exec -T php ./vendor/bin/phpstan analyse --memory-limit=1G packag
   `InvalidArgumentException` (нужен явный список origins); при `allowCredentials` возвращается
   конкретный origin. OIDC требует HTTPS для issuer и всех endpoints, хосты endpoint'ов — хост
   issuer либо `allowedEndpointHosts`; `allowInsecureHttp` допускает HTTP только для loopback/dev.
-  WebSocket Hub по умолчанию fail-closed (`HubOptions::allowAnonymous = false`, `join()` без
-  authorizer отклоняется); `Origin` проверяется до `101`.
+  OIDC-клиент требует `renesans/http-client` и оборачивает `HttpClient` с
+  `followRedirects=false`/`maxRedirects=0` и IP-фильтром `EndpointAddressPolicy` (только global
+  unicast); произвольный PSR-18 клиент отклоняется без
+  `NonRedirectingHttpClientInterface`/dev-флага `allowUnsafeRedirectingClient`, все `3xx`
+  отклоняются, cached/injected metadata перевалидируется под issuer и текущие опции (при
+  несовпадении запись кеша удаляется). WebSocket Hub по умолчанию fail-closed
+  (`HubOptions::allowAnonymous = false`, `join()` без authorizer отклоняется); `Origin`
+  проверяется до `101`.
 - **JWT/OAuth2:** `exp` обязателен по умолчанию (`requireExpiration=true`), `alg` и `typ` пиннятся
   `JwtOptions` (`typ: null` отключает проверку `typ` только явно), `none`/несовпадение алгоритма
   отклоняются; минимальная длина HMAC-секрета (≥32/48/64 байт по алгоритму),
@@ -187,17 +193,21 @@ docker compose exec -T php ./vendor/bin/phpstan analyse --memory-limit=1G packag
 - **API-токены:** permissions хранятся как список; пустой список = deny-all; выпуск/отзыв
   токенов только из интерактивной сессии (не по API-токену/remember-me); permissions нового
   токена пересекаются с текущим.
-- **Пароли/2FA/remember-me/reset:** password reset и email verification для неизвестного
-  пользователя выполняют ту же dummy-работу и возвращают тот же результат (anti-enumeration);
+- **Пароли/2FA/remember-me/reset:** password reset и email verification выполняют одинаковую
+  последовательность `save()` + один `deleteByTokenHash()` для известного и неизвестного
+  пользователя (для неизвестного удаляется временный токен, для известного — несовпадающий
+  probe-hash) и возвращают результат той же формы (anti-enumeration по ответу и времени);
   TOTP-секреты шифруются at rest через `SecretCipher` callbacks с AAD (`userId` + поле),
   fail-closed без encrypter (`APP_KEY` ≥32 символов в skeleton), старые base64-секреты не
   читаются; remember-me атомарно расходует токен и пишет tombstone
   (`auth_remember_token_consumed`), при повторном selector отзывает токены пользователя;
   для существующих БД перезапустите `AuthSchema`/миграцию.
 - **Кэши и секреты:** `ConfigCache`/`ReflectionCache`/OpenAPI-кэш создают каталоги `0700`, файлы
-  `0600`; `ConfigCache` проверяет свежесть `.env`/`config/*.php` и использует
-  `allowed_classes=false`; `ReflectionCache` не исполняет кэш как PHP; OpenAPI-кэш — JSON без
-  исполнения кода; `Cache`/`FileStore`/`RedisStore` разрешают объекты только через явный allowlist.
+  `0600`; `ConfigCache` проверяет свежесть `.env`/`config/*.php`, хранит JSON (`format: 2`) без
+  `include`/`require`, отклоняет symlink/чужих владельцев/доступ group-others и использует
+  `allowed_classes=false` (старые PHP-кэши не исполняются и игнорируются); `ReflectionCache` не
+  исполняет кэш как PHP; OpenAPI-кэш — JSON без исполнения кода; `Cache`/`FileStore`/`RedisStore`
+  разрешают объекты только через явный allowlist.
   `LineFormatter` экранирует CR/LF и управляющие символы, чтобы значения из запроса не подделывали
   строки лога. `ValueNormalizer`/`Logger::interpolate()` маскируют чувствительные поля;
   `LogTransport` не пишет тело письма по умолчанию; `RedisOptions`/`MongoClientOptions`
@@ -216,16 +226,30 @@ docker compose exec -T php ./vendor/bin/phpstan analyse --memory-limit=1G packag
   с `addressValidated=false` и соблюдает 3× anti-amplification до валидации; frame types
   проверяются по encryption level (`PROTOCOL_VIOLATION`), application callbacks 0-RTT — только
   после проверки ticket/replay-cache, HTTP/3 `onRequest` — только после ready. Revocation/AIA
-  fetcher использует `FetchUrlPolicy` (HTTPS-only и public IP по умолчанию, private/http/file
-  только явным opt-in, редиректы запрещены/перепроверяются, rate-limit), SAN-only hostname
+  fetcher использует `FetchUrlPolicy` (HTTPS-only и только global unicast по умолчанию,
+  private/http/file — только явным opt-in, редиректы запрещены (`maxRedirects: 0`), rate-limit,
+  проверка всех A/AAAA и IP pinning; блокируются IPv4-mapped/translated, NAT64, 6to4, Teredo,
+  ULA/link-local/site-local/multicast и special IPv4 ranges), SAN-only hostname
   (`allowCommonNameFallback` — legacy opt-in), критические расширения отклоняются, отзыв
-  проверяется для leaf и промежуточных CA. Для 0-RTT в multi-worker используйте
+  проверяется для leaf и промежуточных CA. HTTP/3 принимает только аутентифицированные 0-RTT
+  потоки (`QuicConnection::isEarlyDataAuthenticated()`), pre-auth Initial/Handshake — нет. Для
+  0-RTT в multi-worker используйте
   `ServerTicketStore::forMultiWorker($sharedCache)`/`requireSharedReplayCache: true`.
 - **Rate limit:** корректный разбор `Forwarded`/`X-Forwarded-For` справа налево с trusted
   proxies и валидацией IP; `ClientIpRateLimitKeyResolver` находится в `Renesans\RateLimit`
-  (`renesans/security` больше от `rate-limit` не зависит); in-memory store с TTL/LRU; Redis
+  (старый FQCN `Renesans\Security\ClientIpRateLimitKeyResolver` сохранён как BC-алиас;
+  `renesans/security` больше от `rate-limit` не зависит); in-memory store с TTL/LRU; Redis
   `EVALSHA`+fallback.
 - **Swagger UI:** `SwaggerUiHandler` фиксирован на `swagger-ui-dist@5.36.0` и подключает CSS/JS с
   SRI (`integrity` + `crossorigin="anonymous"`), экранируя заголовок и URL спецификации.
 - **Логи и PII:** в production отключите `APP_DEBUG`, проверяйте `LogTransport`,
   `AccessLogMiddleware` (trusted proxies), audit log sink и маскирование.
+
+## Security-ревью
+
+По итогам внутреннего security-ревью закрыто **21/21** замечаний (19 первоначальных и два
+последующих N-01/N-02) с регрессионными тестами, включая ужесточение QUIC `FetchUrlPolicy`
+(IPv6/IPv4 special-purpose), OIDC non-redirecting/IP-pinning транспорта и перевалидации
+discovery-кеша, безопасного JSON-кэша конфигурации и timing-выравнивания password reset/email
+verification. Это не гарантирует отсутствие других уязвимостей; о проблемах сообщайте приватно
+через [`SECURITY.md`](../../SECURITY.md).

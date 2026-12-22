@@ -80,7 +80,9 @@ ORM, миграции, очереди, планировщик, полноцен�
   `StreamByteTransport`/`ServerConnectionByteTransport`, `WebTransportHttp2Settings`/
   `WebTransportInit`, `WebTransportCapsule` с WT_STREAM/RESET_STREAM/STOP_SENDING/DATAGRAM/
   flow-control capsules на одном extended CONNECT stream, `Http2WebTransportServer` поверх
-  `Connection`/event loop и хук `HttpServer::onWebTransport()`); 0-RTT с replay protection.
+  `Connection`/event loop и хук `HttpServer::onWebTransport()`); 0-RTT с replay protection,
+  включая приём аутентифицированных 0-RTT STREAM/запросов в HTTP/3
+  (`QuicConnection::isEarlyDataAuthenticated()`), pre-auth Initial/Handshake не доставляются.
   Ограничения WebTransport over HTTP/2: draft-16 не финальный RFC (коды ошибок 0xTBD
   отображены на 0x100..0x102); нет полного HTTP/2 priority scheduler (PRIORITY
   валидируется/сохраняется); при установленном `HttpServer::onWebTransport()` все h2-
@@ -148,12 +150,15 @@ ORM, миграции, очереди, планировщик, полноцен�
 - **Security-дефолты:** security headers/CSP/HSTS, доверенные прокси и корректный разбор
   `X-Forwarded-For`, защита от SSRF (webhooks, IP pinning), path traversal, XXE, CL/TE smuggling,
   CRLF/control-экранирование в логах; CORS fail-fast на wildcard+credentials, OIDC HTTPS-only
-  issuer/endpoints и `allowedEndpointHosts`, WebSocket Hub fail-closed (`allowAnonymous: false`),
+  issuer/endpoints и `allowedEndpointHosts`, non-redirecting/IP-pinning HTTP-транспорт
+  (`NonRedirectingHttpClientInterface`/`EndpointAddressPolicy`, все `3xx` отклоняются,
+  перевалидация discovery-кеша), WebSocket Hub fail-closed (`allowAnonymous: false`),
   webhooks с привязкой `webhookId` к HMAC/`v1=` и replay store; TLS по умолчанию для удалённых
   БД/Redis/MongoDB, HTTPS для Qdrant/Manticore/S3; QUIC hardening (Retry/rate-limit/лимиты
-  соединений/frame-level/anti-amplification/SAN-only); JWT pinned `alg`/`typ`; TOTP-секреты
-  шифруются at rest (fail-closed); remember-me tombstones; password reset/email verification
-  anti-enumeration; Swagger UI `5.36.0` с SRI.
+  соединений/frame-level/anti-amplification/SAN-only, `FetchUrlPolicy` — только global unicast
+  с проверкой всех A/AAAA и IP pinning); JWT pinned `alg`/`typ`; TOTP-секреты шифруются at rest
+  (fail-closed); remember-me tombstones; password reset/email verification anti-enumeration с
+  выровненной последовательностью операций хранилища; Swagger UI `5.36.0` с SRI.
 - **Секреты:** обязательные пароли сервисов в Docker Compose, `requirepass` для Redis, TLS по
   умолчанию для удалённых БД/Redis/MongoDB, HTTPS по умолчанию для Qdrant/Manticore/S3,
   маскирование секретов в логах и debug-выводе, экранирование CR/LF/control в `LineFormatter`,
@@ -375,7 +380,9 @@ request-id, tracing. Middleware может отклонить handshake обыч
   `renesans/application-bindings` (`Renesans\Bindings\<Domain>\*`, `ConsoleKernel` —
   `Renesans\Bindings\Console\ConsoleKernel`): `Cache`, `Logger`, `Migrations`, `Orm`, `Queue`,
   `Scheduler`, `Csrf`, `Events`, `Features`, `Filesystem`, `Mailer`, `Observability`, `RateLimit`,
-  `Security`, `Session`, `Webhooks`, `WebSocket`. Провайдеры ленивы, читают конфиг и не
+  `Security`, `Session`, `Webhooks`, `WebSocket`. Для всех перенесённых ServiceProvider'ов
+  сохранены BC-алиасы старых FQCN (`autoload.files` в `renesans/application-bindings`), команды и
+  `ConsoleKernel` алиасов не имеют. Провайдеры ленивы, читают конфиг и не
   перезаписывают явно зарегистрированные сервисы. Baseline слоёв в
   `scripts/check-package-dependencies.php` пуст: `application-bindings` — единственный
   интеграционный пакет, которому разрешено зависеть от `application`/`console`, а `redis` в 13
@@ -386,8 +393,10 @@ request-id, tracing. Middleware может отклонить handshake обыч
   `events.listeners/subscribers`. `Application` публикует `ApplicationBooting`,
   `ApplicationBooted`, `ApplicationShuttingDown`, `ApplicationShutdown`.
 - **Конфигурация:** `Config` (dot-нотация), `Env`/`Dotenv`; `ConfigCache` компилирует итоговый
-  конфиг в PHP-файл (`0700`/`0600`, атомарно, `allowed_classes=false`, отказ на замыканиях/ресурсах),
-  проверяет свежесть `config/*.php` и `.env`/`.env.local` (изменение env инвалидирует кэш).
+  конфиг в JSON-файл данных (`format: 2`, `0700`/`0600`, атомарно, `allowed_classes=false`, отказ
+  на замыканиях/ресурсах/объектах). Кэш никогда не подключается через `include`/`require`,
+  отклоняется при symlink/чужом владельце/широких правах, старые PHP-кэши игнорируются и требуют
+  пересборки; свежесть проверяется по `config/*.php` и `.env`/`.env.local`.
 - **Runtime:** [`renesans/runtime`](packages/runtime/README.md) — `WorkerInterface`, multi-worker
   через `SO_REUSEPORT`, рестарты с backoff, memory limit по RSS, graceful stop, rolling reload по
   `SIGHUP`, перезагрузка TLS по `SIGUSR1`; адаптеры `HttpServerWorker`/`TcpServerWorker` —
@@ -659,8 +668,9 @@ $value = $pool->getOrSet('expensive:key', fn () => compute(), ttl: 30); // singl
   base64/plaintext-секреты не читаются (нужен re-enrollment). В `skeleton` callbacks построены на
   `Encrypter` из `APP_KEY` (≥32 символа; без `APP_KEY` 2FA fail-closed).
 - **Password reset/email verification:** одноразовые токены (SHA-256), атомарный consume,
-  anti-enumeration — для неизвестного пользователя выполняется та же dummy-работа и возвращается
-  тот же результат.
+  anti-enumeration — известный и неизвестный пользователь проходят одинаковую последовательность
+  `save()` + один `deleteByTokenHash()` (для неизвестного удаляется временный токен, для
+  известного — несовпадающий probe-hash) и получают результат той же формы (timing-выравнивание).
 - **Remember-me:** атомарный consume с tombstone-таблицей `auth_remember_token_consumed`
   (Redis/in-memory — consumed-ключ) и reuse detection: повторный selector отзывает все токены
   пользователя; для существующих БД перезапустите миграцию/`AuthSchema`.
@@ -676,8 +686,9 @@ $value = $pool->getOrSet('expensive:key', fn () => compute(), ttl: 30); // singl
 `InMemoryRateLimitStore` (TTL/LRU-эвикция, O(1)-агрегация sliding window, лимит ключей),
 `RedisRateLimitStore` (`EVALSHA` + fallback, атомарные Lua), SQL-хранилище в `auth-storage`.
 Резолверы ключей: `ClientIpRateLimitKeyResolver` (`Renesans\RateLimit`, корректный разбор
-`X-Forwarded-For`/`Forwarded` справа налево с trusted proxies и валидацией IP;
-`renesans/security` от `rate-limit` развязан), `UserOrIpKeyResolver`, callable. Заголовки
+`X-Forwarded-For`/`Forwarded` справа налево с trusted proxies и валидацией IP; старый FQCN
+`Renesans\Security\ClientIpRateLimitKeyResolver` — BC-алиас; `renesans/security` от `rate-limit`
+развязан), `UserOrIpKeyResolver`, callable. Заголовки
 `RateLimit-*`, `Retry-After`, кастомный `onExceeded`.
 
 ### Заголовки, прокси и секреты
@@ -924,8 +935,10 @@ $value = $pool->getOrSet('expensive:key', fn () => compute(), ttl: 30); // singl
 | `make:controller`, `make:provider`, `make:middleware`, `make:test`, `make:request`, `make:command` | Генераторы со stub-шаблонами (`--force`, `--dry-run`, `--path`, `--namespace`) |
 | `serve` (skeleton) | Dev-сервер с inotify-перезапуском (`--no-watch`, `--prod`, `--watch=DIR`, `--address=HOST:PORT`) |
 
-`ConfigCache` компилирует `config/*.php` + `.env` в `storage/cache/config.php`, проверяет
-актуальность по SHA-256 и атомарно записывает; замыкания/ресурсы отклоняются с указанием ключа.
+`ConfigCache` компилирует `config/*.php` + `.env` в JSON-кэш (`storage/cache/config.php`,
+`format: 2`, без исполнения PHP), проверяет актуальность по SHA-256 и атомарно записывает;
+symlink/чужие права/владелец отклоняются, старые PHP-кэши игнорируются, замыкания/ресурсы/объекты
+отклоняются с указанием ключа.
 
 ## Каркас приложения (skeleton)
 
@@ -962,6 +975,7 @@ make analyse                                   # PHPStan level 8
 make lint                                      # php -l
 make cs / make cs-fix                          # PHP-CS-Fixer (PSR-12)
 make deps-check                                # зависимости пакетов
+php scripts/check-code-hygiene.php             # catch/@/eval/unserialize правила гигиены
 ```
 
 - Пакет `renesans/testing`: `TestClient`/`TestResponse` (in-process HTTP + middleware),
@@ -983,7 +997,9 @@ make deps-check                                # зависимости паке
   `php scripts/check-coverage.php --coverage=coverage.xml --min-total=20 --min-critical=10`
   (критичные пакеты `http`, `quic`, `jwt`, `auth`, `security`), затем skeleton; PHPStan level 8
   (текущее документированное исключение `packages/*/tests` — ~1485 ошибок в ~400 файлах), проверка
-  drift API reference (`generate-api-reference.php`), PHP-CS-Fixer `--dry-run` по всему проекту;
+  drift API reference (`generate-api-reference.php`), проверка гигиены кода
+  (`scripts/check-code-hygiene.php`: обоснование пустых `catch`/`@`, `eval` только по allowlist,
+  `unserialize` с `allowed_classes`), PHP-CS-Fixer `--dry-run` по всему проекту;
   job `docs` собирает MkDocs `build --strict`; job `thresholds-check` выполняет quick-прогоны всех
   групп (включая `run-http-client.php --h2c --quick`) и проверяет пороги `check-thresholds.php
   --quick`. В CI создаётся `.env` с `openssl rand -hex 32` для обязательных паролей.
@@ -991,6 +1007,11 @@ make deps-check                                # зависимости паке
 - `scripts/check-package-dependencies.php`: **baseline слоёв пуст** — `application-bindings`
   единственный интеграционный пакет с зависимостью от `application`/`console`; `redis` в 13
   пакетах через `suggest`; проверяются импорты `Renesans\...`, `ext-*`, циклы и allowlist.
+- `scripts/check-code-hygiene.php`: проверяет `packages/*/src` — пустой `catch` только с
+  комментарием-обоснованием, `@`-подавление только с комментарием на той же/предыдущей строке,
+  языковой `eval()` запрещён вне allowlist (`packages/orm/src/Internal/ProxyGenerator.php`),
+  `unserialize()` обязан указывать `allowed_classes` и не может разрешать
+  `allowed_classes => true`; выполняется шагом CI `static-analysis`.
 - `scripts/generate-api-reference.php`: 75 пакетов (74 с `src/`; `renesans/http` — метапакет) /
   актуальные публичные типы (BC-алиасы не дублируются как основные namespace);
   `php scripts/check-coverage.php` — coverage-гейт.
@@ -1039,7 +1060,8 @@ php benchmarks/bin/check-thresholds.php --quick
 - [ ] `SecurityHeadersMiddleware` включён (CSP, HSTS, COOP/CORP, X-Frame-Options и т.д.),
   `TrustedProxies` настроены, rate limiting на login/2FA/password-reset/API (SQL-адаптер
   `auth-storage-rate-limit`); JWT пиннит `alg`/`typ`; OIDC — HTTPS-only issuer/endpoints +
-  `allowedEndpointHosts`; 2FA — `APP_KEY` ≥32 символа; после обновления схемы перезапущена
+  `allowedEndpointHosts`, non-redirecting/IP-pinning клиент (без `allowUnsafeRedirectingClient`);
+  2FA — `APP_KEY` ≥32 символа; после обновления схемы перезапущена
   миграция `AuthSchema` (`auth_remember_token_consumed`); CORS без wildcard+credentials.
 - [ ] Healthchecks/readiness (`/health/live`, `/health/ready`) подключены к оркестратору;
   queue/scheduler-воркеры запущены под systemd/supervisor с graceful stop.
@@ -1082,7 +1104,7 @@ php benchmarks/bin/check-thresholds.php --quick
 - **WebSocket:** broadcast/presence в нескольких воркерах требуют shared store/bridge
   (Redis). SSE реализован в `renesans/http-core` (`Renesans\Http\Sse`), но история событий и
   heartbeat остаются на стороне приложения.
-- **QUIC/HTTP-3/WebTransport:** [`renesans/quic`](packages/quic/README.md) реализует QUIC v1 connection через UDP, TLS 1.3 1-RTT с ECDSA/Ed25519/RSA-PSS, KeyUpdate, PSK/session tickets, 0-RTT с replay protection, mTLS и опциональным `CertificateValidator` (trust store, цепочка, hostname только по SAN с legacy CN opt-in `allowCommonNameFallback`, критические расширения, pathLen/keyUsage/EKU/policies, name constraints DNS/IP/email/URI/DirName, политики anyPolicy/mappings/constraints, CRL/delta CRL, direct/delegated OCSP, OCSP POST/AIA-загрузка и TTL-кэш отзыва; отзыв leaf+промежуточных CA; `FetchUrlPolicy` HTTPS-only/public IP по умолчанию, private/file/http только явным opt-in, редиректы запрещены/перепроверяются, rate-limit), Retry, anti-amplification, loss detection/PTO, flow control, `RESET_STREAM_AT`, congestion window + pacing (`CongestionController`/`Pacer`), Retry TTL/peer-binding, Stateless Reset, метрики `QuicMetrics`, ротацию CID и `PATH_CHALLENGE`/migration; HTTP/3 с QPACK dynamic/Huffman, GOAWAY/cancel, server push, RFC 9218 priorities и per-stream priority scheduler в `QuicConnection` (control/ACK первыми, data по urgency 0..7, non-incremental раньше incremental, FIFO и round-robin для incremental, перестроение при смене приоритета, приоритетные ретрансмиссии, HTTP/3 control/QPACK streams с `u=0`), WebTransport-h3 draft-17 с flow-control/blocked capsules, DRAIN/CLOSE, reset propagation и буферизацией ранних потоков/датаграмм, а также WebTransport over HTTP/2 по draft-ietf-webtrans-http2-16 (`Http2WebTransportAdapter` + общий `Http2Connection`/`Renesans\Http2\Connection\*`, `StreamByteTransport`/`ServerConnectionByteTransport`, `WebTransportHttp2Settings`/`WebTransportInit`, `WebTransportCapsule` и логические WT-потоки в capsules на одном extended CONNECT stream, `Http2WebTransportServer` поверх `Connection`/event loop и `HttpServer::onWebTransport()`). Security defaults: `QuicServer` — `requireRetry=true`, per-IP rate-limit 100 pps/burst 200, `maxConnections=1024`, `maxConnectionsPerPeer=8`, callbacks после валидации; `QuicConnection` — `addressValidated=false` до валидации, 3× anti-amplification, frame-level enforcement по encryption level, application callbacks 0-RTT/1-RTT только после handshake/валидации, HTTP/3 `onRequest` после ready; 0-RTT в multi-worker — `ServerTicketStore::forMultiWorker()`/`requireSharedReplayCache: true` (in-memory cache только single-worker). Ограничения: draft-16 не финальный RFC, коды ошибок `WT_ERROR`/`WT_STREAM_STATE_ERROR`/`WT_FLOW_CONTROL_ERROR` выбраны как 0x100..0x102; нет полного HTTP/2 priority scheduler (PRIORITY валидируется/сохраняется); при `onWebTransport()` h2-соединения HttpServer полностью уходят в обработчик (обычные PSR HTTP/2 одновременно не обслуживаются); mid-connection обновления стандартных SETTINGS не пересоздают FrameParser/HPACK decoder. Не реализованы готовый сетевой адаптер распределённого 0-RTT replay-кэша (есть callable Redis adapter), OCSP nonce, per-CID reset-токены/rate-limit. Прикладной транспорт по-прежнему TCP/TLS HTTP/1.1 и HTTP/2.
+- **QUIC/HTTP-3/WebTransport:** [`renesans/quic`](packages/quic/README.md) реализует QUIC v1 connection через UDP, TLS 1.3 1-RTT с ECDSA/Ed25519/RSA-PSS, KeyUpdate, PSK/session tickets, 0-RTT с replay protection, mTLS и опциональным `CertificateValidator` (trust store, цепочка, hostname только по SAN с legacy CN opt-in `allowCommonNameFallback`, критические расширения, pathLen/keyUsage/EKU/policies, name constraints DNS/IP/email/URI/DirName, политики anyPolicy/mappings/constraints, CRL/delta CRL, direct/delegated OCSP, OCSP POST/AIA-загрузка и TTL-кэш отзыва; отзыв leaf+промежуточных CA; `FetchUrlPolicy` HTTPS-only и только global unicast по умолчанию — блокируются IPv4-mapped/translated, NAT64, 6to4, Teredo, ULA/link-local/site-local/multicast и special IPv4 ranges, проверяются все A/AAAA и IP pinning; private/file/http только явным opt-in, редиректы запрещены (`maxRedirects: 0`), rate-limit), Retry, anti-amplification, loss detection/PTO, flow control, `RESET_STREAM_AT`, congestion window + pacing (`CongestionController`/`Pacer`), Retry TTL/peer-binding, Stateless Reset, метрики `QuicMetrics`, ротацию CID и `PATH_CHALLENGE`/migration; HTTP/3 с QPACK dynamic/Huffman, GOAWAY/cancel, server push, RFC 9218 priorities и per-stream priority scheduler в `QuicConnection` (control/ACK первыми, data по urgency 0..7, non-incremental раньше incremental, FIFO и round-robin для incremental, перестроение при смене приоритета, приоритетные ретрансмиссии, HTTP/3 control/QPACK streams с `u=0`), WebTransport-h3 draft-17 с flow-control/blocked capsules, DRAIN/CLOSE, reset propagation и буферизацией ранних потоков/датаграмм, а также WebTransport over HTTP/2 по draft-ietf-webtrans-http2-16 (`Http2WebTransportAdapter` + общий `Http2Connection`/`Renesans\Http2\Connection\*`, `StreamByteTransport`/`ServerConnectionByteTransport`, `WebTransportHttp2Settings`/`WebTransportInit`, `WebTransportCapsule` и логические WT-потоки в capsules на одном extended CONNECT stream, `Http2WebTransportServer` поверх `Connection`/event loop и `HttpServer::onWebTransport()`). Security defaults: `QuicServer` — `requireRetry=true`, per-IP rate-limit 100 pps/burst 200, `maxConnections=1024`, `maxConnectionsPerPeer=8`, callbacks после валидации; `QuicConnection` — `addressValidated=false` до валидации, 3× anti-amplification, frame-level enforcement по encryption level, application callbacks 0-RTT/1-RTT только после handshake/валидации, HTTP/3 `onRequest` после ready (аутентифицированные 0-RTT STREAM/запросы принимаются после проверки ticket/replay-cache через `isEarlyDataAuthenticated()`, pre-auth Initial/Handshake не доставляются); 0-RTT в multi-worker — `ServerTicketStore::forMultiWorker()`/`requireSharedReplayCache: true` (in-memory cache только single-worker). Ограничения: draft-16 не финальный RFC, коды ошибок `WT_ERROR`/`WT_STREAM_STATE_ERROR`/`WT_FLOW_CONTROL_ERROR` выбраны как 0x100..0x102; нет полного HTTP/2 priority scheduler (PRIORITY валидируется/сохраняется); при `onWebTransport()` h2-соединения HttpServer полностью уходят в обработчик (обычные PSR HTTP/2 одновременно не обслуживаются); mid-connection обновления стандартных SETTINGS не пересоздают FrameParser/HPACK decoder. Не реализованы готовый сетевой адаптер распределённого 0-RTT replay-кэша (есть callable Redis adapter), OCSP nonce, per-CID reset-токены/rate-limit. Прикладной транспорт по-прежнему TCP/TLS HTTP/1.1 и HTTP/2.
 - **Экосистема:** нет GraphQL/gRPC, multi-tenancy, платежей/SMS/push, админ-панели, встроенной
   обработки изображений; есть HTTP-клиенты Qdrant/Manticore без индексатора.
 - **Пакетные границы:** baseline слоёв `scripts/check-package-dependencies.php` пуст;
@@ -1094,9 +1116,12 @@ php benchmarks/bin/check-thresholds.php --quick
   `HttpServer` 1169→290, DI `Container` 1920→551, `HttpKernel` 1190→185, `EntityManager`
   2349→1108, `UnitOfWork` 1935→708, `AppServiceProvider` 700→163, `S3Filesystem` 1107→377,
   `Denormalizer` 1168→47, `SchemaGenerator` 1657→128, `MetadataFactory` 1470→807,
-  `XmlMappingLoader` 958→119) и длинные методы (`buildOperation` 365→95, `validate` 232→44,
-  `ResponseSerializer::send` 217→110, `PacketCipher::open` 232→77, `EventLoop::tick` 257→82)
-  сохраняют публичный API; общий HTTP/2 connection-слой вынесен в `Renesans\Http2\Connection\*`.
+  `XmlMappingLoader` 958→119, `RateLimitServiceProvider` 1470→31,
+  `ObservabilityServiceProvider` 1335→36, `MailerServiceProvider` 1156→72,
+  `FeaturesServiceProvider` 705→59) и длинные методы (`buildOperation` 365→95, `validate` 232→44,
+  `ResponseSerializer::send` 217→110, `PacketCipher::open` 232→77, `EventLoop::tick` 257→82;
+  дополнительно декомпозированы 15 методов >150 строк/CC ≥ 40) сохраняют публичный API; общий
+  HTTP/2 connection-слой вынесен в `Renesans\Http2\Connection\*`.
 
 ## Пакеты
 
@@ -1130,7 +1155,7 @@ path-репозитории, поэтому в монорепо они дост�
 ├── docs/                    # MkDocs: guides, architecture, reference, en, API Reference
 ├── packages/                # 75 пакетов: README, composer.json, src (кроме http), tests
 ├── benchmarks/              # бенчмарки, пороги, Docker-стенд
-├── scripts/                 # generate-api-reference.php, check-package-dependencies.php, check-coverage.php
+├── scripts/                 # generate-api-reference.php, check-package-dependencies.php, check-coverage.php, check-code-hygiene.php
 ├── skeleton/                # эталонное приложение (auth API, health, миграции, CLI, тесты)
 ├── tests/                   # корневые интеграционные тесты окружения/HTTP/HTTP2
 ├── phpstan.neon             # PHPStan level 8

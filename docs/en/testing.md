@@ -47,10 +47,28 @@ CI (`.github/workflows/ci.yml`) runs `composer validate --strict` for root, skel
 and benchmarks, `scripts/check-package-dependencies.php` (`deps:check`, empty layer baseline),
 `composer audit --locked`, `php -l`, PHPUnit with PCOV coverage + `scripts/check-coverage.php
 --min-total=20 --min-critical=10` (critical packages: http, quic, jwt, auth, security), skeleton
-tests, PHPStan level 8, API-reference drift check (`generate-api-reference.php` must leave
-`docs/reference/api` unchanged), whole-project PHP-CS-Fixer dry-run, MkDocs `build --strict`, and
-quick benchmark threshold checks (`run-http-client.php --h2c --quick` plus
-`check-thresholds.php --quick`).
+tests, PHPStan level 8, code-hygiene check (`scripts/check-code-hygiene.php`), API-reference drift check
+(`generate-api-reference.php` must leave `docs/reference/api` unchanged), whole-project PHP-CS-Fixer
+dry-run, MkDocs `build --strict`, and quick benchmark threshold checks
+(`run-http-client.php --h2c --quick` plus `check-thresholds.php --quick`).
+
+## Code hygiene
+
+```bash
+php scripts/check-code-hygiene.php
+```
+
+The script scans `packages/*/src` (exit code 0 = clean, 1 = violations) and enforces:
+
+- an empty `catch` requires a justification comment (meaningful text of at least 8 characters
+  inside the block or on the line above);
+- `@` error suppression requires a justification comment on the same or previous line;
+- language `eval()` is forbidden except for the explicit narrow allowlist
+  (`packages/orm/src/Internal/ProxyGenerator.php` for ORM proxy generation);
+- `unserialize()` must pass `allowed_classes` and must never use `allowed_classes => true`.
+
+CI runs this check in the `static-analysis` job after PHPStan. It complements, but does not
+replace, code review and static analysis.
 
 ## Testing HTTP handlers without sockets
 

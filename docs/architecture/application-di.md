@@ -128,6 +128,11 @@ ServiceProvider'ы живут в [`renesans/application-bindings`](../../package
 объектами/сервисами DI и не перезаписывают явно зарегистрированные сервисы. Доменные пакеты
 поставляют только предметные классы/интерфейсы; консольные команды (`about`, `route:list`,
 `make:*`, `migrate*`, `queue:*`, `schedule:*`) также поставляются `application-bindings`.
+Крупные провайдеры (`RateLimitServiceProvider`, `ObservabilityServiceProvider`,
+`MailerServiceProvider`, `FeaturesServiceProvider`) декомпозированы на внутренние билдеры/
+регистраторы/фабрики (`Internal\*`), публичные FQCN и контракты сохранены. Для всех перенесённых
+ServiceProvider'ов в `application-bindings` сохранены BC-алиасы старых FQCN (`autoload.files`);
+команды и `ConsoleKernel` алиасов не имеют.
 - `Renesans\Bindings\Observability\ObservabilityServiceProvider` умеет оборачивать
   БД/очереди/HTTP-клиент/Redis декораторами инструментации (`observability.instrumentation.*`),
   которые пишут метрики/спаны, не меняя протоколы и не логируя ключи/значения.
@@ -141,6 +146,8 @@ ServiceProvider'ы живут в [`renesans/application-bindings`](../../package
 - Дисциплина слоёв: baseline `scripts/check-package-dependencies.php` пуст, единственный
   интеграционный слой — `renesans/application-bindings`; доменные пакеты не должны получать
   зависимости от `application`/`console`. `ClientIpRateLimitKeyResolver` перенесён в
-  `Renesans\RateLimit\ClientIpRateLimitKeyResolver`; адаптеры Runtime —
+  `Renesans\RateLimit\ClientIpRateLimitKeyResolver` (BC-алиас старого FQCN
+  `Renesans\Security\ClientIpRateLimitKeyResolver` сохранён в `renesans/rate-limit`); адаптеры
+  Runtime —
   `Renesans\Application\Runtime\HttpServerWorker`/`TcpServerWorker`; `Runtime` принимает
   `WorkerInterface` или callable `$workerAdapter` (4-й аргумент конструктора).

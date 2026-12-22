@@ -121,10 +121,17 @@ Baseline слоёв пуст: единственный интеграционн�
 php scripts/generate-api-reference.php      # или make docs-api; CI проверяет отсутствие drift
 php scripts/check-coverage.php --coverage=coverage.xml --min-total=20 --min-critical=10
 php scripts/check-package-dependencies.php
+php scripts/check-code-hygiene.php          # пустой catch/@ с обоснованием, eval allowlist, unserialize
 ```
 
+`scripts/check-code-hygiene.php` проверяет `packages/*/src`: пустой `catch` только с
+комментарием-обоснованием, `@`-подавление только с комментарием на той же/предыдущей строке,
+языковой `eval()` запрещён вне allowlist (`packages/orm/src/Internal/ProxyGenerator.php`),
+`unserialize()` обязан указывать `allowed_classes` и не может использовать
+`allowed_classes => true`; возвращает `0` при отсутствии нарушений и `1` при их наличии.
+
 CI `docs` собирает MkDocs в strict-режиме (`mkdocs build --strict --config-file docs/mkdocs.yml`),
-`static-analysis` запускает PHPStan level 8 (без `packages/*/tests`), API-drift и PHP-CS-Fixer
+`static-analysis` запускает PHPStan level 8 (без `packages/*/tests`), проверку гигиены кода, API-drift и PHP-CS-Fixer
 для всего проекта, `tests` — PHPUnit + coverage-гейт + skeleton-тесты.
 
 ## Бенчмарки и пороги

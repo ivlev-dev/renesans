@@ -348,8 +348,8 @@ MIME-заголовки и логи `LogTransport`.
   необходимости;
 - OAuth2 — confidential-клиенты, PKCE для public (`S256` по умолчанию, `plain` только явно),
   ротация refresh-токенов, SQL/Redis-хранилища, при необходимости device grant/PAR/DPoP/JAR/JARM;
-  OIDC — HTTPS-only issuer/endpoints и `allowedEndpointHosts` (см.
-  [OAuth2/OIDC](../guides/oauth2-oidc.md));
+  OIDC — HTTPS-only issuer/endpoints, `allowedEndpointHosts` и non-redirecting/IP-pinning клиент
+  (без `allowUnsafeRedirectingClient`; см. [OAuth2/OIDC](../guides/oauth2-oidc.md));
 - rate limiting на login/API через `RedisRateLimitStore` или `DatabaseRateLimitStore` (SQL-адаптер
   `renesans/auth-storage-rate-limit`);
 - Redis/БД для сессий, кэша, auth-хранилищ (`auth-storage-*`), очередей и блокировок
@@ -364,8 +364,10 @@ MIME-заголовки и логи `LogTransport`.
   safe PSR-18 клиент (`SafeWebhookHttpClientInterface`/`HttpClient`), ротация секретов, replay store,
   мониторинг DLQ; `allowLegacySignatures`/`allowUnsafeRedirectingClient` — только временно/dev;
 - кэши `ConfigCache`/`ReflectionCache`/OpenAPI — `0700`/`0600` на хосте/volume, без общего
-  доступа; `SwaggerUiHandler` использует зафиксированный `swagger-ui-dist@5.36.0` с SRI;
-  Qdrant/Manticore/S3 — HTTPS (без `allowInsecureHttp`);
+  доступа; `ConfigCache` хранит JSON (`format: 2`), не исполняет кэш как PHP, отклоняет symlink и
+  игнорирует старые PHP-кэши (пересоберите `config:cache`); `SwaggerUiHandler` использует
+  зафиксированный `swagger-ui-dist@5.36.0` с SRI; Qdrant/Manticore/S3 — HTTPS (без
+  `allowInsecureHttp`);
 - `SecurityHeadersMiddleware` (CSP/nonce, HSTS, Permissions-Policy), `TrustedProxies`/`ClientIpResolver`
   и корректные `trustedProxies` для rate-limit/access log; CSRF на изменяющих запросах;
 - почта через SMTP с TLS/AUTH и DKIM, секреты — из `EnvSecrets`/`JsonFileSecrets`, не из репозитория;
@@ -375,7 +377,8 @@ MIME-заголовки и логи `LogTransport`.
   и SAN-only проверкой;
 - миграции применяются до старта новой версии, проверка `/health/live` и `/health/ready`;
 - зависимости и образы обновляются регулярно: `composer audit` в CI, Dependabot (`.github/dependabot.yml`)
-  для Composer, GitHub Actions и Docker-образов;
+  для Composer, GitHub Actions и Docker-образов; CI также выполняет `scripts/check-code-hygiene.php`
+  (обоснованные `catch`/`@`, `eval` только по allowlist, `unserialize` с `allowed_classes`);
 - мониторинг RSS воркеров (`memoryLimitMb`), метрик Prometheus, трейсинга/OTLP и логов ошибок;
 - тесты приложения через `renesans/testing` без сети; пороги бенчмарков (`thresholds.json`,
   `check-thresholds.php`) проверяются в CI job `thresholds-check` на свежих quick-отчётах.

@@ -32,7 +32,9 @@ WebDAV, dev-супервизор и production process manager.
   ACK, DATAGRAM, Version Negotiation, Retry, anti-amplification, PTO, flow control,
   RESET_STREAM/STOP_SENDING, `RESET_STREAM_AT`, loss detection/PTO, congestion window + pacing,
   CID rotation, PATH_CHALLENGE и миграция), TLS 1.3 1-RTT (X25519, ECDSA/Ed25519/RSA-PSS,
-  KeyUpdate, PSK/session tickets, 0-RTT с replay protection, mTLS, опциональный
+  KeyUpdate, PSK/session tickets, 0-RTT с replay protection (HTTP/3 принимает аутентифицированные
+  0-RTT STREAM/запросы через `isEarlyDataAuthenticated()`, pre-auth Initial/Handshake — нет), mTLS,
+  опциональный
   `CertificateValidator` с pathLen/keyUsage/EKU/policies, name constraints DNS/IP/email/URI/
   DirName, политики anyPolicy/mappings/constraints, CRL/delta CRL, direct/delegated OCSP,
   OCSP POST/AIA-загрузкой и TTL-кэшем отзыва), HTTP/3 (SETTINGS, HEADERS/DATA, QPACK
@@ -222,36 +224,51 @@ $app = new Application(__DIR__, new Config([
   `renesans/http` — метапакет совместимости, `auth-contracts`/`auth-rbac` выделены из `auth`
   (BC-алиасы сохранены); ServiceProvider'ы, `ConsoleKernel` и прикладные команды
   перенесены в `renesans/application-bindings` (`Renesans\Bindings\<Domain>`), baseline слоёв
-  в `scripts/check-package-dependencies.php` пуст. `ClientIpRateLimitKeyResolver` теперь
-  `Renesans\RateLimit\ClientIpRateLimitKeyResolver`, адаптеры Runtime —
+  в `scripts/check-package-dependencies.php` пуст. Для всех перенесённых ServiceProvider'ов
+  сохранены BC-алиасы старых FQCN (`autoload.files` в `application-bindings`; команды и
+  `ConsoleKernel` алиасов не имеют). `ClientIpRateLimitKeyResolver` теперь
+  `Renesans\RateLimit\ClientIpRateLimitKeyResolver` (старый FQCN
+  `Renesans\Security\ClientIpRateLimitKeyResolver` — BC-алиас), адаптеры Runtime —
   `Renesans\Application\Runtime\{HttpServerWorker,TcpServerWorker}`; SQL-хранилища auth
   разнесены по `auth-storage-*` с BC-алиасами старых FQCN; `testing` не требует PHPUnit в runtime
   (`testing-phpunit`), `console`/`application` — без обязательного `ext-pcntl`.
 - **QUIC/HTTP-3/WebTransport:** `QuicServer` по умолчанию `requireRetry=true`, per-IP rate-limit
   100 pps/burst 200, `maxConnections=1024`, `maxConnectionsPerPeer=8`, callbacks после валидации;
   frame-level enforcement по encryption level, 3× anti-amplification до `addressValidated`,
-  HTTP/3 `onRequest` после ready; `FetchUrlPolicy` для revocation/AIA — HTTPS-only/public IP по
-  умолчанию, private/file/http только явным opt-in, редиректы/rate-limit; SAN-only hostname
-  (`allowCommonNameFallback` legacy opt-in), critical extensions, отзыв leaf+intermediates; для
-  0-RTT в multi-worker — `ServerTicketStore::forMultiWorker()`/`requireSharedReplayCache`.
+  HTTP/3 `onRequest` после ready (аутентифицированные 0-RTT потоки принимаются, pre-auth
+  Initial/Handshake не доставляются); `FetchUrlPolicy` для revocation/AIA — HTTPS-only и только
+  global unicast по умолчанию (IPv4 special-purpose ranges, IPv6 вне `2000::/3`, IPv4-mapped/
+  translated, NAT64, 6to4, Teredo, ULA/link-local/site-local/multicast блокируются; проверяются
+  все A/AAAA и IP pinning), private/file/http только явным opt-in, редиректы (`maxRedirects: 0`)
+  и rate-limit; SAN-only hostname (`allowCommonNameFallback` legacy opt-in), critical extensions,
+  отзыв leaf+intermediates; для 0-RTT в multi-worker —
+  `ServerTicketStore::forMultiWorker()`/`requireSharedReplayCache`.
 - **Web/auth:** CORS `allowedOrigins=['*']` + `allowCredentials=true` → `InvalidArgumentException`;
-  OIDC HTTPS-only issuer/endpoints (`allowedEndpointHosts`, `allowInsecureHttp` только loopback/dev);
+  OIDC HTTPS-only issuer/endpoints (`allowedEndpointHosts`, `allowInsecureHttp` только loopback/dev),
+  non-redirecting HTTP-транспорт с IP-фильтром `EndpointAddressPolicy` (только global unicast),
+  отклонение произвольных PSR-18 клиентов без `NonRedirectingHttpClientInterface`/
+  `allowUnsafeRedirectingClient` и всех `3xx`, перевалидация cached/injected discovery metadata;
   WebSocket Hub fail-closed (`allowAnonymous: false`); webhooks привязывают `webhookId` к HMAC-подписи,
   требуют replay-store/safe PSR-18 клиент/`HttpClient` с pinning (`SafeWebhookHttpClientInterface`,
   `allowLegacySignatures`/`allowUnsafeRedirectingClient` только opt-in), редиректы/`3xx` отклоняются;
-  JWT пиннит `alg`/`typ`; password reset/email verification anti-enumeration dummy-работой;
+  JWT пиннит `alg`/`typ`; password reset/email verification anti-enumeration: одинаковая
+  последовательность `save()` + один `deleteByTokenHash()` для известного и неизвестного
+  пользователя;
   TOTP-секреты шифруются callbacks/AAD (fail-closed, старые base64 не читаются, `APP_KEY` ≥32
   символа в skeleton); remember-me атомарный consume + tombstones (`auth_remember_token_consumed`,
   для существующих БД перезапустите `AuthSchema`/миграцию).
 - **Хранилища/утилиты:** PostgreSQL/MySQL/Redis/MongoDB включают TLS с проверкой для удалённых
   хостов (plaintext только loopback/явный `sslmode=disable`/`allowInsecure`/`tls=false`);
   Qdrant/Manticore/S3 — HTTPS по умолчанию; `ConfigCache`/`ReflectionCache`/OpenAPI-кэш —
-  `0700`/`0600` (ConfigCache инвалидируется по `.env`, ReflectionCache не исполняет PHP, OpenAPI
-  кэширует JSON); `LineFormatter` экранирует CR/LF/control; `SwaggerUiHandler` фиксирован на
-  `swagger-ui-dist@5.36.0` с SRI.
+  `0700`/`0600`; `ConfigCache` хранит JSON (`format: 2`, без `include`/`require`, проверка
+  владельца/прав/symlink, старые PHP-кэши игнорируются) и инвалидируется по `.env`/конфигам,
+  ReflectionCache не исполняет PHP, OpenAPI кэширует JSON; `LineFormatter` экранирует
+  CR/LF/control; `SwaggerUiHandler` фиксирован на `swagger-ui-dist@5.36.0` с SRI.
 - **Тесты/CI/бенчмарки:** `ServiceAvailability` + `RENESANS_TEST_REQUIRE_SERVICES`/
   `RENESANS_TEST_SKIP_SERVICES`/`RENESANS_REQUIRE_EXTENSIONS`/`CI=true`; CI запускает h2c-бенчмарк
-  клиента, PHP-CS-Fixer по всему проекту, API-drift, MkDocs strict и coverage-гейт
+  клиента, проверку гигиены кода (`scripts/check-code-hygiene.php`: обоснованные пустые `catch`/
+  `@`, `eval` только по allowlist, `unserialize` с `allowed_classes`), PHP-CS-Fixer по всему
+  проекту, API-drift, MkDocs strict и coverage-гейт
   `scripts/check-coverage.php --min-total=20 --min-critical=10`; `run-packages.php --only=...`
   пишет частичный отчёт, `run-micro.php --self-test` проверяет медиану (чётные/нечётные раунды).
 - **English docs** поддерживаются с частичным паритетом (ключевые auth/cache/console/queue/

@@ -51,6 +51,27 @@ docker compose exec -T php ./vendor/bin/phpstan analyse --memory-limit=1G packag
 после `php scripts/generate-api-reference.php` каталог `docs/reference/api` должен оставаться
 неизменённым (достаточно `git status --porcelain -- docs/reference/api`).
 
+## Гигиена кода
+
+```bash
+php scripts/check-code-hygiene.php
+```
+
+Скрипт проверяет `packages/*/src` (код 0 — нарушений нет, 1 — найдены нарушения) по правилам:
+
+- пустой `catch` допустим только с комментарием-обоснованием (смысловой текст не короче 8
+  символов внутри блока или строкой выше);
+- подавление ошибок через `@` допустимо только с комментарием-обоснованием на той же или
+  предыдущей строке;
+- языковой `eval()` запрещён, кроме явного узкого allowlist
+  (`packages/orm/src/Internal/ProxyGenerator.php` — генерация proxy-классов ORM);
+- `unserialize()` обязан указывать `allowed_classes` и не может использовать
+  `allowed_classes => true`.
+
+Шаг «Проверить гигиену кода» выполняется в CI job `static-analysis` после PHPStan. Это не
+замена ревью/статическому анализу, а защита от необоснованных подавлений и небезопасной
+десериализации.
+
 ## Тестирование HTTP-обработчиков
 
 `renesans/http-message` предоставляет PSR-7 `ServerRequest`/`Response`, поэтому handler, middleware,
@@ -263,8 +284,10 @@ php benchmarks/bin/check-thresholds.php --quick
   (критичные пакеты: `http`, `quic`, `jwt`, `auth`, `security` — минимум 10% строк каждый), затем
   PHPUnit `-c skeleton/phpunit.xml`;
 - `static-analysis` — PHPStan level 8 (`phpstan.neon`, исключение `packages/*/tests`), проверка
-  drift API reference (`generate-api-reference.php` → `docs/reference/api` без изменений) и
-  PHP-CS-Fixer `fix --dry-run --diff` для всего проекта;
+  гигиены кода (`scripts/check-code-hygiene.php`: обоснованные пустой `catch`/`@`, `eval` вне
+  allowlist, `unserialize` с `allowed_classes`), drift API reference
+  (`generate-api-reference.php` → `docs/reference/api` без изменений) и PHP-CS-Fixer
+  `fix --dry-run --diff` для всего проекта;
 - `docs` — `mkdocs build --strict --config-file docs/mkdocs.yml` (ошибки ссылок/навигации валят job);
 - `thresholds-check` — на каждый push/PR: сборка основного и benchmark-образов, подъём сервисов,
   quick-прогоны всех групп (`run-http2.php --quick`, `run-http-features.php --quick`,
@@ -288,7 +311,8 @@ php benchmarks/bin/check-thresholds.php --quick
   `WebSocket` (144+), `Observability` (154+), `Auth` (136 unit + Redis skip), `Features` (50),
   `Mailer` (135), `Migrations` (72), `Testing` (69), `Scheduler` (74), `Queue` (94), `ORM`
   (92), `Redis`/`MongoDB` (unit + TLS/fake-серверы, интеграционные skip без серверов).
-- **Config cache:** `config:cache` создаёт `storage/cache/config.php`; `skeleton/bootstrap.php`
-  подхватывает свежий кэш по SHA-256 исходных `config/*.php`. В CI/локально после изменения
-  конфигов запускайте `config:cache`/`config:clear` или удаляйте файл.
+- **Config cache:** `config:cache` создаёт JSON-кэш (`storage/cache/config.php`, `format: 2`, без
+  исполнения PHP; старые PHP-кэши игнорируются и требуют пересборки); `skeleton/bootstrap.php`
+  подхватывает свежий кэш по SHA-256 исходных `config/*.php` и `.env`. В CI/локально после
+  изменения конфигов запускайте `config:cache`/`config:clear` или удаляйте файл.
 - `make deps-check` проверяет корректность зависимостей пакетов; `composer audit` — уязвимости.

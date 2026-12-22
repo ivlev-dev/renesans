@@ -287,9 +287,12 @@ $verifiedUser = $emailVerification->verify($plainTokenFromLink);
 
 Токены одноразовые, хранятся только SHA-256 хеши, для production есть Redis- и Database-реализации
 (`renesans/auth-storage-auth`). `PasswordResetManager::request()` и
-`EmailVerificationManager::request()` для неизвестного пользователя выполняют ту же dummy-работу
-(сохранение/удаление временного токена, аудит `failure`) и возвращают результат той же формы, чтобы
-по времени/ответу нельзя было определить существование аккаунта (anti-enumeration).
+`EmailVerificationManager::request()` для известного и неизвестного пользователя выполняют
+одинаковую последовательность крипто- и store-операций: генерация/hash токена, `save()`, затем
+ровно один `deleteByTokenHash()`. Для неизвестного пользователя удаляется временный токен и
+пишется аудит `failure`, для известного — удаляется детерминированный несовпадающий probe-hash
+(реальный токен остаётся) и пишется аудит `success`; результат возвращается той же формы, поэтому
+по ответу и времени нельзя определить существование аккаунта (anti-enumeration).
 
 ## Rate limiting
 
@@ -323,9 +326,10 @@ $middleware = new RateLimitMiddleware(
 Алгоритмы: `FixedWindow`, `SlidingWindow`, `TokenBucket`; хранилища: `InMemoryRateLimitStore`,
 `RedisRateLimitStore` (атомарные Lua-скрипты), `DatabaseRateLimitStore` (CAS в SQL, пакет
 `renesans/auth-storage-rate-limit`). `RateLimitMiddleware` возвращает `429` + `Retry-After` и
-заголовки `RateLimit-*`, поддерживает несколько правил, `ClientIpRateLimitKeyResolver` (из
-`Renesans\RateLimit`, с явным списком доверенных прокси/`ClientIpResolver`),
-`UserOrIpKeyResolver` и кастомные резолверы/обработчики `onExceeded`.
+заголовки `RateLimit-*`, поддерживает несколько правил. Резолверы ключей:
+`ClientIpRateLimitKeyResolver` (живёт в `Renesans\RateLimit`; BC-алиас старого
+`Renesans\Security\ClientIpRateLimitKeyResolver` сохранён, с явным списком доверенных
+прокси/`ClientIpResolver`), `UserOrIpKeyResolver` и кастомные резолверы/обработчики `onExceeded`.
 
 ## 2FA и passkeys в потоке входа
 

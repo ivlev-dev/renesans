@@ -92,14 +92,20 @@ pools, Redis clients, log handlers, etc.). Providers are added via `app.provider
 
 ## Config caching
 
-`ConfigCache` (`renesans/config`) compiles `config/*.php` into a generated PHP cache file
-(`storage/cache/config.php` by default) atomically with directory permissions `0700` and file
-permissions `0600`, and invalidates the cache when any `config/*.php` **or `.env`/`.env.local`**
-changes (hashes are stored in the cache envelope; the payload is decoded with
-`allowed_classes=false`, and closures/resources/objects are rejected at compile time). The
-skeleton bootstrap uses `ConfigCache::loadIfFresh()`. Commands `config:cache`/`config:clear` are
-provided by the skeleton; `APP_KEY` is read from the environment and intentionally never stored in
-the config cache.
+`ConfigCache` (`renesans/config`) compiles `config/*.php` into a non-executable JSON data envelope
+(`format: 2`; the file name `storage/cache/config.php` is kept for backward compatibility, but the
+contents are JSON and the file is **never** included/required as PHP). It is written atomically
+with directory permissions `0700` and file permissions `0600`; on read the cache rejects symlinks,
+files not owned by the current user, and group/other-accessible permissions. The payload is
+decoded with `unserialize(..., ['allowed_classes' => false])` plus an object-free check, and
+closures/resources/objects are rejected at compile time with the offending config key. The cache
+is invalidated when any `config/*.php` **or `.env`/`.env.local`** changes (SHA-256 hashes are
+stored in the envelope). Legacy PHP caches (format 1) are never executed and are ignored
+(`load()` throws `ConfigException`, `isFresh()` returns `false`, `loadIfFresh()` returns `null`) —
+rebuild them with `config:cache`. `ext-posix` is optional (`suggest`): `posix_geteuid()` is used
+when available, otherwise a `getmyuid()` fallback applies. The skeleton bootstrap uses
+`ConfigCache::loadIfFresh()`. Commands `config:cache`/`config:clear` are provided by the skeleton;
+`APP_KEY` is read from the environment and intentionally never stored in the config cache.
 
 ## Environment variables in skeleton
 
@@ -134,9 +140,11 @@ Full template: [`skeleton/.env.example`](../../skeleton/.env.example).
   stores (`Renesans\Encryption\EnvSecrets`/`JsonFileSecrets`). Set `APP_KEY` (>=32 chars) for 2FA
   secret encryption; without it 2FA storage fails closed.
 - `Config`/`Env` are loaded once at boot; changing env variables at runtime does not reload them.
-- `ConfigCache` is optional: it compiles the effective configuration into one generated PHP file
-  with `0700`/`0600` permissions and `.env`/config freshness checks; the skeleton bootstrap loads
-  it via `ConfigCache::loadIfFresh()`. `Application` itself does not enable it automatically.
+- `ConfigCache` is optional: it compiles the effective configuration into one JSON data file
+  (never included/executed as PHP) with `0700`/`0600` ownership/permission checks, symlink
+  rejection and `.env`/config freshness checks; legacy PHP caches are ignored and must be rebuilt.
+  The skeleton bootstrap loads it via `ConfigCache::loadIfFresh()`; `Application` itself does not
+  enable it automatically.
 - `.env` loading does not override already-defined process environment variables.
 - `ext-pcntl` is optional for `application`/`console`/`event-loop`; without it `HttpKernel::run()`
   runs without signal handlers and `onSignal()` throws `EventLoopException`.

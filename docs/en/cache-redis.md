@@ -157,7 +157,9 @@ a `redis.connections.<name>` entry, a registered `RedisClient`, or the root `red
 clients created by the provider are closed on `Application::shutdown()`. Redis is optional
 (`suggest`) in domain packages that expose Redis adapters.
 
-Related file caches: `ConfigCache` writes atomically `0700`/`0600` and invalidates on `.env`/config
+Related file caches: `ConfigCache` writes a JSON data envelope (`format: 2`, never included/required
+as PHP) atomically with `0700`/`0600`, rejects symlinks/foreign owners/group- or world-accessible
+files, ignores legacy PHP caches (rebuild with `config:cache`), and invalidates on `.env`/config
 changes; `ReflectionCache` reads with `allowed_classes=false`, never executes cache files as PHP
 and enforces `0700`/`0600`; OpenAPI compiled cache is JSON (`openapi-<sha1>.json`) without PHP code
 execution. `FileStore`/`RedisStore` allow objects only via an explicit `allowedClasses` allowlist.

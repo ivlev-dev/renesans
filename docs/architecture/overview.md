@@ -49,7 +49,8 @@ flowchart TD
 о `renesans/auth`, `renesans/auth-contracts` не зависит от `auth`/`auth-rbac`, а
 `renesans/rate-limit` читает `AuthContext` только по строке класса-атрибута. `renesans/security`
 больше не зависит от `rate-limit` (`ClientIpRateLimitKeyResolver` перенесён в
-`Renesans\RateLimit`), `renesans/auth-storage` больше не тянет доменные пакеты, а
+`Renesans\RateLimit`; старый FQCN `Renesans\Security\ClientIpRateLimitKeyResolver` сохранён как
+BC-алиас в `renesans/rate-limit`), `renesans/auth-storage` больше не тянет доменные пакеты, а
 `renesans/runtime` не зависит от `renesans/http`/`renesans/server`.
 
 ## Пакеты по зонам ответственности
@@ -158,8 +159,11 @@ sequenceDiagram
   `HttpServer::onWebTransport()`).
   `CertificateValidator` покрывает name constraints (DNS/IP/email/URI/DirName), политики
   с anyPolicy/mappings/constraints, CRL/delta CRL, direct/delegated OCSP, OCSP POST/AIA-загрузку
-  и TTL-кэш отзыва; поддержан 0-RTT с подключаемым replay cache и учётом в congestion/loss,
-  Retry/Stateless Reset hardening, метриками `QuicMetrics` и UDP-тестом миграции 4-tuple.
+  и TTL-кэш отзыва (`FetchUrlPolicy` допускает только global unicast, проверяет все A/AAAA и
+  пиннит IP); поддержан 0-RTT с подключаемым replay cache и учётом в congestion/loss
+  (HTTP/3 принимает аутентифицированные 0-RTT потоки через `isEarlyDataAuthenticated()`,
+  pre-auth Initial/Handshake отклоняются), Retry/Stateless Reset hardening, метриками
+  `QuicMetrics` и UDP-тестом миграции 4-tuple.
   Ограничения WebTransport over HTTP/2: draft-16 не финальный RFC (коды ошибок 0xTBD
   отображены на 0x100..0x102), нет полного HTTP/2 priority scheduler (PRIORITY
   валидируется/сохраняется), при установленном `HttpServer::onWebTransport()` все h2-
@@ -172,20 +176,28 @@ sequenceDiagram
   Policy; `TrustedProxies`/`ClientIpResolver` используются rate-limit и access log; парсеры
   покрываются детерминированными fuzz/conformance-тестами. Дополнительно: CORS запрещает
   `allowedOrigins=['*']` с `allowCredentials=true` (`InvalidArgumentException`); OIDC требует HTTPS
-  для issuer/endpoints (`allowedEndpointHosts`, `allowInsecureHttp` только для loopback/dev);
+  для issuer/endpoints (`allowedEndpointHosts`, `allowInsecureHttp` только для loopback/dev),
+  оборачивает HTTP-клиент без редиректов с IP-фильтром `EndpointAddressPolicy` (global unicast),
+  отклоняет `3xx`/произвольные PSR-18-клиенты и перевалидирует discovery-кеш;
   WebSocket Hub fail-closed (`allowAnonymous: false`); webhooks привязывают `webhookId` к подписи,
   отклоняют редиректы/небезопасные PSR-18-клиенты и пиннят IP; PostgreSQL/MySQL/Redis/MongoDB
   включают TLS с проверкой для удалённых хостов; Qdrant/Manticore/S3 требуют HTTPS по умолчанию;
-  `ConfigCache`/`ReflectionCache`/OpenAPI-кэш пишутся `0700`/`0600` без исполнения/небезопасного
-  `unserialize`; `LineFormatter` экранирует CR/LF/control-символы; password reset/email verification
-  выполняют dummy-работу для неизвестных пользователей.
+  `ConfigCache` хранит JSON (`format: 2`) без `include`/`require`, отклоняет symlink/чужих
+  владельцев/широкие права и игнорирует старые PHP-кэши; `ReflectionCache`/OpenAPI-кэш пишутся
+  `0700`/`0600` без исполнения/небезопасного `unserialize`; `LineFormatter` экранирует
+  CR/LF/control-символы; password reset/email verification выполняют одинаковую последовательность
+  операций хранилища для известных и неизвестных пользователей.
 - **QUIC hardening.** `QuicServer` по умолчанию `requireRetry=true`, per-IP token-bucket
   (100 pps, burst 200), `maxConnections=1024`, `maxConnectionsPerPeer=8`, отбрасывает короткие
   Initial и вызывает callbacks только после валидации; `QuicConnection` стартует с
   `addressValidated=false`, соблюдает 3× anti-amplification до валидации, проверяет допустимые
   frame types по encryption level (`PROTOCOL_VIOLATION`) и доставляет application callbacks только
-  после handshake/валидации 0-RTT; HTTP/3 `onRequest` — только после ready. Для 0-RTT в
-  multi-worker используйте `ServerTicketStore::forMultiWorker()`/`requireSharedReplayCache`.
+  после handshake/валидации 0-RTT; HTTP/3 `onRequest` — только после ready, при этом
+  аутентифицированные 0-RTT потоки принимаются (`isEarlyDataAuthenticated()`), а pre-auth
+  Initial/Handshake — нет. `FetchUrlPolicy` пропускает только HTTPS и global unicast (IPv4
+  special-purpose ranges и IPv6 вне `2000::/3`, IPv4-mapped/translated, NAT64, 6to4, Teredo,
+  ULA/link-local/site-local/multicast блокируются; все A/AAAA проверяются, IP пиннится). Для
+  0-RTT в multi-worker используйте `ServerTicketStore::forMultiWorker()`/`requireSharedReplayCache`.
 
 ## Дисциплина зависимостей пакетов
 
@@ -214,7 +226,9 @@ sequenceDiagram
 
 Текущие известные нарушения слоёв (baseline): **отсутствуют**. `scripts/check-package-dependencies.php`
 проверяет граф, allowlist/suggest и слои; `renesans/application-bindings` — единственное явное
-исключение как интеграционный слой.
+исключение как интеграционный слой. Гигиена исходников (`packages/*/src`: обоснованные пустой
+`catch`/`@`, `eval` только по allowlist, `unserialize` с `allowed_classes`) проверяется
+`scripts/check-code-hygiene.php` в CI job `static-analysis`.
 
 ## Внутренняя декомпозиция и производительность (публичный API сохранён)
 
@@ -229,10 +243,14 @@ sequenceDiagram
 | skeleton `AppServiceProvider` | 700→163 | `S3Filesystem` | 1107→377 |
 | `Denormalizer` | 1168→47 | `SchemaGenerator` | 1657→128 |
 | `MetadataFactory` | 1470→807 | `XmlMappingLoader` | 958→119 |
+| `RateLimitServiceProvider` | 1470→31 | `ObservabilityServiceProvider` | 1335→36 |
+| `MailerServiceProvider` | 1156→72 | `FeaturesServiceProvider` | 705→59 |
 
 Длинные методы также разбиты на внутренние шаги: `OperationGenerator::buildOperation` 365→95,
 `RequestObjectValidator::validate` 232→44, `ResponseSerializer::send` 217→110,
-`PacketCipher::open` 232→77, `EventLoop::tick` 257→82. Общий HTTP/2 connection-слой вынесен в
+`PacketCipher::open` 232→77, `EventLoop::tick` 257→82; дополнительно декомпозированы 15 методов
+>150 строк/CC ≥ 40 (включая `HttpClient`, `QPackDecoder`, `CertificateValidator`,
+`JsonStreamDecoder`, `DpopProof`, `RedisOptions` и др.). Общий HTTP/2 connection-слой вынесен в
 `Renesans\Http2\Connection\*` (используется сервером, клиентом и WebTransport over HTTP/2);
 внутренние классы разнесены по quic/http/openapi/serializer/filesystem/orph, публичные FQCN и
 контракты сохранены, BC-алиасы не дублируются в API reference.

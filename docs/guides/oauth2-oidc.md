@@ -209,8 +209,23 @@ URL. При неизвестном `kid` выполняется одно при�
 `::1`) и только при явной опции `allowInsecureHttp: true` (dev/тесты). Хосты endpoint-ов должны
 совпадать с хостом `issuer` либо входить в явный allowlist `allowedEndpointHosts`
 (`OidcOptions`, `ProviderMetadata::fromArray()`, `OidcProviderOptions`, `DiscoveryClient`);
-несовпадение — ошибка discovery/конфигурации. `RedisDiscoveryCache` сохраняет и перепроверяет
-`allowedEndpointHosts`/`allowInsecureHttp` при чтении записи.
+несовпадение — ошибка discovery/конфигурации.
+
+**SSRF/redirect-политика:** `renesans/oidc` требует `renesans/http-client`. `OidcClient`,
+`DiscoveryClient`, `TokenClient` и `JwksFetcher` оборачивают `Renesans\Http\Client\HttpClient` в
+собственную копию с `followRedirects=false`/`maxRedirects=0` и `addressFilter`
+(`EndpointAddressPolicy`), разрешающим только global unicast (loopback — только при
+`allowInsecureHttp: true`). Произвольный PSR-18 клиент отклоняется с `InvalidArgumentException`,
+если он не реализует маркер `Renesans\Oidc\Client\NonRedirectingHttpClientInterface`; явный
+dev opt-in — `allowUnsafeRedirectingClient: true` (только для разработки/тестов). Любые ответы
+`3xx` от discovery, token, JWKS и UserInfo endpoint-ов отклоняются без перехода по `Location` и
+без повторной отправки `client_secret`/`code`/токенов.
+
+**Кэш и перевалидация metadata:** `DiscoveryClient` перепроверяет cached/injected
+`ProviderMetadata` под запрошенный `issuer` и текущие опции (`allowedEndpointHosts`,
+`allowInsecureHttp`); несовпадение инвалидирует запись кеша (`delete()`) и запускает свежий
+discovery. `InMemoryDiscoveryCache`/`RedisDiscoveryCache` также отклоняют записи, чей `issuer`
+не совпадает с запрошенным ключом.
 
 ## OIDC provider
 

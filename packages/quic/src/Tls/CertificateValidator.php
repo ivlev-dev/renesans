@@ -11,8 +11,11 @@ use Renesans\Quic\Tls\Internal\CertificateData;
 use Renesans\Quic\Tls\Internal\CertificateRevocationList;
 use Renesans\Quic\Tls\Internal\Der;
 use Renesans\Quic\Tls\Internal\NameConstraints;
+use Renesans\Quic\Tls\Internal\OcspRequest;
 use Renesans\Quic\Tls\Internal\OcspResponse;
 use Renesans\Quic\Tls\Internal\PolicyProcessor;
+use Renesans\Quic\Tls\Internal\RevocationCache;
+use Renesans\Quic\Tls\Internal\RevocationTransport;
 use Renesans\Quic\Tls\Internal\X500Name;
 
 /**
@@ -21,6 +24,11 @@ use Renesans\Quic\Tls\Internal\X500Name;
  */
 final class CertificateValidator
 {
+    private const int MAX_AIA_FETCHES = 5;
+    private const int MAX_REVOCATION_CACHE_TTL = 86400;
+    private const int DEFAULT_REVOCATION_CACHE_TTL = 300;
+    private const int DEFAULT_AIA_CACHE_TTL = 3600;
+
     /** @var list<CertificateData> */
     private array $trusted = [];
 
@@ -30,26 +38,37 @@ final class CertificateValidator
     /** @var list<string> */
     private array $allowedPolicies = [];
 
-    /** @var (callable(string): (string|false|null))|null */
+    /** @var (callable(string): (string|false|null))|RevocationTransport|null */
     private $revocationFetcher;
 
     private bool $strictRevocation;
 
+    private ?RevocationCache $revocationCache;
+
     /** @var array<string, string|null> */
     private array $fetchedData = [];
+
+    /** @var array<string, true> */
+    private array $aiaFetchedUrls = [];
+
+    /** @var array<string, true> */
+    private array $aiaAttemptedCertificates = [];
+
+    private int $aiaFetchAttempts = 0;
 
     /**
      * @param list<string> $trustedCertificatesPem
      * @param list<string> $crlsPem
      * @param list<string> $allowedPolicies
-     * @param (callable(string): (string|false|null))|null $revocationFetcher
+     * @param (callable(string): (string|false|null))|RevocationTransport|null $revocationFetcher
      */
     public function __construct(
         array $trustedCertificatesPem,
         array $crlsPem = [],
         array $allowedPolicies = [],
-        ?callable $revocationFetcher = null,
+        callable|RevocationTransport|null $revocationFetcher = null,
         bool $strictRevocation = false,
+        ?RevocationCache $revocationCache = null,
     ) {
         if ($trustedCertificatesPem === []) {
             throw new InvalidArgumentException('CertificateValidator requires at least one trusted certificate');
@@ -81,21 +100,23 @@ final class CertificateValidator
 
         $this->revocationFetcher = $revocationFetcher;
         $this->strictRevocation = $strictRevocation;
+        $this->revocationCache = $revocationCache;
     }
 
     /**
      * @param list<string> $crlsPem
      * @param list<string> $allowedPolicies
-     * @param (callable(string): (string|false|null))|null $revocationFetcher
+     * @param (callable(string): (string|false|null))|RevocationTransport|null $revocationFetcher
      */
     public static function fromPem(
         string $pem,
         array $crlsPem = [],
         array $allowedPolicies = [],
-        ?callable $revocationFetcher = null,
+        callable|RevocationTransport|null $revocationFetcher = null,
         bool $strictRevocation = false,
+        ?RevocationCache $revocationCache = null,
     ): self {
-        return new self([$pem], $crlsPem, $allowedPolicies, $revocationFetcher, $strictRevocation);
+        return new self([$pem], $crlsPem, $allowedPolicies, $revocationFetcher, $strictRevocation, $revocationCache);
     }
 
     public static function fromFile(string $path): self
@@ -240,6 +261,27 @@ final class CertificateValidator
             $issuer = self::findVerifiedIssuer($current, [...$untrusted, ...$this->trusted]);
 
             if ($issuer === null) {
+                $fetchedIssuers = $this->fetchAiaIssuers($current);
+
+                if ($fetchedIssuers !== []) {
+                    $knownIds = [];
+
+                    foreach ([...$untrusted, ...$this->trusted] as $candidate) {
+                        $knownIds[$candidate->id] = true;
+                    }
+
+                    foreach ($fetchedIssuers as $candidate) {
+                        if (!isset($knownIds[$candidate->id])) {
+                            $untrusted[] = $candidate;
+                            $knownIds[$candidate->id] = true;
+                        }
+                    }
+
+                    $issuer = self::findVerifiedIssuer($current, [...$untrusted, ...$this->trusted]);
+                }
+            }
+
+            if ($issuer === null) {
                 throw new QuicException('Unable to build a trusted certificate chain');
             }
 
@@ -353,21 +395,24 @@ final class CertificateValidator
         $crls = $this->crls;
         $staticCrlCount = \count($crls);
         $urls = [];
+        $canFetch = $this->revocationFetcher !== null || $this->revocationCache !== null;
+        /** @var list<array{key: string, value: string, ttl: int}> $pendingCrlCaches */
+        $pendingCrlCaches = [];
 
-        if ($this->revocationFetcher !== null) {
+        if ($canFetch) {
             foreach ([...$leaf->crlDistributionPointUris(), ...$leaf->freshestCrlUris()] as $url) {
                 $urls[$url] = true;
             }
 
             foreach (\array_keys($urls) as $url) {
-                $data = $this->fetchUrl($url);
+                $fetched = $this->fetchCrls($url, $timestamp);
 
-                if ($data === null) {
-                    continue;
+                foreach ($fetched['crls'] as $crl) {
+                    $crls[] = $crl;
                 }
 
-                foreach (self::parseCrlsFromData($data) as $crl) {
-                    $crls[] = $crl;
+                if ($fetched['pendingCache'] !== null) {
+                    $pendingCrlCaches[] = $fetched['pendingCache'];
                 }
             }
 
@@ -462,26 +507,30 @@ final class CertificateValidator
             }
         }
 
+        foreach ($pendingCrlCaches as $pendingCache) {
+            $this->cachePut($pendingCache['key'], $pendingCache['value'], $pendingCache['ttl']);
+        }
+
         $responseDer = $ocspResponseDer;
+        /** @var array{key: string, value: string, ttl: int}|null $pendingOcspCache */
+        $pendingOcspCache = null;
 
         if (
             ($responseDer === null || $responseDer === '')
-            && $this->revocationFetcher !== null
+            && $canFetch
             && \count($chain) > 1
         ) {
             $issuer = $chain[1];
+            $requestDer = OcspRequest::build($issuer, $leaf);
 
             foreach ($leaf->ocspUris() as $uri) {
-                $requestDer = self::buildOcspRequest($issuer, $leaf);
-                $url = self::appendOcspRequest($uri, $requestDer);
-                $data = $this->fetchUrl($url);
+                $fetched = $this->fetchOcspResponse($uri, $issuer, $leaf, $requestDer, $timestamp);
+                $responseDer = $fetched['responseDer'];
 
-                if ($data === null || $data === '') {
-                    continue;
+                if ($responseDer !== null && $responseDer !== '') {
+                    $pendingOcspCache = $fetched['pendingCache'];
+                    break;
                 }
-
-                $responseDer = $data;
-                break;
             }
 
             if (($responseDer === null || $responseDer === '') && $this->strictRevocation && $leaf->ocspUris() !== []) {
@@ -492,7 +541,189 @@ final class CertificateValidator
         if ($responseDer !== null && $responseDer !== '') {
             $response = OcspResponse::fromDer($responseDer);
             $this->validateOcspResponse($response, $leaf, $chain, $timestamp);
+
+            if ($pendingOcspCache !== null) {
+                $this->cachePut($pendingOcspCache['key'], $pendingOcspCache['value'], $pendingOcspCache['ttl']);
+            }
         }
+    }
+
+    /**
+     * @return array{
+     *     crls: list<CertificateRevocationList>,
+     *     pendingCache: array{key: string, value: string, ttl: int}|null
+     * }
+     */
+    private function fetchCrls(string $url, int $timestamp): array
+    {
+        $cacheKey = 'crl:' . $url;
+        $cached = $this->cachedGet($cacheKey);
+
+        if ($cached !== null) {
+            try {
+                $crls = self::parseCrlsFromData($cached);
+            } catch (QuicException) {
+                $crls = [];
+            }
+
+            if ($crls !== [] && self::isCrlCollectionFresh($crls, $timestamp)) {
+                return ['crls' => $crls, 'pendingCache' => null];
+            }
+        }
+
+        $data = $this->fetchUrl($url);
+
+        if ($data === null) {
+            return ['crls' => [], 'pendingCache' => null];
+        }
+
+        $crls = self::parseCrlsFromData($data);
+        $ttl = self::crlCacheTtl($crls);
+
+        return [
+            'crls' => $crls,
+            'pendingCache' => $ttl > 0 ? ['key' => $cacheKey, 'value' => $data, 'ttl' => $ttl] : null,
+        ];
+    }
+
+    /**
+     * @return array{
+     *     responseDer: string|null,
+     *     pendingCache: array{key: string, value: string, ttl: int}|null
+     * }
+     */
+    private function fetchOcspResponse(
+        string $uri,
+        CertificateData $issuer,
+        CertificateData $leaf,
+        string $requestDer,
+        int $timestamp,
+    ): array {
+        $cacheKey = 'ocsp:' . $uri . ':' . \hash('sha256', $issuer->id . ':' . $leaf->id);
+        $cached = $this->cachedGet($cacheKey);
+
+        if ($cached !== null) {
+            try {
+                $response = OcspResponse::fromDer($cached);
+            } catch (QuicException) {
+                $response = null;
+            }
+
+            if ($response !== null && self::isOcspResponseFresh($response, $timestamp)) {
+                return ['responseDer' => $cached, 'pendingCache' => null];
+            }
+        }
+
+        $data = $this->fetchOcspData($uri, $requestDer);
+
+        if ($data === null || $data === '') {
+            return ['responseDer' => null, 'pendingCache' => null];
+        }
+
+        try {
+            $response = OcspResponse::fromDer($data);
+        } catch (QuicException) {
+            return ['responseDer' => $data, 'pendingCache' => null];
+        }
+
+        $ttl = self::ocspCacheTtl($response);
+
+        return [
+            'responseDer' => $data,
+            'pendingCache' => $ttl > 0 ? ['key' => $cacheKey, 'value' => $data, 'ttl' => $ttl] : null,
+        ];
+    }
+
+    private function fetchOcspData(string $uri, string $requestDer): ?string
+    {
+        if ($this->revocationFetcher === null) {
+            return null;
+        }
+
+        try {
+            if ($this->revocationFetcher instanceof RevocationTransport) {
+                $result = $this->revocationFetcher->fetchOcsp($uri, $requestDer);
+            } else {
+                $result = $this->fetchUrl(self::appendOcspRequest($uri, $requestDer));
+            }
+        } catch (\Throwable) {
+            return null;
+        }
+
+        if (!\is_string($result) || $result === '') {
+            return null;
+        }
+
+        return $result;
+    }
+
+    /**
+     * @return list<CertificateData>
+     */
+    private function fetchAiaIssuers(CertificateData $certificate): array
+    {
+        if ($this->revocationFetcher === null && $this->revocationCache === null) {
+            return [];
+        }
+
+        if (isset($this->aiaAttemptedCertificates[$certificate->id])) {
+            return [];
+        }
+
+        $this->aiaAttemptedCertificates[$certificate->id] = true;
+        $uris = $certificate->caIssuersUris();
+
+        if ($uris === []) {
+            return [];
+        }
+
+        $issuers = [];
+
+        foreach ($uris as $uri) {
+            $cacheKey = 'aia:' . $uri;
+            $data = $this->cachedGet($cacheKey);
+            $certificates = [];
+
+            if ($data !== null) {
+                $certificates = self::parseCertificatesFromData($data);
+
+                if ($certificates === []) {
+                    $data = null;
+                }
+            }
+
+            if ($data === null) {
+                if ($this->revocationFetcher === null || isset($this->aiaFetchedUrls[$uri])) {
+                    continue;
+                }
+
+                if ($this->aiaFetchAttempts >= self::MAX_AIA_FETCHES) {
+                    break;
+                }
+
+                $this->aiaFetchedUrls[$uri] = true;
+                $this->aiaFetchAttempts++;
+                $fetched = $this->fetchUrl($uri);
+
+                if ($fetched === null) {
+                    continue;
+                }
+
+                $certificates = self::parseCertificatesFromData($fetched);
+
+                if ($certificates === []) {
+                    continue;
+                }
+
+                $this->cachePut($cacheKey, $fetched, self::DEFAULT_AIA_CACHE_TTL);
+            }
+
+            foreach ($certificates as $candidate) {
+                $issuers[] = $candidate;
+            }
+        }
+
+        return $issuers;
     }
 
     /**
@@ -603,7 +834,11 @@ final class CertificateValidator
             $issuer = $chain[1];
             $digest = self::ocspDigestAlgorithm($response->hashAlgorithmOidHex);
 
-            if ($digest !== null) {
+            if ($digest === null) {
+                if ($this->strictRevocation) {
+                    throw new QuicException('Unsupported OCSP CertID hash algorithm');
+                }
+            } else {
                 $expectedNameHash = \hash($digest, $issuer->subjectDer, true);
                 $expectedKeyHash = \hash($digest, $issuer->publicKeyBits, true);
 
@@ -753,67 +988,11 @@ final class CertificateValidator
         };
     }
 
-    private static function buildOcspRequest(CertificateData $issuer, CertificateData $leaf): string
-    {
-        $nameHash = \sha1($issuer->subjectDer, true);
-        $keyHash = \sha1($issuer->publicKeyBits, true);
-        $serialBytes = self::serialToDerIntegerBytes(self::normalizedSerial($leaf->parsed));
-        $sha1AlgorithmIdentifier = self::der(
-            0x30,
-            self::der(0x06, (string) \hex2bin('2b0e03021a')) . self::der(0x05, ''),
-        );
-        $certId = self::der(
-            0x30,
-            $sha1AlgorithmIdentifier
-            . self::der(0x04, $nameHash)
-            . self::der(0x04, $keyHash)
-            . self::der(0x02, $serialBytes),
-        );
-        $tbsRequest = self::der(0x30, self::der(0x30, $certId));
-
-        return self::der(0x30, $tbsRequest);
-    }
-
-    private static function serialToDerIntegerBytes(string $normalizedHex): string
-    {
-        $hex = \strlen($normalizedHex) % 2 === 0 ? $normalizedHex : '0' . $normalizedHex;
-        $bytes = \hex2bin($hex);
-
-        if ($bytes === false) {
-            $bytes = "\x00";
-        }
-
-        $bytes = \ltrim($bytes, "\x00");
-
-        if ($bytes === '') {
-            $bytes = "\x00";
-        }
-
-        if ((\ord($bytes[0]) & 0x80) !== 0) {
-            $bytes = "\x00" . $bytes;
-        }
-
-        return $bytes;
-    }
-
     private static function appendOcspRequest(string $uri, string $requestDer): string
     {
         $encoded = \rawurlencode(\base64_encode($requestDer));
 
         return \rtrim($uri, '/') . '/' . $encoded;
-    }
-
-    private static function der(int $tag, string $value): string
-    {
-        $length = \strlen($value);
-
-        if ($length < 128) {
-            return \pack('C', $tag) . \pack('C', $length) . $value;
-        }
-
-        $lengthBytes = \ltrim(\pack('N', $length), "\0");
-
-        return \pack('C', $tag) . \pack('C', 0x80 | \strlen($lengthBytes)) . $lengthBytes . $value;
     }
 
     /**
@@ -837,6 +1016,165 @@ final class CertificateValidator
         throw new QuicException('Invalid CRL data');
     }
 
+    /**
+     * @return list<CertificateData>
+     */
+    private static function parseCertificatesFromData(string $data): array
+    {
+        $certificates = [];
+
+        if (\preg_match_all('/-----BEGIN CERTIFICATE-----.*?-----END CERTIFICATE-----/s', $data, $certificateMatches) > 0) {
+            foreach ($certificateMatches[0] as $pem) {
+                try {
+                    $certificates[] = CertificateData::fromPem($pem);
+                } catch (QuicException) {
+                }
+            }
+
+            if ($certificates !== []) {
+                return $certificates;
+            }
+        }
+
+        if (\preg_match('/-----BEGIN (?:PKCS7|CMS)-----.*?-----END (?:PKCS7|CMS)-----/s', $data, $bundleMatches) === 1) {
+            $pkcs7Pem = $bundleMatches[0];
+        } elseif (\str_starts_with($data, "\x30")) {
+            try {
+                return [CertificateData::fromDer($data)];
+            } catch (QuicException) {
+            }
+
+            $pkcs7Pem = "-----BEGIN PKCS7-----\n"
+                . \chunk_split(\base64_encode($data), 64, "\n")
+                . "-----END PKCS7-----\n";
+        } else {
+            return [];
+        }
+
+        $pems = [];
+
+        if (@\openssl_pkcs7_read($pkcs7Pem, $pems)) {
+            foreach ($pems as $pem) {
+                if (!\is_string($pem)) {
+                    continue;
+                }
+
+                try {
+                    $certificates[] = CertificateData::fromPem($pem);
+                } catch (QuicException) {
+                }
+            }
+        }
+
+        return $certificates;
+    }
+
+    /**
+     * @param list<CertificateRevocationList> $crls
+     */
+    private static function crlCacheTtl(array $crls): int
+    {
+        $now = \time();
+        $ttl = null;
+
+        foreach ($crls as $crl) {
+            if ($crl->nextUpdate === null) {
+                continue;
+            }
+
+            $remaining = $crl->nextUpdate - $now;
+
+            if ($remaining <= 0) {
+                return 0;
+            }
+
+            $ttl = $ttl === null ? $remaining : \min($ttl, $remaining);
+        }
+
+        if ($ttl === null) {
+            return self::DEFAULT_REVOCATION_CACHE_TTL;
+        }
+
+        return \max(1, \min($ttl, self::MAX_REVOCATION_CACHE_TTL));
+    }
+
+    private static function ocspCacheTtl(OcspResponse $response): int
+    {
+        if ($response->nextUpdate === null) {
+            return self::DEFAULT_REVOCATION_CACHE_TTL;
+        }
+
+        $remaining = $response->nextUpdate - \time();
+
+        if ($remaining <= 0) {
+            return 0;
+        }
+
+        return \max(1, \min($remaining, self::MAX_REVOCATION_CACHE_TTL));
+    }
+
+    /**
+     * @param list<CertificateRevocationList> $crls
+     */
+    private static function isCrlCollectionFresh(array $crls, int $now): bool
+    {
+        if ($crls === []) {
+            return false;
+        }
+
+        foreach ($crls as $crl) {
+            if ($crl->thisUpdate === null || $crl->thisUpdate > $now) {
+                return false;
+            }
+
+            if ($crl->nextUpdate !== null && $crl->nextUpdate < $now) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static function isOcspResponseFresh(OcspResponse $response, int $now): bool
+    {
+        if ($response->producedAt === null || $response->thisUpdate === null) {
+            return false;
+        }
+
+        if ($response->producedAt > $now || $response->thisUpdate > $now) {
+            return false;
+        }
+
+        return $response->nextUpdate === null || $response->nextUpdate >= $now;
+    }
+
+    private function cachedGet(string $key): ?string
+    {
+        if ($this->revocationCache === null) {
+            return null;
+        }
+
+        try {
+            $value = $this->revocationCache->get($key);
+        } catch (\Throwable) {
+            return null;
+        }
+
+        return \is_string($value) && $value !== '' ? $value : null;
+    }
+
+    private function cachePut(string $key, string $value, int $ttl): void
+    {
+        if ($this->revocationCache === null || $ttl <= 0) {
+            return;
+        }
+
+        try {
+            $this->revocationCache->put($key, $value, $ttl);
+        } catch (\Throwable) {
+        }
+    }
+
     private function fetchUrl(string $url): ?string
     {
         if (\array_key_exists($url, $this->fetchedData)) {
@@ -848,7 +1186,11 @@ final class CertificateValidator
         }
 
         try {
-            $result = ($this->revocationFetcher)($url);
+            if ($this->revocationFetcher instanceof RevocationTransport) {
+                $result = $this->revocationFetcher->fetch($url);
+            } else {
+                $result = ($this->revocationFetcher)($url);
+            }
         } catch (\Throwable) {
             $result = null;
         }
@@ -867,6 +1209,9 @@ final class CertificateValidator
     private function resetFetchCache(): void
     {
         $this->fetchedData = [];
+        $this->aiaFetchedUrls = [];
+        $this->aiaAttemptedCertificates = [];
+        $this->aiaFetchAttempts = 0;
     }
 
     private static function pathLengthConstraint(CertificateData $entry): ?int

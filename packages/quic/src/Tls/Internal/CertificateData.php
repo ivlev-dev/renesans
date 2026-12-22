@@ -24,6 +24,7 @@ final readonly class CertificateData
     public const string EXT_AUTHORITY_INFO_ACCESS = '2b06010505070101';
     public const string OID_OCSP_SIGNING = '2b06010505070309';
     public const string OID_OCSP_ACCESS_METHOD = '2b06010505073001';
+    public const string OID_CA_ISSUERS_ACCESS_METHOD = '2b06010505073002';
 
     /**
      * @param array<string, mixed> $parsed
@@ -245,6 +246,22 @@ final readonly class CertificateData
      */
     public function ocspUris(): array
     {
+        return $this->authorityInfoAccessUris(self::OID_OCSP_ACCESS_METHOD);
+    }
+
+    /**
+     * @return list<string>
+     */
+    public function caIssuersUris(): array
+    {
+        return $this->authorityInfoAccessUris(self::OID_CA_ISSUERS_ACCESS_METHOD);
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function authorityInfoAccessUris(string $accessMethodOidHex): array
+    {
         $value = $this->extension(self::EXT_AUTHORITY_INFO_ACCESS);
 
         if ($value === null) {
@@ -270,7 +287,7 @@ final readonly class CertificateData
                 continue;
             }
 
-            if (Der::oidHex($parts[0]['value']) !== self::OID_OCSP_ACCESS_METHOD) {
+            if (Der::oidHex($parts[0]['value']) !== $accessMethodOidHex) {
                 continue;
             }
 

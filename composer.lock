@@ -1248,7 +1248,7 @@
             "dist": {
                 "type": "path",
                 "url": "packages/application-bindings",
-                "reference": "83982ec87115e95bdb9697c4bdd26c187740afba"
+                "reference": "c60d6c5055e9d269170d2aa5c75718e7482fc7b8"
             },
             "require": {
                 "ext-openssl": "*",
@@ -1301,7 +1301,10 @@
             "autoload": {
                 "psr-4": {
                     "Renesans\\Bindings\\": "src/"
-                }
+                },
+                "files": [
+                    "src/aliases.php"
+                ]
             },
             "autoload-dev": {
                 "psr-4": {
@@ -1812,10 +1815,13 @@
             "dist": {
                 "type": "path",
                 "url": "packages/config",
-                "reference": "888576f8c31e34f10e7df3d567656e289dfb0627"
+                "reference": "d72632997ccbbb435cae6d36077d22898a7cbe91"
             },
             "require": {
                 "php": "^8.6"
+            },
+            "suggest": {
+                "ext-posix": "Используется для проверки владельца кэша/каталога ConfigCache (posix_geteuid); без расширения применяется getmyuid()"
             },
             "type": "library",
             "autoload": {
@@ -2950,7 +2956,7 @@
             "dist": {
                 "type": "path",
                 "url": "packages/oidc",
-                "reference": "975d4d6c01a4f897aff24b683c7112d569ef6414"
+                "reference": "b1c0d5907adfc71ba5753762b573e9fac3b26285"
             },
             "require": {
                 "ext-openssl": "*",
@@ -2958,6 +2964,7 @@
                 "psr/http-client": "^1.0",
                 "psr/http-message": "^2.0",
                 "psr/http-server-handler": "^1.0",
+                "renesans/http-client": "^0.1.0",
                 "renesans/http-message": "^0.1.0",
                 "renesans/jwt": "^0.1.0",
                 "renesans/oauth2-client": "^0.1.0",
@@ -3219,7 +3226,7 @@
             "dist": {
                 "type": "path",
                 "url": "packages/rate-limit",
-                "reference": "d6282207d2e8e5dcad1b3f55e87bbb080f06fc5d"
+                "reference": "0312d4b8fd5cb2ffa733e212344022d6ffd090b7"
             },
             "require": {
                 "php": "^8.6",
@@ -3238,7 +3245,10 @@
             "autoload": {
                 "psr-4": {
                     "Renesans\\RateLimit\\": "src/"
-                }
+                },
+                "files": [
+                    "src/aliases.php"
+                ]
             },
             "autoload-dev": {
                 "psr-4": {

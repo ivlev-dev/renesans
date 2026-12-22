@@ -81,6 +81,9 @@ final class HttpServer
     /** @var (callable(ServerRequestInterface): iterable<PushRequest>)|null */
     private mixed $pushHandler = null;
 
+    /** @var (callable(Connection, string): void)|null */
+    private mixed $webTransportHandler = null;
+
     private ?PsrEventDispatcherInterface $eventDispatcher;
 
     /** @var \WeakMap<RequestContext, Throwable>|null */
@@ -224,6 +227,34 @@ final class HttpServer
         return $this;
     }
 
+    /**
+     * Registers a handler for HTTP/2 connections that should be served by an
+     * external HTTP/2 protocol stack such as WebTransport over HTTP/2.
+     *
+     * When set, every HTTP/2 connection detected by HttpServer (TLS ALPN h2 or
+     * a cleartext prior-knowledge connection preface) is handed to this handler
+     * along with the Connection and any bytes already buffered after the client
+     * connection preface. The handler receives the raw Connection and is
+     * expected to pump it (for example Http2WebTransportServer::serve()) until
+     * it closes.
+     *
+     * HTTP/1.1 requests on the same HttpServer continue through the normal
+     * request pipeline, and clear-text h2c upgrade requests are not routed to
+     * this handler (they keep using the built-in HTTP/2 layer). While this
+     * handler is set, ordinary PSR HTTP/2 requests on HTTP/2 connections are
+     * not served by the built-in HTTP/2 layer: this is an explicit,
+     * connection-level mutually exclusive mode, not simultaneous PSR HTTP/2
+     * and WebTransport multiplexing.
+     *
+     * @param callable(Connection, string): void $handler
+     */
+    public function onWebTransport(callable $handler): self
+    {
+        $this->webTransportHandler = $handler;
+
+        return $this;
+    }
+
     public function start(): void
     {
         $this->server->start();
@@ -329,7 +360,7 @@ final class HttpServer
                             return;
                         }
 
-                        $this->runHttp2($connection, $reader->takeBuffered(), false);
+                        $this->startHttp2Connection($connection, $reader->takeBuffered());
 
                         return;
                     }
@@ -449,7 +480,20 @@ final class HttpServer
             return;
         }
 
-        $this->runHttp2($connection, $reader->takeBuffered(), false);
+        $this->startHttp2Connection($connection, $reader->takeBuffered());
+    }
+
+    private function startHttp2Connection(Connection $connection, string $buffered): void
+    {
+        $handler = $this->webTransportHandler;
+
+        if ($handler !== null) {
+            $handler($connection, $buffered);
+
+            return;
+        }
+
+        $this->runHttp2($connection, $buffered, false);
     }
 
     private function sendHttp2PrefaceError(Connection $connection): void

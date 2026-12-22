@@ -15,6 +15,7 @@ use Renesans\Quic\WebTransport\Http2\Http2WebTransportAdapter;
 use Renesans\Quic\WebTransport\Http2\Http2WebTransportServer;
 use Renesans\Quic\WebTransport\Http2\Http2WebTransportSession;
 use Renesans\Quic\WebTransport\Http2\StreamByteTransport;
+use Renesans\Quic\WebTransport\Http2\WebTransportHttp2Settings;
 use Renesans\Server\Connection;
 use Renesans\Server\TcpServer;
 use Time\Duration;
@@ -120,6 +121,7 @@ final class WebTransportHttp2EventLoopTest extends TestCase
 
         $client = $this->connectClient($clientSettings);
         $clientAdapter = $client['adapter'];
+        $this->driveUntilSettings([$clientAdapter]);
         $clientSession = $clientAdapter->openSession(
             'example.test',
             '/wt/session',
@@ -256,6 +258,7 @@ final class WebTransportHttp2EventLoopTest extends TestCase
         $second = $this->connectClient($clientSettings);
         $firstAdapter = $first['adapter'];
         $secondAdapter = $second['adapter'];
+        $this->driveUntilSettings([$firstAdapter, $secondAdapter]);
         $firstSession = $firstAdapter->openSession('example.test', '/first', [], 1_048_576, 16, 16);
         $secondSession = $secondAdapter->openSession('example.test', '/second', [], 1_048_576, 16, 16);
 
@@ -394,6 +397,34 @@ final class WebTransportHttp2EventLoopTest extends TestCase
             'stream' => $stream,
             'adapter' => new Http2WebTransportAdapter($connection),
         ];
+    }
+
+    /**
+     * Pumps the clients until every server has advertised extended CONNECT
+     * and WebTransport over HTTP/2 in its initial or follow-up SETTINGS.
+     *
+     * @param list<Http2WebTransportAdapter> $clients
+     */
+    private function driveUntilSettings(array $clients, float $timeout = 3.0): void
+    {
+        $this->driveUntil(
+            $clients,
+            static function () use ($clients): bool {
+                foreach ($clients as $client) {
+                    $connection = $client->connection();
+
+                    if (
+                        $connection->peerSetting(WebTransportHttp2Settings::WT_ENABLED) !== 1
+                        || $connection->peerSetting(WebTransportHttp2Settings::ENABLE_CONNECT_PROTOCOL) !== 1
+                    ) {
+                        return false;
+                    }
+                }
+
+                return true;
+            },
+            $timeout,
+        );
     }
 
     /**

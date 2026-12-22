@@ -28,27 +28,48 @@ final class ServerConnectionByteTransport implements ByteTransport
 
     private bool $closed = false;
 
+    private string $initialBuffer;
+
     /** @var positive-int */
     private readonly int $readChunkSize;
 
     /**
      * @param int $readChunkSize
+     * @param string $initialData Bytes already removed from the Connection by
+     *        a protocol detector; returned by read() before touching the
+     *        Connection, chunked by readChunkSize.
      */
     public function __construct(
         private readonly Connection $connection,
         int $readChunkSize = 65536,
+        string $initialData = '',
     ) {
         if ($readChunkSize < 1) {
             throw new InvalidArgumentException('Read chunk size must be positive');
         }
 
         $this->readChunkSize = $readChunkSize;
+        $this->initialBuffer = $initialData;
     }
 
     public function read(): string
     {
         if ($this->closed || $this->eof) {
             return '';
+        }
+
+        if ($this->initialBuffer !== '') {
+            if (\strlen($this->initialBuffer) <= $this->readChunkSize) {
+                $chunk = $this->initialBuffer;
+                $this->initialBuffer = '';
+
+                return $chunk;
+            }
+
+            $chunk = \substr($this->initialBuffer, 0, $this->readChunkSize);
+            $this->initialBuffer = \substr($this->initialBuffer, $this->readChunkSize);
+
+            return $chunk;
         }
 
         if ($this->connection->isClosed()) {
@@ -109,12 +130,28 @@ final class ServerConnectionByteTransport implements ByteTransport
 
     public function isEof(): bool
     {
-        return $this->eof || $this->connection->isReadEof();
+        if ($this->eof) {
+            return true;
+        }
+
+        if ($this->initialBuffer !== '') {
+            return false;
+        }
+
+        return $this->connection->isReadEof();
     }
 
     public function isClosed(): bool
     {
-        return $this->closed || $this->connection->isClosed();
+        if ($this->closed) {
+            return true;
+        }
+
+        if ($this->initialBuffer !== '') {
+            return false;
+        }
+
+        return $this->connection->isClosed();
     }
 
     public function close(): void

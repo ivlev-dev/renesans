@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Renesans\Quic\WebTransport\Http2;
 
 use InvalidArgumentException;
+use Renesans\Http2\ConnectionPreface;
 use Renesans\Http2\ErrorCode;
 use Renesans\Http2\Settings;
 use Renesans\Server\Connection;
@@ -30,6 +31,19 @@ use Renesans\Server\Connection;
  * serve() must run inside a coroutine (TcpServer invokes its onConnection
  * handlers inside Coroutine::createOn()) and blocks cooperatively until the
  * connection is closed or reaches EOF.
+ *
+ * It can also be attached directly to HttpServer HTTP/2 connections, where the
+ * HTTP/2 preface was already consumed by HttpServer and $initialData contains
+ * the bytes buffered after it:
+ *
+ *     $http = new HttpServer('127.0.0.1:0');
+ *     $http->onWebTransport(static function (Connection $connection, string $initialData) use ($wt): void {
+ *         $wt->serve($connection, $initialData);
+ *     });
+ *
+ * Passing $initialData (even empty) tells serve()/attach() that the client
+ * connection preface was already consumed and must be replayed to the HTTP/2
+ * layer; calling serve($connection) without it keeps the raw preamble mode.
  */
 final class Http2WebTransportServer
 {
@@ -131,9 +145,27 @@ final class Http2WebTransportServer
      * server Connection without entering the pump loop. Listeners registered on
      * this server are bound to the new adapter; a pending CONNECT request that
      * arrives later is dispatched normally.
+     *
+     * @param string $initialData Bytes already consumed from the Connection by
+     *        a protocol detector (for example the HttpServer HTTP/2 preface
+     *        reader) that must be fed to the HTTP/2 connection before reading
+     *        further bytes from the Connection. Passing this argument (even as
+     *        an empty string) declares that the client HTTP/2 connection
+     *        preface was already consumed by the caller; the transport replays
+     *        it to the HTTP/2 layer before $initialData. Omitting the argument
+     *        keeps the raw Connection mode where the stream still starts with
+     *        the client connection preface.
      */
-    public function attach(Connection $connection): Http2WebTransportAdapter
+    public function attach(Connection $connection, string $initialData = ''): Http2WebTransportAdapter
     {
+        return $this->attachConnection($connection, $initialData, \func_num_args() >= 2);
+    }
+
+    private function attachConnection(
+        Connection $connection,
+        string $initialData,
+        bool $prefaceConsumed,
+    ): Http2WebTransportAdapter {
         $id = \spl_object_id($connection);
         $existing = $this->attachments[$id] ?? null;
 
@@ -141,7 +173,8 @@ final class Http2WebTransportServer
             return $existing['adapter'];
         }
 
-        $transport = new ServerConnectionByteTransport($connection, $this->readChunkSize);
+        $buffered = $prefaceConsumed ? ConnectionPreface::BYTES . $initialData : $initialData;
+        $transport = new ServerConnectionByteTransport($connection, $this->readChunkSize, $buffered);
         $http2 = $this->createHttp2Connection($transport);
         $adapter = new Http2WebTransportAdapter($http2, $this->maxSessions);
 
@@ -195,11 +228,16 @@ final class Http2WebTransportServer
      * Attaches the connection and runs its pump loop cooperatively until the
      * HTTP/2 connection or the underlying server connection is closed.
      *
+     * @param string $initialData Bytes already read from the Connection after
+     *        its client preface before handing it to WebTransport (see
+     *        attach()); passing this argument declares that the preface was
+     *        already consumed by the caller.
+     *
      * Must be called from inside a coroutine.
      */
-    public function serve(Connection $connection): void
+    public function serve(Connection $connection, string $initialData = ''): void
     {
-        $adapter = $this->attach($connection);
+        $adapter = $this->attachConnection($connection, $initialData, \func_num_args() >= 2);
         $http2 = $adapter->connection();
 
         try {
@@ -284,6 +322,7 @@ final class Http2WebTransportServer
             $this->maxHeaderBytes,
             $this->maxHeaderCount,
             $this->maxContinuationFrames,
+            extraSettings: WebTransportHttp2Settings::webTransportServerExtras(),
         );
     }
 }

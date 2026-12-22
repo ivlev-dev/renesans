@@ -1,6 +1,6 @@
 # renesans/auth-storage
 
-Production-хранилища долгоживущих auth-сущностей поверх `renesans/database` (`ConnectionInterface`): SQL-таблицы для OAuth2 server/client, OIDC, WebAuthn, two-factor, rate-limit и auth-токенов. Пакет не привязан к конкретному драйверу и работает с SQLite, PostgreSQL и MySQL; совместим с подключением `renesans/orm` (достаточно передать `ConnectionInterface`, включая `EntityManager::getConnection()` или `ConnectionPool`).
+Базовый пакет SQL-хранилищ долгоживущих auth-сущностей поверх `renesans/database` (`ConnectionInterface`): схема таблиц (`AuthSchema`), `TableNames`, `Dialect` и `AbstractDatabaseStore`. Доменные адаптеры вынесены в отдельные пакеты `renesans/auth-storage-*`, поэтому установка ядра не тянет OAuth2/OIDC/WebAuthn/2FA/rate-limit/auth. Пакет не привязан к конкретному драйверу и работает с SQLite, PostgreSQL и MySQL; совместим с подключением `renesans/orm` (достаточно передать `ConnectionInterface`, включая `EntityManager::getConnection()` или `ConnectionPool`).
 
 ## Установка
 
@@ -9,6 +9,20 @@ composer require renesans/auth-storage
 ```
 
 Для работы нужен один из драйверов БД (`renesans/database-sqlite`, `renesans/database-postgres`, `renesans/database-mysql`) либо готовый `ConnectionInterface` из ORM/пула соединений.
+
+Доменные адаптеры устанавливаются отдельно (все они требуют только `renesans/auth-storage` и свой доменный пакет):
+
+| Пакет | Namespace | Классы |
+| --- | --- | --- |
+| `renesans/auth-storage-auth` | `Renesans\AuthStorage\Auth` | `DatabaseApiTokenStore`, `DatabaseRememberTokenStore`, `DatabasePasswordResetStore`, `DatabaseEmailVerificationStore` |
+| `renesans/auth-storage-oauth2-server` | `Renesans\AuthStorage\OAuth2\Server` | `DatabaseClientStore`, `DatabaseAuthorizationCodeStore`, `DatabaseAccessTokenStore`, `DatabaseRefreshTokenStore` |
+| `renesans/auth-storage-oauth2-client` | `Renesans\AuthStorage\OAuth2\Client` | `DatabaseAuthorizationStateStore`, `DatabaseTokenStore` |
+| `renesans/auth-storage-oidc` | `Renesans\AuthStorage\Oidc` | `DatabaseOidcAuthorizationStateStore`, `DatabaseDiscoveryCache`, `DatabaseJwksCache` |
+| `renesans/auth-storage-webauthn` | `Renesans\AuthStorage\WebAuthn` | `DatabaseChallengeStore`, `DatabaseCredentialStore` |
+| `renesans/auth-storage-two-factor` | `Renesans\AuthStorage\TwoFactor` | `DatabaseTwoFactorStore`, `DatabaseRecoveryCodeStore`, `DatabaseTimeStepStore` |
+| `renesans/auth-storage-rate-limit` | `Renesans\AuthStorage\RateLimit` | `DatabaseRateLimitStore` |
+
+Для обратной совместимости каждый пакет-адаптер регистрирует алиасы старых FQCN `Renesans\AuthStorage\Database*` (см. `src/aliases.php` в соответствующем пакете). Старые имена работают, только если соответствующий пакет-адаптер установлен. `AuthSchema` в ядре по-прежнему создаёт все таблицы всех доменов одним вызовом.
 
 ## Схема и миграции
 
@@ -109,9 +123,9 @@ final class AuthStorageMigration extends AbstractMigration
 declare(strict_types=1);
 
 use Renesans\AuthStorage\AuthSchema;
-use Renesans\AuthStorage\DatabaseAccessTokenStore;
-use Renesans\AuthStorage\DatabaseApiTokenStore;
-use Renesans\AuthStorage\DatabaseClientStore;
+use Renesans\AuthStorage\Auth\DatabaseApiTokenStore;
+use Renesans\AuthStorage\OAuth2\Server\DatabaseAccessTokenStore;
+use Renesans\AuthStorage\OAuth2\Server\DatabaseClientStore;
 use Renesans\Database\ConnectionInterface;
 use Renesans\Database\CoroutineRunner;
 use Renesans\Database\ConnectionOptions;

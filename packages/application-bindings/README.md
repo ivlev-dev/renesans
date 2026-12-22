@@ -8,7 +8,7 @@
 composer require renesans/application-bindings
 ```
 
-Пакет требует PHP `^8.6`, `ext-openssl`, PSR-интерфейсы (`psr/cache`, `psr/event-dispatcher`, `psr/http-client`, `psr/http-message`, `psr/http-server-handler`, `psr/http-server-middleware`, `psr/log`, `psr/simple-cache`), `renesans/application`, `renesans/console` и предметные пакеты, провайдеры/команды которых он поставляет. Расширение `ext-pcntl` опционально (`suggest`), `renesans/auth-storage` и драйверы БД (`renesans/database-mysql|postgres|sqlite`) — опциональные интеграции (`suggest`).
+Пакет требует PHP `^8.6`, `ext-openssl`, PSR-интерфейсы (`psr/cache`, `psr/event-dispatcher`, `psr/http-client`, `psr/http-message`, `psr/http-server-handler`, `psr/http-server-middleware`, `psr/log`, `psr/simple-cache`), `renesans/application`, `renesans/console` и предметные пакеты, провайдеры/команды которых он поставляет. Расширение `ext-pcntl` опционально (`suggest`), `renesans/auth-storage-rate-limit` и драйверы БД (`renesans/database-mysql|postgres|sqlite`) — опциональные интеграции (`suggest`).
 
 ## Состав
 

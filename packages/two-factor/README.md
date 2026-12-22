@@ -262,7 +262,7 @@ $remaining = $recoveryCodeManager->verifyAndConsume($input, $storedHashes, $inde
 - `enable(string $userId): void`, `disable(string $userId): void`, `isEnabled(string $userId): bool`;
 - `delete(string $userId): void` — удаляет секрет, pending-состояние, recovery-хеши и статус.
 
-`InMemoryTwoFactorStore` — реализация в памяти для тестов/примеров. `enable()` без сохранённого секрета бросает `TwoFactorException`. Секреты хранятся как raw bytes и не должны логироваться. В persistent-хранилище (например, `DatabaseTwoFactorStore` из `renesans/auth-storage`) TOTP-секреты должны шифроваться приложением через `Renesans\Encryption\Encrypter` с ключом вне БД; plaintext/base64 в БД недопустимы. `TwoFactorManager` не смешивает активный и pending-секреты: новый enrollment не меняет активный секрет до `confirmEnrollment()`.
+`InMemoryTwoFactorStore` — реализация в памяти для тестов/примеров. `enable()` без сохранённого секрета бросает `TwoFactorException`. Секреты хранятся как raw bytes и не должны логироваться. В persistent-хранилище (например, `DatabaseTwoFactorStore` из `renesans/auth-storage-two-factor`) TOTP-секреты должны шифроваться приложением через `Renesans\Encryption\Encrypter` с ключом вне БД; plaintext/base64 в БД недопустимы. `TwoFactorManager` не смешивает активный и pending-секреты: новый enrollment не меняет активный секрет до `confirmEnrollment()`.
 
 ### Redis-хранилища
 

@@ -8,7 +8,7 @@
 composer require renesans/auth
 ```
 
-Пакет использует `renesans/password`, `renesans/cookie`, `renesans/session`, `renesans/jwt`, `renesans/webauthn` и `renesans/http-message`; `renesans/redis` опционален (`suggest`) и нужен только для Redis-хранилищ.
+Пакет использует `renesans/auth-audit` (аудит), `renesans/password`, `renesans/cookie`, `renesans/session`, `renesans/jwt` и `renesans/http-message`. Passkey/WebAuthn-интеграция вынесена в `renesans/auth-passkeys` (`suggest`), `renesans/redis` опционален (`suggest`) и нужен только для Redis-хранилищ. Классы аудита доступны в прежнем namespace `Renesans\Auth\Audit`; старые FQCN passkey-классов `Renesans\Auth\Passkey*` сохранены BC-алиасами в `renesans/auth-passkeys`.
 
 ## Быстрый старт
 
@@ -382,6 +382,8 @@ $verifiedUser = $emailVerification->verify($tokenFromLink);
 ```
 
 ## Passkeys / WebAuthn
+
+> Passkey-интеграция вынесена в пакет `renesans/auth-passkeys` (namespace `Renesans\Auth\Passkeys`, старые FQCN `Renesans\Auth\PasskeyLoginService` и др. сохранены BC-алиасами при установленном пакете). Установите `composer require renesans/auth-passkeys`.
 
 `PasskeyLoginService` (и наследник `PasskeyAuthenticator`) связывает `renesans/webauthn` (`WebAuthnManager`/`PasskeyManager`, `CredentialStoreInterface`, `ChallengeStoreInterface`) с `AuthManager`:
 

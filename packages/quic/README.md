@@ -67,6 +67,12 @@ composer require renesans/quic
   `QuicConnection::client(..., certificateValidator: $validator, serverName: 'host')` /
   `QuicClient::connect(..., certificateValidator: $validator, serverName: 'host')`.
   Также отправляется SNI (`server_name` extension).
+- **Mutual TLS (mTLS):** `CertificateRequest` с `signature_algorithms`; сервер при передаче
+  `clientCertificateValidator` запрашивает клиентский сертификат, проверяет цепочку через
+  `CertificateValidator::validateChain()` и подпись `CertificateVerify` с контекстом client;
+  клиент передаёт сертификат/ключ через `clientPrivateKey`, `clientCertificatePem`,
+  `clientSignatureScheme` (`Tls13Client`, `QuicConnection::client`, `QuicClient::connect`).
+  Серверный сертификат клиента доступен через `clientCertificate()`/`server->clientCertificate()`.
 - `TransportParameters` — кодирование/декодирование QUIC transport parameters (RFC 9000 §18),
   включая `initial_source_connection_id`, `original_destination_connection_id`,
   `retry_source_connection_id`, `max_datagram_frame_size` (RFC 9221).
@@ -124,8 +130,8 @@ $decoded = PacketCodec::decode($datagram);
 
 ## Что ещё НЕ реализовано
 
-- TLS: клиентская аутентификация, PSK/0-RTT/session tickets, KeyUpdate; CRL/OCSP и полная
-  RFC 5280 validation (name constraints, policy, pathLen) не реализованы; `CertificateValidator`
+- TLS: PSK/0-RTT/session tickets, KeyUpdate; CRL/OCSP и полная RFC 5280 validation
+  (name constraints, policy, pathLen, keyUsage/EKU) не реализованы; `CertificateValidator`
   нужно подключать явно (по умолчанию проверяется только `CertificateVerify` без trust store).
 - QUIC: congestion control, connection migration, ротация CID, coalesced защищённые
   датаграммы, только QUIC v1 в `QuicConnection` (кодек заголовков умеет v2), только

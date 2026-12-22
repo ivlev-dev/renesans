@@ -75,6 +75,8 @@ final class QuicConnection
 
     private ?string $serverCertificate = null;
 
+    private ?CertificateValidator $clientCertificateValidator = null;
+
     private int $serverSignatureScheme = CertificateVerify::ECDSA_SECP256R1_SHA256;
 
     private string $alpn = 'h3';
@@ -215,6 +217,9 @@ final class QuicConnection
         string $alpn = 'h3',
         ?CertificateValidator $certificateValidator = null,
         ?string $serverName = null,
+        OpenSSLAsymmetricKey|string|null $clientPrivateKey = null,
+        ?string $clientCertificatePem = null,
+        int $clientSignatureScheme = CertificateVerify::ECDSA_SECP256R1_SHA256,
     ): self {
         if ($alpn === '') {
             throw new \InvalidArgumentException('ALPN must not be empty');
@@ -233,7 +238,15 @@ final class QuicConnection
         }
 
         $connection->localTransportParameters = $parameters;
-        $connection->tlsClient = new Tls13Client($alpn, $parameters->encode(), $certificateValidator, $serverName);
+        $connection->tlsClient = new Tls13Client(
+            $alpn,
+            $parameters->encode(),
+            $certificateValidator,
+            $serverName,
+            $clientPrivateKey,
+            $clientCertificatePem,
+            $clientSignatureScheme,
+        );
 
         return $connection;
     }
@@ -249,6 +262,7 @@ final class QuicConnection
         string $alpn = 'h3',
         bool $requireRetry = false,
         ?string $retrySecret = null,
+        ?CertificateValidator $clientCertificateValidator = null,
     ): self {
         if ($alpn === '') {
             throw new \InvalidArgumentException('ALPN must not be empty');
@@ -267,6 +281,7 @@ final class QuicConnection
         $connection->configuredTransportParameters = $parameters;
         $connection->requireRetry = $requireRetry;
         $connection->retrySecret = $retrySecret ?? \random_bytes(32);
+        $connection->clientCertificateValidator = $clientCertificateValidator;
         $connection->addressValidated = !$requireRetry;
 
         return $connection;
@@ -519,6 +534,11 @@ final class QuicConnection
     public function serverCertificate(): ?CertificateMessage
     {
         return $this->tlsClient?->serverCertificate();
+    }
+
+    public function clientCertificate(): ?CertificateMessage
+    {
+        return $this->tlsServer?->clientCertificate();
     }
 
     public function openBidirectionalStream(): int
@@ -1078,6 +1098,7 @@ final class QuicConnection
             $this->serverSignatureScheme,
             $this->alpn,
             $parameters->encode(),
+            $this->clientCertificateValidator,
         );
     }
 

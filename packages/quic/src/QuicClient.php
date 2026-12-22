@@ -5,7 +5,9 @@ declare(strict_types=1);
 namespace Renesans\Quic;
 
 use InvalidArgumentException;
+use OpenSSLAsymmetricKey;
 use Renesans\Quic\Tls\CertificateValidator;
+use Renesans\Quic\Tls\CertificateVerify;
 use Renesans\EventLoop\Loop;
 use Renesans\EventLoop\Timer;
 use Renesans\Quic\Transport\TransportParameters;
@@ -37,6 +39,9 @@ final class QuicClient
         string $alpn = 'h3',
         ?CertificateValidator $certificateValidator = null,
         ?string $serverName = null,
+        OpenSSLAsymmetricKey|string|null $clientPrivateKey = null,
+        ?string $clientCertificatePem = null,
+        int $clientSignatureScheme = CertificateVerify::ECDSA_SECP256R1_SHA256,
     ): QuicConnection {
         if ($this->connection !== null) {
             throw new QuicException('QUIC client is already connected');
@@ -47,7 +52,15 @@ final class QuicClient
         }
 
         $this->serverAddress = $address;
-        $connection = QuicConnection::client($parameters, $alpn, $certificateValidator, $serverName);
+        $connection = QuicConnection::client(
+            $parameters,
+            $alpn,
+            $certificateValidator,
+            $serverName,
+            $clientPrivateKey,
+            $clientCertificatePem,
+            $clientSignatureScheme,
+        );
         $this->connection = $connection;
         $this->socket->start();
 

@@ -11,6 +11,9 @@ use PHPUnit\Framework\TestCase;
 use Renesans\Quic\QuicConnection;
 use Renesans\Quic\QuicException;
 use Renesans\Quic\Tls\CertificateEntry;
+use Renesans\Quic\Tls\CertificateRequest;
+use Renesans\Quic\Tls\CertificateVerify;
+use Renesans\Quic\Tls\HandshakeMessage;
 use Renesans\Quic\Tls\CertificateMessage;
 use Renesans\Quic\Tls\CertificateValidator;
 use Renesans\Quic\Tls\ExtensionType;
@@ -95,6 +98,82 @@ final class CertificateValidationTest extends TestCase
         } catch (QuicException) {
             $this->addToAssertionCount(1);
         }
+    }
+
+    #[Test]
+    public function performsMutualTlsHandshakeAndRejectsUntrustedClientCertificate(): void
+    {
+        [$caKey, $caPem] = self::generateSelfSignedCa();
+        [$serverKey, $serverPem] = self::generateLeaf($caPem, $caKey, ['DNS:localhost']);
+        [$clientKey, $clientPem] = self::generateLeaf($caPem, $caKey, ['DNS:client.example.test']);
+        $validator = CertificateValidator::fromPem($caPem);
+
+        $client = QuicConnection::client(
+            null,
+            'h3',
+            $validator,
+            'localhost',
+            $clientKey,
+            $clientPem,
+            CertificateVerify::ECDSA_SECP256R1_SHA256,
+        );
+        $server = QuicConnection::server(
+            $serverPem,
+            $serverKey,
+            null,
+            CertificateVerify::ECDSA_SECP256R1_SHA256,
+            'h3',
+            false,
+            null,
+            $validator,
+        );
+        $this->pump($client, $server, $client->start());
+
+        self::assertTrue($client->isConnected());
+        self::assertTrue($server->isConnected());
+        $clientCertificate = $server->clientCertificate();
+        self::assertNotNull($clientCertificate);
+        self::assertCount(1, $clientCertificate->entries);
+
+        [$otherCaKey, $otherCaPem] = self::generateSelfSignedCa();
+        [$untrustedKey, $untrustedPem] = self::generateLeaf($otherCaPem, $otherCaKey, ['DNS:evil.example.test']);
+        $badClient = QuicConnection::client(
+            null,
+            'h3',
+            $validator,
+            'localhost',
+            $untrustedKey,
+            $untrustedPem,
+            CertificateVerify::ECDSA_SECP256R1_SHA256,
+        );
+        $freshServer = QuicConnection::server(
+            $serverPem,
+            $serverKey,
+            null,
+            CertificateVerify::ECDSA_SECP256R1_SHA256,
+            'h3',
+            false,
+            null,
+            $validator,
+        );
+
+        try {
+            $this->pump($badClient, $freshServer, $badClient->start());
+            self::fail('Untrusted client certificate must be rejected');
+        } catch (QuicException) {
+            $this->addToAssertionCount(1);
+        }
+    }
+
+    #[Test]
+    public function certificateRequestEncodesSupportedSignatureSchemes(): void
+    {
+        $request = CertificateRequest::default();
+        $decoded = CertificateRequest::fromMessage(HandshakeMessage::decode($request->encode()));
+
+        self::assertSame('', $decoded->context);
+        self::assertContains(CertificateVerify::ECDSA_SECP256R1_SHA256, $decoded->signatureAlgorithms());
+        self::assertContains(CertificateVerify::RSA_PSS_RSAE_SHA256, $decoded->signatureAlgorithms());
     }
 
     #[Test]

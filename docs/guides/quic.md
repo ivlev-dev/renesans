@@ -29,6 +29,9 @@
 - `CertificateValidator` — проверка цепочки сертификатов из PEM/файла/системного trust store,
   сроков действия, CA Basic Constraints, SAN DNS/IP/wildcard и CN; включается явно вместе с
   `serverName`; SNI (`server_name`) отправляется в ClientHello.
+- `CertificateRequest` + mTLS: сервер запрашивает и проверяет клиентский сертификат
+  (`clientCertificateValidator`), клиент отправляет `Certificate`/`CertificateVerify` с
+  контекстом client и завершает handshake своим `Finished`.
 - `TransportParameters` — QUIC transport parameters RFC 9000 §18 + `max_datagram_frame_size`.
 - `QuicConnection`, `QuicServer`, `QuicClient` — QUIC v1 connection поверх UDP: Initial/Handshake/
   1-RTT packet protection, CRYPTO/STREAM reassembly, ACK, Version Negotiation, DATAGRAM,
@@ -45,9 +48,9 @@
 
 ## Что ещё НЕ реализовано
 
-- TLS: клиентская аутентификация, PSK/0-RTT/session tickets, KeyUpdate; CRL/OCSP и полная
-  RFC 5280 validation; `CertificateValidator` подключается явно (по умолчанию trust store не
-  проверяется).
+- TLS: PSK/0-RTT/session tickets, KeyUpdate; CRL/OCSP и полная RFC 5280 validation
+  (name constraints, policy, pathLen, keyUsage/EKU); `CertificateValidator` подключается явно
+  (по умолчанию trust store не проверяется).
 - QUIC: congestion control, connection migration, ротация CID, coalesced защищённые
   датаграммы, только QUIC v1 и AES-128-GCM в connection; PTO упрощённый (без отдельного
   loss detection/congestion).

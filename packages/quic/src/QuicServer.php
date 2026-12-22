@@ -6,6 +6,7 @@ namespace Renesans\Quic;
 
 use InvalidArgumentException;
 use OpenSSLAsymmetricKey;
+use Renesans\Quic\Tls\CertificateValidator;
 use Renesans\Quic\Tls\CertificateVerify;
 use Renesans\EventLoop\Loop;
 use Renesans\EventLoop\Timer;
@@ -41,6 +42,7 @@ final class QuicServer
         private readonly int $signatureScheme = CertificateVerify::ECDSA_SECP256R1_SHA256,
         private readonly string $alpn = 'h3',
         private readonly bool $requireRetry = false,
+        private readonly ?CertificateValidator $clientCertificateValidator = null,
     ) {
         if ($this->alpn === '') {
             throw new InvalidArgumentException('ALPN must not be empty');
@@ -128,6 +130,8 @@ final class QuicServer
                 $this->signatureScheme,
                 $this->alpn,
                 $this->requireRetry,
+                null,
+                $this->clientCertificateValidator,
             );
             $this->connections[$peer] = $connection;
             $created = true;

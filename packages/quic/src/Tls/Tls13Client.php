@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Renesans\Quic\Tls;
 
 use InvalidArgumentException;
+use OpenSSLAsymmetricKey;
 use Renesans\Quic\QuicException;
 use Renesans\Quic\Transport\TransportParameters;
 
@@ -37,6 +38,10 @@ final class Tls13Client
 
     private ?TransportParameters $peerTransportParameters = null;
 
+    private ?CertificateRequest $clientCertificateRequest = null;
+
+    private readonly ?string $clientCertificateDer;
+
     private bool $complete = false;
 
     public function __construct(
@@ -44,6 +49,9 @@ final class Tls13Client
         private readonly string $quicTransportParameters = '',
         private readonly ?CertificateValidator $certificateValidator = null,
         private readonly ?string $serverName = null,
+        private readonly OpenSSLAsymmetricKey|string|null $clientPrivateKey = null,
+        ?string $clientCertificatePem = null,
+        private readonly int $clientSignatureScheme = CertificateVerify::ECDSA_SECP256R1_SHA256,
     ) {
         if ($this->alpn === '') {
             throw new InvalidArgumentException('ALPN protocol must not be empty');
@@ -53,6 +61,15 @@ final class Tls13Client
             throw new InvalidArgumentException('Server name is required when certificate validation is enabled');
         }
 
+        if (($this->clientPrivateKey === null) !== ($clientCertificatePem === null)) {
+            throw new InvalidArgumentException('Both client private key and client certificate must be provided');
+        }
+
+        if ($this->clientPrivateKey !== null) {
+            TlsSignature::parameters($this->clientSignatureScheme);
+        }
+
+        $this->clientCertificateDer = $clientCertificatePem === null ? null : X509::derFromPem($clientCertificatePem);
         $this->buffer = new HandshakeBuffer();
         $this->transcript = new Transcript();
     }
@@ -130,8 +147,12 @@ final class Tls13Client
                 continue;
             }
 
-            if ($this->state === 'certificate') {
-                $this->handleCertificate($message);
+            if ($this->state === 'after_encrypted_extensions') {
+                if ($message->type === HandshakeType::CERTIFICATE_REQUEST) {
+                    $this->handleCertificateRequest($message);
+                } else {
+                    $this->handleCertificate($message);
+                }
 
                 continue;
             }
@@ -255,7 +276,25 @@ final class Tls13Client
 
         $this->peerTransportParameters = TransportParameters::decode($serverTransportParameters);
         $this->transcript->update($message->encode());
-        $this->state = 'certificate';
+        $this->state = 'after_encrypted_extensions';
+    }
+
+    private function handleCertificateRequest(HandshakeMessage $message): void
+    {
+        $request = CertificateRequest::fromMessage($message);
+
+        if ($request->context !== '') {
+            throw new QuicException('TLS 1.3 handshake CertificateRequest context must be empty');
+        }
+
+        $algorithms = $request->signatureAlgorithms();
+
+        if ($this->clientCertificateDer !== null && !\in_array($this->clientSignatureScheme, $algorithms, true)) {
+            throw new QuicException('Server CertificateRequest does not offer configured client signature scheme');
+        }
+
+        $this->clientCertificateRequest = $request;
+        $this->transcript->update($message->encode());
     }
 
     private function handleCertificate(HandshakeMessage $message): void
@@ -349,12 +388,48 @@ final class Tls13Client
             throw new QuicException('Client handshake traffic secret is unavailable');
         }
 
+        $clientFlight = [];
+
+        if ($this->clientCertificateRequest !== null) {
+            $certificateMessage = new CertificateMessage(
+                $this->clientCertificateDer === null
+                    ? []
+                    : [new CertificateEntry($this->clientCertificateDer)],
+                $this->clientCertificateRequest->context,
+            );
+            $certificateHandshakeMessage = $certificateMessage->toMessage();
+            $this->transcript->update($certificateHandshakeMessage->encode());
+            $clientFlight[] = $certificateHandshakeMessage;
+
+            if ($this->clientCertificateDer !== null) {
+                $privateKey = $this->clientPrivateKey;
+
+                if ($privateKey === null) {
+                    throw new QuicException('Client private key is not configured');
+                }
+
+                $clientCertificateVerify = CertificateSigner::sign(
+                    $this->transcript->hash(),
+                    $privateKey,
+                    $this->clientSignatureScheme,
+                    false,
+                );
+                $clientCertificateVerifyMessage = $clientCertificateVerify->toMessage();
+                $this->transcript->update($clientCertificateVerifyMessage->encode());
+                $clientFlight[] = $clientCertificateVerifyMessage;
+            }
+        }
+
+        $finishedHash = $this->clientCertificateRequest === null
+            ? $hashAfterServerFinished
+            : $this->transcript->hash();
         $clientFinished = new Finished(
-            Tls13KeySchedule::finishedVerifyData($clientSecret, $hashAfterServerFinished),
+            Tls13KeySchedule::finishedVerifyData($clientSecret, $finishedHash),
         );
         $clientFinishedMessage = $clientFinished->toMessage();
         $this->transcript->update($clientFinishedMessage->encode());
-        $outputs[] = new HandshakeOutput(EncryptionLevel::HANDSHAKE, [$clientFinishedMessage]);
+        $clientFlight[] = $clientFinishedMessage;
+        $outputs[] = new HandshakeOutput(EncryptionLevel::HANDSHAKE, $clientFlight);
         $this->complete = true;
         $this->state = 'complete';
     }

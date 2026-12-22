@@ -42,6 +42,22 @@ final class TlsSignature
         };
     }
 
+    /**
+     * @return list<int>
+     */
+    public static function supportedSchemes(): array
+    {
+        return [
+            CertificateVerify::ECDSA_SECP256R1_SHA256,
+            CertificateVerify::ECDSA_SECP384R1_SHA384,
+            CertificateVerify::ED25519,
+            CertificateVerify::RSA_PSS_RSAE_SHA256,
+            CertificateVerify::RSA_PSS_RSAE_SHA384,
+            CertificateVerify::RSA_PSS_PSS_SHA256,
+            CertificateVerify::RSA_PSS_PSS_SHA384,
+        ];
+    }
+
     public static function opensslAlgorithm(int $scheme): string|int
     {
         return self::parameters($scheme)['algorithm'];

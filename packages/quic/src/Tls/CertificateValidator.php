@@ -104,16 +104,34 @@ final class CertificateValidator
             throw new InvalidArgumentException('Server hostname must not be empty or contain whitespace');
         }
 
-        $timestamp = $now ?? \time();
         $leaf = self::parseCertificate(X509::pemFromDer($certificate->entries[0]->certificate));
 
         if (!self::matchesHostname($leaf['parsed'], $hostname)) {
             throw new QuicException('Server certificate does not match hostname: ' . $hostname);
         }
 
+        $this->validateLeafAndChain($leaf, \array_slice($certificate->entries, 1), $now ?? \time());
+    }
+
+    public function validateChain(CertificateMessage $certificate, ?int $now = null): void
+    {
+        if ($certificate->entries === []) {
+            throw new QuicException('Certificate message has no entries');
+        }
+
+        $leaf = self::parseCertificate(X509::pemFromDer($certificate->entries[0]->certificate));
+        $this->validateLeafAndChain($leaf, \array_slice($certificate->entries, 1), $now ?? \time());
+    }
+
+    /**
+     * @param array{cert: OpenSSLCertificate, parsed: array<string, mixed>, pem: string, id: string} $leaf
+     * @param list<\Renesans\Quic\Tls\CertificateEntry> $remainingEntries
+     */
+    private function validateLeafAndChain(array $leaf, array $remainingEntries, int $timestamp): void
+    {
         $untrusted = [];
 
-        foreach (\array_slice($certificate->entries, 1) as $entry) {
+        foreach ($remainingEntries as $entry) {
             $untrusted[] = self::parseCertificate(X509::pemFromDer($entry->certificate));
         }
 

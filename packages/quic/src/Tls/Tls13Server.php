@@ -33,6 +33,8 @@ final class Tls13Server
 
     private ?TransportParameters $peerTransportParameters = null;
 
+    private ?CertificateMessage $clientCertificate = null;
+
     private readonly string $certificateDer;
 
     /**
@@ -44,6 +46,7 @@ final class Tls13Server
         private readonly int $signatureScheme = CertificateVerify::ECDSA_SECP256R1_SHA256,
         private readonly ?string $alpn = 'h3',
         private readonly string $quicTransportParameters = '',
+        private readonly ?CertificateValidator $clientCertificateValidator = null,
     ) {
         $this->certificateDer = \str_contains($certificate, '-----BEGIN CERTIFICATE-----')
             ? X509::derFromPem($certificate)
@@ -83,6 +86,18 @@ final class Tls13Server
                 continue;
             }
 
+            if ($this->state === 'client_certificate') {
+                $this->handleClientCertificate($message);
+
+                continue;
+            }
+
+            if ($this->state === 'client_certificate_verify') {
+                $this->handleClientCertificateVerify($message);
+
+                continue;
+            }
+
             if ($this->state === 'client_finished') {
                 $this->handleClientFinished($message);
 
@@ -103,6 +118,11 @@ final class Tls13Server
     public function peerTransportParameters(): ?TransportParameters
     {
         return $this->peerTransportParameters;
+    }
+
+    public function clientCertificate(): ?CertificateMessage
+    {
+        return $this->clientCertificate;
     }
 
     public function handshakeSecrets(): ?TrafficSecrets
@@ -202,8 +222,17 @@ final class Tls13Server
 
         $encryptedExtensionsMessage = new EncryptedExtensions($encryptedExtensionsList)->toMessage();
         $this->transcript->update($encryptedExtensionsMessage->encode());
+        $handshakeMessages = [$encryptedExtensionsMessage];
+
+        if ($this->clientCertificateValidator !== null) {
+            $certificateRequestMessage = CertificateRequest::default()->toMessage();
+            $this->transcript->update($certificateRequestMessage->encode());
+            $handshakeMessages[] = $certificateRequestMessage;
+        }
+
         $certificateMessage = new CertificateMessage([new CertificateEntry($this->certificateDer)])->toMessage();
         $this->transcript->update($certificateMessage->encode());
+        $handshakeMessages[] = $certificateMessage;
         $certificateVerify = CertificateSigner::sign(
             $this->transcript->hash(),
             $this->privateKey,
@@ -212,11 +241,13 @@ final class Tls13Server
         );
         $certificateVerifyMessage = $certificateVerify->toMessage();
         $this->transcript->update($certificateVerifyMessage->encode());
+        $handshakeMessages[] = $certificateVerifyMessage;
         $serverFinished = new Finished(
             Tls13KeySchedule::finishedVerifyData($serverHandshakeSecret, $this->transcript->hash()),
         );
         $serverFinishedMessage = $serverFinished->toMessage();
         $this->transcript->update($serverFinishedMessage->encode());
+        $handshakeMessages[] = $serverFinishedMessage;
 
         $masterSecret = Tls13KeySchedule::masterSecret($handshakeSecret);
         $this->masterSecret = $masterSecret;
@@ -230,10 +261,53 @@ final class Tls13Server
             Tls13KeySchedule::packetKeys($serverApplicationSecret),
         );
 
-        $outputs[] = new HandshakeOutput(
-            EncryptionLevel::HANDSHAKE,
-            [$encryptedExtensionsMessage, $certificateMessage, $certificateVerifyMessage, $serverFinishedMessage],
-        );
+        $outputs[] = new HandshakeOutput(EncryptionLevel::HANDSHAKE, $handshakeMessages);
+        $this->state = $this->clientCertificateValidator !== null ? 'client_certificate' : 'client_finished';
+    }
+
+    private function handleClientCertificate(HandshakeMessage $message): void
+    {
+        if ($message->type !== HandshakeType::CERTIFICATE) {
+            throw new QuicException('Expected client Certificate, received ' . $message->type->name);
+        }
+
+        $certificate = CertificateMessage::fromMessage($message);
+
+        if ($certificate->entries === []) {
+            throw new QuicException('Client Certificate message is empty');
+        }
+
+        $validator = $this->clientCertificateValidator;
+
+        if ($validator === null) {
+            throw new \LogicException('Client certificate validator is not configured');
+        }
+
+        $validator->validateChain($certificate);
+        $this->clientCertificate = $certificate;
+        $this->transcript->update($message->encode());
+        $this->state = 'client_certificate_verify';
+    }
+
+    private function handleClientCertificateVerify(HandshakeMessage $message): void
+    {
+        if ($message->type !== HandshakeType::CERTIFICATE_VERIFY) {
+            throw new QuicException('Expected client CertificateVerify, received ' . $message->type->name);
+        }
+
+        $certificate = $this->clientCertificate;
+
+        if ($certificate === null) {
+            throw new QuicException('Client Certificate is missing before CertificateVerify');
+        }
+
+        $certificateVerify = CertificateVerify::fromMessage($message);
+
+        if (!CertificateVerifier::verify($certificate, $certificateVerify, $this->transcript->hash(), false)) {
+            throw new QuicException('Client CertificateVerify verification failed');
+        }
+
+        $this->transcript->update($message->encode());
         $this->state = 'client_finished';
     }
 

@@ -218,14 +218,123 @@ final class OperationGenerator
         $classAttributes = $controllerClass !== null ? $this->classAttributes($controllerClass) : [];
         $contextClass = $controllerClass?->getName();
         $parameters = $reflection !== null ? $reflection->getParameters() : [];
+        $controllerParameters = $this->indexParameters($parameters);
+        $pathParamSet = $pathParams === [] ? [] : array_fill_keys($pathParams, true);
+        [$parameterSpecs, $consumedParams] = $this->collectParameterSpecs(
+            $classAttributes,
+            $methodAttributes,
+            $parameters,
+            $controllerParameters,
+            $pathParams,
+        );
+        $builtParameters = $this->buildAttributeParameters($parameterSpecs, $pathParams, $contextClass);
+        [$bodyParam, $bodyParamAttribute, $implicitParameters] = $this->collectImplicitParameters(
+            $parameters,
+            $consumedParams,
+            $pathParamSet,
+            $pathPatterns,
+            $contextClass,
+        );
 
+        foreach ($implicitParameters as $key => $parameter) {
+            $builtParameters[$key] = $parameter;
+        }
+
+        $builtParameters = $this->appendMissingPathParameters($builtParameters, $pathParams, $pathPatterns);
+        $operationAttributes = $this->firstInstance($methodAttributes, ApiOperation::class);
+        $operation = [];
+        $operation['operationId'] = $this->resolveOperationId($metadata, $operationAttributes, $method, $path);
+        $summary = $this->resolveSummary($metadata, $operationAttributes);
+
+        if ($summary !== null) {
+            $operation['summary'] = $summary;
+        }
+
+        $description = $this->resolveDescription($metadata, $operationAttributes);
+
+        if ($description !== null) {
+            $operation['description'] = $description;
+        }
+
+        $tags = $this->resolveTags($metadata, $operationAttributes, $methodAttributes, $classAttributes);
+
+        if ($tags !== []) {
+            $operation['tags'] = $tags;
+        }
+
+        if ($this->resolveDeprecated($metadata, $operationAttributes)) {
+            $operation['deprecated'] = true;
+        }
+
+        $security = $this->resolveSecurity($metadata, $operationAttributes, $methodAttributes, $classAttributes);
+
+        if ($security !== null) {
+            $operation['security'] = $security;
+        }
+
+        if ($builtParameters !== []) {
+            $operation['parameters'] = array_values($builtParameters);
+        }
+
+        $requestBody = $this->buildRequestBody(
+            $classAttributes,
+            $methodAttributes,
+            $bodyParam,
+            $bodyParamAttribute,
+            $contextClass,
+        );
+        $requestBody = $this->applyRequestBodyMetadata($requestBody, $metadata);
+
+        if ($requestBody !== null) {
+            $operation['requestBody'] = $requestBody;
+        }
+
+        $responses = $this->buildResponses(
+            $classAttributes,
+            $methodAttributes,
+            $reflection !== null ? $reflection->getReturnType() : null,
+            $method,
+            $contextClass,
+        );
+        $operation['responses'] = $this->applyResponseMetadata($responses, $metadata);
+
+        return $this->applyParameterMetadata($operation, $metadata);
+    }
+
+    /**
+     * @param list<ReflectionParameter> $parameters
+     * @return array<string, ReflectionParameter>
+     */
+    private function indexParameters(array $parameters): array
+    {
         $controllerParameters = [];
 
         foreach ($parameters as $parameter) {
             $controllerParameters[$parameter->getName()] = $parameter;
         }
 
-        $pathParamSet = $pathParams === [] ? [] : array_fill_keys($pathParams, true);
+        return $controllerParameters;
+    }
+
+    /**
+     * @param list<object> $classAttributes
+     * @param list<object> $methodAttributes
+     * @param list<ReflectionParameter> $parameters
+     * @param array<string, ReflectionParameter> $controllerParameters
+     * @param list<string> $pathParams
+     * @return array{
+     *     array<string, array{attribute: ApiParam, param: ReflectionParameter|null}>,
+     *     array<string, true>
+     * }
+     */
+    private function collectParameterSpecs(
+        array $classAttributes,
+        array $methodAttributes,
+        array $parameters,
+        array $controllerParameters,
+        array $pathParams,
+    ): array {
+        /** @var array<string, array{attribute: ApiParam, param: ReflectionParameter|null}> $parameterSpecs */
         $parameterSpecs = [];
         $consumedParams = [];
 
@@ -260,6 +369,19 @@ final class OperationGenerator
             $consumedParams[$spec['attribute']->name] = true;
         }
 
+        return [$parameterSpecs, $consumedParams];
+    }
+
+    /**
+     * @param array<string, array{attribute: ApiParam, param: ReflectionParameter|null}> $parameterSpecs
+     * @param list<string> $pathParams
+     * @return array<string, array<string, mixed>>
+     */
+    private function buildAttributeParameters(
+        array $parameterSpecs,
+        array $pathParams,
+        ?string $contextClass,
+    ): array {
         $builtParameters = [];
 
         foreach ($parameterSpecs as $key => $spec) {
@@ -288,8 +410,26 @@ final class OperationGenerator
             $builtParameters[$key] = $parameter;
         }
 
+        return $builtParameters;
+    }
+
+    /**
+     * @param list<ReflectionParameter> $parameters
+     * @param array<string, true> $consumedParams
+     * @param array<string, true> $pathParamSet
+     * @param array<string, string> $pathPatterns
+     * @return array{ReflectionParameter|null, ApiRequestBody|null, array<string, array<string, mixed>>}
+     */
+    private function collectImplicitParameters(
+        array $parameters,
+        array &$consumedParams,
+        array $pathParamSet,
+        array $pathPatterns,
+        ?string $contextClass,
+    ): array {
         $bodyParam = null;
         $bodyParamAttribute = null;
+        $implicitParameters = [];
 
         foreach ($parameters as $parameter) {
             $paramAttributes = $this->attributesOf($parameter);
@@ -319,14 +459,13 @@ final class OperationGenerator
             }
 
             if (isset($pathParamSet[$parameter->getName()])) {
-                $in = 'path';
                 $schema = $type !== null
                     ? $this->schemas->schemaForTypeMetadata($this->typeMetadata($type), null, $contextClass ?? $this->parameterContext($parameter))
                     : $this->pathParamSchema($pathPatterns[$parameter->getName()] ?? null);
                 $schema = $this->applyPathPatternSchema($schema, $pathPatterns[$parameter->getName()] ?? null, $type);
-                $builtParameters['path:' . $parameter->getName()] = [
+                $implicitParameters['path:' . $parameter->getName()] = [
                     'name' => $parameter->getName(),
-                    'in' => $in,
+                    'in' => 'path',
                     'required' => true,
                     'schema' => $schema,
                 ];
@@ -363,17 +502,24 @@ final class OperationGenerator
                     }
                 }
 
-                $builtParameters['query:' . $parameter->getName()] = $parameterData;
-            } elseif (isset($pathParamSet[$parameter->getName()])) {
-                $builtParameters['path:' . $parameter->getName()] = [
-                    'name' => $parameter->getName(),
-                    'in' => 'path',
-                    'required' => true,
-                    'schema' => $this->pathParamSchema($pathPatterns[$parameter->getName()] ?? null),
-                ];
+                $implicitParameters['query:' . $parameter->getName()] = $parameterData;
             }
         }
 
+        return [$bodyParam, $bodyParamAttribute, $implicitParameters];
+    }
+
+    /**
+     * @param array<string, array<string, mixed>> $builtParameters
+     * @param list<string> $pathParams
+     * @param array<string, string> $pathPatterns
+     * @return array<string, array<string, mixed>>
+     */
+    private function appendMissingPathParameters(
+        array $builtParameters,
+        array $pathParams,
+        array $pathPatterns,
+    ): array {
         foreach ($pathParams as $pathParam) {
             if (!isset($builtParameters['path:' . $pathParam])) {
                 $builtParameters['path:' . $pathParam] = [
@@ -385,48 +531,79 @@ final class OperationGenerator
             }
         }
 
-        $operation = [];
+        return $builtParameters;
+    }
 
-        $operationAttributes = $this->firstInstance($methodAttributes, ApiOperation::class);
-        $operationId = null;
-
+    /**
+     * @param array<string, mixed> $metadata
+     */
+    private function resolveOperationId(
+        array $metadata,
+        ?ApiOperation $operationAttributes,
+        string $method,
+        string $path,
+    ): string {
         if (array_key_exists('operationId', $metadata) && is_string($metadata['operationId']) && $metadata['operationId'] !== '') {
             $operationId = $metadata['operationId'];
-        } elseif ($operationAttributes instanceof ApiOperation && $operationAttributes->operationId !== null && $operationAttributes->operationId !== '') {
-            $operationId = $operationAttributes->operationId;
-        }
-
-        if ($operationId !== null) {
-            $operation['operationId'] = $operationId;
             $this->usedOperationIds[$operationId] = true;
-        } else {
-            $operation['operationId'] = $this->uniqueAutoOperationId($method, $path);
+
+            return $operationId;
         }
 
-        $summary = null;
+        if ($operationAttributes instanceof ApiOperation && $operationAttributes->operationId !== null && $operationAttributes->operationId !== '') {
+            $operationId = $operationAttributes->operationId;
+            $this->usedOperationIds[$operationId] = true;
 
+            return $operationId;
+        }
+
+        return $this->uniqueAutoOperationId($method, $path);
+    }
+
+    /**
+     * @param array<string, mixed> $metadata
+     */
+    private function resolveSummary(array $metadata, ?ApiOperation $operationAttributes): ?string
+    {
         if (array_key_exists('summary', $metadata) && is_string($metadata['summary'])) {
-            $summary = $metadata['summary'];
-        } elseif ($operationAttributes instanceof ApiOperation) {
-            $summary = $operationAttributes->summary;
+            return $metadata['summary'];
         }
 
-        if ($summary !== null) {
-            $operation['summary'] = $summary;
+        if ($operationAttributes instanceof ApiOperation) {
+            return $operationAttributes->summary;
         }
 
-        $description = null;
+        return null;
+    }
 
+    /**
+     * @param array<string, mixed> $metadata
+     */
+    private function resolveDescription(array $metadata, ?ApiOperation $operationAttributes): ?string
+    {
         if (array_key_exists('description', $metadata) && is_string($metadata['description'])) {
-            $description = $metadata['description'];
-        } elseif ($operationAttributes instanceof ApiOperation) {
-            $description = $operationAttributes->description;
+            return $metadata['description'];
         }
 
-        if ($description !== null) {
-            $operation['description'] = $description;
+        if ($operationAttributes instanceof ApiOperation) {
+            return $operationAttributes->description;
         }
 
+        return null;
+    }
+
+    /**
+     * @param array<string, mixed> $metadata
+     * @param list<object> $methodAttributes
+     * @param list<object> $classAttributes
+     * @return list<string>
+     */
+    private function resolveTags(
+        array $metadata,
+        ?ApiOperation $operationAttributes,
+        array $methodAttributes,
+        array $classAttributes,
+    ): array {
         $tags = [];
 
         if (array_key_exists('tags', $metadata) && is_array($metadata['tags'])) {
@@ -457,115 +634,137 @@ final class OperationGenerator
             }
         }
 
-        if ($tags !== []) {
-            $operation['tags'] = array_keys($tags);
-        }
+        return array_keys($tags);
+    }
 
-        $deprecated = false;
-
+    /**
+     * @param array<string, mixed> $metadata
+     */
+    private function resolveDeprecated(array $metadata, ?ApiOperation $operationAttributes): bool
+    {
         if (array_key_exists('deprecated', $metadata) && is_bool($metadata['deprecated'])) {
-            $deprecated = $metadata['deprecated'];
-        } elseif ($operationAttributes instanceof ApiOperation) {
-            $deprecated = $operationAttributes->deprecated;
+            return $metadata['deprecated'];
         }
 
-        if ($deprecated) {
-            $operation['deprecated'] = true;
+        if ($operationAttributes instanceof ApiOperation) {
+            return $operationAttributes->deprecated;
         }
 
-        $security = null;
+        return false;
+    }
 
+    /**
+     * @param array<string, mixed> $metadata
+     * @param list<object> $methodAttributes
+     * @param list<object> $classAttributes
+     * @return array<array-key, mixed>|null
+     */
+    private function resolveSecurity(
+        array $metadata,
+        ?ApiOperation $operationAttributes,
+        array $methodAttributes,
+        array $classAttributes,
+    ): ?array {
         if (array_key_exists('security', $metadata) && is_array($metadata['security'])) {
-            $security = $metadata['security'];
-        } elseif ($operationAttributes instanceof ApiOperation && $operationAttributes->security !== null) {
-            $security = $operationAttributes->security;
-        } else {
-            $securityAttributes = [];
+            return $metadata['security'];
+        }
 
-            foreach ($methodAttributes as $attribute) {
+        if ($operationAttributes instanceof ApiOperation && $operationAttributes->security !== null) {
+            return $operationAttributes->security;
+        }
+
+        $securityAttributes = [];
+
+        foreach ($methodAttributes as $attribute) {
+            if ($attribute instanceof ApiSecurity) {
+                $securityAttributes[] = $attribute;
+            }
+        }
+
+        if ($securityAttributes === []) {
+            foreach ($classAttributes as $attribute) {
                 if ($attribute instanceof ApiSecurity) {
                     $securityAttributes[] = $attribute;
                 }
             }
-
-            if ($securityAttributes === []) {
-                foreach ($classAttributes as $attribute) {
-                    if ($attribute instanceof ApiSecurity) {
-                        $securityAttributes[] = $attribute;
-                    }
-                }
-            }
-
-            if ($securityAttributes !== []) {
-                $security = [];
-
-                foreach ($securityAttributes as $attribute) {
-                    $security[] = [$attribute->name => $attribute->scopes];
-                }
-            }
         }
 
-        if ($security !== null) {
-            $operation['security'] = $security;
+        if ($securityAttributes === []) {
+            return null;
         }
 
-        if ($builtParameters !== []) {
-            $operation['parameters'] = array_values($builtParameters);
+        $security = [];
+
+        foreach ($securityAttributes as $attribute) {
+            $security[] = [$attribute->name => $attribute->scopes];
         }
 
-        $requestBody = $this->buildRequestBody(
-            $classAttributes,
-            $methodAttributes,
-            $bodyParam,
-            $bodyParamAttribute,
-            $contextClass,
-        );
+        return $security;
+    }
 
-        if (array_key_exists('requestBody', $metadata) && is_array($metadata['requestBody'])) {
-            /** @var array<string, mixed> $rawRequestBody */
-            $rawRequestBody = $metadata['requestBody'];
-            $requestBody = $rawRequestBody;
+    /**
+     * @param array<string, mixed>|null $requestBody
+     * @param array<string, mixed> $metadata
+     * @return array<string, mixed>|null
+     */
+    private function applyRequestBodyMetadata(?array $requestBody, array $metadata): ?array
+    {
+        if (!array_key_exists('requestBody', $metadata) || !is_array($metadata['requestBody'])) {
+            return $requestBody;
         }
 
-        if ($requestBody !== null) {
-            $operation['requestBody'] = $requestBody;
+        /** @var array<string, mixed> $rawRequestBody */
+        $rawRequestBody = $metadata['requestBody'];
+
+        return $rawRequestBody;
+    }
+
+    /**
+     * @param array<array-key, array<string, mixed>> $responses
+     * @param array<string, mixed> $metadata
+     * @return array<array-key, array<string, mixed>>
+     */
+    private function applyResponseMetadata(array $responses, array $metadata): array
+    {
+        if (!array_key_exists('responses', $metadata) || !is_array($metadata['responses'])) {
+            return $responses;
         }
 
-        $responses = $this->buildResponses(
-            $classAttributes,
-            $methodAttributes,
-            $reflection !== null ? $reflection->getReturnType() : null,
-            $method,
-            $contextClass,
-        );
-
-        if (array_key_exists('responses', $metadata) && is_array($metadata['responses'])) {
-            foreach ($metadata['responses'] as $status => $response) {
-                if (is_array($response)) {
-                    /** @var array<string, mixed> $responseData */
-                    $responseData = $response;
-                    $responses[(string) $status] = $responseData;
-                }
+        foreach ($metadata['responses'] as $status => $response) {
+            if (is_array($response)) {
+                /** @var array<string, mixed> $responseData */
+                $responseData = $response;
+                $responses[(string) $status] = $responseData;
             }
         }
 
-        $operation['responses'] = $responses;
+        return $responses;
+    }
 
-        if (array_key_exists('parameters', $metadata) && is_array($metadata['parameters'])) {
-            /** @var list<array<string, mixed>> $current */
-            $current = $operation['parameters'] ?? [];
+    /**
+     * @param array<string, mixed> $operation
+     * @param array<string, mixed> $metadata
+     * @return array<string, mixed>
+     */
+    private function applyParameterMetadata(array $operation, array $metadata): array
+    {
+        if (!array_key_exists('parameters', $metadata) || !is_array($metadata['parameters'])) {
+            return $operation;
+        }
 
-            foreach ($metadata['parameters'] as $rawParameter) {
-                if (is_array($rawParameter)) {
-                    /** @var array<string, mixed> $rawParameterData */
-                    $rawParameterData = $rawParameter;
-                    $current[] = $rawParameterData;
-                }
+        /** @var list<array<string, mixed>> $current */
+        $current = $operation['parameters'] ?? [];
+
+        foreach ($metadata['parameters'] as $rawParameter) {
+            if (is_array($rawParameter)) {
+                /** @var array<string, mixed> $rawParameterData */
+                $rawParameterData = $rawParameter;
+                $current[] = $rawParameterData;
             }
+        }
 
-            if ($current !== []) {
-                $operation['parameters'] = $current;
-            }
+        if ($current !== []) {
+            $operation['parameters'] = $current;
         }
 
         return $operation;

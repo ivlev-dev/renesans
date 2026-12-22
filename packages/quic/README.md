@@ -12,7 +12,8 @@ X25519 считается через libsodium при наличии
 Пространство имён: `Renesans\Quic`.
 
 Требования: PHP 8.6, `ext-openssl` (AES-128-GCM/AES-ECB header protection и X25519 fallback),
-пакеты `renesans/server` (UDP-транспорт и `Connection` для событийного HTTP/2 WebTransport),
+пакеты `renesans/network-policy` (общая SSRF-политика IP-адресов для `FetchUrlPolicy`),
+`renesans/server` (UDP-транспорт и `Connection` для событийного HTTP/2 WebTransport),
 `renesans/event-loop` (таймеры PTO и кооперативный `Connection::read()`) и
 `renesans/http2` (примитивы HTTP/2 для адаптера WebTransport over HTTP/2). `ext-sodium` опционален и ускоряет X25519; при его
 отсутствии автоматически используется OpenSSL fallback (`X25519OpenSsl`).

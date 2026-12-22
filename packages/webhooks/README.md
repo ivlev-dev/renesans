@@ -13,7 +13,8 @@ composer require renesans/webhooks
 ```
 
 Требования: PHP 8.6, `psr/http-client`, `psr/http-message`, `renesans/http-client`,
-`renesans/http-message`. Интеграция с `renesans/application` (`WebhooksServiceProvider`),
+`renesans/http-message`, `renesans/network-policy` (общая SSRF-политика IP-адресов).
+Интеграция с `renesans/application` (`WebhooksServiceProvider`),
 `renesans/events` (мост событий) и `renesans/queue` (обработчик job) опциональна и не входит в
 жёсткие зависимости — пакеты перечислены в `suggest`.
 

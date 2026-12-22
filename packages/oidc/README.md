@@ -13,7 +13,7 @@
 composer require renesans/oidc
 ```
 
-Требования: PHP 8.6, `ext-openssl`, `ext-sodium`, `renesans/http-client` и PSR-18 `ClientInterface` для HTTP-запросов клиента и сервера.
+Требования: PHP 8.6, `ext-openssl`, `ext-sodium`, `renesans/http-client`, `renesans/network-policy` (общая SSRF-политика IP-адресов) и PSR-18 `ClientInterface` для HTTP-запросов клиента и сервера.
 
 ## Relying Party
 

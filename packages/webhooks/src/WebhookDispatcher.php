@@ -12,6 +12,7 @@ use Psr\Http\Client\ClientInterface;
 use Psr\Http\Message\ResponseInterface;
 use Renesans\Http\Message\Request;
 use Renesans\Webhooks\Exception\WebhookDeliveryException;
+use Renesans\Webhooks\Internal\WebhookHttpTransport;
 use Throwable;
 
 final class WebhookDispatcher
@@ -21,6 +22,8 @@ final class WebhookDispatcher
     private readonly WebhookSigner $signer;
 
     private readonly WebhookUrlPolicyInterface $urlPolicy;
+
+    private readonly ClientInterface $httpClient;
 
     /** @var Closure */
     private readonly Closure $clock;
@@ -35,7 +38,7 @@ final class WebhookDispatcher
     public function __construct(
         private readonly WebhookStoreInterface $store,
         private readonly WebhookDeliveryStoreInterface $deliveryStore,
-        private readonly ClientInterface $httpClient,
+        ClientInterface $httpClient,
         ?WebhookDeliveryPolicy $policy = null,
         ?WebhookSigner $signer = null,
         ?WebhookUrlPolicyInterface $urlPolicy = null,
@@ -45,6 +48,7 @@ final class WebhookDispatcher
         $this->policy = $policy ?? new WebhookDeliveryPolicy();
         $this->signer = $signer ?? new WebhookSigner();
         $this->urlPolicy = $urlPolicy ?? new SafeWebhookUrlPolicy();
+        $this->httpClient = new WebhookHttpTransport($httpClient, $this->urlPolicy);
         $this->clock = $clock === null ? static fn (): int => time() : Closure::fromCallable($clock);
         $this->sleeper = $sleeper === null
             ? static function (int $seconds): void {

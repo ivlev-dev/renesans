@@ -30,8 +30,13 @@ final class HostResolver
     /**
      * Resolves a host name to an IPv4/IPv6 literal.
      *
+     * When an addressFilter is configured, resolution is mandatory and the exact
+     * validated address is returned so the connector can pin it (preserving the
+     * original Host header and TLS SNI/peer name).
+     *
      * Returns null when the host should be passed to the system resolver as-is
-     * (IP literals, localhost, async DNS disabled, or no nameserver available).
+     * (IP literals are already validated, localhost is mapped to 127.0.0.1,
+     * async DNS disabled without an address filter, or no nameserver available).
      */
     public function resolve(string $host, ?int $deadline): ?string
     {
@@ -44,40 +49,56 @@ final class HostResolver
         }
 
         if ($normalized === 'localhost' || str_ends_with($normalized, '.localhost')) {
-            return '127.0.0.1';
+            return $this->validateAddress('127.0.0.1', $host);
         }
 
         if (@inet_pton($unbracketed) !== false) {
-            return $unbracketed;
-        }
-
-        if (!$this->options->asyncDns) {
-            return null;
+            return $this->validateAddress($unbracketed, $host);
         }
 
         if ($deadline !== null && $deadline <= hrtime(true)) {
             throw new TransportException('Connection timed out', true);
         }
 
-        $client = $this->getDnsClient();
+        $client = null;
 
-        if ($client === null) {
+        if ($this->options->asyncDns && Coroutine::getCurrent() !== null) {
+            $client = $this->getDnsClient();
+        }
+
+        if ($client !== null) {
+            $address = $this->queryAddress($client, $normalized, RecordType::A, $host, $deadline);
+
+            if ($address !== null) {
+                return $this->validateAddress($address, $host);
+            }
+
+            $address = $this->queryAddress($client, $normalized, RecordType::AAAA, $host, $deadline);
+
+            if ($address !== null) {
+                return $this->validateAddress($address, $host);
+            }
+
+            throw new TransportException('Failed to resolve host ' . $host . ': no address records');
+        }
+
+        if ($this->options->addressFilter === null) {
             return null;
         }
 
-        $address = $this->queryAddress($client, $normalized, RecordType::A, $host, $deadline);
+        $addresses = self::systemResolveAll($normalized);
 
-        if ($address !== null) {
-            return $address;
+        if ($addresses === []) {
+            throw new TransportException('Failed to resolve host ' . $host . ': no address records');
         }
 
-        $address = $this->queryAddress($client, $normalized, RecordType::AAAA, $host, $deadline);
+        $first = $this->validateAddress($addresses[0], $host);
 
-        if ($address !== null) {
-            return $address;
+        foreach (\array_slice($addresses, 1) as $address) {
+            $this->validateAddress($address, $host);
         }
 
-        throw new TransportException('Failed to resolve host ' . $host . ': no address records');
+        return $first;
     }
 
     public function close(): void
@@ -85,6 +106,31 @@ final class HostResolver
         $this->dnsClient?->close();
         $this->dnsClient = null;
         $this->initialized = false;
+    }
+
+    private function validateAddress(string $address, string $host): string
+    {
+        $filter = $this->options->addressFilter;
+
+        if ($filter === null) {
+            return $address;
+        }
+
+        try {
+            $allowed = $filter($address);
+        } catch (\Throwable $error) {
+            throw new TransportException(
+                sprintf('Address %s resolved for host %s was rejected: %s', $address, $host, $error->getMessage()),
+                false,
+                $error,
+            );
+        }
+
+        if ($allowed !== true) {
+            throw new TransportException(sprintf('Address %s resolved for host %s is blocked', $address, $host));
+        }
+
+        return $address;
     }
 
     private function queryAddress(
@@ -145,6 +191,45 @@ final class HostResolver
         }
 
         return null;
+    }
+
+    /**
+     * @return list<string>
+     */
+    private static function systemResolveAll(string $hostname): array
+    {
+        $addresses = [];
+        $records = @dns_get_record($hostname, DNS_A | DNS_AAAA);
+
+        if (is_array($records)) {
+            foreach ($records as $record) {
+                $ip = $record['ip'] ?? null;
+
+                if (is_string($ip) && @inet_pton($ip) !== false) {
+                    $addresses[] = $ip;
+                }
+
+                $ipv6 = $record['ipv6'] ?? null;
+
+                if (is_string($ipv6) && @inet_pton($ipv6) !== false) {
+                    $addresses[] = $ipv6;
+                }
+            }
+        }
+
+        if ($addresses === []) {
+            $ipv4 = @gethostbynamel($hostname);
+
+            if (is_array($ipv4)) {
+                foreach ($ipv4 as $ip) {
+                    if (@inet_pton($ip) !== false) {
+                        $addresses[] = $ip;
+                    }
+                }
+            }
+        }
+
+        return array_values(array_unique($addresses));
     }
 
     private function getDnsClient(): ?DnsClient

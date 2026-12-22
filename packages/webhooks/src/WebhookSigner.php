@@ -14,11 +14,20 @@ final class WebhookSigner
     public const string SIGNATURE_VERSION = 'v1';
     public const int DEFAULT_TOLERANCE = 300;
 
+    /**
+     * @param bool $allowLegacySignatures Accept legacy v1 signatures that did not bind X-Webhook-Id
+     *        to the signed canonical string. Disabled by default; enable only during migration.
+     */
+    public function __construct(
+        private readonly bool $allowLegacySignatures = false,
+    ) {
+    }
+
     public function sign(WebhookSecret $secret, string $webhookId, string $payload, int $timestamp): string
     {
         self::assertWebhookId($webhookId);
 
-        return self::SIGNATURE_VERSION . '=' . self::compute($secret, $payload, $timestamp);
+        return self::SIGNATURE_VERSION . '=' . self::compute($secret, $webhookId, $payload, $timestamp);
     }
 
     /**
@@ -35,7 +44,7 @@ final class WebhookSigner
         $tokens = [];
 
         foreach ($normalized as $secret) {
-            $tokens[] = self::SIGNATURE_VERSION . '=' . self::compute($secret, $payload, $timestamp);
+            $tokens[] = self::SIGNATURE_VERSION . '=' . self::compute($secret, $webhookId, $payload, $timestamp);
         }
 
         return implode(' ', $tokens);
@@ -115,11 +124,21 @@ final class WebhookSigner
         }
 
         foreach ($normalized as $secret) {
-            $expected = self::compute($secret, $payload, $sentAt);
+            $expected = self::compute($secret, $webhookId, $payload, $sentAt);
 
             foreach ($candidateHex as $candidate) {
                 if (hash_equals($expected, $candidate)) {
                     return true;
+                }
+            }
+
+            if ($this->allowLegacySignatures) {
+                $legacy = self::computeLegacy($secret, $payload, $sentAt);
+
+                foreach ($candidateHex as $candidate) {
+                    if (hash_equals($legacy, $candidate)) {
+                        return true;
+                    }
                 }
             }
         }
@@ -152,7 +171,16 @@ final class WebhookSigner
         return $normalized;
     }
 
-    private static function compute(WebhookSecret $secret, string $payload, int $timestamp): string
+    private static function compute(WebhookSecret $secret, string $webhookId, string $payload, int $timestamp): string
+    {
+        return hash_hmac(
+            'sha256',
+            $webhookId . '.' . $timestamp . '.' . $payload,
+            $secret->reveal(),
+        );
+    }
+
+    private static function computeLegacy(WebhookSecret $secret, string $payload, int $timestamp): string
     {
         return hash_hmac('sha256', $timestamp . '.' . $payload, $secret->reveal());
     }

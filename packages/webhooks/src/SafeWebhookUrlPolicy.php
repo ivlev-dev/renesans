@@ -10,7 +10,7 @@ use Renesans\Webhooks\Exception\InvalidWebhookEndpointException;
 use Renesans\Webhooks\Exception\WebhookUrlBlockedException;
 use Throwable;
 
-final class SafeWebhookUrlPolicy implements WebhookUrlPolicyInterface
+final class SafeWebhookUrlPolicy implements WebhookUrlPolicyInterface, WebhookAddressPolicyInterface
 {
     /**
      * Special-purpose, private, loopback, link-local, CGNAT, multicast and reserved IPv4 ranges.
@@ -207,6 +207,25 @@ final class SafeWebhookUrlPolicy implements WebhookUrlPolicyInterface
     {
         try {
             $this->assertAllowed($url);
+
+            return true;
+        } catch (WebhookUrlBlockedException) {
+            return false;
+        }
+    }
+
+    public function isAddressAllowed(string $ip): bool
+    {
+        if (filter_var($ip, FILTER_VALIDATE_IP) === false) {
+            return false;
+        }
+
+        if ($this->allowPrivate) {
+            return true;
+        }
+
+        try {
+            self::assertPublicIp($ip);
 
             return true;
         } catch (WebhookUrlBlockedException) {

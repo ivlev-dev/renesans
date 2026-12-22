@@ -20,6 +20,7 @@ use Renesans\Http\Client\Exception\TimeoutException;
 use Renesans\Http\Client\HttpClientOptions;
 use Renesans\Http\Message\Request;
 use Renesans\Http\Message\Response;
+
 use function Renesans\Coroutine\async;
 use function Renesans\Coroutine\await;
 
@@ -153,7 +154,7 @@ final class AsyncDnsIntegrationTest extends HttpClientTestCase
     {
         $dnsPort = $this->startDnsServer();
         $server = $this->startHttpServer();
-        $server->setHandler(static fn(ServerRequestInterface $request): ResponseInterface => new Response(
+        $server->setHandler(static fn (ServerRequestInterface $request): ResponseInterface => new Response(
             200,
             [],
             $request->getUri()->getPath(),
@@ -162,10 +163,10 @@ final class AsyncDnsIntegrationTest extends HttpClientTestCase
         $httpPort = $server->getPort();
         $client = $this->createClient($this->httpClientOptions($dnsPort));
         $future = async(static function () use ($client, $httpPort): array {
-            $first = async(static fn(): string => (string) $client->sendRequest(
+            $first = async(static fn (): string => (string) $client->sendRequest(
                 new Request('GET', 'http://renesans.test:' . $httpPort . '/one'),
             )->getBody());
-            $second = async(static fn(): string => (string) $client->sendRequest(
+            $second = async(static fn (): string => (string) $client->sendRequest(
                 new Request('GET', 'http://renesans.test:' . $httpPort . '/two'),
             )->getBody());
 
@@ -180,7 +181,7 @@ final class AsyncDnsIntegrationTest extends HttpClientTestCase
     #[Test]
     public function nxdomainRaisesNetworkException(): void
     {
-        $dnsPort = $this->startDnsServer(static fn(Message $query): Message => Message::responseTo(
+        $dnsPort = $this->startDnsServer(static fn (Message $query): Message => Message::responseTo(
             $query,
             Rcode::NXDOMAIN,
         ));
@@ -203,7 +204,7 @@ final class AsyncDnsIntegrationTest extends HttpClientTestCase
     {
         $dnsPort = $this->startDnsServer();
         $server = $this->startHttpServer();
-        $server->setHandler(static fn(): ResponseInterface => new Response(200, [], 'direct'));
+        $server->setHandler(static fn (): ResponseInterface => new Response(200, [], 'direct'));
 
         $client = $this->createClient($this->httpClientOptions($dnsPort));
         $response = $client->sendRequest(new Request('GET', 'http://localhost:' . $server->getPort() . '/'));
@@ -234,6 +235,52 @@ final class AsyncDnsIntegrationTest extends HttpClientTestCase
             self::assertSame(['slow.test'], $this->dnsQuestions);
             self::assertNotSame('', $error->getMessage());
         }
+    }
+
+    #[Test]
+    public function addressFilterValidatesDnsAnswerAndPinsItForConnect(): void
+    {
+        $dnsPort = $this->startDnsServer();
+        $server = $this->startHttpServer();
+        $server->setHandler(static fn (): ResponseInterface => new Response(200, [], 'ok'));
+
+        $port = $server->getPort();
+        $base = [
+            'http2' => false,
+            'connectTimeout' => 2.0,
+            'requestTimeout' => 3.0,
+            'dnsNameserver' => '127.0.0.1:' . $dnsPort,
+            'dnsTimeout' => 1.0,
+        ];
+
+        $blockedClient = $this->createClient(new HttpClientOptions(
+            ...array_merge($base, [
+                'addressFilter' => static fn (string $ip): bool => $ip !== '127.0.0.1',
+            ]),
+        ));
+
+        try {
+            $blockedClient->sendRequest(new Request('GET', 'http://pinned.test:' . $port . '/blocked'));
+            self::fail('Expected private DNS answer rejection');
+        } catch (NetworkException $error) {
+            self::assertStringContainsString('blocked', $error->getMessage());
+            self::assertStringContainsString('127.0.0.1', $error->getMessage());
+        }
+
+        $seen = [];
+        $allowedClient = $this->createClient(new HttpClientOptions(
+            ...array_merge($base, [
+                'addressFilter' => static function (string $ip) use (&$seen): bool {
+                    $seen[] = $ip;
+
+                    return $ip === '127.0.0.1';
+                },
+            ]),
+        ));
+
+        $response = $allowedClient->sendRequest(new Request('GET', 'http://pinned.test:' . $port . '/allowed'));
+        self::assertSame('ok', (string) $response->getBody());
+        self::assertSame(['127.0.0.1'], $seen);
     }
 
     private function httpClientOptions(int $dnsPort): HttpClientOptions

@@ -104,6 +104,25 @@ final class SafeWebhookUrlPolicyTest extends TestCase
     }
 
     #[Test]
+    public function addressPolicyBlocksPrivateIpLiteralsAndAllowsPublicOnes(): void
+    {
+        $policy = new SafeWebhookUrlPolicy();
+
+        self::assertTrue($policy->isAddressAllowed('93.184.216.34'));
+        self::assertTrue($policy->isAddressAllowed('2606:4700:4700::1111'));
+        self::assertFalse($policy->isAddressAllowed('127.0.0.1'));
+        self::assertFalse($policy->isAddressAllowed('10.0.0.5'));
+        self::assertFalse($policy->isAddressAllowed('169.254.169.254'));
+        self::assertFalse($policy->isAddressAllowed('::1'));
+        self::assertFalse($policy->isAddressAllowed('::ffff:169.254.169.254'));
+        self::assertFalse($policy->isAddressAllowed('not-an-ip'));
+
+        $allowPrivate = new SafeWebhookUrlPolicy(allowPrivate: true);
+        self::assertTrue($allowPrivate->isAddressAllowed('127.0.0.1'));
+        self::assertFalse($allowPrivate->isAddressAllowed('not-an-ip'));
+    }
+
+    #[Test]
     public function dnsCheckCanBeDisabledButLiteralIpsStayBlocked(): void
     {
         $policy = new SafeWebhookUrlPolicy(resolveDns: false);

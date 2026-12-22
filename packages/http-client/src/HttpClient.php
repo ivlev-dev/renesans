@@ -43,6 +43,7 @@ use Renesans\Http\Client\Internal\TransportException;
 use Renesans\Http\Message\Response;
 use Renesans\Http\Message\Stream;
 use Time\Duration;
+
 use function Renesans\Coroutine\await;
 
 final class HttpClient implements ClientInterface
@@ -94,6 +95,15 @@ final class HttpClient implements ClientInterface
     public function getOptions(): HttpClientOptions
     {
         return $this->options;
+    }
+
+    /**
+     * Creates an independent client instance using the same event loop and the
+     * supplied options. The caller owns the returned client and should close it.
+     */
+    public function withOptions(HttpClientOptions $options): self
+    {
+        return new self($options, $this->loop);
     }
 
     /**
@@ -194,7 +204,7 @@ final class HttpClient implements ClientInterface
         if ($channel === null) {
             $channel = new Channel(1);
             $this->syncChannel = $channel;
-            Coroutine::createOn($this->loop, fn() => $this->runSyncWorker($channel));
+            Coroutine::createOn($this->loop, fn () => $this->runSyncWorker($channel));
         }
 
         $result = $this->syncResult;
@@ -1023,7 +1033,7 @@ final class HttpClient implements ClientInterface
         $writeFuture = $writer->getFuture();
         $reader = Coroutine::createOn(
             $this->loop,
-            fn(): Http1ResponseHead => $this->reader->readHead($connection, $method, $deadline, true),
+            fn (): Http1ResponseHead => $this->reader->readHead($connection, $method, $deadline, true),
         );
         $headFuture = $reader->getFuture();
         $writeFailure = new Deferred($this->loop);

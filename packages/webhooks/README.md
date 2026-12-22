@@ -129,18 +129,31 @@ production используйте отдельное хранилище/шифр
 - `allow_private=true` — только для локальной разработки/тестов: отключает проверку private/
   reserved (но не allowlist).
 
-Ограничения: DNS-резолв — это проверка перед запросом, а не PINNING IP. Между проверкой и
-соединением возможен DNS rebinding; для строгой защиты ограничьте egress на сетевом уровне
-(firewall/security groups) и/или используйте собственный PSR-18 клиент с фиксацией IP. Клиент
-должен быть настроен без автоматических редиректов (`followRedirects: false`,
-`maxRedirects: 0`); `WebhookDispatcher` считает любой `3xx` ошибкой доставки и не следует
-`Location`. `WebhooksServiceProvider` создаёт собственный `HttpClient` именно с такими
-настройками.
+Защита от redirect SSRF и DNS rebinding:
+
+- `WebhookDispatcher` оборачивает переданный клиент в `Internal\WebhookHttpTransport`. Если это
+  `Renesans\Http\Client\HttpClient`, диспетчер создаёт производный клиент с принудительно
+  отключёнными редиректами (`followRedirects: false`, `maxRedirects: 0`) и connection-time
+  фильтром адресов по `WebhookUrlPolicyInterface` (для `SafeWebhookUrlPolicy` реализован
+  `WebhookAddressPolicyInterface::isAddressAllowed()`); исходный клиент пользователя не
+  мутируется;
+- `HttpClient` с `addressFilter` резолвит хост один раз, проверяет каждый полученный IP и
+  подключается к уже проверенному адресу (IP pinning), сохраняя исходные `Host` и TLS
+  `peer_name`/SNI. Это закрывает TOCTOU DNS rebinding между проверкой политики и connect;
+- `WebhookDispatcher` считает любой `3xx` ошибкой доставки (`retryable=false`) и не следует
+  `Location`; тест гарантирует отсутствие второго запроса на внутренний адрес;
+- для произвольного PSR-18 клиента пакет не может принудительно отключить его внутренние
+  редиректы: такой клиент должен быть настроен без автоматических редиректов сам, а пакет
+  по-прежнему отклоняет возвращённые `3xx`. Для строгой защиты также ограничьте egress на
+  сетевом уровне (firewall/security groups).
+
+`WebhooksServiceProvider` создаёт собственный `HttpClient` с `followRedirects: false`,
+`maxRedirects: 0`; диспетчер дополнительно применяет pinning-фильтр.
 
 ## Подпись и проверка входящих
 
-`WebhookSigner` использует HMAC-SHA256 от канонической строки `"{timestamp}.{raw_body}"`
-(Stripe-style), формат заголовка `v1=<hex>`:
+`WebhookSigner` использует HMAC-SHA256 от канонической строки
+`"{webhookId}.{timestamp}.{raw_body}"` (ID привязан к подписи), формат заголовка `v1=<hex>`:
 
 ```php
 use Renesans\Webhooks\WebhookConsumerVerifier;
@@ -161,12 +174,18 @@ $verifier->verifyOrFail($rawRequestBody, $requestHeaders); // InvalidWebhookSign
 
 - `verify()` использует `hash_equals`, строго проверяет числовой timestamp и `abs(now - ts) <= tolerance`,
   поддерживает несколько `v1=` сигнатур через пробел (`signature(secrets: [...])`) и список
-  секретов (ротация).
+  секретов (ротация). Смена `X-Webhook-Id` делает подпись невалидной.
 - `WebhookConsumerVerifier` ищет заголовки `X-Webhook-Id`, `X-Webhook-Timestamp`,
   `X-Webhook-Signature` регистронезависимо, поддерживает PSR-7 значения-списки, отклоняет
-  отсутствующие/дублирующиеся/некорректные заголовки. `verify()` возвращает `bool`,
-  `verifyOrFail()` бросает `InvalidWebhookSignatureException`.
-- ID не входит в подписываемую строку (как в Stripe), но обязателен и передаётся в заголовке.
+  отсутствующие/дублирующиеся/некорректные заголовки. Если JSON-payload содержит поле `id`, оно
+  обязано совпадать с `X-Webhook-Id`. `verify()` возвращает `bool`, `verifyOrFail()` бросает
+  `InvalidWebhookSignatureException`.
+- Миграция со старой подписи (без ID): `new WebhookSigner(allowLegacySignatures: true)` временно
+  принимает и legacy-строку `"{timestamp}.{raw_body}"`; по умолчанию legacy-подписи отклоняются.
+- Replay/идемпотентность: опциональный `WebhookReplayStoreInterface` (аргумент `replayStore:`
+  в `WebhookConsumerVerifier`, встроенный `InMemoryWebhookReplayStore`) отклоняет повторный
+  `webhookId` в пределах окна `tolerance` (по умолчанию 300 c). Для multi-worker используйте
+  общий backend (Redis `SET NX EX`, уникальный индекс в БД).
 
 ## Доставка, ретраи и DLQ
 
@@ -351,8 +370,11 @@ store при `boot()` только если endpoint с таким `id` ещё �
   используйте `renesans/scheduler`/cron для `retryFailed()`.
 - Нет автоматической очистки DLQ по TTL/размеру — вызывайте `deleteFailed()`/`listFailed()`.
 - Нет шифрования секретов и payload в JSON-хранилищах на диске (только права `0600`).
-- DNS-проверка SSRF не защищает от rebinding сама по себе (см. выше).
-- Пользовательский PSR-18 клиент может следовать редиректам сам — настройте его отдельно.
+- DNS pinning выполняется только для `Renesans\Http\Client\HttpClient`; произвольный PSR-18
+  клиент должен сам запрещать редиректы (пакет отклоняет возвращённые 3xx, но не видит
+  внутренние редиректы клиента).
+- `InMemoryWebhookReplayStore` живёт в пределах процесса; для нескольких воркеров нужен общий
+  replay-store.
 - JSON-хранилища рассчитаны на умеренный объём; для высоких нагрузок реализуйте интерфейсы
   хранилищ поверх БД/Redis.
 

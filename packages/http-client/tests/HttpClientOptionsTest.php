@@ -47,6 +47,41 @@ final class HttpClientOptionsTest extends TestCase
         self::assertTrue($options->asyncDns);
         self::assertNull($options->dnsNameserver);
         self::assertSame(2.0, $options->dnsTimeout);
+        self::assertNull($options->addressFilter);
+    }
+
+    #[Test]
+    public function optionCopiesCanDisableRedirectsAndSetAddressFilter(): void
+    {
+        $seen = [];
+        $options = new HttpClientOptions(
+            followRedirects: true,
+            maxRedirects: 10,
+            http2: false,
+            asyncDns: false,
+            maxResponseBytes: 4096,
+        );
+        $filter = static function (string $ip) use (&$seen): bool {
+            $seen[] = $ip;
+
+            return true;
+        };
+
+        $safe = $options->withRedirectsDisabled()->withAddressFilter($filter);
+
+        self::assertFalse($safe->followRedirects);
+        self::assertSame(0, $safe->maxRedirects);
+        self::assertFalse($safe->http2);
+        self::assertFalse($safe->asyncDns);
+        self::assertSame(4096, $safe->maxResponseBytes);
+        self::assertNotNull($safe->addressFilter);
+        self::assertTrue(($safe->addressFilter)('93.184.216.34'));
+        self::assertSame(['93.184.216.34'], $seen);
+
+        // Original options are immutable.
+        self::assertTrue($options->followRedirects);
+        self::assertSame(10, $options->maxRedirects);
+        self::assertNull($options->addressFilter);
     }
 
     #[Test]
@@ -120,15 +155,15 @@ final class HttpClientOptionsTest extends TestCase
     public function rejectsInvalidConnectionLimitAndDnsOptions(): void
     {
         $invalid = [
-            static fn() => new HttpClientOptions(maxConnectionsPerOrigin: -1),
-            static fn() => new HttpClientOptions(maxConnectionsTotal: -1),
-            static fn() => new HttpClientOptions(idleSweepInterval: -0.1),
-            static fn() => new HttpClientOptions(idleSweepInterval: INF),
-            static fn() => new HttpClientOptions(dnsTimeout: 0.0),
-            static fn() => new HttpClientOptions(dnsTimeout: -1.0),
-            static fn() => new HttpClientOptions(dnsTimeout: NAN),
-            static fn() => new HttpClientOptions(dnsNameserver: ''),
-            static fn() => new HttpClientOptions(dnsNameserver: '   '),
+            static fn () => new HttpClientOptions(maxConnectionsPerOrigin: -1),
+            static fn () => new HttpClientOptions(maxConnectionsTotal: -1),
+            static fn () => new HttpClientOptions(idleSweepInterval: -0.1),
+            static fn () => new HttpClientOptions(idleSweepInterval: INF),
+            static fn () => new HttpClientOptions(dnsTimeout: 0.0),
+            static fn () => new HttpClientOptions(dnsTimeout: -1.0),
+            static fn () => new HttpClientOptions(dnsTimeout: NAN),
+            static fn () => new HttpClientOptions(dnsNameserver: ''),
+            static fn () => new HttpClientOptions(dnsNameserver: '   '),
         ];
 
         foreach ($invalid as $case) {

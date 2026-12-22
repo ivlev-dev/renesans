@@ -6,6 +6,7 @@ namespace Renesans\Webhooks;
 
 use Closure;
 use InvalidArgumentException;
+use JsonException;
 use Renesans\Webhooks\Exception\InvalidWebhookSecretException;
 use Renesans\Webhooks\Exception\InvalidWebhookSignatureException;
 
@@ -25,6 +26,7 @@ final class WebhookConsumerVerifier
         private readonly WebhookSigner $signer = new WebhookSigner(),
         private readonly int $tolerance = WebhookSigner::DEFAULT_TOLERANCE,
         ?callable $clock = null,
+        private readonly ?WebhookReplayStoreInterface $replayStore = null,
     ) {
         if ($tolerance < 0) {
             throw new InvalidArgumentException('Webhook verification tolerance must not be negative');
@@ -77,7 +79,7 @@ final class WebhookConsumerVerifier
 
         $currentTime = $now ?? ($this->clock)();
 
-        return $this->signer->verify(
+        if (!$this->signer->verify(
             $this->secrets,
             $id,
             $rawBody,
@@ -85,7 +87,25 @@ final class WebhookConsumerVerifier
             $signature,
             $currentTime,
             $this->tolerance,
-        );
+        )) {
+            return false;
+        }
+
+        if (!self::payloadIdMatches($rawBody, $id)) {
+            return false;
+        }
+
+        if ($this->replayStore !== null) {
+            try {
+                if (!$this->replayStore->remember($id, $currentTime, max(1, $this->tolerance))) {
+                    return false;
+                }
+            } catch (\Throwable) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /**
@@ -96,6 +116,21 @@ final class WebhookConsumerVerifier
         if (!$this->verify($rawBody, $headers, $now)) {
             throw new InvalidWebhookSignatureException('Incoming webhook signature verification failed');
         }
+    }
+
+    private static function payloadIdMatches(string $rawBody, string $webhookId): bool
+    {
+        try {
+            $decoded = json_decode($rawBody, true, 512, JSON_THROW_ON_ERROR);
+        } catch (JsonException) {
+            return true;
+        }
+
+        if (!is_array($decoded) || array_is_list($decoded) || !array_key_exists('id', $decoded)) {
+            return true;
+        }
+
+        return is_string($decoded['id']) && hash_equals($webhookId, $decoded['id']);
     }
 
     /**

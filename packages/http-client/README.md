@@ -77,6 +77,9 @@ new HttpClient(?HttpClientOptions $options = null, ?EventLoop $loop = null)
 
 - `sendRequest(RequestInterface $request): ResponseInterface` — выполняет запрос, возвращает PSR-7 `ResponseInterface` (`Renesans\Http\Message\Response`).
 - `getOptions(): HttpClientOptions`.
+- `withOptions(HttpClientOptions $options): self` — создать независимый клиент с теми же event loop и новыми опциями (владелец — вызывающий код, нужно закрыть через `close()`).
+- `HttpClientOptions::withRedirectsDisabled()` — копия опций с `followRedirects: false`, `maxRedirects: 0`.
+- `HttpClientOptions::withAddressFilter(?callable $filter)` — копия опций с connection-time фильтром IP (`callable(string): bool`). При наличии фильтра host резолвится один раз, каждый полученный IP проверяется, и TCP-connect идёт на проверенный литерал (IP pinning с сохранением `Host` и TLS SNI/`peer_name`); отказ фильтра → `NetworkException`. Это защищает от DNS rebinding между предварительной проверкой URL и соединением.
 - `setPushHandler(?callable $handler): self` и alias `onPush(?callable $handler): self` — обработчик клиентского HTTP/2 Server Push `callable(RequestInterface $pushedRequest, ResponseInterface $pushedResponse): void`; `null` очищает обработчик. Подробности в разделе [HTTP/2 Server Push](#http2-server-push-клиент).
 - `close(): void` — закрывает пулы HTTP/1.1 и HTTP/2, отменяет таймеры, останавливает синхронного воркера.
 
@@ -105,6 +108,7 @@ new HttpClient(?HttpClientOptions $options = null, ?EventLoop $loop = null)
 | `asyncDns` | `true` | Резолвить hostname асинхронно через `renesans/dns` до установки TCP-соединения (IP-литералы и `localhost` обрабатываются без DNS-запроса). При `false` используется системный резолвер ОС. |
 | `dnsNameserver` | `null` | Nameserver для async DNS (`host`, `host:port`, `[ipv6]:port`). `null` — взять `nameserver` из `/etc/resolv.conf`; если адрес не найден, используется системный резолвер. |
 | `dnsTimeout` | `2.0` | Таймаут одного DNS-запроса через `DnsClient`, положительное конечное число (сек). |
+| `addressFilter` | `null` | `callable(string $ip): bool` для connection-time проверки IP и IP pinning. `null` — без фильтра (поведение прежнее). |
 | `userAgent` | `'Renesans HttpClient/0.1'` | Значение `User-Agent`; `null` — не отправлять заголовок. Символы CR/LF запрещены. |
 | `defaultHeaders` | `[]` | Заголовки по умолчанию: `array<string, string|list<string>>`; применяются, если запрос не задаёт заголовок явно. Имена и значения валидируются. |
 | `verifyPeer` | `true` | Проверять сертификат HTTPS-сервера. |

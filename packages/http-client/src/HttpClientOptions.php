@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Renesans\Http\Client;
 
+use Closure;
 use InvalidArgumentException;
 
 final class HttpClientOptions
@@ -17,7 +18,18 @@ final class HttpClientOptions
     private readonly array $normalizedDefaultHeaderMap;
 
     /**
+     * Optional connection-time address filter: receives the resolved IP literal
+     * (the exact address that will be used for the TCP connect) and returns true
+     * to allow it. Returning false or throwing aborts the connection. When set,
+     * host names are always resolved and pinned to the validated address.
+     *
+     * @var (Closure(string): bool)|null
+     */
+    public readonly ?Closure $addressFilter;
+
+    /**
      * @param array<string, string|list<string>> $defaultHeaders
+     * @param (callable(string): bool)|null $addressFilter
      */
     public function __construct(
         public readonly float $connectTimeout = 5.0,
@@ -50,7 +62,10 @@ final class HttpClientOptions
         public readonly bool $asyncDns = true,
         public readonly ?string $dnsNameserver = null,
         public readonly float $dnsTimeout = 2.0,
+        ?callable $addressFilter = null,
     ) {
+        $this->addressFilter = $addressFilter === null ? null : Closure::fromCallable($addressFilter);
+
         self::validateTimeout($this->connectTimeout, 'Connect timeout');
         self::validateTimeout($this->requestTimeout, 'Request timeout');
         self::validateTimeout($this->idleTimeout, 'Idle timeout');
@@ -116,6 +131,88 @@ final class HttpClientOptions
 
         $this->normalizedDefaultHeaders = $normalized;
         $this->normalizedDefaultHeaderMap = $normalizedMap;
+    }
+
+    /**
+     * Returns a copy of the options with automatic redirects disabled.
+     */
+    public function withRedirectsDisabled(): self
+    {
+        return new self(
+            connectTimeout: $this->connectTimeout,
+            requestTimeout: $this->requestTimeout,
+            idleTimeout: $this->idleTimeout,
+            maxRedirects: 0,
+            followRedirects: false,
+            maxHeaderBytes: $this->maxHeaderBytes,
+            maxResponseBytes: $this->maxResponseBytes,
+            decompress: $this->decompress,
+            keepAlive: $this->keepAlive,
+            maxIdleConnectionsPerOrigin: $this->maxIdleConnectionsPerOrigin,
+            userAgent: $this->userAgent,
+            defaultHeaders: $this->defaultHeaders,
+            verifyPeer: $this->verifyPeer,
+            verifyPeerName: $this->verifyPeerName,
+            allowSelfSigned: $this->allowSelfSigned,
+            caFile: $this->caFile,
+            caPath: $this->caPath,
+            http2: $this->http2,
+            h2c: $this->h2c,
+            h2cUpgrade: $this->h2cUpgrade,
+            bufferRequestBodies: $this->bufferRequestBodies,
+            responseBufferThreshold: $this->responseBufferThreshold,
+            http2Push: $this->http2Push,
+            acceptEncoding: $this->acceptEncoding,
+            maxConnectionsPerOrigin: $this->maxConnectionsPerOrigin,
+            maxConnectionsTotal: $this->maxConnectionsTotal,
+            idleSweepInterval: $this->idleSweepInterval,
+            asyncDns: $this->asyncDns,
+            dnsNameserver: $this->dnsNameserver,
+            dnsTimeout: $this->dnsTimeout,
+            addressFilter: $this->addressFilter,
+        );
+    }
+
+    /**
+     * Returns a copy of the options with a connection-time address filter.
+     *
+     * @param (callable(string): bool)|null $addressFilter
+     */
+    public function withAddressFilter(?callable $addressFilter): self
+    {
+        return new self(
+            connectTimeout: $this->connectTimeout,
+            requestTimeout: $this->requestTimeout,
+            idleTimeout: $this->idleTimeout,
+            maxRedirects: $this->maxRedirects,
+            followRedirects: $this->followRedirects,
+            maxHeaderBytes: $this->maxHeaderBytes,
+            maxResponseBytes: $this->maxResponseBytes,
+            decompress: $this->decompress,
+            keepAlive: $this->keepAlive,
+            maxIdleConnectionsPerOrigin: $this->maxIdleConnectionsPerOrigin,
+            userAgent: $this->userAgent,
+            defaultHeaders: $this->defaultHeaders,
+            verifyPeer: $this->verifyPeer,
+            verifyPeerName: $this->verifyPeerName,
+            allowSelfSigned: $this->allowSelfSigned,
+            caFile: $this->caFile,
+            caPath: $this->caPath,
+            http2: $this->http2,
+            h2c: $this->h2c,
+            h2cUpgrade: $this->h2cUpgrade,
+            bufferRequestBodies: $this->bufferRequestBodies,
+            responseBufferThreshold: $this->responseBufferThreshold,
+            http2Push: $this->http2Push,
+            acceptEncoding: $this->acceptEncoding,
+            maxConnectionsPerOrigin: $this->maxConnectionsPerOrigin,
+            maxConnectionsTotal: $this->maxConnectionsTotal,
+            idleSweepInterval: $this->idleSweepInterval,
+            asyncDns: $this->asyncDns,
+            dnsNameserver: $this->dnsNameserver,
+            dnsTimeout: $this->dnsTimeout,
+            addressFilter: $addressFilter,
+        );
     }
 
     /**

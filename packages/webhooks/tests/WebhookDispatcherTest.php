@@ -395,6 +395,48 @@ final class WebhookDispatcherTest extends TestCase
     }
 
     #[Test]
+    public function rejectsRedirectToInternalLocationWithoutSecondRequest(): void
+    {
+        $http = new FakeHttpClient(
+            new Response(302, ['Location' => 'http://169.254.169.254/latest/meta-data'], 'moved'),
+            $this->ok('must-not-be-used'),
+        );
+        $ctx = $this->dispatcher(http: $http);
+        $ctx['store']->save($this->endpoint());
+
+        $result = $ctx['dispatcher']->dispatch('user.created', ['id' => 1])[0];
+
+        self::assertFalse($result->success);
+        self::assertSame(302, $result->statusCode);
+        self::assertSame(1, $result->attempts);
+        self::assertFalse($result->retryable);
+        self::assertTrue($result->terminal);
+        self::assertStringContainsString('redirect', $result->error ?? '');
+        self::assertSame(1, $http->requestCount());
+        self::assertSame([], $ctx['delays']->items);
+    }
+
+    #[Test]
+    public function blocksWebhookWhoseDnsAnswerIsPrivateBeforeAnyRequest(): void
+    {
+        $policy = new SafeWebhookUrlPolicy(dnsResolver: static fn (string $host): array => ['169.254.169.254']);
+        $http = new FakeHttpClient($this->ok('must-not-be-used'));
+        $ctx = $this->dispatcher(http: $http, urlPolicy: $policy);
+        $ctx['store']->save($this->endpoint());
+
+        $result = $ctx['dispatcher']->dispatch('user.created', ['id' => 1])[0];
+
+        self::assertFalse($result->success);
+        self::assertNull($result->statusCode);
+        self::assertSame(1, $result->attempts);
+        self::assertFalse($result->retryable);
+        self::assertTrue($result->terminal);
+        self::assertStringContainsString('blocked', $result->error ?? '');
+        self::assertSame(0, $http->requestCount());
+        self::assertSame([], $ctx['delays']->items);
+    }
+
+    #[Test]
     public function doesNotRetryPermanent4xxOrRedirectResponses(): void
     {
         $http = new FakeHttpClient(

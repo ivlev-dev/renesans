@@ -15,7 +15,7 @@ use Renesans\Webhooks\WebhookSigner;
 final class WebhookSignerTest extends TestCase
 {
     #[Test]
-    public function signsCanonicalTimestampDotPayloadWithHmacSha256(): void
+    public function signsCanonicalIdDotTimestampDotPayloadWithHmacSha256(): void
     {
         $secret = new WebhookSecret('0123456789abcdef0123456789abcdef');
         $signer = new WebhookSigner();
@@ -23,7 +23,7 @@ final class WebhookSignerTest extends TestCase
         $id = 'evt_1';
         $timestamp = 1700000000;
 
-        $expected = 'v1=' . hash_hmac('sha256', $timestamp . '.' . $payload, $secret->reveal());
+        $expected = 'v1=' . hash_hmac('sha256', $id . '.' . $timestamp . '.' . $payload, $secret->reveal());
         $signature = $signer->sign($secret, $id, $payload, $timestamp);
 
         self::assertSame($expected, $signature);
@@ -31,6 +31,31 @@ final class WebhookSignerTest extends TestCase
         self::assertTrue($signer->verify($secret, $id, $payload, (string) $timestamp, $signature, $timestamp));
         self::assertTrue($signer->verify($secret, $id, $payload, (string) $timestamp, $signature, $timestamp + 300));
         self::assertTrue($signer->verify($secret, $id, $payload, (string) $timestamp, $signature, $timestamp - 300));
+
+        // Header id is cryptographically bound to the signature.
+        self::assertFalse($signer->verify($secret, 'evt_2', $payload, (string) $timestamp, $signature, $timestamp));
+    }
+
+    #[Test]
+    public function legacySignaturesRequireExplicitOptIn(): void
+    {
+        $secret = WebhookSecret::generate();
+        $payload = '{"event":"user.created"}';
+        $timestamp = 1700000000;
+        $legacy = 'v1=' . hash_hmac('sha256', $timestamp . '.' . $payload, $secret->reveal());
+
+        self::assertFalse((new WebhookSigner())->verify($secret, 'evt_1', $payload, (string) $timestamp, $legacy, $timestamp));
+
+        $legacySigner = new WebhookSigner(allowLegacySignatures: true);
+        self::assertTrue($legacySigner->verify($secret, 'evt_1', $payload, (string) $timestamp, $legacy, $timestamp));
+        self::assertTrue($legacySigner->verify(
+            $secret,
+            'evt_1',
+            $payload,
+            (string) $timestamp,
+            $legacySigner->sign($secret, 'evt_1', $payload, $timestamp),
+            $timestamp,
+        ));
     }
 
     #[Test]
@@ -195,5 +220,62 @@ final class WebhookSignerTest extends TestCase
 
         $this->expectException(InvalidArgumentException::class);
         new WebhookConsumerVerifier($new, tolerance: -1);
+    }
+
+    #[Test]
+    public function consumerVerifierRejectsPayloadIdMismatchAndReplays(): void
+    {
+        $secret = WebhookSecret::generate();
+        $signer = new WebhookSigner();
+        $timestamp = 1700000000;
+        $body = '{"id":"evt_9","event":"order.paid","data":{"id":1}}';
+        $headers = [
+            'X-Webhook-Id' => 'evt_9',
+            'X-Webhook-Timestamp' => (string) $timestamp,
+            'X-Webhook-Signature' => $signer->sign($secret, 'evt_9', $body, $timestamp),
+        ];
+
+        $verifier = new WebhookConsumerVerifier(
+            $secret,
+            $signer,
+            tolerance: 300,
+            clock: static fn (): int => $timestamp,
+            replayStore: new \Renesans\Webhooks\InMemoryWebhookReplayStore(),
+        );
+        self::assertTrue($verifier->verify($body, $headers));
+        self::assertFalse($verifier->verify($body, $headers), 'replay must be rejected');
+        self::assertTrue($verifier->verify($body, $headers, $timestamp + 301) === false);
+
+        $mismatchBody = '{"id":"evt_other","event":"order.paid"}';
+        $mismatchHeaders = [
+            'X-Webhook-Id' => 'evt_9',
+            'X-Webhook-Timestamp' => (string) $timestamp,
+            'X-Webhook-Signature' => $signer->sign($secret, 'evt_9', $mismatchBody, $timestamp),
+        ];
+        $freshVerifier = new WebhookConsumerVerifier($secret, $signer, 300, static fn (): int => $timestamp);
+        self::assertFalse($freshVerifier->verify($mismatchBody, $mismatchHeaders));
+
+        $nonJsonVerifier = new WebhookConsumerVerifier($secret, $signer, 300, static fn (): int => $timestamp);
+        $plain = 'plain text payload';
+        self::assertTrue($nonJsonVerifier->verify($plain, [
+            'X-Webhook-Id' => 'evt_plain',
+            'X-Webhook-Timestamp' => (string) $timestamp,
+            'X-Webhook-Signature' => $signer->sign($secret, 'evt_plain', $plain, $timestamp),
+        ]));
+        self::assertTrue($freshVerifier->verify($body, [
+            'X-Webhook-Id' => 'evt_9',
+            'X-Webhook-Timestamp' => (string) $timestamp,
+            'X-Webhook-Signature' => $signer->sign($secret, 'evt_9', $body, $timestamp),
+        ]));
+    }
+
+    #[Test]
+    public function inMemoryReplayStorePrunesExpiredEntries(): void
+    {
+        $store = new \Renesans\Webhooks\InMemoryWebhookReplayStore();
+        self::assertTrue($store->remember('evt_1', 1000, 60));
+        self::assertFalse($store->remember('evt_1', 1059, 60));
+        self::assertTrue($store->remember('evt_1', 1060, 60));
+        self::assertTrue($store->remember('evt_2', 1060, 60));
     }
 }

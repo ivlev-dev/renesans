@@ -31,6 +31,7 @@ final class TransportParameters
     public const int ACTIVE_CONNECTION_ID_LIMIT = 0x0E;
     public const int INITIAL_SOURCE_CONNECTION_ID = 0x0F;
     public const int RETRY_SOURCE_CONNECTION_ID = 0x10;
+    public const int RESET_STREAM_AT = 0x1D;
     public const int MAX_DATAGRAM_FRAME_SIZE = 0x20;
 
     public function __construct(
@@ -51,6 +52,7 @@ final class TransportParameters
         public ?ConnectionId $initialSourceConnectionId = null,
         public ?ConnectionId $retrySourceConnectionId = null,
         public ?int $maxDatagramFrameSize = null,
+        public bool $resetStreamAt = false,
     ) {
         $this->validate();
     }
@@ -124,6 +126,10 @@ final class TransportParameters
 
         if ($this->retrySourceConnectionId !== null) {
             $add(self::RETRY_SOURCE_CONNECTION_ID, $this->retrySourceConnectionId->bytes);
+        }
+
+        if ($this->resetStreamAt) {
+            $add(self::RESET_STREAM_AT, '');
         }
 
         if ($this->maxDatagramFrameSize !== null) {
@@ -221,6 +227,12 @@ final class TransportParameters
                 case self::MAX_DATAGRAM_FRAME_SIZE:
                     $parameters->maxDatagramFrameSize = self::decodeVarIntParameter($value, $id);
                     break;
+                case self::RESET_STREAM_AT:
+                    if ($value !== '') {
+                        throw new QuicException('reset_stream_at must be empty');
+                    }
+                    $parameters->resetStreamAt = true;
+                    break;
                 default:
                     break;
             }
@@ -240,6 +252,7 @@ final class TransportParameters
             initialMaxStreamsUni: 100,
             initialSourceConnectionId: $initialSourceConnectionId,
             maxDatagramFrameSize: 65_527,
+            resetStreamAt: true,
         );
     }
 

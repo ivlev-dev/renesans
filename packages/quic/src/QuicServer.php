@@ -121,6 +121,21 @@ final class QuicServer
         $peer = $datagram->peer;
         $connection = $this->connections[$peer] ?? null;
         $created = false;
+        $migrated = false;
+
+        if ($connection === null) {
+            $connection = $this->findConnectionByDestinationId($datagram->data);
+
+            if ($connection !== null) {
+                $oldPeer = \array_search($connection, $this->connections, true);
+                $this->connections[$peer] = $connection;
+
+                if (\is_string($oldPeer) && $oldPeer !== $peer) {
+                    unset($this->connections[$oldPeer]);
+                    $migrated = true;
+                }
+            }
+        }
 
         if ($connection === null) {
             $connection = QuicConnection::server(
@@ -151,6 +166,13 @@ final class QuicServer
             return;
         }
 
+        if ($migrated) {
+            try {
+                $outgoing = [...$outgoing, ...$connection->initiatePathChallenge()];
+            } catch (QuicException) {
+            }
+        }
+
         foreach ($outgoing as $wire) {
             $this->socket->sendTo($wire, $peer);
         }
@@ -160,6 +182,43 @@ final class QuicServer
         }
 
         $this->scheduleTimeout();
+    }
+
+    private function findConnectionByDestinationId(string $datagram): ?QuicConnection
+    {
+        $length = \strlen($datagram);
+
+        if ($length < 1) {
+            return null;
+        }
+
+        if ((\ord($datagram[0]) & 0x80) !== 0) {
+            if ($length < 6) {
+                return null;
+            }
+
+            $idLength = \ord($datagram[5]);
+
+            if ($idLength < 1 || 6 + $idLength > $length) {
+                return null;
+            }
+
+            $destinationId = \substr($datagram, 6, $idLength);
+        } else {
+            if ($length < 9) {
+                return null;
+            }
+
+            $destinationId = \substr($datagram, 1, 8);
+        }
+
+        foreach ($this->connections as $connection) {
+            if ($connection->matchesLocalConnectionId($destinationId)) {
+                return $connection;
+            }
+        }
+
+        return null;
     }
 
     private function scheduleTimeout(): void

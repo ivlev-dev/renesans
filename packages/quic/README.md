@@ -39,7 +39,8 @@ composer require renesans/quic
 - `PacketCipher` — AES-128-GCM packet protection и header protection (sample/AES-ECB) для
   Initial/Handshake/0-RTT/Short пакетов; `protect()`/`open()` с проверкой тега.
 - `RetryIntegrity` — Retry integrity tag (RFC 9000 §5.8): `sign()`/`verify()`/`computeTag()`.
-- `X25519`/`X25519KeyPair` — генерация/импорт X25519-ключей и ECDHE shared secret через OpenSSL.
+- `X25519`/`X25519KeyPair` — генерация/импорт X25519-ключей и ECDHE shared secret через OpenSSL
+  (libsodium при наличии `ext-sodium`, иначе OpenSSL fallback `X25519OpenSsl`).
 - `Tls13KeySchedule`/`Transcript` — TLS 1.3 key schedule для `TLS_AES_128_GCM_SHA256`:
   early/derived/handshake/master/c hs/s hs/ap traffic secrets, finished key/verify_data,
   traffic upd и QUIC packet keys через `quic key`/`quic iv`/`quic hp`.
@@ -62,7 +63,13 @@ composer require renesans/quic
 - `X509` — преобразования PEM/DER сертификатов.
 - `CertificateValidator` — trust store из PEM/файла/системного хранилища, проверка подписи
   цепочки (leaf → intermediates → trust anchor), сроков действия, Basic Constraints CA,
-  SAN DNS/IP и wildcard (`*.example.com`), fallback на CN. Включается явно:
+  SAN DNS/IP и wildcard (`*.example.com`), fallback на CN; дополнительно RFC 5280-проверки:
+  `pathLenConstraint`, `keyUsage` (`digitalSignature` для leaf, `keyCertSign` для издателей),
+  `extendedKeyUsage` (`serverAuth`/`clientAuth` по назначению), allowlist
+  `certificatePolicies`, DNS `nameConstraints` (permitted/excluded), отзыв по переданным CRL
+  (`CertificateRevocationList`) и OCSP BasicResponse от прямого издателя (`OcspResponse`).
+  Конструктор: `new CertificateValidator($trustedPem, $crlsPem = [], $allowedPolicies = [])`,
+  `validate(..., $purpose = 'server', $ocspResponseDer = null)`. Включается явно:
   `new Tls13Client(..., certificateValidator: $validator, serverName: 'host')` или
   `QuicConnection::client(..., certificateValidator: $validator, serverName: 'host')` /
   `QuicClient::connect(..., certificateValidator: $validator, serverName: 'host')`.
@@ -91,9 +98,24 @@ composer require renesans/quic
     отправку и приём, автоматическая выдача обновлений окна.
   - **Reset/stop:** `RESET_STREAM`, `STOP_SENDING`, `resetStream()`, `stopSending()`,
     `isStreamReset()`; запись в остановленный/сброшенный поток отклоняется.
+  - **KeyUpdate:** `KeyUpdate` (TLS 1.3 post-handshake), `sendKeyUpdate()`, ротация
+    send application secret и `KeyPhase`; при `request_update` встречная сторона
+    автоматически отвечает своим `KeyUpdate`.
+  - **Сессии/PSK:** `NewSessionTicket`, `ClientResumptionTicket`, `ServerTicketStore`,
+    `PreSharedKey` — сервер выдаёт `NewSessionTicket` (`Tls13Server::issueNewSessionTicket()`),
+    клиент хранит resumption ticket/PSK и делает PSK-binder в ClientHello; возобновлённый
+    handshake выбирает PSK и пропускает серверные `Certificate`/`CertificateVerify`.
+  - **Congestion control:** `CongestionController` (NewReno-подобные slow start/congestion
+    avoidance, учёт `bytesInFlight` только по 1-RTT ack-eliciting пакетам, реакция на PTO),
+    доступны `congestionWindow()`/`bytesInFlight()`.
+  - **CID и миграция:** `issueNewConnectionId()`, `rotatePeerConnectionId()`
+    (`NEW_CONNECTION_ID`/`RETIRE_CONNECTION_ID`), `PATH_CHALLENGE`/`PATH_RESPONSE`
+    (`initiatePathChallenge()`, `isPathValidated()`); `QuicServer` маршрутизирует пакеты по
+    destination CID и при смене peer-адреса инициирует проверку нового пути.
   - **Прочее:** подавление duplicate packet numbers, проверка серверных transport parameters
     (`original_destination_connection_id`, `initial_source_connection_id`,
-    `retry_source_connection_id`).
+    `retry_source_connection_id`), `RESET_STREAM_AT` (0x24, transport param 0x1d
+    `reset_stream_at`).
 - `QuicServer`/`QuicClient` — UDP-обёртки над `renesans/server::UdpSocket` и `QuicConnection`:
   сервер маршрутизирует соединения по peer-адресу, клиент устанавливает QUIC-соединение.
 - `Http3Frame`/`Http3FrameCodec`/`Http3FrameParser`, `Http3Settings`, `Http3Setting`,
@@ -105,6 +127,15 @@ composer require renesans/quic
   draft-ietf-webtrans-http3-17: расширенный CONNECT (`:protocol webtransport-h3`), сигнал
   `WT_STREAM` 0x41, unidirectional тип 0x54, двунаправленные/однонаправленные потоки,
   HTTP Datagrams с Quarter Stream ID, `WT_CLOSE_SESSION` при закрытии.
+  - **Capsules и flow control:** `Capsule`/`CapsuleCodec` (HTTP/3 capsule framing),
+    `WebTransportCapsule` — разбор `WT_MAX_DATA`, `WT_MAX_STREAMS_BIDI`/`UNI` и
+    ограничение отправки, `grantMaxData()`/`grantMaxStreams()`; определены типы
+    `WT_DATA_BLOCKED`/`WT_STREAMS_BLOCKED_*` и `WT_DRAIN_SESSION`.
+  - **RESET_STREAM_AT:** `ResetStreamAtFrame`, `TransportParameters::$resetStreamAt`,
+    `QuicConnection::resetStreamAt()`, `WebTransportSession::resetStream()`.
+  - **Ранние потоки/датаграммы:** потоки и датаграммы, пришедшие до регистрации сессии/
+    CONNECT response, буферизуются и доставляются после установления; колбэки ранних
+    потоков вызываются после регистрации.
 
 ```php
 use Renesans\Quic\ConnectionId;
@@ -130,19 +161,24 @@ $decoded = PacketCodec::decode($datagram);
 
 ## Что ещё НЕ реализовано
 
-- TLS: PSK/0-RTT/session tickets, KeyUpdate; CRL/OCSP и полная RFC 5280 validation
-  (name constraints, policy, pathLen, keyUsage/EKU) не реализованы; `CertificateValidator`
+- TLS: **0-RTT фактически не реализован** — есть только `max_early_data` в ticket и вывод
+  `earlyTrafficSecret`, но обмен 0-RTT-пакетами/данными и приём early data сервером не
+  реализованы. RFC 5280 validation покрыта частично: проверяются `pathLenConstraint`,
+  `keyUsage`/`extendedKeyUsage`, allowlist `certificatePolicies`, DNS-`nameConstraints`,
+  CRL из переданного списка и OCSP BasicResponse только от прямого издателя; нет прочих
+  видов name constraints (IP/email/URI/DirName), policy mapping/anyPolicy, цепочки
+  делегированного OCSP-респондера, сетевой загрузки CRL/OCSP и delta CRL. `CertificateValidator`
   нужно подключать явно (по умолчанию проверяется только `CertificateVerify` без trust store).
-- QUIC: congestion control, connection migration, ротация CID, coalesced защищённые
-  датаграммы, только QUIC v1 в `QuicConnection` (кодек заголовков умеет v2), только
-  AES-128-GCM; PTO реализован упрощённо (фиксированный backoff, без separate loss detection).
+- QUIC: congestion window учитывается и обновляется, но ещё не ограничивает очередь
+  отправки и нет pacing/slow-start pacing; только QUIC v1 в `QuicConnection` (кодек заголовков
+  умеет v2), только AES-128-GCM; PTO упрощённый (фиксированный exponential backoff, без
+  отдельного loss detection); coalesced защищённые датаграммы не реализованы.
 - HTTP/3: QPACK dynamic table/Huffman, push/GOAWAY/cancel semantics, полный HTTP/3
   flow control/backpressure, приоритизация; реализован минимальный request/response и
   control SETTINGS.
 - WebTransport: спецификация draft-ietf-webtrans-http3-17 (не финальный RFC);
-  не реализованы WT_MAX_DATA/WT_MAX_STREAMS/WT_DATA_BLOCKED flow-control capsules,
-  `RESET_STREAM_AT` и reset propagation, буферизация ранних потоков/датаграмм до CONNECT
-  response.
+  `WT_DATA_BLOCKED`/`WT_STREAMS_BLOCKED_*` не отправляются и не обрабатываются;
+  нет полного reset propagation для всех потоков и миграции WebTransport-сессии.
 
 ## Пример WebTransport over UDP
 

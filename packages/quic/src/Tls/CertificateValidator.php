@@ -6,7 +6,10 @@ namespace Renesans\Quic\Tls;
 
 use InvalidArgumentException;
 use OpenSSLCertificate;
+use OpenSSLAsymmetricKey;
 use Renesans\Quic\QuicException;
+use Renesans\Quic\Tls\Internal\CertificateRevocationList;
+use Renesans\Quic\Tls\Internal\OcspResponse;
 
 /**
  * X.509 trust store and chain/hostname validator for TLS 1.3 client handshakes.
@@ -17,10 +20,18 @@ final class CertificateValidator
     /** @var list<array{cert: OpenSSLCertificate, parsed: array<string, mixed>, pem: string, id: string}> */
     private array $trusted = [];
 
+    /** @var list<CertificateRevocationList> */
+    private array $crls = [];
+
+    /** @var list<string> */
+    private array $allowedPolicies = [];
+
     /**
      * @param list<string> $trustedCertificatesPem
+     * @param list<string> $crlsPem
+     * @param list<string> $allowedPolicies
      */
-    public function __construct(array $trustedCertificatesPem)
+    public function __construct(array $trustedCertificatesPem, array $crlsPem = [], array $allowedPolicies = [])
     {
         if ($trustedCertificatesPem === []) {
             throw new InvalidArgumentException('CertificateValidator requires at least one trusted certificate');
@@ -35,11 +46,29 @@ final class CertificateValidator
         if ($this->trusted === []) {
             throw new InvalidArgumentException('CertificateValidator found no PEM certificates');
         }
+
+        foreach ($crlsPem as $crlPem) {
+            foreach (self::splitCrlPem($crlPem) as $crl) {
+                $this->crls[] = CertificateRevocationList::fromPem($crl);
+            }
+        }
+
+        foreach ($allowedPolicies as $policy) {
+            if ($policy === '') {
+                throw new InvalidArgumentException('Allowed policy OID must not be empty');
+            }
+
+            $this->allowedPolicies[] = $policy;
+        }
     }
 
-    public static function fromPem(string $pem): self
+    /**
+     * @param list<string> $crlsPem
+     * @param list<string> $allowedPolicies
+     */
+    public static function fromPem(string $pem, array $crlsPem = [], array $allowedPolicies = []): self
     {
-        return new self([$pem]);
+        return new self([$pem], $crlsPem, $allowedPolicies);
     }
 
     public static function fromFile(string $path): self
@@ -91,8 +120,13 @@ final class CertificateValidator
         throw new QuicException('No system CA certificates found');
     }
 
-    public function validate(CertificateMessage $certificate, string $hostname, ?int $now = null): void
-    {
+    public function validate(
+        CertificateMessage $certificate,
+        string $hostname,
+        ?int $now = null,
+        string $purpose = 'server',
+        ?string $ocspResponseDer = null,
+    ): void {
         if ($certificate->entries === []) {
             throw new QuicException('Certificate message has no entries');
         }
@@ -110,31 +144,46 @@ final class CertificateValidator
             throw new QuicException('Server certificate does not match hostname: ' . $hostname);
         }
 
-        $this->validateLeafAndChain($leaf, \array_slice($certificate->entries, 1), $now ?? \time());
+        $this->validateLeafAndChain($leaf, \array_slice($certificate->entries, 1), $now ?? \time(), $purpose, $ocspResponseDer);
     }
 
-    public function validateChain(CertificateMessage $certificate, ?int $now = null): void
-    {
+    public function validateChain(
+        CertificateMessage $certificate,
+        ?int $now = null,
+        string $purpose = 'server',
+        ?string $ocspResponseDer = null,
+    ): void {
         if ($certificate->entries === []) {
             throw new QuicException('Certificate message has no entries');
         }
 
         $leaf = self::parseCertificate(X509::pemFromDer($certificate->entries[0]->certificate));
-        $this->validateLeafAndChain($leaf, \array_slice($certificate->entries, 1), $now ?? \time());
+        $this->validateLeafAndChain($leaf, \array_slice($certificate->entries, 1), $now ?? \time(), $purpose, $ocspResponseDer);
     }
 
     /**
      * @param array{cert: OpenSSLCertificate, parsed: array<string, mixed>, pem: string, id: string} $leaf
      * @param list<\Renesans\Quic\Tls\CertificateEntry> $remainingEntries
      */
-    private function validateLeafAndChain(array $leaf, array $remainingEntries, int $timestamp): void
-    {
+    /**
+     * @param array{cert: OpenSSLCertificate, parsed: array<string, mixed>, pem: string, id: string} $leaf
+     * @param list<\Renesans\Quic\Tls\CertificateEntry> $remainingEntries
+     */
+    private function validateLeafAndChain(
+        array $leaf,
+        array $remainingEntries,
+        int $timestamp,
+        string $purpose,
+        ?string $ocspResponseDer,
+    ): void {
+        self::validateLeafPurpose($leaf, $purpose);
         $untrusted = [];
 
         foreach ($remainingEntries as $entry) {
             $untrusted[] = self::parseCertificate(X509::pemFromDer($entry->certificate));
         }
 
+        $chain = [$leaf];
         $current = $leaf;
         $seen = [];
 
@@ -149,6 +198,8 @@ final class CertificateValidator
             self::assertValidTime($current, $timestamp);
 
             if (self::isTrusted($current, $this->trusted)) {
+                $this->validateChainConstraints($chain, $ocspResponseDer);
+
                 return;
             }
 
@@ -162,8 +213,15 @@ final class CertificateValidator
                 throw new QuicException('Certificate issuer is not a CA certificate');
             }
 
+            if (!self::issuerKeyUsageAllowsSigning($issuer)) {
+                throw new QuicException('Certificate issuer keyUsage does not allow certificate signing');
+            }
+
+            $chain[] = $issuer;
+
             if (self::isTrusted($issuer, $this->trusted)) {
                 self::assertValidTime($issuer, $timestamp);
+                $this->validateChainConstraints($chain, $ocspResponseDer);
 
                 return;
             }
@@ -172,6 +230,349 @@ final class CertificateValidator
         }
 
         throw new QuicException('Certificate chain exceeds maximum depth');
+    }
+
+    /**
+     * @param array{cert: OpenSSLCertificate, parsed: array<string, mixed>, pem: string, id: string} $leaf
+     */
+    private static function validateLeafPurpose(array $leaf, string $purpose): void
+    {
+        $extensions = $leaf['parsed']['extensions'] ?? [];
+
+        if (!\is_array($extensions)) {
+            return;
+        }
+
+        $keyUsage = $extensions['keyUsage'] ?? null;
+
+        if (\is_string($keyUsage) && \stripos($keyUsage, 'Digital Signature') === false) {
+            throw new QuicException('Certificate keyUsage does not allow digitalSignature');
+        }
+
+        $extendedKeyUsage = $extensions['extendedKeyUsage'] ?? null;
+
+        if (\is_string($extendedKeyUsage) && $extendedKeyUsage !== '') {
+            $required = $purpose === 'client'
+                ? 'TLS Web Client Authentication'
+                : 'TLS Web Server Authentication';
+
+            if (\stripos($extendedKeyUsage, $required) === false) {
+                throw new QuicException('Certificate extendedKeyUsage does not allow ' . $purpose . ' authentication');
+            }
+        }
+
+    }
+
+    /**
+     * @param array{cert: OpenSSLCertificate, parsed: array<string, mixed>, pem: string, id: string} $issuer
+     */
+    private static function issuerKeyUsageAllowsSigning(array $issuer): bool
+    {
+        $extensions = $issuer['parsed']['extensions'] ?? [];
+
+        if (!\is_array($extensions) || !isset($extensions['keyUsage']) || !\is_string($extensions['keyUsage'])) {
+            return true;
+        }
+
+        return \stripos($extensions['keyUsage'], 'Certificate Sign') !== false;
+    }
+
+    /**
+     * @param list<array{cert: OpenSSLCertificate, parsed: array<string, mixed>, pem: string, id: string}> $chain
+     */
+    private function validateChainConstraints(array $chain, ?string $ocspResponseDer): void
+    {
+        $leaf = $chain[0];
+
+        if ($this->allowedPolicies !== []) {
+            $extensions = $leaf['parsed']['extensions'] ?? [];
+            $policies = \is_array($extensions) ? ($extensions['certificatePolicies'] ?? null) : null;
+
+            if (!\is_string($policies)) {
+                throw new QuicException('Certificate has no certificatePolicies extension');
+            }
+
+            $matched = false;
+
+            foreach ($this->allowedPolicies as $policy) {
+                if (\str_contains($policies, $policy)) {
+                    $matched = true;
+                    break;
+                }
+            }
+
+            if (!$matched) {
+                throw new QuicException('Certificate policy is not allowed');
+            }
+        }
+
+        for ($index = 1; $index < \count($chain); $index++) {
+            $pathLength = self::pathLengthConstraint($chain[$index]);
+
+            if ($pathLength !== null && ($index - 1) > $pathLength) {
+                throw new QuicException('Certificate pathLenConstraint exceeded');
+            }
+        }
+
+        $leafDnsNames = self::dnsNames($leaf['parsed']);
+
+        for ($index = 1; $index < \count($chain); $index++) {
+            $extensions = $chain[$index]['parsed']['extensions'] ?? [];
+
+            if (!\is_array($extensions) || !isset($extensions['nameConstraints']) || !\is_string($extensions['nameConstraints'])) {
+                continue;
+            }
+
+            self::assertNameConstraints($extensions['nameConstraints'], $leafDnsNames);
+        }
+
+        $serial = self::normalizedSerial($leaf['parsed']);
+
+        foreach ($this->crls as $crl) {
+            if ($this->crlVerifiedByChain($crl, $chain)) {
+                if ($crl->revokes($serial)) {
+                    throw new QuicException('Certificate is revoked by CRL');
+                }
+            }
+        }
+
+        if ($ocspResponseDer !== null && $ocspResponseDer !== '') {
+            $response = OcspResponse::fromDer($ocspResponseDer);
+
+            if (!self::ocspVerifiedByChain($response, $chain)) {
+                throw new QuicException('OCSP response signature is invalid');
+            }
+
+            if ($response->serialHex !== $serial) {
+                throw new QuicException('OCSP response is for a different certificate serial');
+            }
+
+            if ($response->certStatus === 1) {
+                throw new QuicException('Certificate is revoked by OCSP');
+            }
+
+            if ($response->certStatus !== 0) {
+                throw new QuicException('Certificate status is unknown in OCSP response');
+            }
+        }
+    }
+
+    /**
+     * @param array{cert: OpenSSLCertificate, parsed: array<string, mixed>, pem: string, id: string} $entry
+     */
+    private static function pathLengthConstraint(array $entry): ?int
+    {
+        $extensions = $entry['parsed']['extensions'] ?? [];
+        $constraints = \is_array($extensions) ? ($extensions['basicConstraints'] ?? null) : null;
+
+        if (!\is_string($constraints)) {
+            return null;
+        }
+
+        if (\preg_match('/pathlen\s*:\s*(\d+)/i', $constraints, $matches) === 1) {
+            return (int) $matches[1];
+        }
+
+        return null;
+    }
+
+    /**
+     * @param array<string, mixed> $parsed
+     * @return list<string>
+     */
+    private static function dnsNames(array $parsed): array
+    {
+        $extensions = $parsed['extensions'] ?? [];
+        $names = [];
+
+        if (\is_array($extensions) && isset($extensions['subjectAltName']) && \is_string($extensions['subjectAltName'])) {
+            foreach (\explode(',', $extensions['subjectAltName']) as $san) {
+                $san = \trim($san);
+
+                if (\str_starts_with($san, 'DNS:')) {
+                    $names[] = \strtolower(\rtrim(\trim(\substr($san, 4)), '.'));
+                }
+            }
+        }
+
+        if ($names === []) {
+            $subject = $parsed['subject'] ?? [];
+            $commonName = \is_array($subject) ? ($subject['CN'] ?? null) : null;
+
+            if (\is_string($commonName)) {
+                $names[] = \strtolower(\rtrim(\trim($commonName), '.'));
+            } elseif (\is_array($commonName)) {
+                foreach ($commonName as $value) {
+                    if (\is_string($value)) {
+                        $names[] = \strtolower(\rtrim(\trim($value), '.'));
+                    }
+                }
+            }
+        }
+
+        return $names;
+    }
+
+    /**
+     * @param list<string> $dnsNames
+     */
+    private static function assertNameConstraints(string $constraints, array $dnsNames): void
+    {
+        $permitted = [];
+        $excluded = [];
+        $section = null;
+
+        foreach (\preg_split('/\r\n|\r|\n/', $constraints) ?: [] as $line) {
+            $line = \trim($line);
+
+            if (\str_starts_with($line, 'Permitted:')) {
+                $section = 'permitted';
+                continue;
+            }
+
+            if (\str_starts_with($line, 'Excluded:')) {
+                $section = 'excluded';
+                continue;
+            }
+
+            if (\preg_match('/^DNS:(.+)$/i', $line, $matches) === 1) {
+                $value = \strtolower(\rtrim(\trim($matches[1]), '.'));
+
+                if ($section === 'permitted') {
+                    $permitted[] = $value;
+                } elseif ($section === 'excluded') {
+                    $excluded[] = $value;
+                }
+            }
+        }
+
+        foreach ($dnsNames as $name) {
+            foreach ($excluded as $constraint) {
+                if (self::dnsConstraintMatches($constraint, $name)) {
+                    throw new QuicException('Certificate DNS name violates excluded name constraint');
+                }
+            }
+
+            if ($permitted !== []) {
+                $allowed = false;
+
+                foreach ($permitted as $constraint) {
+                    if (self::dnsConstraintMatches($constraint, $name)) {
+                        $allowed = true;
+                        break;
+                    }
+                }
+
+                if (!$allowed) {
+                    throw new QuicException('Certificate DNS name violates permitted name constraint');
+                }
+            }
+        }
+    }
+
+    private static function dnsConstraintMatches(string $constraint, string $hostname): bool
+    {
+        $leadingDot = \str_starts_with($constraint, '.');
+        $suffix = $leadingDot ? \substr($constraint, 1) : $constraint;
+
+        if ($suffix === '' || $hostname === '') {
+            return false;
+        }
+
+        if ($leadingDot) {
+            return \strlen($hostname) > \strlen($suffix) && \str_ends_with($hostname, '.' . $suffix);
+        }
+
+        return $hostname === $suffix || \str_ends_with($hostname, '.' . $suffix);
+    }
+
+    /**
+     * @param list<array{cert: OpenSSLCertificate, parsed: array<string, mixed>, pem: string, id: string}> $chain
+     */
+    private function crlVerifiedByChain(CertificateRevocationList $crl, array $chain): bool
+    {
+        for ($index = 1; $index < \count($chain); $index++) {
+            $publicKey = @\openssl_pkey_get_public($chain[$index]['pem']);
+
+            if ($publicKey === false) {
+                continue;
+            }
+
+            if (self::verifySignature($crl->tbsRaw, $crl->signature, $publicKey, $crl->signatureAlgorithmOidHex)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * @param list<array{cert: OpenSSLCertificate, parsed: array<string, mixed>, pem: string, id: string}> $chain
+     */
+    private static function ocspVerifiedByChain(OcspResponse $response, array $chain): bool
+    {
+        for ($index = 1; $index < \count($chain); $index++) {
+            $publicKey = @\openssl_pkey_get_public($chain[$index]['pem']);
+
+            if ($publicKey === false) {
+                continue;
+            }
+
+            if (self::verifySignature($response->tbsRaw, $response->signature, $publicKey, $response->signatureAlgorithmOidHex)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static function verifySignature(string $data, string $signature, OpenSSLAsymmetricKey $publicKey, string $algorithmOidHex): bool
+    {
+        $algorithm = match (\strtolower($algorithmOidHex)) {
+            '2a864886f70d01010b' => 'sha256',
+            '2a864886f70d01010c' => 'sha384',
+            '2a864886f70d01010d' => 'sha512',
+            '2a8648ce3d040302' => 'sha256',
+            '2a8648ce3d040303' => 'sha384',
+            '2a8648ce3d040304' => 'sha512',
+            '2b6570' => 0,
+            default => null,
+        };
+
+        if ($algorithm === null) {
+            return false;
+        }
+
+        $result = @\openssl_verify($data, $signature, $publicKey, $algorithm);
+
+        if ($result === -1) {
+            while (\openssl_error_string() !== false) {
+            }
+        }
+
+        return $result === 1;
+    }
+
+    /**
+     * @param array<string, mixed> $parsed
+     */
+    private static function normalizedSerial(array $parsed): string
+    {
+        $serial = $parsed['serialNumberHex'] ?? '';
+        $hex = \strtolower(\is_string($serial) ? $serial : '');
+        $hex = \ltrim($hex, '0');
+
+        return $hex === '' ? '0' : $hex;
+    }
+
+    /**
+     * @return list<string>
+     */
+    private static function splitCrlPem(string $pem): array
+    {
+        \preg_match_all('/-----BEGIN (?:X509 )?CRL-----.*?-----END (?:X509 )?CRL-----/s', $pem, $matches);
+
+        return $matches[0];
     }
 
     /**

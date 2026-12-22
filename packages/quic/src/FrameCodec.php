@@ -23,6 +23,7 @@ use Renesans\Quic\Frame\PaddingFrame;
 use Renesans\Quic\Frame\PathChallengeFrame;
 use Renesans\Quic\Frame\PathResponseFrame;
 use Renesans\Quic\Frame\PingFrame;
+use Renesans\Quic\Frame\ResetStreamAtFrame;
 use Renesans\Quic\Frame\ResetStreamFrame;
 use Renesans\Quic\Frame\RetireConnectionIdFrame;
 use Renesans\Quic\Frame\StopSendingFrame;
@@ -45,6 +46,11 @@ final class FrameCodec
                 . VarInt::encode($frame->streamId)
                 . VarInt::encode($frame->errorCode)
                 . VarInt::encode($frame->finalSize),
+            $frame instanceof ResetStreamAtFrame => VarInt::encode(0x24)
+                . VarInt::encode($frame->streamId)
+                . VarInt::encode($frame->errorCode)
+                . VarInt::encode($frame->finalSize)
+                . VarInt::encode($frame->reliableSize),
             $frame instanceof StopSendingFrame => VarInt::encode(0x05)
                 . VarInt::encode($frame->streamId)
                 . VarInt::encode($frame->errorCode),
@@ -144,6 +150,12 @@ final class FrameCodec
             0x1B => new PathResponseFrame(self::take($payload, $offset, 8)),
             0x1C, 0x1D => self::decodeConnectionClose($payload, $offset, $type === 0x1D),
             0x1E => new HandshakeDoneFrame(),
+            0x24 => new ResetStreamAtFrame(
+                VarInt::decode($payload, $offset),
+                VarInt::decode($payload, $offset),
+                VarInt::decode($payload, $offset),
+                VarInt::decode($payload, $offset),
+            ),
             0x30 => new DatagramFrame(self::take($payload, $offset, \strlen($payload) - $offset), false),
             0x31 => self::decodeDatagram($payload, $offset),
             default => throw new QuicException('Unknown QUIC frame type: ' . $type),

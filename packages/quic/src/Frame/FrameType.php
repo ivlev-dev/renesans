@@ -15,6 +15,7 @@ enum FrameType: int
     case CRYPTO = 0x06;
     case NEW_TOKEN = 0x07;
     case STREAM = 0x08;
+    case RESET_STREAM_AT = 0x24;
     case MAX_DATA = 0x10;
     case MAX_STREAM_DATA = 0x11;
     case MAX_STREAMS_BIDI = 0x12;

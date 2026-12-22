@@ -143,6 +143,20 @@ final class Tls13Extensions
         return null;
     }
 
+    /**
+     * @param list<int> $modes
+     */
+    public static function pskKeyExchangeModes(array $modes = [1]): TlsExtension
+    {
+        $bytes = \pack('C', \count($modes));
+
+        foreach ($modes as $mode) {
+            $bytes .= \pack('C', $mode);
+        }
+
+        return new TlsExtension(ExtensionType::PSK_KEY_EXCHANGE_MODES, $bytes);
+    }
+
     public static function quicTransportParameters(string $parameters): TlsExtension
     {
         return new TlsExtension(ExtensionType::QUIC_TRANSPORT_PARAMETERS, $parameters);

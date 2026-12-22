@@ -116,6 +116,7 @@ Deterministic, seedable fake data generator without external dependencies.
 
 **Methods**
 
+- `public function __construct()`
 - `public function assertNotSent(string $method, callable|string $url): void`
 - `public function assertNothingSent(): void`
 - `public function assertRequest(string $method, callable|string $url): void`

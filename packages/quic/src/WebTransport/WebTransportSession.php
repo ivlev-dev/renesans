@@ -4,8 +4,10 @@ declare(strict_types=1);
 
 namespace Renesans\Quic\WebTransport;
 
+use Renesans\Quic\Http3\Capsule;
 use Renesans\Quic\Http3\Http3Connection;
 use Renesans\Quic\Http3\Http3Exception;
+use Renesans\Quic\Http3\Http3Setting;
 use Renesans\Quic\VarInt;
 
 final class WebTransportSession
@@ -32,11 +34,30 @@ final class WebTransportSession
     /** @var list<callable(WebTransportSession): void> */
     private array $closedCallbacks = [];
 
+    /** @var list<WebTransportStream> */
+    private array $pendingIncomingStreams = [];
+
+    private int $sendMaxData;
+
+    private int $sendMaxStreamsBidi;
+
+    private int $sendMaxStreamsUni;
+
+    private int $sendDataSent = 0;
+
+    private int $bidiStreamsOpened = 0;
+
+    private int $uniStreamsOpened = 0;
+
     public function __construct(
         private readonly Http3Connection $http3,
         public readonly int $sessionId,
         public readonly bool $isServer,
     ) {
+        $peer = $http3->peerSettings();
+        $this->sendMaxData = $peer[Http3Setting::WT_INITIAL_MAX_DATA] ?? 0;
+        $this->sendMaxStreamsBidi = $peer[Http3Setting::WT_INITIAL_MAX_STREAMS_BIDI] ?? 0;
+        $this->sendMaxStreamsUni = $peer[Http3Setting::WT_INITIAL_MAX_STREAMS_UNI] ?? 0;
     }
 
     public function isEstablished(): bool
@@ -87,6 +108,15 @@ final class WebTransportSession
     public function onStream(callable $callback): self
     {
         $this->streamCallbacks[] = $callback;
+
+        if ($this->pendingIncomingStreams !== []) {
+            $streams = $this->pendingIncomingStreams;
+            $this->pendingIncomingStreams = [];
+
+            foreach ($streams as $stream) {
+                $callback($stream);
+            }
+        }
 
         return $this;
     }
@@ -160,14 +190,17 @@ final class WebTransportSession
     public function openBidirectionalStream(): WebTransportStream
     {
         $this->assertOpen();
+
+        if ($this->bidiStreamsOpened >= $this->sendMaxStreamsBidi) {
+            throw new Http3Exception('WebTransport bidirectional stream limit exceeded');
+        }
+
+        $header = VarInt::encode(0x41) . VarInt::encode($this->sessionId);
         $streamId = $this->http3->openBidirectionalStream();
+        $this->bidiStreamsOpened++;
         $this->http3->registerWebTransportStream($this->sessionId, $streamId);
-        $this->http3->writeStream(
-            $streamId,
-            VarInt::encode(0x41) . VarInt::encode($this->sessionId),
-            false,
-        );
-        $stream = new WebTransportStream($this->http3, $streamId, $this->sessionId, true, true);
+        $this->http3->writeStream($streamId, $header, false);
+        $stream = new WebTransportStream($this->http3, $streamId, $this->sessionId, true, true, $this, \strlen($header));
         $this->streams[$streamId] = $stream;
 
         return $stream;
@@ -176,14 +209,17 @@ final class WebTransportSession
     public function openUnidirectionalStream(): WebTransportStream
     {
         $this->assertOpen();
+
+        if ($this->uniStreamsOpened >= $this->sendMaxStreamsUni) {
+            throw new Http3Exception('WebTransport unidirectional stream limit exceeded');
+        }
+
+        $header = VarInt::encode(0x54) . VarInt::encode($this->sessionId);
         $streamId = $this->http3->openUnidirectionalStream();
+        $this->uniStreamsOpened++;
         $this->http3->registerWebTransportStream($this->sessionId, $streamId);
-        $this->http3->writeStream(
-            $streamId,
-            VarInt::encode(0x54) . VarInt::encode($this->sessionId),
-            false,
-        );
-        $stream = new WebTransportStream($this->http3, $streamId, $this->sessionId, false, true);
+        $this->http3->writeStream($streamId, $header, false);
+        $stream = new WebTransportStream($this->http3, $streamId, $this->sessionId, false, true, $this, \strlen($header));
         $this->streams[$streamId] = $stream;
 
         return $stream;
@@ -191,7 +227,10 @@ final class WebTransportSession
 
     public function sendDatagram(string $payload): void
     {
-        $this->assertOpen();
+        if ($this->closed) {
+            throw new Http3Exception('WebTransport session is closed');
+        }
+
         $this->http3->sendWebTransportDatagram($this->sessionId, $payload);
     }
 
@@ -201,18 +240,25 @@ final class WebTransportSession
             throw new Http3Exception('WebTransport session is closed');
         }
 
+        $headerLength = \strlen((($bidirectional ? VarInt::encode(0x41) : VarInt::encode(0x54))) . VarInt::encode($this->sessionId));
         $stream = new WebTransportStream(
             $this->http3,
             $streamId,
             $this->sessionId,
             true,
             $bidirectional,
+            $this,
+            $headerLength,
         );
         $this->streams[$streamId] = $stream;
         $this->http3->registerWebTransportStream($this->sessionId, $streamId);
 
-        foreach ($this->streamCallbacks as $callback) {
-            $callback($stream);
+        if ($this->streamCallbacks === []) {
+            $this->pendingIncomingStreams[] = $stream;
+        } else {
+            foreach ($this->streamCallbacks as $callback) {
+                $callback($stream);
+            }
         }
 
         $stream->receive($data, $fin);
@@ -252,6 +298,75 @@ final class WebTransportSession
         }
     }
 
+    public function grantMaxData(int $maxData): void
+    {
+        $this->http3->sendWebTransportCapsule(
+            $this->sessionId,
+            WebTransportCapsule::MAX_DATA,
+            VarInt::encode($maxData),
+        );
+    }
+
+    public function grantMaxStreams(bool $bidirectional, int $maxStreams): void
+    {
+        $this->http3->sendWebTransportCapsule(
+            $this->sessionId,
+            $bidirectional ? WebTransportCapsule::MAX_STREAMS_BIDI : WebTransportCapsule::MAX_STREAMS_UNI,
+            VarInt::encode($maxStreams),
+        );
+    }
+
+    public function handleCapsule(Capsule $capsule): void
+    {
+        $value = $capsule->value;
+        $offset = 0;
+
+        try {
+            switch ($capsule->type) {
+                case WebTransportCapsule::MAX_DATA:
+                    $max = VarInt::decode($value, $offset);
+                    $this->assertCapsuleEnd($offset, $value);
+                    $this->sendMaxData = \max($this->sendMaxData, $max);
+                    break;
+                case WebTransportCapsule::MAX_STREAMS_BIDI:
+                    $max = VarInt::decode($value, $offset);
+                    $this->assertCapsuleEnd($offset, $value);
+                    $this->sendMaxStreamsBidi = \max($this->sendMaxStreamsBidi, $max);
+                    break;
+                case WebTransportCapsule::MAX_STREAMS_UNI:
+                    $max = VarInt::decode($value, $offset);
+                    $this->assertCapsuleEnd($offset, $value);
+                    $this->sendMaxStreamsUni = \max($this->sendMaxStreamsUni, $max);
+                    break;
+                default:
+                    break;
+            }
+        } catch (\Renesans\Quic\QuicException) {
+            throw new Http3Exception('Malformed WebTransport capsule');
+        }
+    }
+
+    public function beforeSendData(int $length): void
+    {
+        if ($this->sendDataSent + $length > $this->sendMaxData) {
+            throw new Http3Exception('WebTransport session data limit exceeded');
+        }
+
+        $this->sendDataSent += $length;
+    }
+
+    public function resetStream(int $streamId, int $errorCode, int $reliableSize): void
+    {
+        $this->http3->resetWebTransportStream($this->sessionId, $streamId, $errorCode, $reliableSize);
+    }
+
+    private function assertCapsuleEnd(int $offset, string $value): void
+    {
+        if ($offset !== \strlen($value)) {
+            throw new Http3Exception('Trailing bytes in WebTransport capsule');
+        }
+    }
+
     public function close(int $errorCode = 0, string $reason = ''): void
     {
         if ($this->closed) {
@@ -276,10 +391,6 @@ final class WebTransportSession
     {
         if ($this->closed) {
             throw new Http3Exception('WebTransport session is closed');
-        }
-
-        if (!$this->established) {
-            throw new Http3Exception('WebTransport session is not established');
         }
     }
 }

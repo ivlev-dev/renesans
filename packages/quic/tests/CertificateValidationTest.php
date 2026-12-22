@@ -16,6 +16,8 @@ use Renesans\Quic\Tls\CertificateVerify;
 use Renesans\Quic\Tls\HandshakeMessage;
 use Renesans\Quic\Tls\CertificateMessage;
 use Renesans\Quic\Tls\CertificateValidator;
+use Renesans\Quic\Tls\Internal\OcspResponse;
+use Renesans\Quic\Tls\Internal\CertificateRevocationList;
 use Renesans\Quic\Tls\ExtensionType;
 use Renesans\Quic\Tls\Tls13Extensions;
 use Renesans\Quic\Tls\X509;
@@ -177,6 +179,155 @@ final class CertificateValidationTest extends TestCase
     }
 
     #[Test]
+    public function enforcesKeyUsageEkuPoliciesPathLenAndNameConstraints(): void
+    {
+        [$rootKey, $rootPem] = self::generateSelfSignedCa();
+        [$serverKey, $serverPem] = self::generateLeafWithExtensions(
+            $rootPem,
+            $rootKey,
+            "subjectAltName=DNS:localhost\nbasicConstraints=CA:FALSE\nkeyUsage=keyEncipherment\nextendedKeyUsage=serverAuth",
+        );
+        $serverMessage = new CertificateMessage([new CertificateEntry(X509::derFromPem($serverPem))]);
+        $validator = CertificateValidator::fromPem($rootPem);
+
+        try {
+            $validator->validate($serverMessage, 'localhost');
+            self::fail('keyUsage without digitalSignature must fail');
+        } catch (QuicException) {
+            $this->addToAssertionCount(1);
+        }
+
+        [, $clientEkuPem] = self::generateLeafWithExtensions(
+            $rootPem,
+            $rootKey,
+            "subjectAltName=DNS:localhost\nbasicConstraints=CA:FALSE\nkeyUsage=digitalSignature\nextendedKeyUsage=clientAuth",
+        );
+        $clientMessage = new CertificateMessage([new CertificateEntry(X509::derFromPem($clientEkuPem))]);
+
+        try {
+            $validator->validate($clientMessage, 'localhost', purpose: 'server');
+            self::fail('clientAuth EKU must fail server purpose');
+        } catch (QuicException) {
+            $this->addToAssertionCount(1);
+        }
+        $validator->validate($clientMessage, 'localhost', purpose: 'client');
+
+        [, $policyLeafPem] = self::generateLeafWithExtensions(
+            $rootPem,
+            $rootKey,
+            "subjectAltName=DNS:localhost\nbasicConstraints=CA:FALSE\nkeyUsage=digitalSignature\nextendedKeyUsage=serverAuth\ncertificatePolicies=1.2.3.4",
+        );
+        $policyMessage = new CertificateMessage([new CertificateEntry(X509::derFromPem($policyLeafPem))]);
+        CertificateValidator::fromPem($rootPem, [], ['1.2.3.4'])->validate($policyMessage, 'localhost');
+
+        try {
+            CertificateValidator::fromPem($rootPem, [], ['9.9.9.9'])->validate($policyMessage, 'localhost');
+            self::fail('Disallowed certificate policy must be rejected');
+        } catch (QuicException) {
+            $this->addToAssertionCount(1);
+        }
+
+        [$limitedRootKey, $limitedRootPem] = self::generateSelfSignedCa("basicConstraints=CA:TRUE,pathlen:0\nkeyUsage=keyCertSign,cRLSign");
+        [$intermediateKey, $intermediatePem] = self::generateIntermediate($limitedRootPem, $limitedRootKey, 'Limited Intermediate');
+        [, $deepLeafPem] = self::generateLeaf($intermediatePem, $intermediateKey, ['DNS:deep.example.test']);
+        $deepMessage = new CertificateMessage([
+            new CertificateEntry(X509::derFromPem($deepLeafPem)),
+            new CertificateEntry(X509::derFromPem($intermediatePem)),
+        ]);
+
+        try {
+            CertificateValidator::fromPem($limitedRootPem)->validate($deepMessage, 'deep.example.test');
+            self::fail('pathLenConstraint violation must be rejected');
+        } catch (QuicException) {
+            $this->addToAssertionCount(1);
+        }
+
+        [$ncKey, $ncPem] = self::generateSelfSignedCa("basicConstraints=CA:TRUE\nnameConstraints=permitted;DNS:.example.test,excluded;DNS:.bad.example.test");
+        [, $allowedLeaf] = self::generateLeaf($ncPem, $ncKey, ['DNS:api.example.test']);
+        $ncValidator = CertificateValidator::fromPem($ncPem);
+        $ncValidator->validate(new CertificateMessage([new CertificateEntry(X509::derFromPem($allowedLeaf))]), 'api.example.test');
+
+        foreach (['other.test', 'x.bad.example.test'] as $badHost) {
+            [, $badLeaf] = self::generateLeaf($ncPem, $ncKey, ['DNS:' . $badHost]);
+
+            try {
+                $ncValidator->validate(new CertificateMessage([new CertificateEntry(X509::derFromPem($badLeaf))]), $badHost);
+                self::fail('Name constraint violation must be rejected: ' . $badHost);
+            } catch (QuicException) {
+                $this->addToAssertionCount(1);
+            }
+        }
+    }
+
+    #[Test]
+    public function checksCrlAndOcspRevocationResponses(): void
+    {
+        [$caKey, $caPem] = self::generateSelfSignedCa();
+        [, $leafPem] = self::generateLeaf($caPem, $caKey, ['DNS:localhost']);
+        $leafDer = X509::derFromPem($leafPem);
+        $parsed = \openssl_x509_parse(\Renesans\Quic\Tls\X509::pemFromDer($leafDer));
+        self::assertIsArray($parsed);
+        $serialHex = (string) ($parsed['serialNumberHex'] ?? '01');
+        $serialBytes = \hex2bin(\strlen($serialHex) % 2 === 0 ? $serialHex : '0' . $serialHex);
+        self::assertIsString($serialBytes);
+        $serialBytes = \ltrim($serialBytes, "\x00");
+        if ($serialBytes === '') {
+            $serialBytes = "\x00";
+        }
+
+        $alg = self::der(0x30, self::der(0x06, (string) \hex2bin('2a8648ce3d040302')));
+        $tbs = self::der(
+            0x30,
+            $alg
+            . self::der(0x30, '')
+            . self::der(0x17, '260101000000Z')
+            . self::der(0x17, '270101000000Z')
+            . self::der(0x30, self::der(0x30, self::der(0x02, $serialBytes) . self::der(0x17, '260101000000Z'))),
+        );
+        $signature = '';
+        self::assertTrue(\openssl_sign($tbs, $signature, $caKey, 'sha256'));
+        $crlDer = self::der(0x30, $tbs . $alg . self::der(0x03, "\x00" . $signature));
+        $crlPem = "-----BEGIN X509 CRL-----\n" . \chunk_split(\base64_encode($crlDer), 64, "\n") . "-----END X509 CRL-----\n";
+        $crl = CertificateRevocationList::fromPem($crlPem);
+        self::assertTrue($crl->revokes((string) $parsed['serialNumberHex'] ? \ltrim((string) $parsed['serialNumberHex'], '0') : '0'));
+
+        $message = new CertificateMessage([new CertificateEntry($leafDer)]);
+
+        try {
+            new CertificateValidator([$caPem], [$crlPem])->validate($message, 'localhost');
+            self::fail('Revoked certificate by CRL must be rejected');
+        } catch (QuicException) {
+            $this->addToAssertionCount(1);
+        }
+
+        // OCSP good response signed by issuer.
+        $goodOcsp = self::createOcspResponse($caKey, $serialBytes, 0x80);
+        new CertificateValidator([$caPem])->validate($message, 'localhost', null, 'server', $goodOcsp);
+
+        $ocsp = OcspResponse::fromDer($goodOcsp);
+        self::assertSame(0, $ocsp->certStatus);
+
+        $revokedOcsp = self::createOcspResponse($caKey, $serialBytes, 0x81);
+
+        try {
+            new CertificateValidator([$caPem])->validate($message, 'localhost', null, 'server', $revokedOcsp);
+            self::fail('Revoked certificate by OCSP must be rejected');
+        } catch (QuicException) {
+            $this->addToAssertionCount(1);
+        }
+
+        $tampered = $goodOcsp;
+        $tampered[\strlen($tampered) - 1] = \pack('C', \ord($tampered[\strlen($tampered) - 1]) ^ 0x01);
+
+        try {
+            new CertificateValidator([$caPem])->validate($message, 'localhost', null, 'server', $tampered);
+            self::fail('Tampered OCSP signature must be rejected');
+        } catch (QuicException) {
+            $this->addToAssertionCount(1);
+        }
+    }
+
+    #[Test]
     public function performsQuicHandshakeWithCertificateValidation(): void
     {
         [$caKey, $caPem] = self::generateSelfSignedCa();
@@ -246,17 +397,111 @@ final class CertificateValidationTest extends TestCase
     /**
      * @return array{0: OpenSSLAsymmetricKey, 1: string}
      */
-    private static function generateSelfSignedCa(): array
+    private static function generateSelfSignedCa(?string $extensions = null): array
     {
         $key = self::newEcKey();
-        $csr = @\openssl_csr_new(['commonName' => 'Test CA'], $key, ['digest_alg' => 'sha256']);
-        self::assertNotFalse($csr);
-        $certificate = @\openssl_csr_sign($csr, null, $key, 365, ['digest_alg' => 'sha256'], 1);
+
+        if ($extensions === null) {
+            $csr = @\openssl_csr_new(['commonName' => 'Test CA'], $key, ['digest_alg' => 'sha256']);
+            self::assertNotFalse($csr);
+            $certificate = @\openssl_csr_sign($csr, null, $key, 365, ['digest_alg' => 'sha256'], 1);
+        } else {
+            $config = self::writeOpenSslConfig($extensions);
+            $csr = @\openssl_csr_new(['commonName' => 'Test CA'], $key, ['digest_alg' => 'sha256']);
+            self::assertNotFalse($csr);
+            $certificate = @\openssl_csr_sign(
+                $csr,
+                null,
+                $key,
+                365,
+                ['digest_alg' => 'sha256', 'config' => $config, 'x509_extensions' => 'ext'],
+                1,
+            );
+            @\unlink($config);
+        }
+
         self::assertNotFalse($certificate);
         $pem = '';
         self::assertTrue(\openssl_x509_export($certificate, $pem));
 
         return [$key, $pem];
+    }
+
+    /**
+     * @return array{0: OpenSSLAsymmetricKey, 1: string}
+     */
+    private static function generateLeafWithExtensions(string $caPem, OpenSSLAsymmetricKey $caKey, string $extensions): array
+    {
+        $caCertificate = \openssl_x509_read($caPem);
+        self::assertInstanceOf(OpenSSLCertificate::class, $caCertificate);
+        $config = self::writeOpenSslConfig($extensions);
+        $key = self::newEcKey();
+
+        try {
+            $csr = @\openssl_csr_new(
+                ['commonName' => 'ignored'],
+                $key,
+                ['digest_alg' => 'sha256', 'config' => $config, 'req_extensions' => 'ext'],
+            );
+            self::assertNotFalse($csr);
+            $certificate = @\openssl_csr_sign(
+                $csr,
+                $caCertificate,
+                $caKey,
+                30,
+                ['digest_alg' => 'sha256', 'config' => $config, 'x509_extensions' => 'ext'],
+                2,
+            );
+            self::assertNotFalse($certificate);
+            $pem = '';
+            self::assertTrue(\openssl_x509_export($certificate, $pem));
+
+            return [$key, $pem];
+        } finally {
+            @\unlink($config);
+        }
+    }
+
+    private static function der(int $tag, string $value): string
+    {
+        $length = \strlen($value);
+
+        if ($length < 128) {
+            return \chr($tag) . \chr($length) . $value;
+        }
+
+        $lengthBytes = \ltrim(\pack('N', $length), "\0");
+
+        return \chr($tag) . \chr(0x80 | \strlen($lengthBytes)) . $lengthBytes . $value;
+    }
+
+    private static function createOcspResponse(OpenSSLAsymmetricKey $issuerKey, string $serialBytes, int $statusTag): string
+    {
+        $alg = self::der(0x30, self::der(0x06, (string) \hex2bin('2a8648ce3d040302')));
+        $certId = self::der(
+            0x30,
+            $alg
+            . self::der(0x04, 'issuer-name-hash')
+            . self::der(0x04, 'issuer-key-hash')
+            . self::der(0x02, $serialBytes),
+        );
+        $status = $statusTag === 0x80 ? self::der(0x80, '') : self::der(0x81, self::der(0x18, '20250101000000Z'));
+        $single = self::der(0x30, $certId . $status . self::der(0x18, '20260101000000Z'));
+        $tbs = self::der(
+            0x30,
+            self::der(0xA1, self::der(0x30, ''))
+            . self::der(0x18, '20260101000000Z')
+            . self::der(0x30, $single),
+        );
+        $signature = '';
+        self::assertTrue(\openssl_sign($tbs, $signature, $issuerKey, 'sha256'));
+        $basic = self::der(0x30, $tbs . $alg . self::der(0x03, "\0" . $signature));
+        $responseBytes = self::der(
+            0x30,
+            self::der(0x06, (string) \hex2bin('2b0601050507300101')) . self::der(0x04, $basic),
+        );
+
+        return self::der(0x30, self::der(0x0A, "\0") . self::der(0xA0, $responseBytes));
     }
 
     /**

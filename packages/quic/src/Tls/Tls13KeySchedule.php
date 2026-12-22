@@ -97,6 +97,33 @@ final class Tls13KeySchedule
         return \hash_equals(self::finishedVerifyData($trafficSecret, $transcriptHash), $verifyData);
     }
 
+    public static function resumptionMasterSecret(string $masterSecret, string $transcriptHash): string
+    {
+        return self::deriveSecret($masterSecret, 'res master', $transcriptHash);
+    }
+
+    public static function resumptionPsk(string $resumptionMasterSecret, string $ticketNonce): string
+    {
+        return Hkdf::expandLabel($resumptionMasterSecret, 'resumption', $ticketNonce, self::HASH_LENGTH);
+    }
+
+    public static function binderKey(string $psk): string
+    {
+        return self::deriveSecret(self::earlySecret($psk), 'res binder', self::emptyHash());
+    }
+
+    public static function binder(string $psk, string $truncatedClientHello): string
+    {
+        $finishedKey = Hkdf::expandLabel(self::binderKey($psk), 'finished', '', self::HASH_LENGTH);
+
+        return \hash_hmac(self::HASH_ALGORITHM, \hash(self::HASH_ALGORITHM, $truncatedClientHello, true), $finishedKey, true);
+    }
+
+    public static function earlyTrafficSecret(string $psk, string $clientHelloHash): string
+    {
+        return self::deriveSecret(self::earlySecret($psk), 'c e traffic', $clientHelloHash);
+    }
+
     public static function nextTrafficSecret(string $trafficSecret): string
     {
         return Hkdf::expandLabel($trafficSecret, 'traffic upd', '', self::HASH_LENGTH);

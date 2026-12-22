@@ -40,6 +40,7 @@ use Renesans\Orm\Collection\ArrayCollection;
 use Renesans\Orm\Collection\PersistentCollection;
 use Renesans\Quic\ConnectionId;
 use Renesans\Quic\Http3\Http3Connection;
+use Renesans\Quic\Http3\Http3Setting;
 use Renesans\Quic\Http3\Http3Request;
 use Renesans\Quic\QuicConnection;
 use Renesans\Quic\WebTransport\WebTransportSession;
@@ -569,8 +570,16 @@ $cases = [
         $setupWebTransport = static function () use ($pem, $ecKey, $serverParameters): array {
             $clientConnection = QuicConnection::client();
             $serverConnection = QuicConnection::server($pem, $ecKey, $serverParameters);
-            $server3 = new Http3Connection($serverConnection, true);
-            $client3 = new Http3Connection($clientConnection, false);
+            $wtSettings = [
+                Http3Setting::ENABLE_CONNECT_PROTOCOL => 1,
+                Http3Setting::H3_DATAGRAM => 1,
+                Http3Setting::WT_ENABLED => 1,
+                Http3Setting::WT_INITIAL_MAX_DATA => 1_048_576,
+                Http3Setting::WT_INITIAL_MAX_STREAMS_UNI => 1000,
+                Http3Setting::WT_INITIAL_MAX_STREAMS_BIDI => 1000,
+            ];
+            $server3 = new Http3Connection($serverConnection, true, $wtSettings);
+            $client3 = new Http3Connection($clientConnection, false, $wtSettings);
             $serverSession = null;
             $server3->onRequest(static function (Http3Request $request) use ($server3, &$serverSession): void {
                 if ($request->protocol !== 'webtransport-h3') {

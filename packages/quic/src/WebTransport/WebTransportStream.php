@@ -17,12 +17,16 @@ final class WebTransportStream
 
     private bool $remoteFinished = false;
 
+    private int $bytesWritten = 0;
+
     public function __construct(
         private readonly Http3Connection $http3,
         public readonly int $streamId,
         public readonly int $sessionId,
         private readonly bool $canRead,
         private readonly bool $canWrite,
+        private readonly ?WebTransportSession $session = null,
+        private readonly int $headerLength = 0,
     ) {
     }
 
@@ -71,12 +75,32 @@ final class WebTransportStream
             throw new Http3Exception('Cannot write to a peer-initiated unidirectional WebTransport stream');
         }
 
+        if ($data !== '') {
+            $this->session?->beforeSendData(\strlen($data));
+        }
+
+        $this->bytesWritten += \strlen($data);
         $this->http3->writeStream($this->streamId, $data, $fin);
     }
 
     public function finish(): void
     {
         $this->write('', true);
+    }
+
+    public function reset(int $errorCode = 0): void
+    {
+        if (!$this->canWrite) {
+            throw new Http3Exception('Cannot reset a read-only WebTransport stream');
+        }
+
+        $reliableSize = $this->headerLength + $this->bytesWritten;
+
+        if ($this->session !== null) {
+            $this->session->resetStream($this->streamId, $errorCode, $reliableSize);
+        } else {
+            $this->http3->resetWebTransportStream($this->sessionId, $this->streamId, $errorCode, $reliableSize);
+        }
     }
 
     public function receive(string $data, bool $fin): void

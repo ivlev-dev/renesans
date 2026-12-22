@@ -113,10 +113,14 @@ sequenceDiagram
   W3C tracing с OTLP/HTTP и access log; `benchmarks/thresholds.json` фиксирует минимальные значения
   ключевых бенчмарков, а CI проверяет их на свежих quick-отчётах (job `thresholds-check`).
 - **QUIC/HTTP-3:** `renesans/quic` реализует QUIC v1 connection поверх UDP (`renesans/server`),
-  TLS 1.3 1-RTT (X25519, ECDSA/Ed25519/RSA-PSS, опциональный `CertificateValidator` и mTLS), Retry,
-  anti-amplification, PTO, flow control, reset/stop streams, минимальный HTTP/3 и
-  WebTransport-h3 draft-17. Нет congestion control, migration, KeyUpdate/PSK/0-RTT, полного
-  RFC 5280 validation (pathLen/EKU/CRL/OCSP), QPACK dynamic/Huffman и WebTransport flow-control capsules.
+  TLS 1.3 1-RTT (X25519, ECDSA/Ed25519/RSA-PSS, KeyUpdate, PSK/session tickets, mTLS и
+  опциональный `CertificateValidator` с pathLen/keyUsage/EKU/policies, DNS nameConstraints,
+  CRL и OCSP прямого издателя), Retry, anti-amplification, PTO, flow control, reset/stop streams,
+  `RESET_STREAM_AT`, congestion window (`CongestionController`), CID rotation/PATH_CHALLENGE/
+  migration, минимальный HTTP/3 и WebTransport-h3 draft-17 с flow-control capsules и
+  буферизацией ранних потоков/датаграмм. Нет фактического 0-RTT, ограничения отправки по
+  congestion window/pacing, полного RFC 5280 (прочие name constraints, делегированный OCSP,
+  загрузка CRL/OCSP), QPACK dynamic/Huffman и `WT_*_BLOCKED`.
 - **Безопасность по умолчанию.** `renesans/security` добавляет CSP/nonce, HSTS и Permissions
   Policy; `TrustedProxies`/`ClientIpResolver` используются rate-limit и access log; парсеры
   покрываются детерминированными fuzz/conformance-тестами.

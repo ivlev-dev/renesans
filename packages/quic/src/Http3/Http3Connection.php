@@ -7,6 +7,7 @@ namespace Renesans\Quic\Http3;
 use Renesans\Quic\QuicConnection;
 use Renesans\Quic\QuicException;
 use Renesans\Quic\VarInt;
+use Renesans\Quic\WebTransport\WebTransportCapsule;
 use Renesans\Quic\WebTransport\WebTransportSession;
 
 /**
@@ -69,6 +70,12 @@ final class Http3Connection
     /** @var array<int, list<string>> */
     private array $pendingDatagrams = [];
 
+    /** @var array<int, list<array{streamId: int, bidirectional: bool, data: string, fin: bool, header: bool}>> */
+    private array $pendingWtStreamEvents = [];
+
+    /** @var array<int, string> */
+    private array $capsuleBuffers = [];
+
     private ?WebTransportSession $pendingClientWtSession = null;
 
     /**
@@ -119,6 +126,14 @@ final class Http3Connection
     public function peerSettings(): array
     {
         return $this->peerSettings;
+    }
+
+    /**
+     * @return array<int, int>
+     */
+    public function localSettings(): array
+    {
+        return $this->localSettings;
     }
 
     /**
@@ -270,7 +285,7 @@ final class Http3Connection
         }
 
         $session = new WebTransportSession($this, $sessionId, true);
-        $this->webTransportSessions[$sessionId] = $session;
+        $this->registerWebTransportSession($session);
         $session->markEstablished();
         $this->respond($sessionId, 200, $headers, '', false);
 
@@ -288,6 +303,23 @@ final class Http3Connection
             }
 
             unset($this->pendingDatagrams[$id]);
+        }
+
+        if (isset($this->pendingWtStreamEvents[$id])) {
+            foreach ($this->pendingWtStreamEvents[$id] as $event) {
+                if ($event['header']) {
+                    $session->acceptRemoteStream(
+                        $event['streamId'],
+                        $event['bidirectional'],
+                        $event['data'],
+                        $event['fin'],
+                    );
+                } else {
+                    $session->receiveStreamData($event['streamId'], $event['data'], $event['fin']);
+                }
+            }
+
+            unset($this->pendingWtStreamEvents[$id]);
         }
     }
 
@@ -359,6 +391,20 @@ final class Http3Connection
         }
 
         $this->quic->sendDatagram(VarInt::encode(\intdiv($sessionId, 4)) . $payload);
+    }
+
+    public function sendWebTransportCapsule(int $sessionId, int $type, string $value): void
+    {
+        $frame = Http3FrameCodec::encodeFrame(
+            Http3FrameType::DATA,
+            CapsuleCodec::encode(new Capsule($type, $value)),
+        );
+        $this->quic->writeStream($sessionId, $frame, false);
+    }
+
+    public function resetWebTransportStream(int $sessionId, int $streamId, int $errorCode, int $reliableSize): void
+    {
+        $this->quic->resetStreamAt($streamId, $errorCode, $reliableSize);
     }
 
     private function initialize(): void
@@ -504,7 +550,15 @@ final class Http3Connection
         $session = $this->webTransportSessions[$sessionId] ?? null;
 
         if ($session === null) {
-            throw new Http3Exception('WebTransport stream references unknown session');
+            $this->pendingWtStreamEvents[$sessionId][] = [
+                'streamId' => $streamId,
+                'bidirectional' => $bidirectional,
+                'data' => $data,
+                'fin' => $fin,
+                'header' => true,
+            ];
+
+            return;
         }
 
         $session->acceptRemoteStream($streamId, $bidirectional, $data, $fin);
@@ -521,7 +575,15 @@ final class Http3Connection
         $session = $this->webTransportSessions[$sessionId] ?? null;
 
         if ($session === null) {
-            throw new Http3Exception('WebTransport session is closed');
+            $this->pendingWtStreamEvents[$sessionId][] = [
+                'streamId' => $streamId,
+                'bidirectional' => false,
+                'data' => $data,
+                'fin' => $fin,
+                'header' => false,
+            ];
+
+            return;
         }
 
         $session->receiveStreamData($streamId, $data, $fin);
@@ -696,47 +758,27 @@ final class Http3Connection
 
     private function handleWebTransportCapsuleData(int $streamId, string $data): void
     {
-        // Capsule Protocol data on the CONNECT stream. Close/drain capsules are
-        // parsed when present; unknown capsules are ignored per RFC 9297.
         $session = $this->webTransportSessions[$streamId] ?? null;
 
         if ($session === null) {
             return;
         }
 
+        $buffer = ($this->capsuleBuffers[$streamId] ?? '') . $data;
         $offset = 0;
-        $length = \strlen($data);
 
-        while ($offset < $length) {
-            try {
-                $result = VarInt::read($data, $offset);
-            } catch (QuicException) {
-                return;
-            }
-
-            $type = $result['value'];
-            $offset = $result['next'];
-
-            try {
-                $result = VarInt::read($data, $offset);
-            } catch (QuicException) {
-                return;
-            }
-
-            $capsuleLength = $result['value'];
-            $offset = $result['next'];
-
-            if ($offset + $capsuleLength > $length) {
-                return;
-            }
-
-            $value = \substr($data, $offset, $capsuleLength);
-            $offset += $capsuleLength;
-
-            if ($type === 0x2843 || $type === 0x78AE) {
+        while (($capsule = CapsuleCodec::decodeFrom($buffer, $offset)) !== null) {
+            if ($capsule->type === WebTransportCapsule::CLOSE_SESSION
+                || $capsule->type === WebTransportCapsule::DRAIN_SESSION) {
                 $session->markRemoteClosed();
+
+                return;
             }
+
+            $session->handleCapsule($capsule);
         }
+
+        $this->capsuleBuffers[$streamId] = \substr($buffer, $offset);
     }
 
     private function handleDatagram(string $payload): void

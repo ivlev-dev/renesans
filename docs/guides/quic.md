@@ -46,19 +46,39 @@
   extended CONNECT `:protocol webtransport-h3`, WT_STREAM 0x41, uni stream type 0x54,
   потоки и HTTP Datagrams с Quarter Stream ID, WT_CLOSE_SESSION.
 
+- `KeyUpdate` — TLS 1.3 post-handshake KeyUpdate и ротация application traffic secret
+  (`QuicConnection::sendKeyUpdate()`, автоматический ответ на `request_update`).
+- PSK и session tickets — `NewSessionTicket`, `ClientResumptionTicket`, `ServerTicketStore`,
+  `PreSharedKey`; PSK-binder в ClientHello, возобновление handshake с пропуском серверных
+  Certificate/CertificateVerify. 0-RTT: только `max_early_data` и вывод `earlyTrafficSecret`.
+- `CertificateValidator` — RFC 5280-проверки: `pathLenConstraint`, `keyUsage`/`extendedKeyUsage`,
+  allowlist `certificatePolicies`, DNS `nameConstraints`, CRL из переданного списка и OCSP
+  BasicResponse от прямого издателя (`validate(..., $purpose, $ocspDer)`).
+- Congestion/congestion control — `CongestionController` (NewReno-подобные slow start/
+  congestion avoidance, `bytesInFlight` по 1-RTT ack-eliciting пакетам, реакция на PTO);
+  `NEW_CONNECTION_ID`/`RETIRE_CONNECTION_ID` и ротация CID (`issueNewConnectionId()`,
+  `rotatePeerConnectionId()`); `PATH_CHALLENGE`/`PATH_RESPONSE` (`initiatePathChallenge()`,
+  `isPathValidated()`); маршрутизация `QuicServer` по destination CID и проверка нового
+  пути при миграции peer-адреса.
+- WebTransport — `Capsule`/`CapsuleCodec`, `WT_MAX_DATA`/`WT_MAX_STREAMS_BIDI`/`UNI` с
+  ограничением отправки и `grantMaxData()`/`grantMaxStreams()`, `RESET_STREAM_AT`
+  (фрейм 0x24, transport param 0x1d, `resetStream()`/`resetStreamAt()`), буферизация
+  ранних потоков и датаграмм до регистрации сессии/CONNECT response.
+
 ## Что ещё НЕ реализовано
 
-- TLS: PSK/0-RTT/session tickets, KeyUpdate; CRL/OCSP и полная RFC 5280 validation
-  (name constraints, policy, pathLen, keyUsage/EKU); `CertificateValidator` подключается явно
-  (по умолчанию trust store не проверяется).
-- QUIC: congestion control, connection migration, ротация CID, coalesced защищённые
-  датаграммы, только QUIC v1 и AES-128-GCM в connection; PTO упрощённый (без отдельного
-  loss detection/congestion).
+- TLS: фактический 0-RTT-обмен (early data пакетами/данными) не реализован; RFC 5280
+  validation частичная — нет IP/email/URI/DirName name constraints, policy mapping/anyPolicy,
+  делегированного OCSP-респондера, сетевой загрузки CRL/OCSP и delta CRL;
+  `CertificateValidator` подключается явно (по умолчанию trust store не проверяется).
+- QUIC: congestion window считается, но пока не ограничивает очередь отправки; нет pacing;
+  coalesced защищённые датаграммы; только QUIC v1 и AES-128-GCM в connection; PTO
+  упрощённый (без отдельного loss detection).
 - HTTP/3: QPACK dynamic table/Huffman, push/GOAWAY/cancel, полный flow control; реализован
   минимальный набор для request/response и WebTransport.
-- WebTransport: draft-ietf-webtrans-http3-17, не финальный RFC; нет flow-control capsules
-  (WT_MAX_DATA/WT_MAX_STREAMS/WT_DATA_BLOCKED), RESET_STREAM_AT/reset propagation,
-  буферизации ранних потоков/датаграмм и миграции соединения.
+- WebTransport: draft-ietf-webtrans-http3-17, не финальный RFC; `WT_DATA_BLOCKED`/
+  `WT_STREAMS_BLOCKED_*` не отправляются/не обрабатываются; нет полного reset propagation
+  и миграции WebTransport-сессии.
 
 ## Проверка и замеры
 

@@ -4,7 +4,24 @@
 
 [← API Reference](index.md)
 
-Namespace: `Renesans\Quic`, `Renesans\Quic\Crypto`, `Renesans\Quic\Frame`, `Renesans\Quic\Http3`, `Renesans\Quic\Packet`, `Renesans\Quic\Tls`, `Renesans\Quic\Transport`, `Renesans\Quic\WebTransport`. Публичных типов: 91.
+Namespace: `Renesans\Quic`, `Renesans\Quic\Congestion`, `Renesans\Quic\Crypto`, `Renesans\Quic\Frame`, `Renesans\Quic\Http3`, `Renesans\Quic\Packet`, `Renesans\Quic\Tls`, `Renesans\Quic\Transport`, `Renesans\Quic\WebTransport`. Публичных типов: 101.
+
+## `Renesans\Quic\Congestion\CongestionController`
+
+**final class** · namespace `Renesans\Quic\Congestion`
+
+Minimal NewReno-style congestion controller (slow start, congestion avoidance, loss response). It accounts for bytes in flight and exposes a simple cwnd limit.
+
+**Methods**
+
+- `public function __construct(int $initialWindow = 14720, int $maxDatagramSize = 1200)`
+- `public function bytesInFlight(): int`
+- `public function canSend(int $bytes): bool`
+- `public function onCongestionEvent(): void`
+- `public function onPacketSent(int $bytes): void`
+- `public function onPacketsAcked(int $bytes): void`
+- `public function slowStartThreshold(): int`
+- `public function window(): int`
 
 ## `Renesans\Quic\ConnectionId`
 
@@ -365,6 +382,23 @@ _Публичных членов, объявленных в этом типе, �
 
 _Публичных членов, объявленных в этом типе, нет._
 
+## `Renesans\Quic\Frame\ResetStreamAtFrame`
+
+**final readonly class** · namespace `Renesans\Quic\Frame`
+
+- Реализует: `Renesans\Quic\Frame\Frame`
+
+**Properties**
+
+- `public readonly int $errorCode`
+- `public readonly int $finalSize`
+- `public readonly int $reliableSize`
+- `public readonly int $streamId`
+
+**Methods**
+
+- `public function __construct(int $streamId, int $errorCode, int $finalSize, int $reliableSize)`
+
 ## `Renesans\Quic\Frame\ResetStreamFrame`
 
 **final readonly class** · namespace `Renesans\Quic\Frame`
@@ -459,6 +493,30 @@ _Публичных членов, объявленных в этом типе, �
 
 - `public function __construct(int $limit, bool $bidirectional = true)`
 
+## `Renesans\Quic\Http3\Capsule`
+
+**final readonly class** · namespace `Renesans\Quic\Http3`
+
+**Properties**
+
+- `public readonly int $type`
+- `public readonly string $value`
+
+**Methods**
+
+- `public function __construct(int $type, string $value)`
+
+## `Renesans\Quic\Http3\CapsuleCodec`
+
+**final class** · namespace `Renesans\Quic\Http3`
+
+**Methods**
+
+- `public static function decodeFrom(string $buffer, int &$offset): ?Renesans\Quic\Http3\Capsule`
+- `public static function decodeOne(string $buffer): ?Renesans\Quic\Http3\Capsule`
+- `public static function encode(Renesans\Quic\Http3\Capsule $capsule): string`
+- `public static function tryReadFrame(string $buffer, int $offset = 0): ?array`
+
 ## `Renesans\Quic\Http3\Http3Connection`
 
 **final class** · namespace `Renesans\Quic\Http3`
@@ -473,6 +531,7 @@ Minimal HTTP/3 connection layer over QuicConnection, with QPACK literal headers,
 - `public function flush(): array`
 - `public function isReady(): bool`
 - `public function isServer(): bool`
+- `public function localSettings(): array`
 - `public function onReady(callable $callback): Renesans\Quic\Http3\Http3Connection`
 - `public function onRequest(callable $callback): Renesans\Quic\Http3\Http3Connection`
 - `public function openBidirectionalStream(): int`
@@ -483,7 +542,9 @@ Minimal HTTP/3 connection layer over QuicConnection, with QPACK literal headers,
 - `public function registerWebTransportSession(Renesans\Quic\WebTransport\WebTransportSession $session): void`
 - `public function registerWebTransportStream(int $sessionId, int $streamId): void`
 - `public function request(string $method, string $path, array $headers = [], string $body = '', bool $fin = true, ?string $protocol = null, ?callable $onResponse = null, string $authority = 'localhost', bool $schemeHttps = true): int`
+- `public function resetWebTransportStream(int $sessionId, int $streamId, int $errorCode, int $reliableSize): void`
 - `public function respond(int $streamId, int $status, array $headers = [], string $body = '', bool $fin = true): void`
+- `public function sendWebTransportCapsule(int $sessionId, int $type, string $value): void`
 - `public function sendWebTransportDatagram(int $sessionId, string $payload): void`
 - `public function supportsWebTransport(): bool`
 - `public function unregisterWebTransportSession(int $sessionId): void`
@@ -837,17 +898,23 @@ QUIC v1 connection state machine for client and server over datagram transport. 
 
 **Methods**
 
+- `public function bytesInFlight(): int`
 - `public static function client(?Renesans\Quic\Transport\TransportParameters $parameters = null, string $alpn = 'h3', ?Renesans\Quic\Tls\CertificateValidator $certificateValidator = null, ?string $serverName = null, OpenSSLAsymmetricKey|string|null $clientPrivateKey = null, ?string $clientCertificatePem = null, int $clientSignatureScheme = Renesans\Quic\Tls\CertificateVerify::ECDSA_SECP256R1_SHA256): Renesans\Quic\QuicConnection`
 - `public function clientCertificate(): ?Renesans\Quic\Tls\CertificateMessage`
 - `public function close(int $errorCode = 0, string $reason = ''): array`
+- `public function congestionWindow(): int`
 - `public function flush(): array`
+- `public function initiatePathChallenge(?string $data = null): array`
 - `public function isClosed(): bool`
 - `public function isConnected(): bool`
 - `public function isHandshakeConfirmed(): bool`
+- `public function isPathValidated(): bool`
 - `public function isStreamFinished(int $streamId): bool`
 - `public function isStreamReset(int $streamId): bool`
+- `public function issueNewConnectionId(): int`
 - `public function localConnectionId(): Renesans\Quic\ConnectionId`
 - `public function localTransportParameters(): ?Renesans\Quic\Transport\TransportParameters`
+- `public function matchesLocalConnectionId(string $bytes): bool`
 - `public function nextTimeout(?float $now = null): ?float`
 - `public function onClose(callable $callback): Renesans\Quic\QuicConnection`
 - `public function onConnected(callable $callback): Renesans\Quic\QuicConnection`
@@ -861,8 +928,11 @@ QUIC v1 connection state machine for client and server over datagram transport. 
 - `public function receiveDatagram(string $datagram): array`
 - `public function receivedStreamData(int $streamId): string`
 - `public function resetStream(int $streamId, int $errorCode = 0): void`
+- `public function resetStreamAt(int $streamId, int $errorCode, int $reliableSize): void`
 - `public function retransmitUnacked(): array`
+- `public function rotatePeerConnectionId(): array`
 - `public function sendDatagram(string $data): void`
+- `public function sendKeyUpdate(bool $requestPeerUpdate = false): array` — Sends a TLS 1.3 KeyUpdate in 1-RTT CRYPTO stream and rotates this endpoint's send keys.
 - `public static function server(string $certificate, OpenSSLAsymmetricKey|string $privateKey, ?Renesans\Quic\Transport\TransportParameters $parameters = null, int $signatureScheme = Renesans\Quic\Tls\CertificateVerify::ECDSA_SECP256R1_SHA256, string $alpn = 'h3', bool $requireRetry = false, ?string $retrySecret = null, ?Renesans\Quic\Tls\CertificateValidator $clientCertificateValidator = null): Renesans\Quic\QuicConnection`
 - `public function serverCertificate(): ?Renesans\Quic\Tls\CertificateMessage`
 - `public function start(): array` — Starts the client handshake and returns outgoing Initial datagrams.
@@ -965,12 +1035,12 @@ X.509 trust store and chain/hostname validator for TLS 1.3 client handshakes. Pu
 
 **Methods**
 
-- `public function __construct(array $trustedCertificatesPem)`
+- `public function __construct(array $trustedCertificatesPem, array $crlsPem = [], array $allowedPolicies = [])`
 - `public static function fromFile(string $path): Renesans\Quic\Tls\CertificateValidator`
-- `public static function fromPem(string $pem): Renesans\Quic\Tls\CertificateValidator`
+- `public static function fromPem(string $pem, array $crlsPem = [], array $allowedPolicies = []): Renesans\Quic\Tls\CertificateValidator`
 - `public static function fromSystemStore(): Renesans\Quic\Tls\CertificateValidator`
-- `public function validate(Renesans\Quic\Tls\CertificateMessage $certificate, string $hostname, ?int $now = null): void`
-- `public function validateChain(Renesans\Quic\Tls\CertificateMessage $certificate, ?int $now = null): void`
+- `public function validate(Renesans\Quic\Tls\CertificateMessage $certificate, string $hostname, ?int $now = null, string $purpose = 'server', ?string $ocspResponseDer = null): void`
+- `public function validateChain(Renesans\Quic\Tls\CertificateMessage $certificate, ?int $now = null, string $purpose = 'server', ?string $ocspResponseDer = null): void`
 
 ## `Renesans\Quic\Tls\CertificateVerifier`
 
@@ -1038,6 +1108,20 @@ X.509 trust store and chain/hostname validator for TLS 1.3 client handshakes. Pu
 - `public function supportedVersions(): array`
 - `public function toMessage(): Renesans\Quic\Tls\HandshakeMessage`
 - `public function x25519KeyShare(): ?string`
+
+## `Renesans\Quic\Tls\ClientResumptionTicket`
+
+**final readonly class** · namespace `Renesans\Quic\Tls`
+
+**Properties**
+
+- `public readonly int $maxEarlyDataSize`
+- `public readonly string $psk`
+- `public readonly string $ticket`
+
+**Methods**
+
+- `public function __construct(string $ticket, string $psk, int $maxEarlyDataSize = 0)`
 
 ## `Renesans\Quic\Tls\EncryptedExtensions`
 
@@ -1185,6 +1269,57 @@ X.509 trust store and chain/hostname validator for TLS 1.3 client handshakes. Pu
 - `public static function from(string|int $value): static`
 - `public static function tryFrom(string|int $value): ?static`
 
+## `Renesans\Quic\Tls\KeyUpdate`
+
+**final readonly class** · namespace `Renesans\Quic\Tls`
+
+**Properties**
+
+- `public readonly bool $requestPeerUpdate`
+
+**Methods**
+
+- `public function __construct(bool $requestPeerUpdate = false)`
+- `public function encode(): string`
+- `public static function fromMessage(Renesans\Quic\Tls\HandshakeMessage $message): Renesans\Quic\Tls\KeyUpdate`
+- `public function toMessage(): Renesans\Quic\Tls\HandshakeMessage`
+
+## `Renesans\Quic\Tls\NewSessionTicket`
+
+**final readonly class** · namespace `Renesans\Quic\Tls`
+
+**Properties**
+
+- `public readonly array $extensions`
+- `public readonly int $ageAdd`
+- `public readonly int $lifetime`
+- `public readonly string $nonce`
+- `public readonly string $ticket`
+
+**Methods**
+
+- `public function __construct(int $lifetime = 86400, int $ageAdd = 0, string $nonce = '', string $ticket = '', array $extensions = [])`
+- `public static function decodeBody(string $body): Renesans\Quic\Tls\NewSessionTicket`
+- `public function encode(): string`
+- `public function encodeBody(): string`
+- `public static function fromMessage(Renesans\Quic\Tls\HandshakeMessage $message): Renesans\Quic\Tls\NewSessionTicket`
+- `public function maxEarlyDataSize(): int`
+- `public function toMessage(): Renesans\Quic\Tls\HandshakeMessage`
+
+## `Renesans\Quic\Tls\PreSharedKey`
+
+**final class** · namespace `Renesans\Quic\Tls`
+
+TLS 1.3 PreSharedKey client extension codec (RFC 8446 Section 4.2.11).
+
+**Methods**
+
+- `public static function clientExtension(string $ticket, string $binder, int $age = 0): Renesans\Quic\Tls\TlsExtension`
+- `public static function clientExtensionData(string $ticket, string $binder, int $age = 0): string`
+- `public static function parse(string $data): array`
+- `public static function serverSelection(int $identityIndex = 0): Renesans\Quic\Tls\TlsExtension`
+- `public static function truncateClientHello(string $clientHelloBytes, string $pskExtensionData): string`
+
 ## `Renesans\Quic\Tls\ServerHello`
 
 **final readonly class** · namespace `Renesans\Quic\Tls`
@@ -1214,6 +1349,16 @@ X.509 trust store and chain/hostname validator for TLS 1.3 client handshakes. Pu
 - `public function toMessage(): Renesans\Quic\Tls\HandshakeMessage`
 - `public function x25519KeyShare(): ?string`
 
+## `Renesans\Quic\Tls\ServerTicketStore`
+
+**final class** · namespace `Renesans\Quic\Tls`
+
+**Methods**
+
+- `public function get(string $ticket): ?array`
+- `public function remove(string $ticket): void`
+- `public function store(string $ticket, string $psk, int $lifetime, int $maxEarlyData = 0): void`
+
 ## `Renesans\Quic\Tls\Tls13Client`
 
 **final class** · namespace `Renesans\Quic\Tls`
@@ -1222,13 +1367,17 @@ Client-side TLS 1.3 1-RTT handshake state machine for QUIC CRYPTO streams.
 
 **Methods**
 
-- `public function __construct(?string $alpn = 'h3', string $quicTransportParameters = '', ?Renesans\Quic\Tls\CertificateValidator $certificateValidator = null, ?string $serverName = null, OpenSSLAsymmetricKey|string|null $clientPrivateKey = null, ?string $clientCertificatePem = null, int $clientSignatureScheme = Renesans\Quic\Tls\CertificateVerify::ECDSA_SECP256R1_SHA256)`
+- `public function __construct(?string $alpn = 'h3', string $quicTransportParameters = '', ?Renesans\Quic\Tls\CertificateValidator $certificateValidator = null, ?string $serverName = null, OpenSSLAsymmetricKey|string|null $clientPrivateKey = null, ?string $clientCertificatePem = null, int $clientSignatureScheme = Renesans\Quic\Tls\CertificateVerify::ECDSA_SECP256R1_SHA256, ?Renesans\Quic\Tls\ClientResumptionTicket $resumptionTicket = null)`
 - `public function applicationSecrets(): ?Renesans\Quic\Tls\TrafficSecrets`
+- `public function consumeKeyUpdateRequest(): bool`
+- `public function createKeyUpdateMessage(bool $requestPeerUpdate = false): Renesans\Quic\Tls\HandshakeMessage`
 - `public function handshakeSecrets(): ?Renesans\Quic\Tls\TrafficSecrets`
 - `public function isComplete(): bool`
 - `public function masterSecret(): ?string`
 - `public function peerTransportParameters(): ?Renesans\Quic\Transport\TransportParameters`
 - `public function receive(string $cryptoData): array`
+- `public function resumptionTicket(): ?Renesans\Quic\Tls\ClientResumptionTicket`
+- `public function rotateSendApplicationSecret(): void`
 - `public function serverCertificate(): ?Renesans\Quic\Tls\CertificateMessage`
 - `public function start(): Renesans\Quic\Tls\HandshakeOutput`
 - `public function transcriptHash(): string`
@@ -1248,6 +1397,7 @@ Client-side TLS 1.3 1-RTT handshake state machine for QUIC CRYPTO streams.
 - `public static function parseServerName(string $data): ?string`
 - `public static function parseServerSupportedVersion(string $data): int`
 - `public static function parseServerX25519KeyShare(string $data): ?string`
+- `public static function pskKeyExchangeModes(array $modes = [0 => 1]): Renesans\Quic\Tls\TlsExtension`
 - `public static function quicTransportParameters(string $parameters): Renesans\Quic\Tls\TlsExtension`
 - `public static function serverName(string $hostname): Renesans\Quic\Tls\TlsExtension`
 - `public static function signatureAlgorithms(array $schemes): Renesans\Quic\Tls\TlsExtension`
@@ -1267,10 +1417,13 @@ TLS 1.3 key schedule for TLS\_AES\_128\_GCM\_SHA256 (RFC 8446 Section 7.1), with
 
 **Methods**
 
+- `public static function binder(string $psk, string $truncatedClientHello): string`
+- `public static function binderKey(string $psk): string`
 - `public static function clientApplicationTrafficSecret(string $masterSecret, string $transcriptHash): string`
 - `public static function clientHandshakeTrafficSecret(string $handshakeSecret, string $transcriptHash): string`
 - `public static function deriveSecret(string $secret, string $label, string $transcriptHash): string`
 - `public static function earlySecret(?string $psk = null): string`
+- `public static function earlyTrafficSecret(string $psk, string $clientHelloHash): string`
 - `public static function emptyHash(): string`
 - `public static function finishedKey(string $trafficSecret): string`
 - `public static function finishedVerifyData(string $trafficSecret, string $transcriptHash): string`
@@ -1278,6 +1431,8 @@ TLS 1.3 key schedule for TLS\_AES\_128\_GCM\_SHA256 (RFC 8446 Section 7.1), with
 - `public static function masterSecret(string $handshakeSecret): string`
 - `public static function nextTrafficSecret(string $trafficSecret): string`
 - `public static function packetKeys(string $trafficSecret): Renesans\Quic\Crypto\PacketKeys`
+- `public static function resumptionMasterSecret(string $masterSecret, string $transcriptHash): string`
+- `public static function resumptionPsk(string $resumptionMasterSecret, string $ticketNonce): string`
 - `public static function serverApplicationTrafficSecret(string $masterSecret, string $transcriptHash): string`
 - `public static function serverHandshakeTrafficSecret(string $handshakeSecret, string $transcriptHash): string`
 - `public static function transcriptHash(string ...$handshakeMessages): string`
@@ -1291,14 +1446,18 @@ Server-side TLS 1.3 1-RTT handshake state machine for QUIC CRYPTO streams. Suppo
 
 **Methods**
 
-- `public function __construct(OpenSSLAsymmetricKey|string $privateKey, string $certificate, int $signatureScheme = Renesans\Quic\Tls\CertificateVerify::ECDSA_SECP256R1_SHA256, ?string $alpn = 'h3', string $quicTransportParameters = '', ?Renesans\Quic\Tls\CertificateValidator $clientCertificateValidator = null)`
+- `public function __construct(OpenSSLAsymmetricKey|string $privateKey, string $certificate, int $signatureScheme = Renesans\Quic\Tls\CertificateVerify::ECDSA_SECP256R1_SHA256, ?string $alpn = 'h3', string $quicTransportParameters = '', ?Renesans\Quic\Tls\CertificateValidator $clientCertificateValidator = null, ?Renesans\Quic\Tls\ServerTicketStore $ticketStore = null)`
 - `public function applicationSecrets(): ?Renesans\Quic\Tls\TrafficSecrets`
 - `public function clientCertificate(): ?Renesans\Quic\Tls\CertificateMessage`
+- `public function consumeKeyUpdateRequest(): bool`
+- `public function createKeyUpdateMessage(bool $requestPeerUpdate = false): Renesans\Quic\Tls\HandshakeMessage`
 - `public function handshakeSecrets(): ?Renesans\Quic\Tls\TrafficSecrets`
 - `public function isComplete(): bool`
+- `public function issueNewSessionTicket(int $lifetime = 86400, int $ageAdd = 0, int $maxEarlyData = 0): Renesans\Quic\Tls\NewSessionTicket`
 - `public function masterSecret(): ?string`
 - `public function peerTransportParameters(): ?Renesans\Quic\Transport\TransportParameters`
 - `public function receive(string $cryptoData): array`
+- `public function rotateSendApplicationSecret(): void`
 - `public function transcriptHash(): string`
 
 ## `Renesans\Quic\Tls\TlsExtension`
@@ -1405,6 +1564,7 @@ QUIC transport parameters (RFC 9000 Section 18, RFC 9221 DATAGRAM extension).
 - `public const int MAX_UDP_PAYLOAD_SIZE = 3`
 - `public const int ORIGINAL_DESTINATION_CONNECTION_ID = 0`
 - `public const int PREFERRED_ADDRESS = 13`
+- `public const int RESET_STREAM_AT = 29`
 - `public const int RETRY_SOURCE_CONNECTION_ID = 16`
 - `public const int STATELESS_RESET_TOKEN = 2`
 
@@ -1416,6 +1576,7 @@ QUIC transport parameters (RFC 9000 Section 18, RFC 9221 DATAGRAM extension).
 - `public ?int $maxDatagramFrameSize`
 - `public ?string $statelessResetToken`
 - `public bool $disableActiveMigration`
+- `public bool $resetStreamAt`
 - `public int $ackDelayExponent`
 - `public int $activeConnectionIdLimit`
 - `public int $initialMaxData`
@@ -1430,7 +1591,7 @@ QUIC transport parameters (RFC 9000 Section 18, RFC 9221 DATAGRAM extension).
 
 **Methods**
 
-- `public function __construct(?Renesans\Quic\ConnectionId $originalDestinationConnectionId = null, int $maxIdleTimeout = 0, ?string $statelessResetToken = null, int $maxUdpPayloadSize = 65527, int $initialMaxData = 0, int $initialMaxStreamDataBidiLocal = 0, int $initialMaxStreamDataBidiRemote = 0, int $initialMaxStreamDataUni = 0, int $initialMaxStreamsBidi = 0, int $initialMaxStreamsUni = 0, int $ackDelayExponent = 3, int $maxAckDelay = 25, bool $disableActiveMigration = false, int $activeConnectionIdLimit = 2, ?Renesans\Quic\ConnectionId $initialSourceConnectionId = null, ?Renesans\Quic\ConnectionId $retrySourceConnectionId = null, ?int $maxDatagramFrameSize = null)`
+- `public function __construct(?Renesans\Quic\ConnectionId $originalDestinationConnectionId = null, int $maxIdleTimeout = 0, ?string $statelessResetToken = null, int $maxUdpPayloadSize = 65527, int $initialMaxData = 0, int $initialMaxStreamDataBidiLocal = 0, int $initialMaxStreamDataBidiRemote = 0, int $initialMaxStreamDataUni = 0, int $initialMaxStreamsBidi = 0, int $initialMaxStreamsUni = 0, int $ackDelayExponent = 3, int $maxAckDelay = 25, bool $disableActiveMigration = false, int $activeConnectionIdLimit = 2, ?Renesans\Quic\ConnectionId $initialSourceConnectionId = null, ?Renesans\Quic\ConnectionId $retrySourceConnectionId = null, ?int $maxDatagramFrameSize = null, bool $resetStreamAt = false)`
 - `public static function decode(string $data): Renesans\Quic\Transport\TransportParameters`
 - `public static function defaults(?Renesans\Quic\ConnectionId $initialSourceConnectionId = null): Renesans\Quic\Transport\TransportParameters`
 - `public function encode(): string`
@@ -1452,6 +1613,21 @@ QUIC variable-length integer (RFC 9000 Section 16).
 - `public static function encode(int $value): string`
 - `public static function read(string $data, int $offset): array`
 
+## `Renesans\Quic\WebTransport\WebTransportCapsule`
+
+**final class** · namespace `Renesans\Quic\WebTransport`
+
+**Cases / Constants**
+
+- `public const int CLOSE_SESSION = 10307`
+- `public const int DATA_BLOCKED = 420171073`
+- `public const int DRAIN_SESSION = 30894`
+- `public const int MAX_DATA = 420171069`
+- `public const int MAX_STREAMS_BIDI = 420171071`
+- `public const int MAX_STREAMS_UNI = 420171072`
+- `public const int STREAMS_BLOCKED_BIDI = 420171075`
+- `public const int STREAMS_BLOCKED_UNI = 420171076`
+
 ## `Renesans\Quic\WebTransport\WebTransportSession`
 
 **final class** · namespace `Renesans\Quic\WebTransport`
@@ -1465,8 +1641,12 @@ QUIC variable-length integer (RFC 9000 Section 16).
 
 - `public function __construct(Renesans\Quic\Http3\Http3Connection $http3, int $sessionId, bool $isServer)`
 - `public function acceptRemoteStream(int $streamId, bool $bidirectional, string $data, bool $fin): void`
+- `public function beforeSendData(int $length): void`
 - `public function close(int $errorCode = 0, string $reason = ''): void`
 - `public function deliverDatagram(string $payload): void`
+- `public function grantMaxData(int $maxData): void`
+- `public function grantMaxStreams(bool $bidirectional, int $maxStreams): void`
+- `public function handleCapsule(Renesans\Quic\Http3\Capsule $capsule): void`
 - `public function isClosed(): bool`
 - `public function isEstablished(): bool`
 - `public function markEstablished(): void`
@@ -1479,6 +1659,7 @@ QUIC variable-length integer (RFC 9000 Section 16).
 - `public function openBidirectionalStream(): Renesans\Quic\WebTransport\WebTransportStream`
 - `public function openUnidirectionalStream(): Renesans\Quic\WebTransport\WebTransportStream`
 - `public function receiveStreamData(int $streamId, string $data, bool $fin): void`
+- `public function resetStream(int $streamId, int $errorCode, int $reliableSize): void`
 - `public function sendDatagram(string $payload): void`
 
 ## `Renesans\Quic\WebTransport\WebTransportStream`
@@ -1492,7 +1673,7 @@ QUIC variable-length integer (RFC 9000 Section 16).
 
 **Methods**
 
-- `public function __construct(Renesans\Quic\Http3\Http3Connection $http3, int $streamId, int $sessionId, bool $canRead, bool $canWrite)`
+- `public function __construct(Renesans\Quic\Http3\Http3Connection $http3, int $streamId, int $sessionId, bool $canRead, bool $canWrite, ?Renesans\Quic\WebTransport\WebTransportSession $session = null, int $headerLength = 0)`
 - `public function canRead(): bool`
 - `public function canWrite(): bool`
 - `public function finish(): void`
@@ -1500,5 +1681,6 @@ QUIC variable-length integer (RFC 9000 Section 16).
 - `public function isRemoteFinished(): bool`
 - `public function onData(callable $callback): Renesans\Quic\WebTransport\WebTransportStream`
 - `public function receive(string $data, bool $fin): void`
+- `public function reset(int $errorCode = 0): void`
 - `public function write(string $data, bool $fin = false): void`
 

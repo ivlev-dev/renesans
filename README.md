@@ -62,10 +62,14 @@ ORM, миграции, очереди, планировщик, полноцен�
   активных соединений, idle-sweep, streaming, редиректы, таймауты.
 - **QUIC + TLS 1.3 + HTTP/3 + WebTransport** [`renesans/quic`](packages/quic/README.md):
   QUIC v1 connection поверх UDP ([`UdpSocket`](packages/server/README.md)): Initial/Handshake/
-  1-RTT protection, TLS 1.3 handshake (X25519, ECDSA/Ed25519 CertificateVerify), CRYPTO/STREAM
-  reassembly, ACK, Version Negotiation, DATAGRAM; минимальный HTTP/3 (SETTINGS, HEADERS/DATA,
-  QPACK literal/static) и WebTransport-h3 draft-17 (extended CONNECT, WT_STREAM 0x41, uni 0x54,
-  потоки, HTTP Datagrams, WT_CLOSE_SESSION).
+  1-RTT protection, TLS 1.3 handshake (X25519, ECDSA/Ed25519/RSA-PSS CertificateVerify, KeyUpdate,
+  PSK/session tickets, mTLS), CRYPTO/STREAM reassembly, ACK, Version Negotiation, DATAGRAM,
+  Retry/anti-amplification/PTO, flow control, `RESET_STREAM_AT`, congestion window
+  (`CongestionController`), CID rotation и `PATH_CHALLENGE`/migration; минимальный HTTP/3
+  (SETTINGS, HEADERS/DATA, QPACK literal/static) и WebTransport-h3 draft-17 (extended CONNECT,
+  WT_STREAM 0x41, uni 0x54, потоки, HTTP Datagrams, flow-control capsules, буферизация ранних
+  потоков/датаграмм). 0-RTT и часть RFC 5280/WebTransport-механизмов пока не реализованы
+  (подробности — в `packages/quic/README.md`).
 - **DNS** [`renesans/dns`](packages/dns/README.md): wire-кодек и корутиновый UDP/TCP-клиент с
   положительным/отрицательным кешем TTL, coalescing и переиспользованием сокетов.
 - **WebSocket** [`renesans/websocket`](packages/websocket/README.md): RFC 6455 сервер/клиент,
@@ -945,7 +949,7 @@ php benchmarks/bin/check-thresholds.php --quick
 - **WebSocket:** broadcast/presence в нескольких воркерах требуют shared store/bridge
   (Redis). SSE реализован в `renesans/http` (`Renesans\Http\Sse`), но история событий и
   heartbeat остаются на стороне приложения.
-- **QUIC/HTTP-3/WebTransport:** [`renesans/quic`](packages/quic/README.md) реализует QUIC v1 connection через UDP, TLS 1.3 1-RTT с ECDSA/Ed25519/RSA-PSS, опциональным `CertificateValidator` (trust store, цепочка, hostname/SAN) и mTLS, Retry, anti-amplification, PTO, flow control и reset/stop streams; минимальный HTTP/3 и WebTransport-h3 draft-17. Не реализованы congestion control, connection migration, KeyUpdate/PSK/0-RTT, полный RFC 5280 validation (pathLen/EKU/CRL/OCSP), QPACK dynamic/Huffman и WebTransport flow-control capsules. Прикладной транспорт по-прежнему TCP/TLS HTTP/1.1 и HTTP/2.
+- **QUIC/HTTP-3/WebTransport:** [`renesans/quic`](packages/quic/README.md) реализует QUIC v1 connection через UDP, TLS 1.3 1-RTT с ECDSA/Ed25519/RSA-PSS, KeyUpdate, PSK/session tickets, mTLS и опциональным `CertificateValidator` (trust store, цепочка, hostname/SAN, pathLen/keyUsage/EKU/policies, DNS nameConstraints, CRL и OCSP прямого издателя), Retry, anti-amplification, PTO, flow control, `RESET_STREAM_AT`, congestion window (`CongestionController`), ротацию CID и `PATH_CHALLENGE`/migration; минимальный HTTP/3 и WebTransport-h3 draft-17 с flow-control capsules и буферизацией ранних потоков/датаграмм. Не реализованы фактический 0-RTT-обмен, ограничение отправки по congestion window/pacing, полный RFC 5280 (остальные name constraints, делегированный OCSP, загрузка CRL/OCSP), `WT_DATA_BLOCKED`/`WT_STREAMS_BLOCKED`, QPACK dynamic/Huffman. Прикладной транспорт по-прежнему TCP/TLS HTTP/1.1 и HTTP/2.
 - **Экосистема:** нет GraphQL/gRPC, multi-tenancy, платежей/SMS/push, админ-панели, встроенной
   обработки изображений; есть HTTP-клиенты Qdrant/Manticore без индексатора.
 - **Пакетные границы:** ряд пакетов (`cache`, `logger`, `migrations`, `orm`, `queue`,

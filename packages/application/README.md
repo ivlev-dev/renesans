@@ -138,6 +138,10 @@ $dispatcher->listen(ApplicationBooted::class, static function (ApplicationBooted
 
 Вместе с пакетом используются [`renesans/config`](../config/README.md), [`renesans/di`](../di/README.md), [`renesans/event-loop`](../event-loop/README.md), [`renesans/http`](../http/README.md), [`renesans/http-message`](../http-message/README.md) и [`renesans/runtime`](../runtime/README.md) (адаптеры `HttpServerWorker`/`TcpServerWorker` в `Renesans\Application\Runtime`). Для lifecycle-событий нужен `psr/event-dispatcher` (и `renesans/events` для строковой интеграции диспетчера). `ext-pcntl` опционален (`suggest`): без него `HttpKernel::run()` работает без обработчиков сигналов. Провайдеры предметных пакетов, `ConsoleKernel` и консольные команды вынесены в [`renesans/application-bindings`](../application-bindings/README.md) и подключаются через `Application`/секции `app.providers`, `console.commands`.
 
+## Внутреннее устройство HttpKernel
+
+`HttpKernel` отвечает за жизненный цикл (запуск, сигналы, graceful shutdown) и делегирует настройку и сборку сервера внутренним классам из `Renesans\Application\Internal`: `HttpKernelConfigurator` применяет `http.*` (handler, middleware, error renderer, router, request scope, event dispatcher), `HttpServerOptionsFactory` валидирует и собирает `HttpServerOptions`/`ServerOptions`/`TlsOptions`, `HttpServerFactory` выбирает/создаёт `HttpServer` и вызывает фабрики с автовайрингом. Публичный API `HttpKernel` и формат ошибок конфигурации сохранены.
+
 ## Тесты
 
 ```bash

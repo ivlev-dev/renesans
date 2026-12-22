@@ -97,7 +97,7 @@ skeleton/
 - `observability.health.checks` → `HealthRegistry` с `DatabaseHealthCheck` и `StorageHealthCheck`;
 - `logging`, `orm`, `migrations` → логгер, соединения/`EntityManager`/`SchemaTool` и `Migrator`/консольные команды миграций.
 
-`AppServiceProvider` оставлен для доменных и auth-специфичных сервисов: маршруты, `PasswordHasher`/`PasswordPolicy`, `OrmUserProvider`, `Gate`, DB-хранилища `renesans/auth-storage`, `AuthManager`/guard'ы, `PasswordResetManager`, `EmailVerificationManager`, `TwoFactorManager`/`TwoFactorLoginService`, `WebAuthnManager`/`PasskeyLoginService`, `AccountMailer` и фабрики health-проверок. Остальные провайдеры пакетов (`CacheServiceProvider`, `QueueServiceProvider`, `SchedulerServiceProvider`, `EventServiceProvider`, `FeaturesServiceProvider`, `FilesystemServiceProvider`, `WebSocketServiceProvider`) подключаются по мере добавления соответствующих пакетов и секций конфигурации.
+`AppServiceProvider` оставлен для доменных и auth-специфичных сервисов: маршруты, `AccountMailer` и фабрики health-проверок; регистрация auth-стека разнесена по registrar-классам `App\Provider\Auth\*Registrar` (пароли, identity/RBAC, хранилища, сессии/guard'ы, сброс пароля, 2FA, passkeys), а типовое чтение конфигурации и соединения — в `App\Provider\ConfigHelper`. Остальные провайдеры пакетов (`CacheServiceProvider`, `QueueServiceProvider`, `SchedulerServiceProvider`, `EventServiceProvider`, `FeaturesServiceProvider`, `FilesystemServiceProvider`, `WebSocketServiceProvider`) подключаются по мере добавления соответствующих пакетов и секций конфигурации.
 
 ## База данных и миграции
 

@@ -1,0 +1,110 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Provider\Auth;
+
+use App\Provider\ConfigHelper;
+use InvalidArgumentException;
+use Renesans\Application\Application;
+use Renesans\AuthStorage\DatabaseApiTokenStore;
+use Renesans\AuthStorage\DatabaseChallengeStore;
+use Renesans\AuthStorage\DatabaseCredentialStore;
+use Renesans\AuthStorage\DatabaseEmailVerificationStore;
+use Renesans\AuthStorage\DatabasePasswordResetStore;
+use Renesans\AuthStorage\DatabaseRecoveryCodeStore;
+use Renesans\AuthStorage\DatabaseRememberTokenStore;
+use Renesans\AuthStorage\DatabaseTimeStepStore;
+use Renesans\AuthStorage\DatabaseTwoFactorStore;
+use Renesans\Auth\ApiTokenStoreInterface;
+use Renesans\Auth\EmailVerificationStoreInterface;
+use Renesans\Auth\PasswordResetStoreInterface;
+use Renesans\Auth\RememberTokenStoreInterface;
+use Renesans\DI\Container;
+use Renesans\Password\PasswordHasher;
+use Renesans\TwoFactor\RecoveryCodeManager;
+use Renesans\TwoFactor\RecoveryCodeOptions;
+use Renesans\TwoFactor\RecoveryCodeStoreInterface;
+use Renesans\TwoFactor\TimeStepStoreInterface;
+use Renesans\TwoFactor\TwoFactorStoreInterface;
+use Renesans\WebAuthn\ChallengeStoreInterface;
+use Renesans\WebAuthn\CredentialStoreInterface;
+
+/**
+ * Registers Storage auth services in the application container.
+ */
+final class StorageRegistrar
+{
+    public function register(Application $app, Container $container, string $tablePrefix): void
+    {
+        $container->singleton(RecoveryCodeOptions::class, static function () use ($app): RecoveryCodeOptions {
+            return new RecoveryCodeOptions(
+                count: ConfigHelper::intConfig($app, 'auth.two_factor.recovery_count', 10),
+                length: ConfigHelper::intConfig($app, 'auth.two_factor.recovery_length', 10),
+                segments: ConfigHelper::intConfig($app, 'auth.two_factor.recovery_segments', 2),
+            );
+        });
+
+        $container->singleton(RecoveryCodeManager::class, static function () use ($container): RecoveryCodeManager {
+            $hasher = $container->get(PasswordHasher::class);
+            $options = $container->get(RecoveryCodeOptions::class);
+
+            if (!$hasher instanceof PasswordHasher || !$options instanceof RecoveryCodeOptions) {
+                throw new InvalidArgumentException('Recovery code services are invalid.');
+            }
+
+            return new RecoveryCodeManager($hasher, $options);
+        });
+
+        $container->singleton(DatabaseRememberTokenStore::class, static function () use ($container, $tablePrefix): DatabaseRememberTokenStore {
+            return new DatabaseRememberTokenStore(ConfigHelper::connection($container), $tablePrefix);
+        });
+        $container->alias(RememberTokenStoreInterface::class, DatabaseRememberTokenStore::class);
+
+        $container->singleton(DatabaseApiTokenStore::class, static function () use ($container, $tablePrefix): DatabaseApiTokenStore {
+            return new DatabaseApiTokenStore(ConfigHelper::connection($container), $tablePrefix);
+        });
+        $container->alias(ApiTokenStoreInterface::class, DatabaseApiTokenStore::class);
+
+        $container->singleton(DatabasePasswordResetStore::class, static function () use ($container, $tablePrefix): DatabasePasswordResetStore {
+            return new DatabasePasswordResetStore(ConfigHelper::connection($container), $tablePrefix);
+        });
+        $container->alias(PasswordResetStoreInterface::class, DatabasePasswordResetStore::class);
+
+        $container->singleton(DatabaseEmailVerificationStore::class, static function () use ($container, $tablePrefix): DatabaseEmailVerificationStore {
+            return new DatabaseEmailVerificationStore(ConfigHelper::connection($container), $tablePrefix);
+        });
+        $container->alias(EmailVerificationStoreInterface::class, DatabaseEmailVerificationStore::class);
+
+        $container->singleton(DatabaseTwoFactorStore::class, static function () use ($container, $tablePrefix): DatabaseTwoFactorStore {
+            return new DatabaseTwoFactorStore(ConfigHelper::connection($container), $tablePrefix);
+        });
+        $container->alias(TwoFactorStoreInterface::class, DatabaseTwoFactorStore::class);
+
+        $container->singleton(DatabaseRecoveryCodeStore::class, static function () use ($container, $tablePrefix): DatabaseRecoveryCodeStore {
+            $manager = $container->get(RecoveryCodeManager::class);
+
+            if (!$manager instanceof RecoveryCodeManager) {
+                throw new InvalidArgumentException('RecoveryCodeManager service is invalid.');
+            }
+
+            return new DatabaseRecoveryCodeStore(ConfigHelper::connection($container), $manager, $tablePrefix);
+        });
+        $container->alias(RecoveryCodeStoreInterface::class, DatabaseRecoveryCodeStore::class);
+
+        $container->singleton(DatabaseTimeStepStore::class, static function () use ($container, $tablePrefix): DatabaseTimeStepStore {
+            return new DatabaseTimeStepStore(ConfigHelper::connection($container), $tablePrefix);
+        });
+        $container->alias(TimeStepStoreInterface::class, DatabaseTimeStepStore::class);
+
+        $container->singleton(DatabaseChallengeStore::class, static function () use ($container, $tablePrefix): DatabaseChallengeStore {
+            return new DatabaseChallengeStore(ConfigHelper::connection($container), $tablePrefix);
+        });
+        $container->alias(ChallengeStoreInterface::class, DatabaseChallengeStore::class);
+
+        $container->singleton(DatabaseCredentialStore::class, static function () use ($container, $tablePrefix): DatabaseCredentialStore {
+            return new DatabaseCredentialStore(ConfigHelper::connection($container), $tablePrefix);
+        });
+        $container->alias(CredentialStoreInterface::class, DatabaseCredentialStore::class);
+    }
+}

@@ -6,8 +6,8 @@ namespace Renesans\AuthStorage\Tests;
 
 use InvalidArgumentException;
 use PHPUnit\Framework\Attributes\Test;
-use Renesans\AuthStorage\DatabaseChallengeStore;
-use Renesans\AuthStorage\DatabaseCredentialStore;
+use Renesans\AuthStorage\WebAuthn\DatabaseChallengeStore;
+use Renesans\AuthStorage\WebAuthn\DatabaseCredentialStore;
 use Renesans\AuthStorage\TableNames;
 use Renesans\WebAuthn\ChallengeData;
 use Renesans\WebAuthn\ChallengeException;

@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace Renesans\AuthStorage\Tests;
 
 use PHPUnit\Framework\Attributes\Test;
-use Renesans\AuthStorage\DatabaseRateLimitStore;
+use Renesans\AuthStorage\RateLimit\DatabaseRateLimitStore;
 use Renesans\AuthStorage\TableNames;
 use Renesans\RateLimit\InvalidRateLimitException;
 use Renesans\RateLimit\RateLimitAlgorithm;

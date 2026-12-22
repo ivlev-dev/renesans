@@ -55,7 +55,6 @@ $optionalReferenceAllowlist = [
     ],
     'renesans/rate-limit' => [
         'renesans/auth' => 'UserOrIpKeyResolver опционально читает атрибут AuthContext через class_exists() и instanceof; пакет в suggest.',
-        'renesans/auth-storage' => 'DatabaseRateLimitStore выбирается по строковому имени класса и проверяется через class_exists(); обратная зависимость запрещает require, пакет в suggest.',
         'renesans/redis' => 'Redis*-хранилища — опциональная интеграция; адаптеры остаются в пакете, пакет redis не требуется',
     ],
     'renesans/observability' => [
@@ -100,7 +99,7 @@ $optionalReferenceAllowlist = [
         'renesans/redis' => 'Redis*-хранилища — опциональная интеграция; адаптеры остаются в пакете, пакет redis не требуется',
     ],
     'renesans/application-bindings' => [
-        'renesans/auth-storage' => 'RateLimitServiceProvider выбирает DatabaseRateLimitStore по строковому имени класса через class_exists(); auth-storage остаётся опциональным, пакет в suggest.',
+        'renesans/auth-storage-rate-limit' => 'RateLimitServiceProvider выбирает DatabaseRateLimitStore по строковому имени класса через class_exists(); auth-storage-rate-limit остаётся опциональным, пакет в suggest.',
         'renesans/database-mysql' => 'OrmServiceProvider выбирает MysqlDriver по строке driver и проверяет через class_exists(); пакет в suggest.',
         'renesans/database-postgres' => 'OrmServiceProvider выбирает PostgresDriver по строке driver и проверяет через class_exists(); пакет в suggest.',
         'renesans/database-sqlite' => 'OrmServiceProvider выбирает SqliteDriver по строке driver и проверяет через class_exists(); пакет в suggest.',

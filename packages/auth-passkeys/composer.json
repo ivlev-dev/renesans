@@ -1,0 +1,26 @@
+{
+    "name": "renesans/auth-passkeys",
+    "description": "Renesans WebAuthn/passkey authentication service integrating renesans/auth with renesans/webauthn",
+    "type": "library",
+    "license": "MIT",
+    "require": {
+        "php": "^8.6",
+        "psr/http-message": "^2.0",
+        "renesans/auth": "^0.1.0",
+        "renesans/auth-audit": "^0.1.0",
+        "renesans/webauthn": "^0.1.0"
+    },
+    "autoload": {
+        "psr-4": {
+            "Renesans\\Auth\\Passkeys\\": "src/"
+        },
+        "files": [
+            "src/aliases.php"
+        ]
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "Renesans\\Auth\\Passkeys\\Tests\\": "tests/"
+        }
+    }
+}

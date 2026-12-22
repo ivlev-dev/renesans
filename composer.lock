@@ -4,7 +4,7 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "42b45748aa69cac0736489af57214b1d",
+    "content-hash": "5e95cd2e8840f8a8bb214a8a9bbd6d20",
     "packages": [
         {
             "name": "nikic/php-parser",
@@ -1202,7 +1202,7 @@
             "dist": {
                 "type": "path",
                 "url": "packages/application",
-                "reference": "1fbfbdcfd3fc2f36f988fb36b4698aa06e3f07d7"
+                "reference": "932a6998fde7568f50603c5fadc1515f958e8e97"
             },
             "require": {
                 "php": "^8.6",
@@ -1248,7 +1248,7 @@
             "dist": {
                 "type": "path",
                 "url": "packages/application-bindings",
-                "reference": "6623bfbc4bdb5fb97de5d8361f55defdd712ce12"
+                "reference": "92bf18a84d2bada61c9adc34538383bbac7cddae"
             },
             "require": {
                 "ext-openssl": "*",
@@ -1292,7 +1292,7 @@
             },
             "suggest": {
                 "ext-pcntl": "Graceful shutdown queue:work по SIGTERM/SIGINT (использование защищено function_exists/defined)",
-                "renesans/auth-storage": "DatabaseRateLimitStore — опциональное SQL-хранилище rate-limit (выбирается по имени класса и проверяется через class_exists)",
+                "renesans/auth-storage-rate-limit": "DatabaseRateLimitStore — опциональное SQL-хранилище rate-limit (выбирается по имени класса и проверяется через class_exists)",
                 "renesans/database-mysql": "MysqlDriver выбирается по строке driver в конфигурации и проверяется через class_exists()",
                 "renesans/database-postgres": "PostgresDriver выбирается по строке driver в конфигурации и проверяется через class_exists()",
                 "renesans/database-sqlite": "SqliteDriver выбирается по строке driver в конфигурации и проверяется через class_exists()"
@@ -1323,7 +1323,7 @@
             "dist": {
                 "type": "path",
                 "url": "packages/auth",
-                "reference": "cbb831f3160632bba4d0266f6059f44305060002"
+                "reference": "b96f8c365c586c125aa0846c5404e246aa69974a"
             },
             "require": {
                 "php": "^8.6",
@@ -1331,14 +1331,15 @@
                 "psr/http-server-handler": "^1.0",
                 "psr/http-server-middleware": "^1.0",
                 "psr/log": "^3.0",
+                "renesans/auth-audit": "^0.1.0",
                 "renesans/cookie": "^0.1.0",
                 "renesans/http-message": "^0.1.0",
                 "renesans/jwt": "^0.1.0",
                 "renesans/password": "^0.1.0",
-                "renesans/session": "^0.1.0",
-                "renesans/webauthn": "^0.1.0"
+                "renesans/session": "^0.1.0"
             },
             "suggest": {
+                "renesans/auth-passkeys": "Опциональная passkey-аутентификация (PasskeyLoginService/PasskeyAuthenticator/PasskeyException) поверх renesans/webauthn; вынесена в отдельный пакет с BC-алиасами в Renesans\\Auth",
                 "renesans/redis": "Опциональная интеграция Redis-хранилищ (RedisClient/RedisOptions); адаптеры остаются в пакете, пакет redis не требуется"
             },
             "type": "library",
@@ -1362,24 +1363,91 @@
             }
         },
         {
+            "name": "renesans/auth-audit",
+            "version": "0.1.0",
+            "dist": {
+                "type": "path",
+                "url": "packages/auth-audit",
+                "reference": "cba1e9560019d61fba22bd28c45f4ab893f0b16d"
+            },
+            "require": {
+                "php": "^8.6",
+                "psr/http-message": "^2.0",
+                "psr/log": "^3.0"
+            },
+            "type": "library",
+            "autoload": {
+                "psr-4": {
+                    "Renesans\\Auth\\Audit\\": "src/"
+                }
+            },
+            "license": [
+                "MIT"
+            ],
+            "description": "Renesans authentication audit log interfaces, events, trail and PSR-3 logger adapter",
+            "transport-options": {
+                "symlink": true,
+                "relative": true
+            }
+        },
+        {
+            "name": "renesans/auth-passkeys",
+            "version": "0.1.0",
+            "dist": {
+                "type": "path",
+                "url": "packages/auth-passkeys",
+                "reference": "5edb540c1cac6ccb70aa0aa8d53abfe940e749d0"
+            },
+            "require": {
+                "php": "^8.6",
+                "psr/http-message": "^2.0",
+                "renesans/auth": "^0.1.0",
+                "renesans/auth-audit": "^0.1.0",
+                "renesans/webauthn": "^0.1.0"
+            },
+            "type": "library",
+            "autoload": {
+                "psr-4": {
+                    "Renesans\\Auth\\Passkeys\\": "src/"
+                },
+                "files": [
+                    "src/aliases.php"
+                ]
+            },
+            "autoload-dev": {
+                "psr-4": {
+                    "Renesans\\Auth\\Passkeys\\Tests\\": "tests/"
+                }
+            },
+            "license": [
+                "MIT"
+            ],
+            "description": "Renesans WebAuthn/passkey authentication service integrating renesans/auth with renesans/webauthn",
+            "transport-options": {
+                "symlink": true,
+                "relative": true
+            }
+        },
+        {
             "name": "renesans/auth-storage",
             "version": "0.1.0",
             "dist": {
                 "type": "path",
                 "url": "packages/auth-storage",
-                "reference": "a1719ff6600df14250c1f06369e95d557064db9c"
+                "reference": "f42aaef84d14a0615b67540abd89e6fb9d60ed7a"
             },
             "require": {
                 "php": "^8.6",
-                "renesans/auth": "^0.1.0",
-                "renesans/database": "^0.1.0",
-                "renesans/jwt": "^0.1.0",
-                "renesans/oauth2-client": "^0.1.0",
-                "renesans/oauth2-server": "^0.1.0",
-                "renesans/oidc": "^0.1.0",
-                "renesans/rate-limit": "^0.1.0",
-                "renesans/two-factor": "^0.1.0",
-                "renesans/webauthn": "^0.1.0"
+                "renesans/database": "^0.1.0"
+            },
+            "suggest": {
+                "renesans/auth-storage-auth": "SQL-хранилища API-токенов, remember-me, password reset и email verification (Renesans\\AuthStorage\\Auth)",
+                "renesans/auth-storage-oauth2-client": "SQL-хранилища OAuth2 client state и токенов (Renesans\\AuthStorage\\OAuth2\\Client)",
+                "renesans/auth-storage-oauth2-server": "SQL-хранилища OAuth2 server клиентов, кодов и токенов (Renesans\\AuthStorage\\OAuth2\\Server)",
+                "renesans/auth-storage-oidc": "SQL-хранилища OIDC state, discovery и JWKS кешей (Renesans\\AuthStorage\\Oidc)",
+                "renesans/auth-storage-rate-limit": "SQL-хранилище rate limit (Renesans\\AuthStorage\\RateLimit)",
+                "renesans/auth-storage-two-factor": "SQL-хранилища 2FA секретов, recovery-кодов и timestep (Renesans\\AuthStorage\\TwoFactor)",
+                "renesans/auth-storage-webauthn": "SQL-хранилища WebAuthn challenge и credentials (Renesans\\AuthStorage\\WebAuthn)"
             },
             "type": "library",
             "autoload": {
@@ -1395,7 +1463,232 @@
             "license": [
                 "MIT"
             ],
-            "description": "Renesans database persistence adapters for auth, OAuth2, OIDC, WebAuthn and two-factor",
+            "description": "Renesans database persistence core for auth storage: SQL schema, table names, dialect helpers and base store",
+            "transport-options": {
+                "symlink": true,
+                "relative": true
+            }
+        },
+        {
+            "name": "renesans/auth-storage-auth",
+            "version": "0.1.0",
+            "dist": {
+                "type": "path",
+                "url": "packages/auth-storage-auth",
+                "reference": "887651bf6d9220ecc7859f3ae958258237f47277"
+            },
+            "require": {
+                "php": "^8.6",
+                "renesans/auth": "^0.1.0",
+                "renesans/auth-storage": "^0.1.0",
+                "renesans/database": "^0.1.0"
+            },
+            "type": "library",
+            "autoload": {
+                "psr-4": {
+                    "Renesans\\AuthStorage\\Auth\\": "src/"
+                },
+                "files": [
+                    "src/aliases.php"
+                ]
+            },
+            "license": [
+                "MIT"
+            ],
+            "description": "Renesans database persistence adapters for auth tokens (API tokens, remember-me, password reset and email verification)",
+            "transport-options": {
+                "symlink": true,
+                "relative": true
+            }
+        },
+        {
+            "name": "renesans/auth-storage-oauth2-client",
+            "version": "0.1.0",
+            "dist": {
+                "type": "path",
+                "url": "packages/auth-storage-oauth2-client",
+                "reference": "0528ae1276ed00e4b1faa9d77326bf4a8deedda5"
+            },
+            "require": {
+                "php": "^8.6",
+                "renesans/auth-storage": "^0.1.0",
+                "renesans/database": "^0.1.0",
+                "renesans/oauth2-client": "^0.1.0"
+            },
+            "type": "library",
+            "autoload": {
+                "psr-4": {
+                    "Renesans\\AuthStorage\\OAuth2\\Client\\": "src/"
+                },
+                "files": [
+                    "src/aliases.php"
+                ]
+            },
+            "license": [
+                "MIT"
+            ],
+            "description": "Renesans database persistence adapters for OAuth2 client authorization state and tokens",
+            "transport-options": {
+                "symlink": true,
+                "relative": true
+            }
+        },
+        {
+            "name": "renesans/auth-storage-oauth2-server",
+            "version": "0.1.0",
+            "dist": {
+                "type": "path",
+                "url": "packages/auth-storage-oauth2-server",
+                "reference": "88248797acec5b8be843bbd37cbfe04bac8b14c9"
+            },
+            "require": {
+                "php": "^8.6",
+                "renesans/auth-storage": "^0.1.0",
+                "renesans/database": "^0.1.0",
+                "renesans/oauth2-server": "^0.1.0"
+            },
+            "type": "library",
+            "autoload": {
+                "psr-4": {
+                    "Renesans\\AuthStorage\\OAuth2\\Server\\": "src/"
+                },
+                "files": [
+                    "src/aliases.php"
+                ]
+            },
+            "license": [
+                "MIT"
+            ],
+            "description": "Renesans database persistence adapters for OAuth2 server clients, authorization codes, access and refresh tokens",
+            "transport-options": {
+                "symlink": true,
+                "relative": true
+            }
+        },
+        {
+            "name": "renesans/auth-storage-oidc",
+            "version": "0.1.0",
+            "dist": {
+                "type": "path",
+                "url": "packages/auth-storage-oidc",
+                "reference": "67bded2a73bffa9ecd18ce1b5f1df3267db4d16a"
+            },
+            "require": {
+                "php": "^8.6",
+                "renesans/auth-storage": "^0.1.0",
+                "renesans/database": "^0.1.0",
+                "renesans/jwt": "^0.1.0",
+                "renesans/oidc": "^0.1.0"
+            },
+            "type": "library",
+            "autoload": {
+                "psr-4": {
+                    "Renesans\\AuthStorage\\Oidc\\": "src/"
+                },
+                "files": [
+                    "src/aliases.php"
+                ]
+            },
+            "license": [
+                "MIT"
+            ],
+            "description": "Renesans database persistence adapters for OIDC authorization state, discovery cache and JWKS cache",
+            "transport-options": {
+                "symlink": true,
+                "relative": true
+            }
+        },
+        {
+            "name": "renesans/auth-storage-rate-limit",
+            "version": "0.1.0",
+            "dist": {
+                "type": "path",
+                "url": "packages/auth-storage-rate-limit",
+                "reference": "29b570360d74c13df0eb38b33c500bc3cb575f5c"
+            },
+            "require": {
+                "php": "^8.6",
+                "renesans/auth-storage": "^0.1.0",
+                "renesans/database": "^0.1.0",
+                "renesans/rate-limit": "^0.1.0"
+            },
+            "type": "library",
+            "autoload": {
+                "psr-4": {
+                    "Renesans\\AuthStorage\\RateLimit\\": "src/"
+                },
+                "files": [
+                    "src/aliases.php"
+                ]
+            },
+            "license": [
+                "MIT"
+            ],
+            "description": "Renesans database rate-limit store for fixed window, sliding window and token bucket algorithms",
+            "transport-options": {
+                "symlink": true,
+                "relative": true
+            }
+        },
+        {
+            "name": "renesans/auth-storage-two-factor",
+            "version": "0.1.0",
+            "dist": {
+                "type": "path",
+                "url": "packages/auth-storage-two-factor",
+                "reference": "6e3cac85e558b508591c6018a8696975a0f8e71b"
+            },
+            "require": {
+                "php": "^8.6",
+                "renesans/auth-storage": "^0.1.0",
+                "renesans/database": "^0.1.0",
+                "renesans/two-factor": "^0.1.0"
+            },
+            "type": "library",
+            "autoload": {
+                "psr-4": {
+                    "Renesans\\AuthStorage\\TwoFactor\\": "src/"
+                },
+                "files": [
+                    "src/aliases.php"
+                ]
+            },
+            "license": [
+                "MIT"
+            ],
+            "description": "Renesans database persistence adapters for two-factor secrets, recovery codes and time-step reservations",
+            "transport-options": {
+                "symlink": true,
+                "relative": true
+            }
+        },
+        {
+            "name": "renesans/auth-storage-webauthn",
+            "version": "0.1.0",
+            "dist": {
+                "type": "path",
+                "url": "packages/auth-storage-webauthn",
+                "reference": "37f70af575864b214d26284cb321a340d907166c"
+            },
+            "require": {
+                "php": "^8.6",
+                "renesans/auth-storage": "^0.1.0",
+                "renesans/database": "^0.1.0",
+                "renesans/webauthn": "^0.1.0"
+            },
+            "type": "library",
+            "autoload": {
+                "psr-4": {
+                    "Renesans\\AuthStorage\\WebAuthn\\": "src/"
+                },
+                "files": [
+                    "src/aliases.php"
+                ]
+            },
+            "license": [
+                "MIT"
+            ],
+            "description": "Renesans database persistence adapters for WebAuthn challenges and credentials",
             "transport-options": {
                 "symlink": true,
                 "relative": true
@@ -1407,7 +1700,7 @@
             "dist": {
                 "type": "path",
                 "url": "packages/cache",
-                "reference": "6df35d0187c72baa9ede4c39c3c51ad9e9e6db00"
+                "reference": "b61489ea78f740de19ded81911fc48e317c827d1"
             },
             "require": {
                 "php": "^8.6",
@@ -1447,7 +1740,7 @@
             "dist": {
                 "type": "path",
                 "url": "packages/config",
-                "reference": "6ca4912dd9aad4d05bee9c0f4c5f49ccb7d9440d"
+                "reference": "53750786a5b49ae7c22c94623834d43807c13d63"
             },
             "require": {
                 "php": "^8.6"
@@ -1478,7 +1771,7 @@
             "dist": {
                 "type": "path",
                 "url": "packages/console",
-                "reference": "5e8917a118743b11ae3a385e216834ed328118cb"
+                "reference": "e4a4684e8dafc6302448e8f9844c2638a7a9b128"
             },
             "require": {
                 "php": "^8.6"
@@ -1512,7 +1805,7 @@
             "dist": {
                 "type": "path",
                 "url": "packages/cookie",
-                "reference": "3416b005ee5d5c9a8ccf274eea34f47bdeca802c"
+                "reference": "8e9edd99eac045e6bb16a1b0372761b1e3ca24c2"
             },
             "require": {
                 "php": "^8.6",
@@ -1546,7 +1839,7 @@
             "dist": {
                 "type": "path",
                 "url": "packages/coroutine",
-                "reference": "04443bf4540de73fd6702222ab6a56a7f12f3ac5"
+                "reference": "3f41923da6634bae3be3ef243a0e92181068894e"
             },
             "require": {
                 "php": "^8.6",
@@ -1581,7 +1874,7 @@
             "dist": {
                 "type": "path",
                 "url": "packages/csrf",
-                "reference": "ebd11a2c53f5525ff53db9ffa6a0cb9cf64338e3"
+                "reference": "135b1c24aeb2aa5b3005e5f79d6f96c2716edbb5"
             },
             "require": {
                 "php": "^8.6",
@@ -1617,7 +1910,7 @@
             "dist": {
                 "type": "path",
                 "url": "packages/database",
-                "reference": "0c7d8e07c081cb89033745798db0a4b2c5f1926b"
+                "reference": "59ca5bc16b95d1d0fca4654c5f85fc63c5b336d6"
             },
             "require": {
                 "php": "^8.6",
@@ -1650,7 +1943,7 @@
             "dist": {
                 "type": "path",
                 "url": "packages/database-mysql",
-                "reference": "4b6b052cab25fb5663c81711ca0c9f98c37b4079"
+                "reference": "997368db3e855c97e6d97951dc0dd9f4b094722b"
             },
             "require": {
                 "ext-openssl": "*",
@@ -1685,7 +1978,7 @@
             "dist": {
                 "type": "path",
                 "url": "packages/database-postgres",
-                "reference": "0cc174fb6e805041a9a5f43cc921e53b7f182b51"
+                "reference": "072bb273c46a666db5c1f9c4d7ac19653949fd07"
             },
             "require": {
                 "ext-openssl": "*",
@@ -1720,7 +2013,7 @@
             "dist": {
                 "type": "path",
                 "url": "packages/database-sqlite",
-                "reference": "3d38768cec7d04a46abdec80b5d4dbe8b1544581"
+                "reference": "74392b51b77d35a0799c66d79ea1e604f9dfa128"
             },
             "require": {
                 "ext-sqlite3": "*",
@@ -1755,7 +2048,7 @@
             "dist": {
                 "type": "path",
                 "url": "packages/dev-server",
-                "reference": "4b3f7bb14ba2500c0747c00f72c6f701c68b4eeb"
+                "reference": "3e867c0ff66462a82902595a9c045f4d2b07f04f"
             },
             "require": {
                 "ext-inotify": "*",
@@ -1789,7 +2082,7 @@
             "dist": {
                 "type": "path",
                 "url": "packages/di",
-                "reference": "f96a1a7726358e582627b8ff395133e2a93e6f05"
+                "reference": "89df2d79a2e9feec1cf6f7285adde101b13131f9"
             },
             "require": {
                 "php": "^8.6",
@@ -1824,7 +2117,7 @@
             "dist": {
                 "type": "path",
                 "url": "packages/dns",
-                "reference": "46b86fedee82e036f25a0e80cb4f6c11886f05d8"
+                "reference": "3cbb4b1b9cd8427a805cfac244eaa049a974d773"
             },
             "require": {
                 "php": "^8.6",
@@ -1857,7 +2150,7 @@
             "dist": {
                 "type": "path",
                 "url": "packages/encryption",
-                "reference": "1a93aff4339c72c2c53e5d9812c64085389b9a5e"
+                "reference": "2068f249a2f272a921c089268d15b999603d8fd0"
             },
             "require": {
                 "ext-sodium": "*",
@@ -1889,7 +2182,7 @@
             "dist": {
                 "type": "path",
                 "url": "packages/event-loop",
-                "reference": "40c86cc25b25899bbcc6a8d5d19b40564c8d05f7"
+                "reference": "7198d1ca3d738a79bfad6a2114c48edf2ee038e7"
             },
             "require": {
                 "php": "^8.6"
@@ -1923,7 +2216,7 @@
             "dist": {
                 "type": "path",
                 "url": "packages/events",
-                "reference": "14d1eeaf75c8053d56f6970c8b571b43b92c7000"
+                "reference": "a93b708f9940e1d0fbffd553cfdaadd8ddb1e990"
             },
             "require": {
                 "php": "^8.6",
@@ -1957,7 +2250,7 @@
             "dist": {
                 "type": "path",
                 "url": "packages/features",
-                "reference": "95b1749980621b74ca75f2020fdc98a7a304de74"
+                "reference": "5f29bf639ca17ad6349966ed0e68b58381c9a538"
             },
             "require": {
                 "php": "^8.6",
@@ -1993,7 +2286,7 @@
             "dist": {
                 "type": "path",
                 "url": "packages/filesystem",
-                "reference": "48708e63a1adebc409675ef2bbc57304e3342e1a"
+                "reference": "0a3912c401d87ab9e8c86983f361c8d6b32d257c"
             },
             "require": {
                 "ext-dom": "*",
@@ -2030,7 +2323,7 @@
             "dist": {
                 "type": "path",
                 "url": "packages/http",
-                "reference": "6733ae5c1fe2a26ae04a2f79aeb3f2fe8c761121"
+                "reference": "b182fb712b3cda3c2feb02210f09db971fb86bce"
             },
             "require": {
                 "php": "^8.6",
@@ -2073,7 +2366,7 @@
             "dist": {
                 "type": "path",
                 "url": "packages/http-client",
-                "reference": "78fc801d3082ef1b9a3824f8ece781c37d987b1c"
+                "reference": "a1a691fb3c0c1015c0a448020650f8ddaf6823bc"
             },
             "require": {
                 "php": "^8.6",
@@ -2111,7 +2404,7 @@
             "dist": {
                 "type": "path",
                 "url": "packages/http-message",
-                "reference": "bf4659337db9b1c0de5fd41dcb5cb16de09c908e"
+                "reference": "ac2136e47c10218243f8a2406e1bb323e6bcad6c"
             },
             "require": {
                 "php": "^8.6",
@@ -2144,7 +2437,7 @@
             "dist": {
                 "type": "path",
                 "url": "packages/http2",
-                "reference": "0d9e81424db00483de03c89596f4848583798eea"
+                "reference": "fd8980dd11125e30d8d10b2ed0c16e3d99a7988d"
             },
             "require": {
                 "php": "^8.6"
@@ -2175,7 +2468,7 @@
             "dist": {
                 "type": "path",
                 "url": "packages/jwt",
-                "reference": "9a1d92cd4f1926f2b2d52578cf1291d850dcde8d"
+                "reference": "f78639a7c724806f824ceffa8194a6a0516e0121"
             },
             "require": {
                 "ext-openssl": "*",
@@ -2208,7 +2501,7 @@
             "dist": {
                 "type": "path",
                 "url": "packages/logger",
-                "reference": "36ff117450af2de50a2725f536a3c97f5591774a"
+                "reference": "5fa2c38722c3b8e2f3cc12f01e20d9fe7137916c"
             },
             "require": {
                 "php": "^8.6",
@@ -2240,7 +2533,7 @@
             "dist": {
                 "type": "path",
                 "url": "packages/mailer",
-                "reference": "8fb36d3e0309731853ddbe435192fe9f0475d073"
+                "reference": "4990a3146ef84261495da621894e0422e9817a1b"
             },
             "require": {
                 "ext-mbstring": "*",
@@ -2277,7 +2570,7 @@
             "dist": {
                 "type": "path",
                 "url": "packages/manticore",
-                "reference": "e7812768b1b98284ca826a75b1be3d7515f18e60"
+                "reference": "e6bdfc22c870c9a8abb90660def279bcb698dc3b"
             },
             "require": {
                 "php": "^8.6",
@@ -2310,7 +2603,7 @@
             "dist": {
                 "type": "path",
                 "url": "packages/migrations",
-                "reference": "07f98176ecae60b4e9b5566c32856a6b46b39c5e"
+                "reference": "d97fe49b845830a8610aa43e6bfd5cc67fda0265"
             },
             "require": {
                 "php": "^8.6",
@@ -2343,7 +2636,7 @@
             "dist": {
                 "type": "path",
                 "url": "packages/mongodb",
-                "reference": "43c852db2de500de6df46a2d2ddd5891ff068775"
+                "reference": "5be1e08199a5a61c32bd54d57110d2c7571f9322"
             },
             "require": {
                 "ext-openssl": "*",
@@ -2377,7 +2670,7 @@
             "dist": {
                 "type": "path",
                 "url": "packages/mongodb-odm",
-                "reference": "67c4035079bfe798336c84309cd40771333c9477"
+                "reference": "9b916de4f9a8ae2a725771ba862125f27a425f7b"
             },
             "require": {
                 "php": "^8.6",
@@ -2409,7 +2702,7 @@
             "dist": {
                 "type": "path",
                 "url": "packages/oauth2-client",
-                "reference": "b959492f61d1fe6be82a99781123b888c53d9282"
+                "reference": "600c0e0374ae097413db2dbe0d118025678b1cad"
             },
             "require": {
                 "ext-openssl": "*",
@@ -2449,7 +2742,7 @@
             "dist": {
                 "type": "path",
                 "url": "packages/oauth2-server",
-                "reference": "ed9e8978d8bac8072747f2b88d34a49551635a53"
+                "reference": "fd927fb3ba9f2d4a5086a3580bcb8a8a5d65ad96"
             },
             "require": {
                 "ext-openssl": "*",
@@ -2490,7 +2783,7 @@
             "dist": {
                 "type": "path",
                 "url": "packages/observability",
-                "reference": "b92285d43f58504277d5633de5894fa77b59f3b7"
+                "reference": "b2bd589f3d5028d52ccccae0ee55fa73719586b2"
             },
             "require": {
                 "php": "^8.6",
@@ -2533,7 +2826,7 @@
             "dist": {
                 "type": "path",
                 "url": "packages/oidc",
-                "reference": "d565d6a220cadc1631bfe60d9359a28b6e1256ea"
+                "reference": "dbd2e426c654552803249401d847d1cf462edfc6"
             },
             "require": {
                 "ext-openssl": "*",
@@ -2575,7 +2868,7 @@
             "dist": {
                 "type": "path",
                 "url": "packages/openapi",
-                "reference": "13ac337a02caf42d2bdc00a0bfa051957fce6280"
+                "reference": "ebb7b38bda71a55ddc0899cadc84f092ca16e281"
             },
             "require": {
                 "php": "^8.6",
@@ -2586,6 +2879,9 @@
                 "renesans/reflection": "^0.1.0",
                 "renesans/serializer": "^0.1.0",
                 "renesans/validation": "^0.1.0"
+            },
+            "suggest": {
+                "ext-posix": "Optional: проверка владельца файлов кэша через posix_geteuid (при отсутствии расширения проверка пропускается)."
             },
             "type": "library",
             "autoload": {
@@ -2613,7 +2909,7 @@
             "dist": {
                 "type": "path",
                 "url": "packages/orm",
-                "reference": "099ccde6c95c59ed261b0fd250d2292aa051111a"
+                "reference": "74b3aaf950bd0e490287c425a6118040a60415de"
             },
             "require": {
                 "ext-dom": "*",
@@ -2655,7 +2951,7 @@
             "dist": {
                 "type": "path",
                 "url": "packages/password",
-                "reference": "d9f9336683be7372e98f5bac73a66a13e7a12707"
+                "reference": "5ab83f2b6610f34a933238647e83ef473745892b"
             },
             "require": {
                 "php": "^8.6"
@@ -2689,7 +2985,7 @@
             "dist": {
                 "type": "path",
                 "url": "packages/qdrant",
-                "reference": "92dd942e6e40b65ad65a58fb33076381f6668383"
+                "reference": "5a7909bdb02e3bb6ed235dd9b562801980a63c7f"
             },
             "require": {
                 "php": "^8.6",
@@ -2722,7 +3018,7 @@
             "dist": {
                 "type": "path",
                 "url": "packages/queue",
-                "reference": "894520bf27a27c44d037c925ddea8c085ab363b7"
+                "reference": "43a04db09343c9fa1ea335b30cd1dd8ec35cf811"
             },
             "require": {
                 "php": "^8.6",
@@ -2761,7 +3057,7 @@
             "dist": {
                 "type": "path",
                 "url": "packages/quic",
-                "reference": "62fae322249e73aa08fa0c6434a7da4828bb2aeb"
+                "reference": "c0931430afb95de8c18fe3ce5cd7f93c47ad7400"
             },
             "require": {
                 "ext-openssl": "*",
@@ -2799,7 +3095,7 @@
             "dist": {
                 "type": "path",
                 "url": "packages/rate-limit",
-                "reference": "d8d58aab1c29e674cf2ab435429bcbfd03f1958d"
+                "reference": "269da4f023d2ad05797db79122b7b803b2b3669c"
             },
             "require": {
                 "php": "^8.6",
@@ -2811,7 +3107,7 @@
             },
             "suggest": {
                 "renesans/auth": "Опциональная интеграция UserOrIpKeyResolver с Renesans\\Auth\\AuthContext (проверяется через class_exists)",
-                "renesans/auth-storage": "Опциональное SQL-хранилище DatabaseRateLimitStore (класс выбирается по имени и проверяется через class_exists); обратная зависимость auth-storage -> rate-limit исключает require",
+                "renesans/auth-storage-rate-limit": "Опциональное SQL-хранилище DatabaseRateLimitStore для rate-limit (класс выбирается по имени и проверяется через class_exists)",
                 "renesans/redis": "Опциональная интеграция Redis-хранилищ (RedisClient/RedisOptions); адаптеры остаются в пакете, пакет redis не требуется"
             },
             "type": "library",
@@ -2840,7 +3136,7 @@
             "dist": {
                 "type": "path",
                 "url": "packages/redis",
-                "reference": "627701edae34bbd62b35450d18ce502d84de7586"
+                "reference": "4929ec6e87e718139218fe2e0c90e7a50c0a08fc"
             },
             "require": {
                 "ext-openssl": "*",
@@ -2874,10 +3170,13 @@
             "dist": {
                 "type": "path",
                 "url": "packages/reflection",
-                "reference": "eb8fda5a28aa377dac7e9c74c2c5aa16c379b316"
+                "reference": "950f8a9757346d8def8a2f3c3fe53daa386810b2"
             },
             "require": {
                 "php": "^8.6"
+            },
+            "suggest": {
+                "ext-posix": "Optional: проверка владельца файлов кэша через posix_geteuid (при отсутствии расширения проверка пропускается)."
             },
             "type": "library",
             "autoload": {
@@ -2905,7 +3204,7 @@
             "dist": {
                 "type": "path",
                 "url": "packages/runtime",
-                "reference": "af996cc9f7af754fc3c3ca408a060f7d329228ac"
+                "reference": "749f022c38b6837d82bdf9eb3ed9c46c09a6c465"
             },
             "require": {
                 "ext-pcntl": "*",
@@ -2941,7 +3240,7 @@
             "dist": {
                 "type": "path",
                 "url": "packages/scheduler",
-                "reference": "3522684961c378f12682b1ec4ffc5bb5be8977e8"
+                "reference": "9d39d6a3982c94df766c7de9acc16afbbd324491"
             },
             "require": {
                 "php": "^8.6",
@@ -2979,7 +3278,7 @@
             "dist": {
                 "type": "path",
                 "url": "packages/security",
-                "reference": "8e29c54dc0e5b6c88baf3d8717b94ce19c6d3161"
+                "reference": "771c26d6da07711033881a85acba6c99bb7063a9"
             },
             "require": {
                 "php": "^8.6",
@@ -3014,7 +3313,7 @@
             "dist": {
                 "type": "path",
                 "url": "packages/serializer",
-                "reference": "da2cbbc5bfa5c12094bf1ed6ed567be30b9e7b39"
+                "reference": "b015482096224e02c29e1f9dea36833f917b4a48"
             },
             "require": {
                 "ext-xml": "*",
@@ -3048,7 +3347,7 @@
             "dist": {
                 "type": "path",
                 "url": "packages/server",
-                "reference": "478f999923535ee212d674132249d78bcf62bcac"
+                "reference": "ee970a4c470ea4099bf22cfab25fce2aa38dc7f4"
             },
             "require": {
                 "php": "^8.6",
@@ -3084,7 +3383,7 @@
             "dist": {
                 "type": "path",
                 "url": "packages/session",
-                "reference": "2c9c3920d664f8209738db53c6db177437c97996"
+                "reference": "19f8795a7cd8057bea3807d5c9335dcabcf5fe01"
             },
             "require": {
                 "php": "^8.6",
@@ -3122,7 +3421,7 @@
             "dist": {
                 "type": "path",
                 "url": "packages/state-machine",
-                "reference": "805a1ae8a2a4a9fa13eac26b0aaf85cddd95ca06"
+                "reference": "9651f20bf976e272d1e691a97610430e0000c713"
             },
             "require": {
                 "php": "^8.6",
@@ -3155,7 +3454,7 @@
             "dist": {
                 "type": "path",
                 "url": "packages/testing",
-                "reference": "a970fb680629d570f4cb424bb037ddf909fa7f89"
+                "reference": "9f4850e3185f623cd4a9ddc2d4ad092f17b8eef4"
             },
             "require": {
                 "php": "^8.6",
@@ -3203,7 +3502,7 @@
             "dist": {
                 "type": "path",
                 "url": "packages/testing-phpunit",
-                "reference": "4ed9fa47f80e4aa19da45581260241e0b29b0726"
+                "reference": "6307f8e803d4ce99fa0599497350900a8c842bf0"
             },
             "require": {
                 "php": "^8.6",
@@ -3243,7 +3542,7 @@
             "dist": {
                 "type": "path",
                 "url": "packages/translation",
-                "reference": "3725eef4c4ff8ead3c1e297268a38b29acf63762"
+                "reference": "0d0e36533ecdb050b29d07ab24f8d4662cab336d"
             },
             "require": {
                 "php": "^8.6"
@@ -3277,7 +3576,7 @@
             "dist": {
                 "type": "path",
                 "url": "packages/two-factor",
-                "reference": "beadad7831aef0536e9685b392fd23fe485a96bd"
+                "reference": "b481b9c191748ed946287a7e83cfbf437db06708"
             },
             "require": {
                 "php": "^8.6",
@@ -3285,6 +3584,7 @@
                 "psr/http-server-handler": "^1.0",
                 "psr/http-server-middleware": "^1.0",
                 "renesans/auth": "^0.1.0",
+                "renesans/auth-audit": "^0.1.0",
                 "renesans/http-message": "^0.1.0",
                 "renesans/password": "^0.1.0",
                 "renesans/session": "^0.1.0"
@@ -3318,7 +3618,7 @@
             "dist": {
                 "type": "path",
                 "url": "packages/validation",
-                "reference": "2d2498d0f58588406cdf90b1ccdd2a0e7e38bb6d"
+                "reference": "43980482070bb130df9952a38aba03be7d8f4bcc"
             },
             "require": {
                 "php": "^8.6",
@@ -3355,7 +3655,7 @@
             "dist": {
                 "type": "path",
                 "url": "packages/webauthn",
-                "reference": "e0d11a7000acfe8ebfd7e562015100ee9c115c5d"
+                "reference": "6caefeaa24e44cbb91851cb8c9eed3ad773b3606"
             },
             "require": {
                 "ext-openssl": "*",
@@ -3391,7 +3691,7 @@
             "dist": {
                 "type": "path",
                 "url": "packages/webdav",
-                "reference": "12c00862d597026ee8b99fee997eca353fc13175"
+                "reference": "a2faa9dbd17c94ace9c018709ec19779212189c1"
             },
             "require": {
                 "ext-dom": "*",
@@ -3428,7 +3728,7 @@
             "dist": {
                 "type": "path",
                 "url": "packages/webhooks",
-                "reference": "e1bc573cf22ff987a826747c1812ae835e46a072"
+                "reference": "ea6cdcffebdf56445451ba05fed5e283591502c8"
             },
             "require": {
                 "php": "^8.6",
@@ -3467,7 +3767,7 @@
             "dist": {
                 "type": "path",
                 "url": "packages/websocket",
-                "reference": "3b298d83aeb664fee744bf0d3bb7889195c316b7"
+                "reference": "585eb6a497973280ee1a2e655391a548ee754c15"
             },
             "require": {
                 "ext-openssl": "*",

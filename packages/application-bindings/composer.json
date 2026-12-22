@@ -55,7 +55,7 @@
     },
     "suggest": {
         "ext-pcntl": "Graceful shutdown queue:work по SIGTERM/SIGINT (использование защищено function_exists/defined)",
-        "renesans/auth-storage": "DatabaseRateLimitStore — опциональное SQL-хранилище rate-limit (выбирается по имени класса и проверяется через class_exists)",
+        "renesans/auth-storage-rate-limit": "DatabaseRateLimitStore — опциональное SQL-хранилище rate-limit (выбирается по имени класса и проверяется через class_exists)",
         "renesans/database-mysql": "MysqlDriver выбирается по строке driver в конфигурации и проверяется через class_exists()",
         "renesans/database-postgres": "PostgresDriver выбирается по строке driver в конфигурации и проверяется через class_exists()",
         "renesans/database-sqlite": "SqliteDriver выбирается по строке driver в конфигурации и проверяется через class_exists()"

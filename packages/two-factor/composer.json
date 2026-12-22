@@ -9,6 +9,7 @@
         "psr/http-server-handler": "^1.0",
         "psr/http-server-middleware": "^1.0",
         "renesans/auth": "^0.1.0",
+        "renesans/auth-audit": "^0.1.0",
         "renesans/http-message": "^0.1.0",
         "renesans/password": "^0.1.0",
         "renesans/session": "^0.1.0"

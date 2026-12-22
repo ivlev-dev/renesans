@@ -6,9 +6,9 @@ namespace Renesans\AuthStorage\Tests;
 
 use InvalidArgumentException;
 use PHPUnit\Framework\Attributes\Test;
-use Renesans\AuthStorage\DatabaseRecoveryCodeStore;
-use Renesans\AuthStorage\DatabaseTimeStepStore;
-use Renesans\AuthStorage\DatabaseTwoFactorStore;
+use Renesans\AuthStorage\TwoFactor\DatabaseRecoveryCodeStore;
+use Renesans\AuthStorage\TwoFactor\DatabaseTimeStepStore;
+use Renesans\AuthStorage\TwoFactor\DatabaseTwoFactorStore;
 use Renesans\AuthStorage\TableNames;
 use Renesans\Password\PasswordHasher;
 use Renesans\Password\PasswordHasherOptions;

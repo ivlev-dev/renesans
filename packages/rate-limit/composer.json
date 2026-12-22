@@ -23,7 +23,7 @@
     },
     "suggest": {
         "renesans/auth": "Опциональная интеграция UserOrIpKeyResolver с Renesans\\Auth\\AuthContext (проверяется через class_exists)",
-        "renesans/auth-storage": "Опциональное SQL-хранилище DatabaseRateLimitStore (класс выбирается по имени и проверяется через class_exists); обратная зависимость auth-storage -> rate-limit исключает require",
+        "renesans/auth-storage-rate-limit": "Опциональное SQL-хранилище DatabaseRateLimitStore для rate-limit (класс выбирается по имени и проверяется через class_exists)",
         "renesans/redis": "Опциональная интеграция Redis-хранилищ (RedisClient/RedisOptions); адаптеры остаются в пакете, пакет redis не требуется"
     }
 }

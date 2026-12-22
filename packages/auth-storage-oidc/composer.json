@@ -1,0 +1,21 @@
+{
+    "name": "renesans/auth-storage-oidc",
+    "description": "Renesans database persistence adapters for OIDC authorization state, discovery cache and JWKS cache",
+    "type": "library",
+    "license": "MIT",
+    "require": {
+        "php": "^8.6",
+        "renesans/auth-storage": "^0.1.0",
+        "renesans/database": "^0.1.0",
+        "renesans/jwt": "^0.1.0",
+        "renesans/oidc": "^0.1.0"
+    },
+    "autoload": {
+        "psr-4": {
+            "Renesans\\AuthStorage\\Oidc\\": "src/"
+        },
+        "files": [
+            "src/aliases.php"
+        ]
+    }
+}

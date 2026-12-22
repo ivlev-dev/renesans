@@ -13,10 +13,10 @@ use Renesans\Auth\EmailVerificationToken;
 use Renesans\Auth\PasswordResetException;
 use Renesans\Auth\PasswordResetToken;
 use Renesans\Auth\RememberToken;
-use Renesans\AuthStorage\DatabaseApiTokenStore;
-use Renesans\AuthStorage\DatabaseEmailVerificationStore;
-use Renesans\AuthStorage\DatabasePasswordResetStore;
-use Renesans\AuthStorage\DatabaseRememberTokenStore;
+use Renesans\AuthStorage\Auth\DatabaseApiTokenStore;
+use Renesans\AuthStorage\Auth\DatabaseEmailVerificationStore;
+use Renesans\AuthStorage\Auth\DatabasePasswordResetStore;
+use Renesans\AuthStorage\Auth\DatabaseRememberTokenStore;
 use Renesans\AuthStorage\TableNames;
 
 use function Renesans\Coroutine\all;

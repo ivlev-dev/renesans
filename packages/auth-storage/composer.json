@@ -1,19 +1,11 @@
 {
     "name": "renesans/auth-storage",
-    "description": "Renesans database persistence adapters for auth, OAuth2, OIDC, WebAuthn and two-factor",
+    "description": "Renesans database persistence core for auth storage: SQL schema, table names, dialect helpers and base store",
     "type": "library",
     "license": "MIT",
     "require": {
         "php": "^8.6",
-        "renesans/auth": "^0.1.0",
-        "renesans/database": "^0.1.0",
-        "renesans/jwt": "^0.1.0",
-        "renesans/oauth2-client": "^0.1.0",
-        "renesans/oauth2-server": "^0.1.0",
-        "renesans/oidc": "^0.1.0",
-        "renesans/rate-limit": "^0.1.0",
-        "renesans/two-factor": "^0.1.0",
-        "renesans/webauthn": "^0.1.0"
+        "renesans/database": "^0.1.0"
     },
     "autoload": {
         "psr-4": {
@@ -24,5 +16,14 @@
         "psr-4": {
             "Renesans\\AuthStorage\\Tests\\": "tests/"
         }
+    },
+    "suggest": {
+        "renesans/auth-storage-auth": "SQL-хранилища API-токенов, remember-me, password reset и email verification (Renesans\\AuthStorage\\Auth)",
+        "renesans/auth-storage-oauth2-client": "SQL-хранилища OAuth2 client state и токенов (Renesans\\AuthStorage\\OAuth2\\Client)",
+        "renesans/auth-storage-oauth2-server": "SQL-хранилища OAuth2 server клиентов, кодов и токенов (Renesans\\AuthStorage\\OAuth2\\Server)",
+        "renesans/auth-storage-oidc": "SQL-хранилища OIDC state, discovery и JWKS кешей (Renesans\\AuthStorage\\Oidc)",
+        "renesans/auth-storage-rate-limit": "SQL-хранилище rate limit (Renesans\\AuthStorage\\RateLimit)",
+        "renesans/auth-storage-two-factor": "SQL-хранилища 2FA секретов, recovery-кодов и timestep (Renesans\\AuthStorage\\TwoFactor)",
+        "renesans/auth-storage-webauthn": "SQL-хранилища WebAuthn challenge и credentials (Renesans\\AuthStorage\\WebAuthn)"
     }
 }

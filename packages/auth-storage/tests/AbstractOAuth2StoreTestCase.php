@@ -6,10 +6,10 @@ namespace Renesans\AuthStorage\Tests;
 
 use PHPUnit\Framework\Attributes\Test;
 use Renesans\AuthStorage\AuthSchema;
-use Renesans\AuthStorage\DatabaseAccessTokenStore;
-use Renesans\AuthStorage\DatabaseAuthorizationCodeStore;
-use Renesans\AuthStorage\DatabaseClientStore;
-use Renesans\AuthStorage\DatabaseRefreshTokenStore;
+use Renesans\AuthStorage\OAuth2\Server\DatabaseAccessTokenStore;
+use Renesans\AuthStorage\OAuth2\Server\DatabaseAuthorizationCodeStore;
+use Renesans\AuthStorage\OAuth2\Server\DatabaseClientStore;
+use Renesans\AuthStorage\OAuth2\Server\DatabaseRefreshTokenStore;
 use Renesans\AuthStorage\TableNames;
 use Renesans\OAuth2\Server\Model\AccessToken;
 use Renesans\OAuth2\Server\Model\AuthorizationCode;

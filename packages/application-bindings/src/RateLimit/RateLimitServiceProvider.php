@@ -263,7 +263,7 @@ final class RateLimitServiceProvider implements ServiceProviderInterface
             ?? null;
 
         if ($idRaw === null) {
-            $default = 'Renesans\\AuthStorage\\DatabaseRateLimitStore';
+            $default = 'Renesans\\AuthStorage\\RateLimit\\DatabaseRateLimitStore';
 
             if ($container->isRegistered($default) || class_exists($default)) {
                 $idRaw = $default;

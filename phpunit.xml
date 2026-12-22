@@ -121,6 +121,9 @@
         <testsuite name="Auth">
             <directory>packages/auth/tests</directory>
         </testsuite>
+        <testsuite name="AuthPasskeys">
+            <directory>packages/auth-passkeys/tests</directory>
+        </testsuite>
         <testsuite name="OAuth2Server">
             <directory>packages/oauth2-server/tests</directory>
         </testsuite>
@@ -230,6 +233,8 @@
             <directory>packages/session/src</directory>
             <directory>packages/jwt/src</directory>
             <directory>packages/auth/src</directory>
+            <directory>packages/auth-audit/src</directory>
+            <directory>packages/auth-passkeys/src</directory>
             <directory>packages/oauth2-server/src</directory>
             <directory>packages/oauth2-client/src</directory>
             <directory>packages/oidc/src</directory>
@@ -239,6 +244,13 @@
             <directory>packages/dev-server/src</directory>
             <directory>packages/csrf/src</directory>
             <directory>packages/auth-storage/src</directory>
+            <directory>packages/auth-storage-auth/src</directory>
+            <directory>packages/auth-storage-oauth2-client/src</directory>
+            <directory>packages/auth-storage-oauth2-server/src</directory>
+            <directory>packages/auth-storage-oidc/src</directory>
+            <directory>packages/auth-storage-rate-limit/src</directory>
+            <directory>packages/auth-storage-two-factor/src</directory>
+            <directory>packages/auth-storage-webauthn/src</directory>
             <directory>packages/mailer/src</directory>
             <directory>packages/runtime/src</directory>
             <directory>packages/observability/src</directory>

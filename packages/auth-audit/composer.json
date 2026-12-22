@@ -1,0 +1,16 @@
+{
+    "name": "renesans/auth-audit",
+    "description": "Renesans authentication audit log interfaces, events, trail and PSR-3 logger adapter",
+    "type": "library",
+    "license": "MIT",
+    "require": {
+        "php": "^8.6",
+        "psr/http-message": "^2.0",
+        "psr/log": "^3.0"
+    },
+    "autoload": {
+        "psr-4": {
+            "Renesans\\Auth\\Audit\\": "src/"
+        }
+    }
+}

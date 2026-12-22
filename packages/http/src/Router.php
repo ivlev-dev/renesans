@@ -44,8 +44,29 @@ final class Router implements RequestHandlerInterface
      */
     private array $routes = [];
 
+    private const int SEGMENT_NON_EMPTY = 0;
+
+    private const int SEGMENT_DIGITS = 1;
+
+    private const int SEGMENT_ANY = 2;
+
+    private const int SEGMENT_DIGITS_OR_EMPTY = 3;
+
+    private const array SEGMENT_PATTERNS = [
+        '[^/]+' => self::SEGMENT_NON_EMPTY,
+        '[^/]*' => self::SEGMENT_ANY,
+        '\\d+' => self::SEGMENT_DIGITS,
+        '[0-9]+' => self::SEGMENT_DIGITS,
+        '\\d*' => self::SEGMENT_DIGITS_OR_EMPTY,
+        '[0-9]*' => self::SEGMENT_DIGITS_OR_EMPTY,
+    ];
+
     /**
-     * @var array<string, array{static: array<string, array{method: string, path: string, handler: callable|array<array-key, mixed>|RequestHandlerInterface, regex: string, params: list<string>, order: int, name: string|null, namePrefix: string, middleware: list<MiddlewareInterface|callable>}>, dynamic: list<array{method: string, path: string, handler: callable|array<array-key, mixed>|RequestHandlerInterface, regex: string, params: list<string>, order: int, name: string|null, namePrefix: string, middleware: list<MiddlewareInterface|callable>}>}>
+     * @var array<string, array{
+     *     static: array<string, array{method: string, path: string, handler: callable|array<array-key, mixed>|RequestHandlerInterface, regex: string, params: list<string>, order: int, name: string|null, namePrefix: string, middleware: list<MiddlewareInterface|callable>}>,
+     *     trie: list<array{static: array<string, int>, dynamic: array<int, int>, route: array{method: string, path: string, handler: callable|array<array-key, mixed>|RequestHandlerInterface, regex: string, params: list<string>, order: int, name: string|null, namePrefix: string, middleware: list<MiddlewareInterface|callable>}|null, paramPositions: array<int, string>, minOrder: int}>,
+     *     complex: list<array{method: string, path: string, handler: callable|array<array-key, mixed>|RequestHandlerInterface, regex: string, params: list<string>, order: int, name: string|null, namePrefix: string, middleware: list<MiddlewareInterface|callable>}>
+     * }>
      */
     private array $methodIndexes = [];
 
@@ -813,48 +834,360 @@ final class Router implements RequestHandlerInterface
      */
     private function findRoute(string $method, string $path, array &$matches): ?array
     {
-        $index = $this->methodIndexes[$method] ?? null;
+        $index = $this->methodIndexes[$method] ??= $this->buildMethodIndex($method);
 
-        if ($index === null) {
-            $staticRoutes = [];
-            $dynamicRoutes = [];
+        $staticRoute = $index['static'][$path] ?? null;
+        $bestRoute = $staticRoute;
+        $bestOrder = $staticRoute !== null ? $staticRoute['order'] : \PHP_INT_MAX;
+        $bestParamPositions = null;
+        $bestMatches = null;
+        $pathSegments = null;
 
-            foreach ($this->routes as $route) {
-                if ($route['method'] !== $method && $route['method'] !== '*') {
+        $trie = $index['trie'];
+
+        if ($trie[0]['minOrder'] < $bestOrder) {
+            $pathSegments = \explode('/', \substr($path, 1));
+            $segmentCount = \count($pathSegments);
+            $stackNodes = [0];
+            $stackDepths = [0];
+
+            while ($stackNodes !== []) {
+                $nodeId = (int) \array_pop($stackNodes);
+                $depth = (int) \array_pop($stackDepths);
+                $node = $trie[$nodeId];
+
+                if ($node['minOrder'] >= $bestOrder) {
                     continue;
                 }
 
-                if ($route['params'] === []) {
-                    if (!isset($staticRoutes[$route['path']])) {
-                        $staticRoutes[$route['path']] = $route;
+                if ($depth === $segmentCount) {
+                    $route = $node['route'];
+
+                    if ($route !== null && $route['order'] < $bestOrder) {
+                        $bestRoute = $route;
+                        $bestOrder = $route['order'];
+                        $bestParamPositions = $node['paramPositions'];
+                        $bestMatches = null;
                     }
-                } else {
-                    $dynamicRoutes[] = $route;
+
+                    continue;
+                }
+
+                $segment = $pathSegments[$depth];
+                $child = $node['static'][$segment] ?? null;
+
+                if ($child !== null && $trie[$child]['minOrder'] < $bestOrder) {
+                    $stackNodes[] = $child;
+                    $stackDepths[] = $depth + 1;
+                }
+
+                foreach ($node['dynamic'] as $kind => $dynamicChild) {
+                    if (
+                        $trie[$dynamicChild]['minOrder'] < $bestOrder
+                        && self::segmentMatches($kind, $segment)
+                    ) {
+                        $stackNodes[] = $dynamicChild;
+                        $stackDepths[] = $depth + 1;
+                    }
                 }
             }
-
-            $index = ['static' => $staticRoutes, 'dynamic' => $dynamicRoutes];
-            $this->methodIndexes[$method] = $index;
         }
 
-        $staticRoute = $index['static'][$path] ?? null;
-        $staticOrder = $staticRoute !== null ? $staticRoute['order'] : \PHP_INT_MAX;
-
-        foreach ($index['dynamic'] as $dynamicRoute) {
-            if ($dynamicRoute['order'] >= $staticOrder) {
+        foreach ($index['complex'] as $route) {
+            if ($route['order'] >= $bestOrder) {
                 break;
             }
 
-            $dynamicMatches = [];
+            $routeMatches = [];
 
-            if (\preg_match($dynamicRoute['regex'], $path, $dynamicMatches) === 1) {
-                $matches = $dynamicMatches;
+            if (\preg_match($route['regex'], $path, $routeMatches) === 1) {
+                $bestRoute = $route;
+                $bestOrder = $route['order'];
+                $bestParamPositions = null;
+                $bestMatches = $routeMatches;
 
-                return $dynamicRoute;
+                break;
             }
         }
 
-        return $staticRoute;
+        if ($bestRoute === null) {
+            return null;
+        }
+
+        if ($bestMatches !== null) {
+            $matches = $bestMatches;
+        } elseif ($bestRoute['params'] !== [] && $bestParamPositions !== null) {
+            $matches = [];
+
+            foreach ($bestParamPositions as $segmentIndex => $paramName) {
+                $matches[$paramName] = $pathSegments[$segmentIndex] ?? '';
+            }
+        } else {
+            $matches = [];
+        }
+
+        return $bestRoute;
+    }
+
+    /**
+     * @return array{
+     *     static: array<string, array{method: string, path: string, handler: callable|array<array-key, mixed>|RequestHandlerInterface, regex: string, params: list<string>, order: int, name: string|null, namePrefix: string, middleware: list<MiddlewareInterface|callable>}>,
+     *     trie: list<array{static: array<string, int>, dynamic: array<int, int>, route: array{method: string, path: string, handler: callable|array<array-key, mixed>|RequestHandlerInterface, regex: string, params: list<string>, order: int, name: string|null, namePrefix: string, middleware: list<MiddlewareInterface|callable>}|null, paramPositions: array<int, string>, minOrder: int}>,
+     *     complex: list<array{method: string, path: string, handler: callable|array<array-key, mixed>|RequestHandlerInterface, regex: string, params: list<string>, order: int, name: string|null, namePrefix: string, middleware: list<MiddlewareInterface|callable>}>
+     * }
+     */
+    private function buildMethodIndex(string $method): array
+    {
+        $staticRoutes = [];
+        $complex = [];
+        $trie = [
+            [
+                'static' => [],
+                'dynamic' => [],
+                'route' => null,
+                'paramPositions' => [],
+                'minOrder' => \PHP_INT_MAX,
+            ],
+        ];
+
+        foreach ($this->routes as $route) {
+            if ($route['method'] !== $method && $route['method'] !== '*') {
+                continue;
+            }
+
+            if ($route['params'] === []) {
+                if (!isset($staticRoutes[$route['path']])) {
+                    $staticRoutes[$route['path']] = $route;
+                }
+
+                continue;
+            }
+
+            $segments = self::routeSegments($route['path']);
+            $paramCount = 0;
+
+            if ($segments !== null) {
+                foreach ($segments as $segment) {
+                    if ($segment[0] === 1) {
+                        $paramCount++;
+                    }
+                }
+
+                if ($paramCount !== \count($route['params'])) {
+                    $segments = null;
+                }
+            }
+
+            if ($segments === null) {
+                $complex[] = $route;
+
+                continue;
+            }
+
+            $node = 0;
+            $order = $route['order'];
+            $paramPositions = [];
+            $paramIndex = 0;
+
+            if ($order < $trie[$node]['minOrder']) {
+                $trie[$node]['minOrder'] = $order;
+            }
+
+            foreach ($segments as $segmentIndex => $segment) {
+                if ($segment[0] === 0) {
+                    $value = $segment[1];
+                    $child = $trie[$node]['static'][$value] ?? null;
+
+                    if ($child === null) {
+                        $child = \count($trie);
+                        $trie[$node]['static'][$value] = $child;
+                        $trie[] = [
+                            'static' => [],
+                            'dynamic' => [],
+                            'route' => null,
+                            'paramPositions' => [],
+                            'minOrder' => \PHP_INT_MAX,
+                        ];
+                    }
+
+                    $node = $child;
+                } else {
+                    $kind = $segment[1];
+                    $child = $trie[$node]['dynamic'][$kind] ?? null;
+
+                    if ($child === null) {
+                        $child = \count($trie);
+                        $trie[$node]['dynamic'][$kind] = $child;
+                        $trie[] = [
+                            'static' => [],
+                            'dynamic' => [],
+                            'route' => null,
+                            'paramPositions' => [],
+                            'minOrder' => \PHP_INT_MAX,
+                        ];
+                    }
+
+                    $node = $child;
+                    $paramPositions[$segmentIndex] = $route['params'][$paramIndex++] ?? '';
+                }
+
+                if ($order < $trie[$node]['minOrder']) {
+                    $trie[$node]['minOrder'] = $order;
+                }
+            }
+
+            $existing = $trie[$node]['route'];
+
+            if ($existing === null) {
+                $trie[$node]['route'] = $route;
+                $trie[$node]['paramPositions'] = $paramPositions;
+            }
+        }
+
+        return ['static' => $staticRoutes, 'trie' => $trie, 'complex' => $complex];
+    }
+
+    /**
+     * @return list<array{0: 0, 1: string}|array{0: 1, 1: int}>|null
+     */
+    private static function routeSegments(string $path): ?array
+    {
+        $length = \strlen($path);
+        $segments = [];
+        $tokens = [];
+        $literal = '';
+        $index = 1;
+        $kindPatterns = self::SEGMENT_PATTERNS;
+
+        while ($index < $length) {
+            $char = $path[$index];
+
+            if ($char === '{') {
+                if ($literal !== '') {
+                    $tokens[] = [0, $literal];
+                    $literal = '';
+                }
+
+                $cursor = $index + 1;
+                $depth = 1;
+                $escaped = false;
+
+                while ($cursor < $length) {
+                    $current = $path[$cursor];
+
+                    if ($escaped) {
+                        $escaped = false;
+                    } elseif ($current === '\\') {
+                        $escaped = true;
+                    } elseif ($current === '{') {
+                        $depth++;
+                    } elseif ($current === '}') {
+                        $depth--;
+
+                        if ($depth === 0) {
+                            break;
+                        }
+                    }
+
+                    $cursor++;
+                }
+
+                if ($depth !== 0) {
+                    return null;
+                }
+
+                $inner = \substr($path, $index + 1, $cursor - $index - 1);
+                $colon = \strpos($inner, ':');
+
+                if ($colon === false) {
+                    $pattern = '[^/]+';
+                } else {
+                    $pattern = \substr($inner, $colon + 1);
+
+                    if ($pattern === '') {
+                        $pattern = '[^/]+';
+                    }
+                }
+
+                $kind = $kindPatterns[$pattern] ?? null;
+
+                if ($kind === null) {
+                    return null;
+                }
+
+                $tokens[] = [1, $kind];
+                $index = $cursor + 1;
+
+                continue;
+            }
+
+            if ($char === '/') {
+                if ($literal !== '') {
+                    $tokens[] = [0, $literal];
+                    $literal = '';
+                }
+
+                $segment = self::finalizeRouteSegment($tokens);
+
+                if ($segment === null) {
+                    return null;
+                }
+
+                $segments[] = $segment;
+                $tokens = [];
+                $index++;
+
+                continue;
+            }
+
+            $literal .= $char;
+            $index++;
+        }
+
+        if ($literal !== '') {
+            $tokens[] = [0, $literal];
+        }
+
+        $segment = self::finalizeRouteSegment($tokens);
+
+        if ($segment === null) {
+            return null;
+        }
+
+        $segments[] = $segment;
+
+        return $segments;
+    }
+
+    /**
+     * @param list<array{0: 0, 1: string}|array{0: 1, 1: int}> $tokens
+     * @return array{0: 0, 1: string}|array{0: 1, 1: int}|null
+     */
+    private static function finalizeRouteSegment(array $tokens): ?array
+    {
+        $count = \count($tokens);
+
+        if ($count === 0) {
+            return [0, ''];
+        }
+
+        if ($count > 1) {
+            return null;
+        }
+
+        return $tokens[0];
+    }
+
+    private static function segmentMatches(int $kind, string $segment): bool
+    {
+        return match ($kind) {
+            self::SEGMENT_NON_EMPTY => $segment !== '',
+            self::SEGMENT_DIGITS => $segment !== '' && \strspn($segment, '0123456789') === \strlen($segment),
+            self::SEGMENT_ANY => true,
+            self::SEGMENT_DIGITS_OR_EMPTY => $segment === ''
+                || \strspn($segment, '0123456789') === \strlen($segment),
+            default => false,
+        };
     }
 
     /**

@@ -566,6 +566,7 @@ final class Http3Connection
 
         $priority = new Http3Priority($urgency, $incremental);
         $this->streamPriorities[$streamId] = $priority;
+        $this->quic->setStreamPriority($streamId, $priority->urgency, $priority->incremental);
 
         foreach ($this->pendingWrites as $index => $entry) {
             if ($entry['streamId'] === $streamId) {
@@ -600,11 +601,13 @@ final class Http3Connection
             throw new Http3Exception('HTTP/3 stream ID must not be negative');
         }
 
+        $priority = $this->streamPriorities[$streamId] ?? Http3Priority::default();
+        $this->quic->setStreamPriority($streamId, $priority->urgency, $priority->incremental);
         $this->pendingWrites[] = [
             'streamId' => $streamId,
             'data' => $data,
             'fin' => $fin,
-            'priority' => $this->streamPriorities[$streamId] ?? Http3Priority::default(),
+            'priority' => $priority,
             'sequence' => $this->pendingWriteSequence++,
         ];
         $this->sortPendingWrites();
@@ -627,6 +630,11 @@ final class Http3Connection
         $this->pendingWrites = [];
 
         foreach ($writes as $entry) {
+            $this->quic->setStreamPriority(
+                $entry['streamId'],
+                $entry['priority']->urgency,
+                $entry['priority']->incremental,
+            );
             $this->quic->writeStream($entry['streamId'], $entry['data'], $entry['fin']);
         }
 
@@ -980,6 +988,7 @@ final class Http3Connection
             $this->sentMaxPushId = true;
         }
 
+        $this->quic->setStreamPriority($this->controlStreamId, 0, false);
         $this->quic->writeStream($this->controlStreamId, $controlPayload, false);
     }
 
@@ -1595,6 +1604,7 @@ final class Http3Connection
             $streamId = $this->quic->openUnidirectionalStream();
             $this->qpackEncoderStreamId = $streamId;
             $this->streamKinds[$streamId] = self::KIND_IGNORED;
+            $this->quic->setStreamPriority($streamId, 0, false);
             $this->quic->writeStream($streamId, VarInt::encode(0x02), false);
         }
 
@@ -1613,6 +1623,7 @@ final class Http3Connection
             $streamId = $this->quic->openUnidirectionalStream();
             $this->qpackDecoderStreamId = $streamId;
             $this->streamKinds[$streamId] = self::KIND_IGNORED;
+            $this->quic->setStreamPriority($streamId, 0, false);
             $this->quic->writeStream($streamId, VarInt::encode(0x03), false);
         }
 
@@ -1899,6 +1910,7 @@ final class Http3Connection
 
         if ($priority !== null) {
             $this->streamPriorities[$streamId] = $priority;
+            $this->quic->setStreamPriority($streamId, $priority->urgency, $priority->incremental);
         }
     }
 
@@ -1911,6 +1923,7 @@ final class Http3Connection
 
         if ($priority !== null) {
             $this->streamPriorities[$streamId] = $priority;
+            $this->quic->setStreamPriority($streamId, $priority->urgency, $priority->incremental);
         }
 
         return $this->streamPriorities[$streamId] ?? Http3Priority::default();

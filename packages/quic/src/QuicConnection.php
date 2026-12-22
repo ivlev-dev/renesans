@@ -69,6 +69,8 @@ final class QuicConnection
     private const float GRANULARITY = 0.001;
     private const float ACK_DELAY = 0.025;
     private const int DEFAULT_RETRY_TOKEN_TTL = 60;
+    private const int DEFAULT_STREAM_URGENCY = 3;
+    private const int MAX_STREAM_URGENCY = 7;
 
     private ?ConnectionId $localConnectionId = null;
 
@@ -171,8 +173,15 @@ final class QuicConnection
 
     private readonly Pacer $pacer;
 
-    /** @var list<array{level: int, frames: list<Frame>}> */
+    /** @var array<int, array{urgency: int, incremental: bool}> Stream ID => RFC 9218 priority. */
+    private array $streamPriorities = [];
+
+    /** @var list<array{level: int, frames: list<Frame>, sequence: int}> */
     private array $pendingSendFrames = [];
+
+    private int $nextPendingSendSequence = 0;
+
+    private bool $pendingSendQueueDirty = false;
 
     private bool $flushingPending = false;
 
@@ -886,6 +895,77 @@ final class QuicConnection
         $this->sendStreamOffsets[$streamId] = $offset;
     }
 
+    /**
+     * Sets RFC 9218 stream priority used by the application-data send scheduler.
+     *
+     * Lower urgency is sent first, non-incremental streams are preferred over
+     * incremental streams with the same urgency, and equal priorities preserve
+     * FIFO order (and therefore STREAM offsets within one stream).
+     */
+    public function setStreamPriority(int $streamId, int $urgency = self::DEFAULT_STREAM_URGENCY, bool $incremental = false): void
+    {
+        if ($streamId < 0) {
+            throw new QuicException('QUIC stream ID must not be negative');
+        }
+
+        if ($urgency < 0 || $urgency > self::MAX_STREAM_URGENCY) {
+            throw new QuicException('QUIC stream urgency must be between 0 and 7');
+        }
+
+        $this->streamPriorities[$streamId] = [
+            'urgency' => $urgency,
+            'incremental' => $incremental,
+        ];
+        $this->pendingSendQueueDirty = true;
+    }
+
+    /**
+     * @return array{urgency: int, incremental: bool}
+     */
+    public function streamPriority(int $streamId): array
+    {
+        if ($streamId < 0) {
+            throw new QuicException('QUIC stream ID must not be negative');
+        }
+
+        return $this->streamPriorities[$streamId] ?? [
+            'urgency' => self::DEFAULT_STREAM_URGENCY,
+            'incremental' => false,
+        ];
+    }
+
+    /**
+     * Number of packet-sized entries waiting in the send scheduler queue.
+     */
+    public function pendingSendFrameCount(): int
+    {
+        return \count($this->pendingSendFrames);
+    }
+
+    /**
+     * Stream IDs in the order their queued STREAM frames will be sent.
+     *
+     * Control-frame entries are not represented by a stream ID and are omitted.
+     *
+     * @return list<int>
+     */
+    public function pendingStreamOrder(): array
+    {
+        $this->ensurePendingSendQueueOrdered();
+        $order = [];
+
+        foreach ($this->pendingSendFrames as $item) {
+            foreach ($item['frames'] as $frame) {
+                if ($frame instanceof StreamFrame) {
+                    $order[] = $frame->streamId;
+                    break;
+                }
+            }
+        }
+
+        return $order;
+    }
+
     public function receivedStreamData(int $streamId): string
     {
         return $this->receiveStreams[$streamId]['data'] ?? '';
@@ -1146,6 +1226,7 @@ final class QuicConnection
         }
 
         if ($this->pendingSendFrames !== []) {
+            $this->ensurePendingSendQueueOrdered();
             $head = $this->pendingSendFrames[0];
             $size = $this->estimateFramesSize($head['frames']);
 
@@ -1528,7 +1609,7 @@ final class QuicConnection
                 return;
             }
 
-            $this->pendingSendFrames[] = ['level' => $level, 'frames' => $frames];
+            $this->enqueuePendingPacket($level, $frames);
 
             return;
         }
@@ -1536,14 +1617,223 @@ final class QuicConnection
         $ackEliciting = self::framesAreAckEliciting($frames);
 
         if ($level === self::LEVEL_APPLICATION && $ackEliciting && $this->pendingSendFrames !== []) {
-            $this->pendingSendFrames[] = ['level' => $level, 'frames' => $frames];
+            $this->enqueuePendingPacket($level, $frames);
 
             return;
         }
 
         if (!$this->sendPacket($level, $frames, null, $ackEliciting)) {
-            $this->pendingSendFrames[] = ['level' => $level, 'frames' => $frames];
+            $this->enqueuePendingPacket($level, $frames);
         }
+    }
+
+    /**
+     * @param list<Frame> $frames
+     */
+    private function enqueuePendingPacket(int $level, array $frames): void
+    {
+        $this->pendingSendFrames[] = [
+            'level' => $level,
+            'frames' => $frames,
+            'sequence' => $this->nextPendingSendSequence++,
+        ];
+        $this->pendingSendQueueDirty = true;
+    }
+
+    /**
+     * Rebuilds the pending queue in scheduler order when priorities or membership changed.
+     *
+     * Control frames form the first group, then data groups ordered by urgency,
+     * non-incremental before incremental, and FIFO sequence inside each group.
+     * Incremental groups of equal urgency are interleaved round-robin by stream
+     * while preserving per-stream FIFO order, avoiding one incremental stream
+     * monopolizing the congestion window.
+     */
+    private function ensurePendingSendQueueOrdered(): void
+    {
+        if (!$this->pendingSendQueueDirty) {
+            return;
+        }
+
+        if (\count($this->pendingSendFrames) < 2) {
+            $this->pendingSendQueueDirty = false;
+
+            return;
+        }
+
+        $control = [];
+        /** @var list<array{item: array{level: int, frames: list<Frame>, sequence: int}, urgency: int, incremental: bool, streamId: ?int}> $data */
+        $data = [];
+
+        foreach ($this->pendingSendFrames as $item) {
+            $priority = $this->pendingFramesPriority($item['frames']);
+
+            if ($priority['control']) {
+                $control[] = $item;
+
+                continue;
+            }
+
+            $data[] = [
+                'item' => $item,
+                'urgency' => $priority['urgency'],
+                'incremental' => $priority['incremental'],
+                'streamId' => $priority['streamId'],
+            ];
+        }
+
+        \usort($control, static fn (array $left, array $right): int => $left['sequence'] <=> $right['sequence']);
+        \usort($data, static function (array $left, array $right): int {
+            $urgency = $left['urgency'] <=> $right['urgency'];
+
+            if ($urgency !== 0) {
+                return $urgency;
+            }
+
+            $incremental = ($left['incremental'] ? 1 : 0) <=> ($right['incremental'] ? 1 : 0);
+
+            if ($incremental !== 0) {
+                return $incremental;
+            }
+
+            $sequence = $left['item']['sequence'] <=> $right['item']['sequence'];
+
+            if ($sequence !== 0) {
+                return $sequence;
+            }
+
+            return $left['item']['level'] <=> $right['item']['level'];
+        });
+
+        $ordered = $control;
+        $groups = [];
+
+        foreach ($data as $entry) {
+            $groups[$entry['urgency']][] = $entry;
+        }
+
+        foreach ($groups as $entries) {
+            $incremental = [];
+
+            foreach ($entries as $entry) {
+                if (!$entry['incremental']) {
+                    $ordered[] = $entry['item'];
+
+                    continue;
+                }
+
+                $incremental[] = $entry;
+            }
+
+            if ($incremental === []) {
+                continue;
+            }
+
+            $buckets = [];
+            $keys = [];
+
+            foreach ($incremental as $entry) {
+                $key = $entry['streamId'] !== null
+                    ? 'stream:' . $entry['streamId']
+                    : 'item:' . $entry['item']['sequence'];
+
+                if (!isset($buckets[$key])) {
+                    $buckets[$key] = [];
+                    $keys[] = $key;
+                }
+
+                $buckets[$key][] = $entry['item'];
+            }
+
+            $positions = [];
+
+            foreach ($keys as $key) {
+                $positions[$key] = 0;
+            }
+
+            $remaining = \count($incremental);
+
+            while ($remaining > 0) {
+                foreach ($keys as $key) {
+                    $position = $positions[$key];
+
+                    if (!isset($buckets[$key][$position])) {
+                        continue;
+                    }
+
+                    $ordered[] = $buckets[$key][$position];
+                    $positions[$key] = $position + 1;
+                    $remaining--;
+                }
+            }
+        }
+
+        $this->pendingSendFrames = $ordered;
+        $this->pendingSendQueueDirty = false;
+    }
+
+    /**
+     * @param list<Frame> $frames
+     * @return array{control: bool, urgency: int, incremental: bool, streamId: ?int}
+     */
+    private function pendingFramesPriority(array $frames): array
+    {
+        $control = false;
+        $urgency = null;
+        $incremental = false;
+        $streamId = null;
+        $multipleStreams = false;
+
+        foreach ($frames as $frame) {
+            if ($frame instanceof StreamFrame) {
+                $priority = $this->streamPriorities[$frame->streamId] ?? [
+                    'urgency' => self::DEFAULT_STREAM_URGENCY,
+                    'incremental' => false,
+                ];
+
+                if ($urgency === null
+                    || $priority['urgency'] < $urgency
+                    || ($priority['urgency'] === $urgency && $incremental && !$priority['incremental'])) {
+                    $urgency = $priority['urgency'];
+                    $incremental = $priority['incremental'];
+                }
+
+                if ($streamId === null) {
+                    $streamId = $frame->streamId;
+                } elseif ($streamId !== $frame->streamId) {
+                    $multipleStreams = true;
+                }
+
+                continue;
+            }
+
+            if ($frame instanceof DatagramFrame) {
+                if ($urgency === null) {
+                    $urgency = self::DEFAULT_STREAM_URGENCY;
+                    $incremental = true;
+                }
+
+                continue;
+            }
+
+            $control = true;
+        }
+
+        if ($control) {
+            return [
+                'control' => true,
+                'urgency' => -1,
+                'incremental' => false,
+                'streamId' => null,
+            ];
+        }
+
+        return [
+            'control' => false,
+            'urgency' => $urgency ?? self::DEFAULT_STREAM_URGENCY,
+            'incremental' => $incremental,
+            'streamId' => $multipleStreams ? null : $streamId,
+        ];
     }
 
     /**
@@ -1701,6 +1991,8 @@ final class QuicConnection
         $this->flushingPending = true;
 
         try {
+            $this->ensurePendingSendQueueOrdered();
+
             while ($this->pendingSendFrames !== []) {
                 $item = $this->pendingSendFrames[0];
 
@@ -2873,6 +3165,7 @@ final class QuicConnection
                 $this->pendingSendFrames,
                 static fn (array $item): bool => $item['level'] !== self::LEVEL_EARLY,
             ));
+            $this->pendingSendQueueDirty = true;
         }
     }
 

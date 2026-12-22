@@ -137,6 +137,122 @@ final class Http3PriorityTest extends TestCase
         }
     }
 
+    #[Test]
+    public function propagatesPriorityToQuicAndSchedulesBlockedHttp3WritesByPriority(): void
+    {
+        [$privateKey, $certificatePem] = self::generateCertificate();
+        $clientQuic = QuicConnection::client();
+        $serverQuic = QuicConnection::server($certificatePem, $privateKey);
+        $server = new Http3Connection($serverQuic, true);
+        $client = new Http3Connection($clientQuic, false);
+        $serverRequests = [];
+        $server->onRequest(static function (Http3Request $request) use ($server, &$serverRequests): void {
+            $serverRequests[$request->streamId] = $request;
+
+            if ($request->path === '/fresh') {
+                $server->respond($request->streamId, 200, ['priority' => 'u=5'], 'fresh-ok');
+            }
+        });
+
+        $this->pump($clientQuic, $serverQuic, $clientQuic->start());
+
+        self::assertSame(['urgency' => 0, 'incremental' => false], $clientQuic->streamPriority(2));
+        self::assertSame(['urgency' => 0, 'incremental' => false], $serverQuic->streamPriority(3));
+
+        $lowStream = $client->request(
+            'GET',
+            '/low',
+            ['priority' => 'u=7'],
+            \str_repeat('l', 16_000),
+            true,
+            null,
+            null,
+            'example.test',
+            true,
+            true,
+        );
+        self::assertSame(['urgency' => 7, 'incremental' => false], $client->streamPriority($lowStream));
+        self::assertSame(['urgency' => 7, 'incremental' => false], $clientQuic->streamPriority($lowStream));
+
+        $client->flushPendingWrites();
+        $initial = $clientQuic->flush();
+        self::assertNotEmpty($initial);
+        self::assertGreaterThan(0, $clientQuic->pendingSendFrameCount());
+
+        $highStream = $client->request(
+            'GET',
+            '/high',
+            ['priority' => 'u=0'],
+            'high-body',
+            true,
+            null,
+            null,
+            'example.test',
+            true,
+            true,
+        );
+        self::assertSame(['urgency' => 0, 'incremental' => false], $client->streamPriority($highStream));
+        self::assertSame(['urgency' => 0, 'incremental' => false], $clientQuic->streamPriority($highStream));
+        self::assertContains($highStream, $client->pendingWriteStreamIds());
+
+        $client->flushPendingWrites();
+        $pendingOrder = $clientQuic->pendingStreamOrder();
+        self::assertSame($highStream, $pendingOrder[0]);
+        self::assertContains($lowStream, $pendingOrder);
+
+        foreach ($initial as $datagram) {
+            $serverQuic->receiveDatagram($datagram);
+        }
+
+        $acks = $serverQuic->onTimeout(\microtime(true) + 1.0);
+        $receivedStreams = [];
+        $serverQuic->onStreamData(static function (int $streamId, string $data, bool $fin) use (&$receivedStreams): void {
+            $receivedStreams[] = $streamId;
+        });
+
+        $released = [];
+
+        foreach ($acks as $datagram) {
+            $released = [...$released, ...$clientQuic->receiveDatagram($datagram)];
+        }
+
+        self::assertNotEmpty($released);
+
+        foreach ($released as $datagram) {
+            $serverQuic->receiveDatagram($datagram);
+        }
+
+        self::assertNotEmpty($receivedStreams);
+        self::assertSame($highStream, $receivedStreams[0]);
+        self::assertArrayHasKey($highStream, $serverRequests);
+        self::assertSame(['urgency' => 0, 'incremental' => false], $server->streamPriority($highStream));
+        self::assertSame(['urgency' => 0, 'incremental' => false], $serverQuic->streamPriority($highStream));
+
+        $client->setStreamPriority($highStream, 2, true);
+        self::assertSame(['urgency' => 2, 'incremental' => true], $client->streamPriority($highStream));
+        self::assertSame(['urgency' => 2, 'incremental' => true], $clientQuic->streamPriority($highStream));
+
+        $fresh = $client->request(
+            'GET',
+            '/fresh',
+            ['priority' => 'u=1, i'],
+            '',
+            true,
+            null,
+            null,
+            'example.test',
+        );
+        self::assertSame(['urgency' => 1, 'incremental' => true], $clientQuic->streamPriority($fresh));
+
+        $this->pump($clientQuic, $serverQuic);
+
+        self::assertArrayHasKey($fresh, $serverRequests);
+        self::assertSame(1, $serverRequests[$fresh]->priority?->urgency);
+        self::assertTrue($serverRequests[$fresh]->priority?->incremental);
+        self::assertSame(['urgency' => 5, 'incremental' => false], $serverQuic->streamPriority($fresh));
+        self::assertSame(['urgency' => 5, 'incremental' => false], $clientQuic->streamPriority($fresh));
+    }
+
     private function pump(QuicConnection $client, QuicConnection $server, array $initial = []): void
     {
         $toServer = [...$initial, ...$client->flush()];

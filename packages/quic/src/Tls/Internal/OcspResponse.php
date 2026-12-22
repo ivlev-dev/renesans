@@ -8,12 +8,26 @@ use Renesans\Quic\QuicException;
 
 final readonly class OcspResponse
 {
+    /**
+     * @param list<string> $certificatesDer
+     */
     public function __construct(
         public string $tbsRaw,
         public string $signatureAlgorithmOidHex,
         public string $signature,
         public string $serialHex,
         public int $certStatus,
+        public string $hashAlgorithmOidHex = '',
+        public string $issuerNameHash = '',
+        public string $issuerKeyHash = '',
+        public ?string $responderNameType = null,
+        public ?string $responderNameDer = null,
+        public ?string $responderKeyHash = null,
+        public ?int $producedAt = null,
+        public ?int $thisUpdate = null,
+        public ?int $nextUpdate = null,
+        public array $certificatesDer = [],
+        public ?int $revokedAt = null,
     ) {
     }
 
@@ -78,30 +92,61 @@ final readonly class OcspResponse
             throw new QuicException('Invalid OCSP signature');
         }
 
+        $certificatesDer = [];
+
+        if (isset($basicParts[3]) && $basicParts[3]['tag'] === 0xA0) {
+            $certificatesDer = self::parseCertificates($basicParts[3]['value']);
+        }
+
         $tbs = $basicParts[0];
         $tbsParts = Der::children($tbs['value']);
-        $responseIndex = null;
+        $position = 0;
 
-        foreach ($tbsParts as $idx => $part) {
-            if ($part['tag'] === 0x30) {
-                $possibleResponses = Der::children($part['value']);
+        if (isset($tbsParts[$position]) && $tbsParts[$position]['tag'] === 0xA0) {
+            $position++;
+        }
 
-                if ($possibleResponses !== [] && $possibleResponses[0]['tag'] === 0x30) {
-                    $candidate = Der::children($possibleResponses[0]['value']);
+        if (!isset($tbsParts[$position]) || !\in_array($tbsParts[$position]['tag'], [0xA1, 0xA2], true)) {
+            throw new QuicException('OCSP responderID is invalid');
+        }
 
-                    if (isset($candidate[0]) && $candidate[0]['tag'] === 0x30) {
-                        $responseIndex = $idx;
-                        break;
-                    }
-                }
+        $responderPart = $tbsParts[$position++];
+        $responderNameType = $responderPart['tag'] === 0xA1 ? 'byName' : 'byKey';
+        $responderNameDer = null;
+        $responderKeyHash = null;
+
+        if ($responderNameType === 'byName') {
+            $nameChildren = Der::children($responderPart['value']);
+
+            if (\count($nameChildren) !== 1 || $nameChildren[0]['tag'] !== 0x30) {
+                throw new QuicException('OCSP byName responderID is invalid');
+            }
+
+            $responderNameDer = $nameChildren[0]['raw'];
+        } else {
+            $keyChildren = Der::children($responderPart['value']);
+
+            if (\count($keyChildren) === 1 && $keyChildren[0]['tag'] === 0x04) {
+                $responderKeyHash = $keyChildren[0]['value'];
+            } elseif (\strlen($responderPart['value']) === 20) {
+                $responderKeyHash = $responderPart['value'];
+            } else {
+                throw new QuicException('OCSP byKey responderID is invalid');
             }
         }
 
-        if ($responseIndex === null) {
+        if (!isset($tbsParts[$position]) || !\in_array($tbsParts[$position]['tag'], [0x17, 0x18], true)) {
+            throw new QuicException('OCSP producedAt is invalid');
+        }
+
+        $producedAt = Der::parseTime($tbsParts[$position]['tag'], $tbsParts[$position]['value']);
+        $position++;
+
+        if (!isset($tbsParts[$position]) || $tbsParts[$position]['tag'] !== 0x30) {
             throw new QuicException('OCSP SingleResponse is missing');
         }
 
-        $singleResponses = Der::children($tbsParts[$responseIndex]['value']);
+        $singleResponses = Der::children($tbsParts[$position]['value']);
 
         if ($singleResponses === [] || $singleResponses[0]['tag'] !== 0x30) {
             throw new QuicException('OCSP SingleResponse is invalid');
@@ -115,14 +160,72 @@ final readonly class OcspResponse
 
         $certIdParts = Der::children($singleParts[0]['value']);
 
-        if (\count($certIdParts) < 4 || $certIdParts[3]['tag'] !== 0x02) {
+        if (
+            \count($certIdParts) < 4
+            || $certIdParts[0]['tag'] !== 0x30
+            || $certIdParts[1]['tag'] !== 0x04
+            || $certIdParts[2]['tag'] !== 0x04
+            || $certIdParts[3]['tag'] !== 0x02
+        ) {
             throw new QuicException('OCSP CertID is invalid');
+        }
+
+        $certIdAlgorithmParts = Der::children($certIdParts[0]['value']);
+
+        if ($certIdAlgorithmParts === [] || $certIdAlgorithmParts[0]['tag'] !== 0x06) {
+            throw new QuicException('OCSP CertID hash algorithm is invalid');
         }
 
         $statusTag = $singleParts[1]['tag'];
 
-        if (!\in_array($statusTag, [0x80, 0x81, 0x82], true)) {
+        if (!\in_array($statusTag, [0x80, 0x81, 0xA1, 0x82, 0xA2], true)) {
             throw new QuicException('OCSP certStatus is invalid');
+        }
+
+        $certStatus = match ($statusTag) {
+            0x80 => 0,
+            0x81, 0xA1 => 1,
+            default => 2,
+        };
+
+        $revokedAt = null;
+
+        if ($certStatus === 1) {
+            $revokedValue = $singleParts[1]['value'];
+
+            if (\str_starts_with($revokedValue, "\x30")) {
+                $revokedOffset = 0;
+                $revokedSequence = Der::read($revokedValue, $revokedOffset);
+                $revokedParts = Der::children($revokedSequence['value']);
+            } else {
+                $revokedParts = Der::children($revokedValue);
+            }
+
+            if ($revokedParts !== [] && \in_array($revokedParts[0]['tag'], [0x17, 0x18], true)) {
+                $revokedAt = Der::parseTime($revokedParts[0]['tag'], $revokedParts[0]['value']);
+            }
+        }
+
+        if (!\in_array($singleParts[2]['tag'], [0x17, 0x18], true)) {
+            throw new QuicException('OCSP thisUpdate is invalid');
+        }
+
+        $thisUpdate = Der::parseTime($singleParts[2]['tag'], $singleParts[2]['value']);
+        $nextUpdate = null;
+
+        for ($index = 3; $index < \count($singleParts); $index++) {
+            if ($singleParts[$index]['tag'] !== 0xA0) {
+                continue;
+            }
+
+            $nextUpdateChildren = Der::children($singleParts[$index]['value']);
+
+            if (\count($nextUpdateChildren) !== 1 || !\in_array($nextUpdateChildren[0]['tag'], [0x17, 0x18], true)) {
+                throw new QuicException('OCSP nextUpdate is invalid');
+            }
+
+            $nextUpdate = Der::parseTime($nextUpdateChildren[0]['tag'], $nextUpdateChildren[0]['value']);
+            break;
         }
 
         return new self(
@@ -130,7 +233,67 @@ final readonly class OcspResponse
             Der::oidHex($algorithmParts[0]['value']),
             \substr($signatureBitString, 1),
             Der::normalizeSerialHex($certIdParts[3]['value']),
-            $statusTag === 0x80 ? 0 : ($statusTag === 0x81 ? 1 : 2),
+            $certStatus,
+            Der::oidHex($certIdAlgorithmParts[0]['value']),
+            $certIdParts[1]['value'],
+            $certIdParts[2]['value'],
+            $responderNameType,
+            $responderNameDer,
+            $responderKeyHash,
+            $producedAt,
+            $thisUpdate,
+            $nextUpdate,
+            $certificatesDer,
+            $revokedAt,
         );
+    }
+
+    /**
+     * @return list<string>
+     */
+    private static function parseCertificates(string $value): array
+    {
+        $outer = Der::children($value);
+
+        if ($outer === []) {
+            return [];
+        }
+
+        if (\count($outer) === 1 && $outer[0]['tag'] === 0x30) {
+            $inner = Der::children($outer[0]['value']);
+
+            if ($inner !== []) {
+                $allSequences = true;
+
+                foreach ($inner as $node) {
+                    if ($node['tag'] !== 0x30) {
+                        $allSequences = false;
+                        break;
+                    }
+                }
+
+                if ($allSequences) {
+                    $certificates = [];
+
+                    foreach ($inner as $node) {
+                        $certificates[] = $node['raw'];
+                    }
+
+                    return $certificates;
+                }
+            }
+
+            return [$outer[0]['raw']];
+        }
+
+        $certificates = [];
+
+        foreach ($outer as $node) {
+            if ($node['tag'] === 0x30) {
+                $certificates[] = $node['raw'];
+            }
+        }
+
+        return $certificates;
     }
 }

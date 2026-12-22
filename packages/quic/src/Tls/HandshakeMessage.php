@@ -7,11 +7,13 @@ namespace Renesans\Quic\Tls;
 use InvalidArgumentException;
 use Renesans\Quic\QuicException;
 
-final readonly class HandshakeMessage
+final class HandshakeMessage
 {
+    private ?string $encoded = null;
+
     public function __construct(
-        public HandshakeType $type,
-        public string $body,
+        public readonly HandshakeType $type,
+        public readonly string $body,
     ) {
         if (\strlen($body) > 0xFF_FFFF) {
             throw new InvalidArgumentException('TLS handshake body exceeds 24-bit length');
@@ -20,12 +22,14 @@ final readonly class HandshakeMessage
 
     public function encode(): string
     {
+        if ($this->encoded !== null) {
+            return $this->encoded;
+        }
+
         $length = \strlen($this->body);
 
-        return \pack('C', $this->type->value)
-            . \chr(($length >> 16) & 0xFF)
-            . \chr(($length >> 8) & 0xFF)
-            . \chr($length & 0xFF)
+        return $this->encoded = \chr($this->type->value)
+            . \substr(\pack('N', $length), 1)
             . $this->body;
     }
 

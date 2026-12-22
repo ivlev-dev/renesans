@@ -53,10 +53,8 @@ final class CertificateVerifier
 
     private static function publicKeyForCertificate(string $der): OpenSSLAsymmetricKey
     {
-        $cacheKey = \hash('sha256', $der);
-
-        if (isset(self::$publicKeyCache[$cacheKey])) {
-            return self::$publicKeyCache[$cacheKey];
+        if (isset(self::$publicKeyCache[$der])) {
+            return self::$publicKeyCache[$der];
         }
 
         $pem = X509::pemFromDer($der);
@@ -70,7 +68,7 @@ final class CertificateVerifier
             self::$publicKeyCache = [];
         }
 
-        self::$publicKeyCache[$cacheKey] = $publicKey;
+        self::$publicKeyCache[$der] = $publicKey;
 
         return $publicKey;
     }

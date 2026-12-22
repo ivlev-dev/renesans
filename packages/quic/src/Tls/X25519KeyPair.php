@@ -12,6 +12,8 @@ use SodiumException;
 
 final readonly class X25519KeyPair
 {
+    private const string ZERO_SECRET = "\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00";
+
     public function __construct(
         public string $privateKeyBytes,
         public string $publicKey,
@@ -42,7 +44,7 @@ final readonly class X25519KeyPair
             }
         }
 
-        if (\strlen($shared) !== 32 || $shared === \str_repeat("\0", 32)) {
+        if (\strlen($shared) !== 32 || $shared === self::ZERO_SECRET) {
             throw new QuicException('X25519 key agreement failed');
         }
 

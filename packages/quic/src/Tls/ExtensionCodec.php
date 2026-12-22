@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace Renesans\Quic\Tls;
 
 use Renesans\Quic\QuicException;
-use Renesans\Quic\Tls\Internal\TlsReader;
 
 final class ExtensionCodec
 {
@@ -17,9 +16,7 @@ final class ExtensionCodec
         $bytes = '';
 
         foreach ($extensions as $extension) {
-            $bytes .= \pack('n', $extension->type)
-                . \pack('n', \strlen($extension->data))
-                . $extension->data;
+            $bytes .= \pack('nn', $extension->type, \strlen($extension->data)) . $extension->data;
         }
 
         return $bytes;
@@ -30,18 +27,25 @@ final class ExtensionCodec
      */
     public static function decodeAll(string $data): array
     {
-        $reader = new TlsReader($data);
         $extensions = [];
+        $total = \strlen($data);
+        $offset = 0;
 
-        while ($reader->remaining() > 0) {
-            $type = $reader->readUint16();
-            $length = $reader->readUint16();
-
-            if ($length > 65535) {
-                throw new QuicException('Invalid TLS extension length');
+        while ($offset < $total) {
+            if ($offset + 4 > $total) {
+                throw new QuicException('Truncated TLS structure');
             }
 
-            $extensions[] = new TlsExtension($type, $reader->read($length));
+            $type = (\ord($data[$offset]) << 8) | \ord($data[$offset + 1]);
+            $length = (\ord($data[$offset + 2]) << 8) | \ord($data[$offset + 3]);
+            $offset += 4;
+
+            if ($offset + $length > $total) {
+                throw new QuicException('Truncated TLS structure');
+            }
+
+            $extensions[] = new TlsExtension($type, \substr($data, $offset, $length));
+            $offset += $length;
         }
 
         return $extensions;

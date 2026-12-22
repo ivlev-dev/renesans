@@ -83,13 +83,11 @@ final class TlsReader
             throw new QuicException('Truncated TLS structure');
         }
 
-        $value = (\ord($this->data[$this->offset]) << 24)
-            | (\ord($this->data[$this->offset + 1]) << 16)
-            | (\ord($this->data[$this->offset + 2]) << 8)
-            | \ord($this->data[$this->offset + 3]);
+        /** @var array{1: int} $unpacked */
+        $unpacked = \unpack('N', $this->data, $this->offset);
         $this->offset += 4;
 
-        return $value;
+        return $unpacked[1];
     }
 
     public function readVector8(): string

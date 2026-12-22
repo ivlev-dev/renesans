@@ -101,8 +101,9 @@ final class Tls13Client
         }
 
         $this->keyPair = X25519::generate();
-        $random = \random_bytes(32);
-        $this->sessionId = \random_bytes(32);
+        $randomBytes = \random_bytes(64);
+        $random = \substr($randomBytes, 0, 32);
+        $this->sessionId = \substr($randomBytes, 32, 32);
         $extensions = [
             Tls13Extensions::supportedVersionsClient(),
             Tls13Extensions::supportedGroups(),
@@ -136,8 +137,14 @@ final class Tls13Client
                 extensions: $extensions,
             );
             $placeholderBytes = $placeholderHello->encode();
-            $pskData = PreSharedKey::clientExtensionData($this->resumptionTicket->ticket, $zeroBinder);
-            $truncated = PreSharedKey::truncateClientHello($placeholderBytes, $pskData);
+            $bindersFieldLength = 3 + \strlen($zeroBinder);
+            $truncatedLength = \strlen($placeholderBytes) - $bindersFieldLength;
+
+            if ($truncatedLength <= 0) {
+                throw new QuicException('Invalid PreSharedKey binders length');
+            }
+
+            $truncated = \substr($placeholderBytes, 0, $truncatedLength);
             $binder = Tls13KeySchedule::binder($this->resumptionTicket->psk, $truncated);
             $extensions[\count($extensions) - 1] = PreSharedKey::clientExtension($this->resumptionTicket->ticket, $binder);
         }

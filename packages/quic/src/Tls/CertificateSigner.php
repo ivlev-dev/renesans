@@ -9,18 +9,37 @@ use Renesans\Quic\QuicException;
 
 final class CertificateSigner
 {
+    private const int KEY_CACHE_LIMIT = 16;
+
+    /** @var array<string, OpenSSLAsymmetricKey> */
+    private static array $keyCache = [];
+
     public static function sign(
         string $transcriptHash,
         OpenSSLAsymmetricKey|string $privateKey,
         int $signatureScheme,
         bool $server = true,
     ): CertificateVerify {
-        $key = $privateKey instanceof OpenSSLAsymmetricKey
-            ? $privateKey
-            : @\openssl_pkey_get_private($privateKey);
+        if ($privateKey instanceof OpenSSLAsymmetricKey) {
+            $key = $privateKey;
+        } else {
+            $cacheKey = \hash('sha256', $privateKey);
+            $key = self::$keyCache[$cacheKey] ?? null;
 
-        if ($key === false) {
-            throw new QuicException('Failed to load TLS signing key');
+            if ($key === null) {
+                $parsed = @\openssl_pkey_get_private($privateKey);
+
+                if ($parsed === false) {
+                    throw new QuicException('Failed to load TLS signing key');
+                }
+
+                if (\count(self::$keyCache) >= self::KEY_CACHE_LIMIT) {
+                    self::$keyCache = [];
+                }
+
+                self::$keyCache[$cacheKey] = $parsed;
+                $key = $parsed;
+            }
         }
 
         $parameters = TlsSignature::parameters($signatureScheme);

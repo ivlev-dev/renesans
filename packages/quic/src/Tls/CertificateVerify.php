@@ -6,7 +6,6 @@ namespace Renesans\Quic\Tls;
 
 use InvalidArgumentException;
 use Renesans\Quic\QuicException;
-use Renesans\Quic\Tls\Internal\TlsReader;
 
 final readonly class CertificateVerify
 {
@@ -37,9 +36,18 @@ final readonly class CertificateVerify
             throw new InvalidArgumentException('CertificateVerify transcript hash must be 32 bytes');
         }
 
-        $context = $server ? 'TLS 1.3, server CertificateVerify' : 'TLS 1.3, client CertificateVerify';
+        static $serverPrefix = null;
+        static $clientPrefix = null;
 
-        return \str_repeat("\x20", 64) . $context . "\0" . $transcriptHash;
+        if ($server) {
+            $serverPrefix ??= \str_repeat("\x20", 64) . "TLS 1.3, server CertificateVerify\0";
+
+            return $serverPrefix . $transcriptHash;
+        }
+
+        $clientPrefix ??= \str_repeat("\x20", 64) . "TLS 1.3, client CertificateVerify\0";
+
+        return $clientPrefix . $transcriptHash;
     }
 
     public function toMessage(): HandshakeMessage
@@ -70,11 +78,23 @@ final readonly class CertificateVerify
 
     public static function decodeBody(string $body): self
     {
-        $reader = new TlsReader($body);
-        $scheme = $reader->readUint16();
-        $signature = $reader->readVector16();
-        $reader->assertEnd();
+        $total = \strlen($body);
 
-        return new self($scheme, $signature);
+        if ($total < 4) {
+            throw new QuicException('Truncated TLS structure');
+        }
+
+        $scheme = (\ord($body[0]) << 8) | \ord($body[1]);
+        $signatureLength = (\ord($body[2]) << 8) | \ord($body[3]);
+
+        if (4 + $signatureLength > $total) {
+            throw new QuicException('Truncated TLS structure');
+        }
+
+        if (4 + $signatureLength !== $total) {
+            throw new QuicException('Trailing TLS structure bytes');
+        }
+
+        return new self($scheme, \substr($body, 4, $signatureLength));
     }
 }

@@ -439,7 +439,14 @@ final class Tls13Server
         }
 
         $parsed = PreSharedKey::parse($data);
-        $truncated = PreSharedKey::truncateClientHello($message->encode(), $data);
+        $messageBytes = $message->encode();
+        $truncatedLength = \strlen($messageBytes) - $parsed['bindersFieldLength'];
+
+        if ($truncatedLength <= 0) {
+            throw new QuicException('Invalid PreSharedKey binders length');
+        }
+
+        $truncated = \substr($messageBytes, 0, $truncatedLength);
 
         foreach ($parsed['identities'] as $index => $identity) {
             $entry = $this->ticketStore->get($identity['ticket']);

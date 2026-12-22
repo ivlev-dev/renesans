@@ -49,16 +49,75 @@ final class Hkdf
 
     public static function expandLabel(string $secret, string $label, string $context, int $length): string
     {
-        $fullLabel = 'tls13 ' . $label;
+        static $labelCache = [];
+        static $prefixCache = [];
 
-        if (\strlen($fullLabel) > 255 || \strlen($context) > 255) {
+        $contextLength = \strlen($context);
+
+        if ($contextLength > 255) {
             throw new InvalidArgumentException('HKDF-Expand-Label label/context too long');
         }
 
-        $info = \pack('n', $length)
-            . \chr(\strlen($fullLabel)) . $fullLabel
-            . \chr(\strlen($context)) . $context;
+        if ($length < 0 || $length > 255 * self::HASH_LENGTH) {
+            throw new InvalidArgumentException('HKDF output length is out of range');
+        }
 
-        return self::expand($secret, $info, $length);
+        if ($length === 0) {
+            return '';
+        }
+
+        $entry = $prefixCache[$label][$length] ?? null;
+
+        if ($entry === null) {
+            $labelPart = $labelCache[$label] ?? null;
+
+            if ($labelPart === null) {
+                $fullLabel = 'tls13 ' . $label;
+                $fullLabelLength = \strlen($fullLabel);
+
+                if ($fullLabelLength > 255) {
+                    throw new InvalidArgumentException('HKDF-Expand-Label label/context too long');
+                }
+
+                if (\count($labelCache) >= 64) {
+                    $labelCache = [];
+                }
+
+                $labelPart = $labelCache[$label] = \chr($fullLabelLength) . $fullLabel;
+            }
+
+            $prefix = \pack('n', $length) . $labelPart;
+            $entry = [$prefix, $prefix . "\x00\x01"];
+
+            if ($length <= 64) {
+                if (\count($prefixCache) >= 64) {
+                    $prefixCache = [];
+                }
+
+                $prefixCache[$label][$length] = $entry;
+            }
+        }
+
+        if ($context === '') {
+            $info = $entry[1];
+
+            if ($length <= self::HASH_LENGTH) {
+                $block = \hash_hmac('sha256', $info, $secret, true);
+
+                return $length === self::HASH_LENGTH ? $block : \substr($block, 0, $length);
+            }
+
+            return self::expand($secret, $entry[0] . "\x00", $length);
+        }
+
+        $info = $entry[0] . \chr($contextLength) . $context . "\x01";
+
+        if ($length <= self::HASH_LENGTH) {
+            $block = \hash_hmac('sha256', $info, $secret, true);
+
+            return $length === self::HASH_LENGTH ? $block : \substr($block, 0, $length);
+        }
+
+        return self::expand($secret, $entry[0] . \chr($contextLength) . $context, $length);
     }
 }

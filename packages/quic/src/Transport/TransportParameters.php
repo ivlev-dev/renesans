@@ -34,6 +34,10 @@ final class TransportParameters
     public const int RESET_STREAM_AT = 0x1D;
     public const int MAX_DATAGRAM_FRAME_SIZE = 0x20;
 
+    private static ?self $defaultsTemplate = null;
+
+    private static ?self $blankTemplate = null;
+
     public function __construct(
         public ?ConnectionId $originalDestinationConnectionId = null,
         public int $maxIdleTimeout = 0,
@@ -60,80 +64,93 @@ final class TransportParameters
     public function encode(): string
     {
         $bytes = '';
-        $append = static function (int $id, string $value) use (&$bytes): void {
-            $bytes .= \pack('C', $id) . \pack('C', \strlen($value)) . $value;
-        };
 
         if ($this->originalDestinationConnectionId !== null) {
-            $append(self::ORIGINAL_DESTINATION_CONNECTION_ID, $this->originalDestinationConnectionId->bytes);
+            $value = $this->originalDestinationConnectionId->bytes;
+            $bytes .= \pack('C', self::ORIGINAL_DESTINATION_CONNECTION_ID) . \pack('C', \strlen($value)) . $value;
         }
 
         if ($this->maxIdleTimeout > 0) {
-            $append(self::MAX_IDLE_TIMEOUT, VarInt::encode($this->maxIdleTimeout));
+            $value = VarInt::encode($this->maxIdleTimeout);
+            $bytes .= \pack('C', self::MAX_IDLE_TIMEOUT) . \pack('C', \strlen($value)) . $value;
         }
 
         if ($this->statelessResetToken !== null) {
-            $append(self::STATELESS_RESET_TOKEN, $this->statelessResetToken);
+            $value = $this->statelessResetToken;
+            $bytes .= \pack('C', self::STATELESS_RESET_TOKEN) . \pack('C', \strlen($value)) . $value;
         }
 
         if ($this->maxUdpPayloadSize !== 65527) {
-            $append(self::MAX_UDP_PAYLOAD_SIZE, VarInt::encode($this->maxUdpPayloadSize));
+            $value = VarInt::encode($this->maxUdpPayloadSize);
+            $bytes .= \pack('C', self::MAX_UDP_PAYLOAD_SIZE) . \pack('C', \strlen($value)) . $value;
         }
 
         if ($this->initialMaxData > 0) {
-            $append(self::INITIAL_MAX_DATA, VarInt::encode($this->initialMaxData));
+            $value = VarInt::encode($this->initialMaxData);
+            $bytes .= \pack('C', self::INITIAL_MAX_DATA) . \pack('C', \strlen($value)) . $value;
         }
 
         if ($this->initialMaxStreamDataBidiLocal > 0) {
-            $append(self::INITIAL_MAX_STREAM_DATA_BIDI_LOCAL, VarInt::encode($this->initialMaxStreamDataBidiLocal));
+            $value = VarInt::encode($this->initialMaxStreamDataBidiLocal);
+            $bytes .= \pack('C', self::INITIAL_MAX_STREAM_DATA_BIDI_LOCAL) . \pack('C', \strlen($value)) . $value;
         }
 
         if ($this->initialMaxStreamDataBidiRemote > 0) {
-            $append(self::INITIAL_MAX_STREAM_DATA_BIDI_REMOTE, VarInt::encode($this->initialMaxStreamDataBidiRemote));
+            $value = VarInt::encode($this->initialMaxStreamDataBidiRemote);
+            $bytes .= \pack('C', self::INITIAL_MAX_STREAM_DATA_BIDI_REMOTE) . \pack('C', \strlen($value)) . $value;
         }
 
         if ($this->initialMaxStreamDataUni > 0) {
-            $append(self::INITIAL_MAX_STREAM_DATA_UNI, VarInt::encode($this->initialMaxStreamDataUni));
+            $value = VarInt::encode($this->initialMaxStreamDataUni);
+            $bytes .= \pack('C', self::INITIAL_MAX_STREAM_DATA_UNI) . \pack('C', \strlen($value)) . $value;
         }
 
         if ($this->initialMaxStreamsBidi > 0) {
-            $append(self::INITIAL_MAX_STREAMS_BIDI, VarInt::encode($this->initialMaxStreamsBidi));
+            $value = VarInt::encode($this->initialMaxStreamsBidi);
+            $bytes .= \pack('C', self::INITIAL_MAX_STREAMS_BIDI) . \pack('C', \strlen($value)) . $value;
         }
 
         if ($this->initialMaxStreamsUni > 0) {
-            $append(self::INITIAL_MAX_STREAMS_UNI, VarInt::encode($this->initialMaxStreamsUni));
+            $value = VarInt::encode($this->initialMaxStreamsUni);
+            $bytes .= \pack('C', self::INITIAL_MAX_STREAMS_UNI) . \pack('C', \strlen($value)) . $value;
         }
 
         if ($this->ackDelayExponent !== 3) {
-            $append(self::ACK_DELAY_EXPONENT, VarInt::encode($this->ackDelayExponent));
+            $value = VarInt::encode($this->ackDelayExponent);
+            $bytes .= \pack('C', self::ACK_DELAY_EXPONENT) . \pack('C', \strlen($value)) . $value;
         }
 
         if ($this->maxAckDelay !== 25) {
-            $append(self::MAX_ACK_DELAY, VarInt::encode($this->maxAckDelay));
+            $value = VarInt::encode($this->maxAckDelay);
+            $bytes .= \pack('C', self::MAX_ACK_DELAY) . \pack('C', \strlen($value)) . $value;
         }
 
         if ($this->disableActiveMigration) {
-            $append(self::DISABLE_ACTIVE_MIGRATION, '');
+            $bytes .= \pack('C', self::DISABLE_ACTIVE_MIGRATION) . "\x00";
         }
 
         if ($this->activeConnectionIdLimit !== 2) {
-            $append(self::ACTIVE_CONNECTION_ID_LIMIT, VarInt::encode($this->activeConnectionIdLimit));
+            $value = VarInt::encode($this->activeConnectionIdLimit);
+            $bytes .= \pack('C', self::ACTIVE_CONNECTION_ID_LIMIT) . \pack('C', \strlen($value)) . $value;
         }
 
         if ($this->initialSourceConnectionId !== null) {
-            $append(self::INITIAL_SOURCE_CONNECTION_ID, $this->initialSourceConnectionId->bytes);
+            $value = $this->initialSourceConnectionId->bytes;
+            $bytes .= \pack('C', self::INITIAL_SOURCE_CONNECTION_ID) . \pack('C', \strlen($value)) . $value;
         }
 
         if ($this->retrySourceConnectionId !== null) {
-            $append(self::RETRY_SOURCE_CONNECTION_ID, $this->retrySourceConnectionId->bytes);
+            $value = $this->retrySourceConnectionId->bytes;
+            $bytes .= \pack('C', self::RETRY_SOURCE_CONNECTION_ID) . \pack('C', \strlen($value)) . $value;
         }
 
         if ($this->resetStreamAt) {
-            $append(self::RESET_STREAM_AT, '');
+            $bytes .= \pack('C', self::RESET_STREAM_AT) . "\x00";
         }
 
         if ($this->maxDatagramFrameSize !== null) {
-            $append(self::MAX_DATAGRAM_FRAME_SIZE, VarInt::encode($this->maxDatagramFrameSize));
+            $value = VarInt::encode($this->maxDatagramFrameSize);
+            $bytes .= \pack('C', self::MAX_DATAGRAM_FRAME_SIZE) . \pack('C', \strlen($value)) . $value;
         }
 
         return $bytes;
@@ -141,87 +158,117 @@ final class TransportParameters
 
     public static function decode(string $data): self
     {
-        $parameters = new self();
+        $parameters = clone (self::$blankTemplate ??= new self());
         $offset = 0;
         $length = \strlen($data);
-        $seen = [];
+        $seenMask = 0;
+        $seenHigh = [];
 
         while ($offset < $length) {
-            $id = VarInt::decode($data, $offset);
-            $valueLength = VarInt::decode($data, $offset);
+            $first = \ord($data[$offset]);
+
+            if ($first < 0x40) {
+                $id = $first;
+                $offset++;
+            } else {
+                $id = VarInt::decode($data, $offset);
+            }
+
+            if ($offset >= $length) {
+                throw new QuicException('Truncated QUIC varint');
+            }
+
+            $first = \ord($data[$offset]);
+
+            if ($first < 0x40) {
+                $valueLength = $first;
+                $offset++;
+            } else {
+                $valueLength = VarInt::decode($data, $offset);
+            }
 
             if ($offset + $valueLength > $length) {
                 throw new QuicException('Truncated QUIC transport parameter');
             }
 
-            if (isset($seen[$id])) {
-                throw new QuicException('Duplicate QUIC transport parameter: ' . $id);
+            if ($id < 64) {
+                $bit = 1 << $id;
+
+                if (($seenMask & $bit) !== 0) {
+                    throw new QuicException('Duplicate QUIC transport parameter: ' . $id);
+                }
+
+                $seenMask |= $bit;
+            } else {
+                if (isset($seenHigh[$id])) {
+                    throw new QuicException('Duplicate QUIC transport parameter: ' . $id);
+                }
+
+                $seenHigh[$id] = true;
             }
 
-            $seen[$id] = true;
-            $value = \substr($data, $offset, $valueLength);
-            $offset += $valueLength;
+            $valueEnd = $offset + $valueLength;
 
             switch ($id) {
                 case self::ORIGINAL_DESTINATION_CONNECTION_ID:
-                    $parameters->originalDestinationConnectionId = new ConnectionId($value);
+                    $parameters->originalDestinationConnectionId = new ConnectionId(\substr($data, $offset, $valueLength));
                     break;
                 case self::MAX_IDLE_TIMEOUT:
-                    $parameters->maxIdleTimeout = self::decodeVarIntParameter($value, $id);
+                    $parameters->maxIdleTimeout = self::decodeVarIntParameterAt($data, $offset, $valueEnd, $id);
                     break;
                 case self::STATELESS_RESET_TOKEN:
-                    if (\strlen($value) !== 16) {
+                    if ($valueLength !== 16) {
                         throw new QuicException('Stateless reset token must be 16 bytes');
                     }
-                    $parameters->statelessResetToken = $value;
+                    $parameters->statelessResetToken = \substr($data, $offset, 16);
                     break;
                 case self::MAX_UDP_PAYLOAD_SIZE:
-                    $parameters->maxUdpPayloadSize = self::decodeVarIntParameter($value, $id);
+                    $parameters->maxUdpPayloadSize = self::decodeVarIntParameterAt($data, $offset, $valueEnd, $id);
                     break;
                 case self::INITIAL_MAX_DATA:
-                    $parameters->initialMaxData = self::decodeVarIntParameter($value, $id);
+                    $parameters->initialMaxData = self::decodeVarIntParameterAt($data, $offset, $valueEnd, $id);
                     break;
                 case self::INITIAL_MAX_STREAM_DATA_BIDI_LOCAL:
-                    $parameters->initialMaxStreamDataBidiLocal = self::decodeVarIntParameter($value, $id);
+                    $parameters->initialMaxStreamDataBidiLocal = self::decodeVarIntParameterAt($data, $offset, $valueEnd, $id);
                     break;
                 case self::INITIAL_MAX_STREAM_DATA_BIDI_REMOTE:
-                    $parameters->initialMaxStreamDataBidiRemote = self::decodeVarIntParameter($value, $id);
+                    $parameters->initialMaxStreamDataBidiRemote = self::decodeVarIntParameterAt($data, $offset, $valueEnd, $id);
                     break;
                 case self::INITIAL_MAX_STREAM_DATA_UNI:
-                    $parameters->initialMaxStreamDataUni = self::decodeVarIntParameter($value, $id);
+                    $parameters->initialMaxStreamDataUni = self::decodeVarIntParameterAt($data, $offset, $valueEnd, $id);
                     break;
                 case self::INITIAL_MAX_STREAMS_BIDI:
-                    $parameters->initialMaxStreamsBidi = self::decodeVarIntParameter($value, $id);
+                    $parameters->initialMaxStreamsBidi = self::decodeVarIntParameterAt($data, $offset, $valueEnd, $id);
                     break;
                 case self::INITIAL_MAX_STREAMS_UNI:
-                    $parameters->initialMaxStreamsUni = self::decodeVarIntParameter($value, $id);
+                    $parameters->initialMaxStreamsUni = self::decodeVarIntParameterAt($data, $offset, $valueEnd, $id);
                     break;
                 case self::ACK_DELAY_EXPONENT:
-                    $parameters->ackDelayExponent = self::decodeVarIntParameter($value, $id);
+                    $parameters->ackDelayExponent = self::decodeVarIntParameterAt($data, $offset, $valueEnd, $id);
                     break;
                 case self::MAX_ACK_DELAY:
-                    $parameters->maxAckDelay = self::decodeVarIntParameter($value, $id);
+                    $parameters->maxAckDelay = self::decodeVarIntParameterAt($data, $offset, $valueEnd, $id);
                     break;
                 case self::DISABLE_ACTIVE_MIGRATION:
-                    if ($value !== '') {
+                    if ($valueLength !== 0) {
                         throw new QuicException('disable_active_migration must be empty');
                     }
                     $parameters->disableActiveMigration = true;
                     break;
                 case self::ACTIVE_CONNECTION_ID_LIMIT:
-                    $parameters->activeConnectionIdLimit = self::decodeVarIntParameter($value, $id);
+                    $parameters->activeConnectionIdLimit = self::decodeVarIntParameterAt($data, $offset, $valueEnd, $id);
                     break;
                 case self::INITIAL_SOURCE_CONNECTION_ID:
-                    $parameters->initialSourceConnectionId = new ConnectionId($value);
+                    $parameters->initialSourceConnectionId = new ConnectionId(\substr($data, $offset, $valueLength));
                     break;
                 case self::RETRY_SOURCE_CONNECTION_ID:
-                    $parameters->retrySourceConnectionId = new ConnectionId($value);
+                    $parameters->retrySourceConnectionId = new ConnectionId(\substr($data, $offset, $valueLength));
                     break;
                 case self::MAX_DATAGRAM_FRAME_SIZE:
-                    $parameters->maxDatagramFrameSize = self::decodeVarIntParameter($value, $id);
+                    $parameters->maxDatagramFrameSize = self::decodeVarIntParameterAt($data, $offset, $valueEnd, $id);
                     break;
                 case self::RESET_STREAM_AT:
-                    if ($value !== '') {
+                    if ($valueLength !== 0) {
                         throw new QuicException('reset_stream_at must be empty');
                     }
                     $parameters->resetStreamAt = true;
@@ -229,6 +276,8 @@ final class TransportParameters
                 default:
                     break;
             }
+
+            $offset = $valueEnd;
         }
 
         return $parameters;
@@ -236,29 +285,64 @@ final class TransportParameters
 
     public static function defaults(?ConnectionId $initialSourceConnectionId = null): self
     {
-        return new self(
+        $template = self::$defaultsTemplate ??= new self(
             initialMaxData: 1_048_576,
             initialMaxStreamDataBidiLocal: 1_048_576,
             initialMaxStreamDataBidiRemote: 1_048_576,
             initialMaxStreamDataUni: 1_048_576,
             initialMaxStreamsBidi: 100,
             initialMaxStreamsUni: 100,
-            initialSourceConnectionId: $initialSourceConnectionId,
             maxDatagramFrameSize: 65_527,
             resetStreamAt: true,
         );
+
+        $parameters = clone $template;
+        $parameters->initialSourceConnectionId = $initialSourceConnectionId;
+
+        return $parameters;
     }
 
-    private static function decodeVarIntParameter(string $value, int $id): int
+    private static function decodeVarIntParameterAt(string $data, int $offset, int $end, int $id): int
     {
-        $offset = 0;
-        $decoded = VarInt::decode($value, $offset);
+        $first = \ord($data[$offset]);
+        $prefix = $first >> 6;
+        $valueLength = $end - $offset;
 
-        if ($offset !== \strlen($value)) {
-            throw new QuicException('Invalid varint transport parameter: ' . $id);
+        if ($prefix === 0) {
+            if ($valueLength !== 1) {
+                throw new QuicException('Invalid varint transport parameter: ' . $id);
+            }
+
+            return $first;
         }
 
-        return $decoded;
+        if ($prefix === 1) {
+            if ($valueLength !== 2) {
+                throw new QuicException($valueLength < 2 ? 'Truncated QUIC varint' : 'Invalid varint transport parameter: ' . $id);
+            }
+
+            return (($first & 0x3F) << 8) | \ord($data[$offset + 1]);
+        }
+
+        if ($prefix === 2) {
+            if ($valueLength !== 4) {
+                throw new QuicException($valueLength < 4 ? 'Truncated QUIC varint' : 'Invalid varint transport parameter: ' . $id);
+            }
+
+            /** @var array{1: int} $unpacked */
+            $unpacked = \unpack('N', $data, $offset);
+
+            return $unpacked[1] & 0x3FFF_FFFF;
+        }
+
+        if ($valueLength !== 8) {
+            throw new QuicException($valueLength < 8 ? 'Truncated QUIC varint' : 'Invalid varint transport parameter: ' . $id);
+        }
+
+        /** @var array{1: int} $unpacked */
+        $unpacked = \unpack('J', $data, $offset);
+
+        return $unpacked[1] & 0x3FFF_FFFF_FFFF_FFFF;
     }
 
     private function validate(): void
@@ -267,22 +351,19 @@ final class TransportParameters
             throw new InvalidArgumentException('Stateless reset token must be 16 bytes');
         }
 
-        foreach ([
-            $this->maxIdleTimeout,
-            $this->maxUdpPayloadSize,
-            $this->initialMaxData,
-            $this->initialMaxStreamDataBidiLocal,
-            $this->initialMaxStreamDataBidiRemote,
-            $this->initialMaxStreamDataUni,
-            $this->initialMaxStreamsBidi,
-            $this->initialMaxStreamsUni,
-            $this->ackDelayExponent,
-            $this->maxAckDelay,
-            $this->activeConnectionIdLimit,
-        ] as $value) {
-            if ($value < 0 || $value > VarInt::MAX) {
-                throw new InvalidArgumentException('QUIC transport parameter value is out of range');
-            }
+        if ($this->maxIdleTimeout < 0 || $this->maxIdleTimeout > VarInt::MAX
+            || $this->maxUdpPayloadSize < 0 || $this->maxUdpPayloadSize > VarInt::MAX
+            || $this->initialMaxData < 0 || $this->initialMaxData > VarInt::MAX
+            || $this->initialMaxStreamDataBidiLocal < 0 || $this->initialMaxStreamDataBidiLocal > VarInt::MAX
+            || $this->initialMaxStreamDataBidiRemote < 0 || $this->initialMaxStreamDataBidiRemote > VarInt::MAX
+            || $this->initialMaxStreamDataUni < 0 || $this->initialMaxStreamDataUni > VarInt::MAX
+            || $this->initialMaxStreamsBidi < 0 || $this->initialMaxStreamsBidi > VarInt::MAX
+            || $this->initialMaxStreamsUni < 0 || $this->initialMaxStreamsUni > VarInt::MAX
+            || $this->ackDelayExponent < 0 || $this->ackDelayExponent > VarInt::MAX
+            || $this->maxAckDelay < 0 || $this->maxAckDelay > VarInt::MAX
+            || $this->activeConnectionIdLimit < 0 || $this->activeConnectionIdLimit > VarInt::MAX
+        ) {
+            throw new InvalidArgumentException('QUIC transport parameter value is out of range');
         }
 
         if ($this->ackDelayExponent > 20) {

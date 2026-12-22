@@ -6,7 +6,6 @@ namespace Renesans\Quic\Tls;
 
 use InvalidArgumentException;
 use Renesans\Quic\QuicException;
-use Renesans\Quic\Tls\Internal\TlsReader;
 
 final readonly class NewSessionTicket
 {
@@ -69,13 +68,65 @@ final readonly class NewSessionTicket
 
     public static function decodeBody(string $body): self
     {
-        $reader = new TlsReader($body);
-        $lifetime = $reader->readUint32();
-        $ageAdd = $reader->readUint32();
-        $nonce = $reader->readVector8();
-        $ticket = $reader->readVector16();
-        $extensions = ExtensionCodec::decodeAll($reader->readVector16());
-        $reader->assertEnd();
+        $total = \strlen($body);
+        $offset = 0;
+
+        if ($total < 8) {
+            throw new QuicException('Truncated TLS structure');
+        }
+
+        /** @var array{1: int} $lifetimeUnpacked */
+        $lifetimeUnpacked = \unpack('N', $body, 0) ?: [1 => 0];
+        /** @var array{1: int} $ageAddUnpacked */
+        $ageAddUnpacked = \unpack('N', $body, 4) ?: [1 => 0];
+        $lifetime = $lifetimeUnpacked[1];
+        $ageAdd = $ageAddUnpacked[1];
+        $offset = 8;
+
+        if ($offset >= $total) {
+            throw new QuicException('Truncated TLS structure');
+        }
+
+        $nonceLength = \ord($body[$offset++]);
+
+        if ($offset + $nonceLength > $total) {
+            throw new QuicException('Truncated TLS structure');
+        }
+
+        $nonce = \substr($body, $offset, $nonceLength);
+        $offset += $nonceLength;
+
+        if ($offset + 2 > $total) {
+            throw new QuicException('Truncated TLS structure');
+        }
+
+        $ticketLength = (\ord($body[$offset]) << 8) | \ord($body[$offset + 1]);
+        $offset += 2;
+
+        if ($offset + $ticketLength > $total) {
+            throw new QuicException('Truncated TLS structure');
+        }
+
+        $ticket = \substr($body, $offset, $ticketLength);
+        $offset += $ticketLength;
+
+        if ($offset + 2 > $total) {
+            throw new QuicException('Truncated TLS structure');
+        }
+
+        $extensionsLength = (\ord($body[$offset]) << 8) | \ord($body[$offset + 1]);
+        $offset += 2;
+
+        if ($offset + $extensionsLength > $total) {
+            throw new QuicException('Truncated TLS structure');
+        }
+
+        $extensions = ExtensionCodec::decodeAll(\substr($body, $offset, $extensionsLength));
+        $offset += $extensionsLength;
+
+        if ($offset !== $total) {
+            throw new QuicException('Trailing TLS structure bytes');
+        }
 
         return new self($lifetime, $ageAdd, $nonce, $ticket, $extensions);
     }

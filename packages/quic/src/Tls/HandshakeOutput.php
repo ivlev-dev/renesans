@@ -17,6 +17,10 @@ final readonly class HandshakeOutput
 
     public function encode(): string
     {
+        if (\count($this->messages) === 1) {
+            return $this->messages[0]->encode();
+        }
+
         $bytes = '';
 
         foreach ($this->messages as $message) {

@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace Renesans\Quic\Tls;
 
 use Renesans\Quic\QuicException;
-use Renesans\Quic\Tls\Internal\TlsReader;
 
 final readonly class EncryptedExtensions
 {
@@ -28,7 +27,7 @@ final readonly class EncryptedExtensions
 
     public function encodeBody(): string
     {
-        $extensions = ExtensionCodec::encodeAll($this->extensions);
+        $extensions = $this->extensions === [] ? '' : ExtensionCodec::encodeAll($this->extensions);
 
         return \pack('n', \strlen($extensions)) . $extensions;
     }
@@ -44,11 +43,23 @@ final readonly class EncryptedExtensions
 
     public static function decodeBody(string $body): self
     {
-        $reader = new TlsReader($body);
-        $extensions = ExtensionCodec::decodeAll($reader->readVector16());
-        $reader->assertEnd();
+        $total = \strlen($body);
 
-        return new self($extensions);
+        if ($total < 2) {
+            throw new QuicException('Truncated TLS structure');
+        }
+
+        $length = (\ord($body[0]) << 8) | \ord($body[1]);
+
+        if (2 + $length > $total) {
+            throw new QuicException('Truncated TLS structure');
+        }
+
+        if (2 + $length !== $total) {
+            throw new QuicException('Trailing TLS structure bytes');
+        }
+
+        return new self(ExtensionCodec::decodeAll(\substr($body, 2, $length)));
     }
 
     public function extension(int $type): ?string

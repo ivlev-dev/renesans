@@ -6,21 +6,26 @@ namespace Renesans\Quic\Tls;
 
 use InvalidArgumentException;
 use Renesans\Quic\QuicException;
-use Renesans\Quic\Tls\Internal\TlsReader;
 
 final class Tls13Extensions
 {
     public static function supportedVersionsClient(): TlsExtension
     {
-        return new TlsExtension(
+        /** @var TlsExtension|null $extension */
+        static $extension = null;
+
+        return $extension ??= new TlsExtension(
             ExtensionType::SUPPORTED_VERSIONS,
-            \pack('C', 2) . \pack('n', ExtensionType::VERSION_TLS_1_3),
+            "\x02" . \pack('n', ExtensionType::VERSION_TLS_1_3),
         );
     }
 
     public static function supportedVersionsServer(): TlsExtension
     {
-        return new TlsExtension(
+        /** @var TlsExtension|null $extension */
+        static $extension = null;
+
+        return $extension ??= new TlsExtension(
             ExtensionType::SUPPORTED_VERSIONS,
             \pack('n', ExtensionType::VERSION_TLS_1_3),
         );
@@ -31,6 +36,13 @@ final class Tls13Extensions
      */
     public static function supportedGroups(array $groups = [ExtensionType::GROUP_X25519]): TlsExtension
     {
+        if ($groups === [ExtensionType::GROUP_X25519]) {
+            /** @var TlsExtension|null $extension */
+            static $extension = null;
+
+            return $extension ??= new TlsExtension(ExtensionType::SUPPORTED_GROUPS, "\x00\x02\x00\x1d");
+        }
+
         $bytes = '';
 
         foreach ($groups as $group) {
@@ -47,13 +59,9 @@ final class Tls13Extensions
             throw new InvalidArgumentException('X25519 public key must be 32 bytes');
         }
 
-        $entry = \pack('n', ExtensionType::GROUP_X25519)
-            . \pack('n', 32)
-            . $x25519PublicKey;
-
         return new TlsExtension(
             ExtensionType::KEY_SHARE,
-            \pack('n', \strlen($entry)) . $entry,
+            "\x00\x24" . \pack('nn', ExtensionType::GROUP_X25519, 32) . $x25519PublicKey,
         );
     }
 
@@ -65,7 +73,7 @@ final class Tls13Extensions
 
         return new TlsExtension(
             ExtensionType::KEY_SHARE,
-            \pack('n', ExtensionType::GROUP_X25519) . \pack('n', 32) . $x25519PublicKey,
+            \pack('nn', ExtensionType::GROUP_X25519, 32) . $x25519PublicKey,
         );
     }
 
@@ -74,6 +82,14 @@ final class Tls13Extensions
      */
     public static function signatureAlgorithms(array $schemes): TlsExtension
     {
+        static $cache = [];
+
+        $key = \count($schemes) <= 16 ? \implode(',', $schemes) : null;
+
+        if ($key !== null && isset($cache[$key])) {
+            return $cache[$key];
+        }
+
         $bytes = '';
 
         foreach ($schemes as $scheme) {
@@ -81,7 +97,19 @@ final class Tls13Extensions
             $bytes .= \pack('n', $scheme);
         }
 
-        return new TlsExtension(ExtensionType::SIGNATURE_ALGORITHMS, \pack('n', \strlen($bytes)) . $bytes);
+        $extension = new TlsExtension(
+            ExtensionType::SIGNATURE_ALGORITHMS,
+            \pack('n', \strlen($bytes)) . $bytes,
+        );
+
+        if ($key !== null) {
+            if (\count($cache) >= 32) {
+                $cache = [];
+            }
+            $cache[$key] = $extension;
+        }
+
+        return $extension;
     }
 
     /**
@@ -91,6 +119,13 @@ final class Tls13Extensions
     {
         if ($protocols === []) {
             throw new InvalidArgumentException('ALPN protocol list must not be empty');
+        }
+
+        if ($protocols === ['h3']) {
+            /** @var TlsExtension|null $extension */
+            static $extension = null;
+
+            return $extension ??= new TlsExtension(ExtensionType::ALPN, "\x00\x03\x02h3");
         }
 
         $list = '';
@@ -127,13 +162,41 @@ final class Tls13Extensions
 
     public static function parseServerName(string $data): ?string
     {
-        $reader = new TlsReader($data);
-        $names = new TlsReader($reader->readVector16());
-        $reader->assertEnd();
+        $total = \strlen($data);
 
-        while ($names->remaining() > 0) {
-            $type = $names->readUint8();
-            $name = $names->readVector16();
+        if ($total < 2) {
+            throw new QuicException('Truncated TLS structure');
+        }
+
+        $listLength = (\ord($data[0]) << 8) | \ord($data[1]);
+
+        if (2 + $listLength > $total) {
+            throw new QuicException('Truncated TLS structure');
+        }
+
+        if (2 + $listLength !== $total) {
+            throw new QuicException('Trailing TLS structure bytes');
+        }
+
+        $offset = 2;
+        $end = $offset + $listLength;
+
+        while ($offset < $end) {
+            $type = \ord($data[$offset++]);
+
+            if ($offset + 2 > $end) {
+                throw new QuicException('Truncated TLS structure');
+            }
+
+            $nameLength = (\ord($data[$offset]) << 8) | \ord($data[$offset + 1]);
+            $offset += 2;
+
+            if ($offset + $nameLength > $end) {
+                throw new QuicException('Truncated TLS structure');
+            }
+
+            $name = \substr($data, $offset, $nameLength);
+            $offset += $nameLength;
 
             if ($type === 0) {
                 return $name;
@@ -148,6 +211,13 @@ final class Tls13Extensions
      */
     public static function pskKeyExchangeModes(array $modes = [1]): TlsExtension
     {
+        if ($modes === [1]) {
+            /** @var TlsExtension|null $extension */
+            static $extension = null;
+
+            return $extension ??= new TlsExtension(ExtensionType::PSK_KEY_EXCHANGE_MODES, "\x01\x01");
+        }
+
         $bytes = \pack('C', \count($modes));
 
         foreach ($modes as $mode) {
@@ -159,7 +229,10 @@ final class Tls13Extensions
 
     public static function earlyData(): TlsExtension
     {
-        return new TlsExtension(ExtensionType::EARLY_DATA, '');
+        /** @var TlsExtension|null $extension */
+        static $extension = null;
+
+        return $extension ??= new TlsExtension(ExtensionType::EARLY_DATA, '');
     }
 
     public static function quicTransportParameters(string $parameters): TlsExtension
@@ -169,12 +242,42 @@ final class Tls13Extensions
 
     public static function parseClientX25519KeyShare(string $data): ?string
     {
-        $reader = new TlsReader($data);
-        $shares = new TlsReader($reader->readVector16());
+        $total = \strlen($data);
 
-        while ($shares->remaining() > 0) {
-            $group = $shares->readUint16();
-            $key = $shares->readVector16();
+        if ($total < 2) {
+            throw new QuicException('Truncated TLS structure');
+        }
+
+        $listLength = (\ord($data[0]) << 8) | \ord($data[1]);
+
+        if (2 + $listLength > $total) {
+            throw new QuicException('Truncated TLS structure');
+        }
+
+        $offset = 2;
+        $end = $offset + $listLength;
+
+        while ($offset < $end) {
+            if ($offset + 2 > $end) {
+                throw new QuicException('Truncated TLS structure');
+            }
+
+            $group = (\ord($data[$offset]) << 8) | \ord($data[$offset + 1]);
+            $offset += 2;
+
+            if ($offset + 2 > $end) {
+                throw new QuicException('Truncated TLS structure');
+            }
+
+            $keyLength = (\ord($data[$offset]) << 8) | \ord($data[$offset + 1]);
+            $offset += 2;
+
+            if ($offset + $keyLength > $end) {
+                throw new QuicException('Truncated TLS structure');
+            }
+
+            $key = \substr($data, $offset, $keyLength);
+            $offset += $keyLength;
 
             if ($group === ExtensionType::GROUP_X25519) {
                 if (\strlen($key) !== 32) {
@@ -190,20 +293,32 @@ final class Tls13Extensions
 
     public static function parseServerX25519KeyShare(string $data): ?string
     {
-        $reader = new TlsReader($data);
-        $group = $reader->readUint16();
-        $key = $reader->readVector16();
-        $reader->assertEnd();
+        $total = \strlen($data);
+
+        if ($total < 4) {
+            throw new QuicException('Truncated TLS structure');
+        }
+
+        $group = (\ord($data[0]) << 8) | \ord($data[1]);
+        $keyLength = (\ord($data[2]) << 8) | \ord($data[3]);
+
+        if (4 + $keyLength > $total) {
+            throw new QuicException('Truncated TLS structure');
+        }
+
+        if (4 + $keyLength !== $total) {
+            throw new QuicException('Trailing TLS structure bytes');
+        }
 
         if ($group !== ExtensionType::GROUP_X25519) {
             return null;
         }
 
-        if (\strlen($key) !== 32) {
+        if ($keyLength !== 32) {
             throw new QuicException('Invalid X25519 key share length');
         }
 
-        return $key;
+        return \substr($data, 4, $keyLength);
     }
 
     /**
@@ -211,12 +326,29 @@ final class Tls13Extensions
      */
     public static function parseClientSupportedVersions(string $data): array
     {
-        $reader = new TlsReader($data);
-        $versions = new TlsReader($reader->readVector8());
+        $total = \strlen($data);
+
+        if ($total < 1) {
+            throw new QuicException('Truncated TLS structure');
+        }
+
+        $listLength = \ord($data[0]);
+
+        if (1 + $listLength > $total) {
+            throw new QuicException('Truncated TLS structure');
+        }
+
+        $end = 1 + $listLength;
+        $offset = 1;
         $result = [];
 
-        while ($versions->remaining() > 0) {
-            $result[] = $versions->readUint16();
+        while ($offset < $end) {
+            if ($offset + 2 > $end) {
+                throw new QuicException('Truncated TLS structure');
+            }
+
+            $result[] = (\ord($data[$offset]) << 8) | \ord($data[$offset + 1]);
+            $offset += 2;
         }
 
         return $result;
@@ -224,11 +356,17 @@ final class Tls13Extensions
 
     public static function parseServerSupportedVersion(string $data): int
     {
-        $reader = new TlsReader($data);
-        $version = $reader->readUint16();
-        $reader->assertEnd();
+        $total = \strlen($data);
 
-        return $version;
+        if ($total < 2) {
+            throw new QuicException('Truncated TLS structure');
+        }
+
+        if ($total !== 2) {
+            throw new QuicException('Trailing TLS structure bytes');
+        }
+
+        return (\ord($data[0]) << 8) | \ord($data[1]);
     }
 
     /**
@@ -236,12 +374,31 @@ final class Tls13Extensions
      */
     public static function parseAlpn(string $data): array
     {
-        $reader = new TlsReader($data);
-        $protocols = new TlsReader($reader->readVector16());
+        $total = \strlen($data);
+
+        if ($total < 2) {
+            throw new QuicException('Truncated TLS structure');
+        }
+
+        $listLength = (\ord($data[0]) << 8) | \ord($data[1]);
+
+        if (2 + $listLength > $total) {
+            throw new QuicException('Truncated TLS structure');
+        }
+
+        $end = 2 + $listLength;
+        $offset = 2;
         $result = [];
 
-        while ($protocols->remaining() > 0) {
-            $result[] = $protocols->readVector8();
+        while ($offset < $end) {
+            $length = \ord($data[$offset++]);
+
+            if ($offset + $length > $end) {
+                throw new QuicException('Truncated TLS structure');
+            }
+
+            $result[] = \substr($data, $offset, $length);
+            $offset += $length;
         }
 
         return $result;

@@ -20,6 +20,6 @@ final class Transcript
 
     public function hash(): string
     {
-        return Tls13KeySchedule::transcriptHash($this->data);
+        return \hash('sha256', $this->data, true);
     }
 }

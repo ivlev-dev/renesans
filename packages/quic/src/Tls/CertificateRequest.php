@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace Renesans\Quic\Tls;
 
 use Renesans\Quic\QuicException;
-use Renesans\Quic\Tls\Internal\TlsReader;
 
 final readonly class CertificateRequest
 {
@@ -57,12 +56,38 @@ final readonly class CertificateRequest
 
     public static function decodeBody(string $body): self
     {
-        $reader = new TlsReader($body);
-        $context = $reader->readVector8();
-        $extensions = ExtensionCodec::decodeAll($reader->readVector16());
-        $reader->assertEnd();
+        $total = \strlen($body);
 
-        return new self($context, $extensions);
+        if ($total < 1) {
+            throw new QuicException('Truncated TLS structure');
+        }
+
+        $contextLength = \ord($body[0]);
+        $offset = 1;
+
+        if ($offset + $contextLength > $total) {
+            throw new QuicException('Truncated TLS structure');
+        }
+
+        $context = \substr($body, $offset, $contextLength);
+        $offset += $contextLength;
+
+        if ($offset + 2 > $total) {
+            throw new QuicException('Truncated TLS structure');
+        }
+
+        $extensionsLength = (\ord($body[$offset]) << 8) | \ord($body[$offset + 1]);
+        $offset += 2;
+
+        if ($offset + $extensionsLength > $total) {
+            throw new QuicException('Truncated TLS structure');
+        }
+
+        if ($offset + $extensionsLength !== $total) {
+            throw new QuicException('Trailing TLS structure bytes');
+        }
+
+        return new self($context, ExtensionCodec::decodeAll(\substr($body, $offset, $extensionsLength)));
     }
 
     /**
@@ -76,13 +101,33 @@ final readonly class CertificateRequest
             return [];
         }
 
-        $reader = new TlsReader($data);
-        $list = new TlsReader($reader->readVector16());
-        $reader->assertEnd();
-        $result = [];
+        $total = \strlen($data);
 
-        while ($list->remaining() > 0) {
-            $result[] = $list->readUint16();
+        if ($total < 2) {
+            throw new QuicException('Truncated TLS structure');
+        }
+
+        $listLength = (\ord($data[0]) << 8) | \ord($data[1]);
+
+        if (2 + $listLength > $total) {
+            throw new QuicException('Truncated TLS structure');
+        }
+
+        if (2 + $listLength !== $total) {
+            throw new QuicException('Trailing TLS structure bytes');
+        }
+
+        $result = [];
+        $offset = 2;
+        $end = $offset + $listLength;
+
+        while ($offset < $end) {
+            if ($offset + 2 > $end) {
+                throw new QuicException('Truncated TLS structure');
+            }
+
+            $result[] = (\ord($data[$offset]) << 8) | \ord($data[$offset + 1]);
+            $offset += 2;
         }
 
         return $result;

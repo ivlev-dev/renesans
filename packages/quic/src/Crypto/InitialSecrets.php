@@ -11,7 +11,7 @@ use Renesans\Quic\ConnectionId;
  */
 final readonly class InitialSecrets
 {
-    private const string INITIAL_SALT_HEX = '38762cf7f55934b34d179ae6a4c80cadccbb7f0a';
+    private const string INITIAL_SALT = "\x38\x76\x2c\xf7\xf5\x59\x34\xb3\x4d\x17\x9a\xe6\xa4\xc8\x0c\xad\xcc\xbb\x7f\x0a";
 
     private function __construct(
         public string $clientSecret,
@@ -21,13 +21,7 @@ final readonly class InitialSecrets
 
     public static function derive(ConnectionId $destinationConnectionId): self
     {
-        $salt = \hex2bin(self::INITIAL_SALT_HEX);
-
-        if ($salt === false) {
-            throw new \LogicException('Invalid Initial salt constant');
-        }
-
-        $initialSecret = Hkdf::extract($salt, $destinationConnectionId->bytes);
+        $initialSecret = Hkdf::extract(self::INITIAL_SALT, $destinationConnectionId->bytes);
         $clientSecret = Hkdf::expandLabel($initialSecret, 'client in', '', 32);
         $serverSecret = Hkdf::expandLabel($initialSecret, 'server in', '', 32);
 

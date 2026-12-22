@@ -26,11 +26,9 @@ final readonly class CertificateEntry
             throw new QuicException('Certificate data exceeds 24-bit length');
         }
 
-        $extensions = ExtensionCodec::encodeAll($this->extensions);
+        $extensions = $this->extensions === [] ? '' : ExtensionCodec::encodeAll($this->extensions);
 
-        return \chr(($certificateLength >> 16) & 0xFF)
-            . \chr(($certificateLength >> 8) & 0xFF)
-            . \chr($certificateLength & 0xFF)
+        return \substr(\pack('N', $certificateLength), 1)
             . $this->certificate
             . \pack('n', \strlen($extensions))
             . $extensions;

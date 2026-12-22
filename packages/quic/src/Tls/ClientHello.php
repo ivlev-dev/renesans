@@ -6,7 +6,6 @@ namespace Renesans\Quic\Tls;
 
 use InvalidArgumentException;
 use Renesans\Quic\QuicException;
-use Renesans\Quic\Tls\Internal\TlsReader;
 
 final readonly class ClientHello
 {
@@ -63,10 +62,16 @@ final readonly class ClientHello
 
     public function encodeBody(): string
     {
-        $suites = '';
+        $cipherSuites = $this->cipherSuites;
 
-        foreach ($this->cipherSuites as $suite) {
-            $suites .= \pack('n', $suite);
+        if (\count($cipherSuites) === 1) {
+            $suites = \pack('n', $cipherSuites[0]);
+        } else {
+            $suites = '';
+
+            foreach ($cipherSuites as $suite) {
+                $suites .= \pack('n', $suite);
+            }
         }
 
         $extensions = ExtensionCodec::encodeAll($this->extensions);
@@ -94,25 +99,93 @@ final readonly class ClientHello
 
     public static function decodeBody(string $body): self
     {
-        $reader = new TlsReader($body);
-        $legacyVersion = $reader->readUint16();
-        $random = $reader->read(32);
-        $sessionId = $reader->readVector8();
+        $total = \strlen($body);
+        $offset = 0;
+
+        if ($offset + 2 > $total) {
+            throw new QuicException('Truncated TLS structure');
+        }
+
+        $legacyVersion = (\ord($body[$offset]) << 8) | \ord($body[$offset + 1]);
+        $offset += 2;
+
+        if ($offset + 32 > $total) {
+            throw new QuicException('Truncated TLS structure');
+        }
+
+        $random = \substr($body, $offset, 32);
+        $offset += 32;
+
+        if ($offset >= $total) {
+            throw new QuicException('Truncated TLS structure');
+        }
+
+        $sessionIdLength = \ord($body[$offset++]);
+
+        if ($offset + $sessionIdLength > $total) {
+            throw new QuicException('Truncated TLS structure');
+        }
+
+        $sessionId = \substr($body, $offset, $sessionIdLength);
+        $offset += $sessionIdLength;
 
         if (\strlen($sessionId) > 32) {
             throw new QuicException('ClientHello session ID exceeds 32 bytes');
         }
 
-        $suiteReader = new TlsReader($reader->readVector16());
-        $cipherSuites = [];
-
-        while ($suiteReader->remaining() > 0) {
-            $cipherSuites[] = $suiteReader->readUint16();
+        if ($offset + 2 > $total) {
+            throw new QuicException('Truncated TLS structure');
         }
 
-        $compressionMethods = $reader->readVector8();
-        $extensions = ExtensionCodec::decodeAll($reader->readVector16());
-        $reader->assertEnd();
+        $suiteLength = (\ord($body[$offset]) << 8) | \ord($body[$offset + 1]);
+        $offset += 2;
+
+        if ($offset + $suiteLength > $total) {
+            throw new QuicException('Truncated TLS structure');
+        }
+
+        $suiteEnd = $offset + $suiteLength;
+        $cipherSuites = [];
+
+        while ($offset < $suiteEnd) {
+            if ($offset + 2 > $suiteEnd) {
+                throw new QuicException('Truncated TLS structure');
+            }
+
+            $cipherSuites[] = (\ord($body[$offset]) << 8) | \ord($body[$offset + 1]);
+            $offset += 2;
+        }
+
+        if ($offset >= $total) {
+            throw new QuicException('Truncated TLS structure');
+        }
+
+        $compressionLength = \ord($body[$offset++]);
+
+        if ($offset + $compressionLength > $total) {
+            throw new QuicException('Truncated TLS structure');
+        }
+
+        $compressionMethods = \substr($body, $offset, $compressionLength);
+        $offset += $compressionLength;
+
+        if ($offset + 2 > $total) {
+            throw new QuicException('Truncated TLS structure');
+        }
+
+        $extensionsLength = (\ord($body[$offset]) << 8) | \ord($body[$offset + 1]);
+        $offset += 2;
+
+        if ($offset + $extensionsLength > $total) {
+            throw new QuicException('Truncated TLS structure');
+        }
+
+        $extensions = ExtensionCodec::decodeAll(\substr($body, $offset, $extensionsLength));
+        $offset += $extensionsLength;
+
+        if ($offset !== $total) {
+            throw new QuicException('Trailing TLS structure bytes');
+        }
 
         return new self($random, $sessionId, $cipherSuites, $compressionMethods, $extensions, $legacyVersion);
     }

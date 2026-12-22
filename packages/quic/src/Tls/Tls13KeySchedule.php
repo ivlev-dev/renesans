@@ -26,12 +26,28 @@ final class Tls13KeySchedule
 
     public static function transcriptHash(string ...$handshakeMessages): string
     {
+        $count = \count($handshakeMessages);
+
+        if ($count === 1) {
+            return \hash(self::HASH_ALGORITHM, $handshakeMessages[0], true);
+        }
+
+        if ($count === 0) {
+            return \hash(self::HASH_ALGORITHM, '', true);
+        }
+
         return \hash(self::HASH_ALGORITHM, \implode('', $handshakeMessages), true);
     }
 
     public static function earlySecret(?string $psk = null): string
     {
-        return Hkdf::extract(self::ZEROS, $psk ?? self::ZEROS);
+        if ($psk === null) {
+            static $earlyWithoutPsk = null;
+
+            return $earlyWithoutPsk ??= Hkdf::extract(self::ZEROS, self::ZEROS);
+        }
+
+        return Hkdf::extract(self::ZEROS, $psk);
     }
 
     public static function deriveSecret(string $secret, string $label, string $transcriptHash): string

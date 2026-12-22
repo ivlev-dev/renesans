@@ -43,22 +43,46 @@ final class VarInt
         }
 
         $first = \ord($data[$offset]);
-        $width = 1 << ($first >> 6);
-        $next = $offset + $width;
+        $prefix = $first >> 6;
 
-        if ($next > $length) {
+        if ($prefix === 0) {
+            $offset++;
+
+            return $first;
+        }
+
+        if ($prefix === 1) {
+            if ($offset + 2 > $length) {
+                throw new QuicException('Truncated QUIC varint');
+            }
+
+            $value = (($first & 0x3F) << 8) | \ord($data[$offset + 1]);
+            $offset += 2;
+
+            return $value;
+        }
+
+        if ($prefix === 2) {
+            if ($offset + 4 > $length) {
+                throw new QuicException('Truncated QUIC varint');
+            }
+
+            /** @var array{1: int} $unpacked */
+            $unpacked = \unpack('N', $data, $offset);
+            $offset += 4;
+
+            return $unpacked[1] & 0x3FFF_FFFF;
+        }
+
+        if ($offset + 8 > $length) {
             throw new QuicException('Truncated QUIC varint');
         }
 
-        $value = $first & 0x3F;
+        /** @var array{1: int} $unpacked */
+        $unpacked = \unpack('J', $data, $offset);
+        $offset += 8;
 
-        for ($index = $offset + 1; $index < $next; $index++) {
-            $value = ($value << 8) | \ord($data[$index]);
-        }
-
-        $offset = $next;
-
-        return $value;
+        return $unpacked[1] & 0x3FFF_FFFF_FFFF_FFFF;
     }
 
     /**
@@ -73,19 +97,42 @@ final class VarInt
         }
 
         $first = \ord($data[$offset]);
-        $next = $offset + (1 << ($first >> 6));
+        $prefix = $first >> 6;
 
-        if ($next > $length) {
+        if ($prefix === 0) {
+            return ['value' => $first, 'next' => $offset + 1];
+        }
+
+        if ($prefix === 1) {
+            if ($offset + 2 > $length) {
+                throw new QuicException('Truncated QUIC varint');
+            }
+
+            return [
+                'value' => (($first & 0x3F) << 8) | \ord($data[$offset + 1]),
+                'next' => $offset + 2,
+            ];
+        }
+
+        if ($prefix === 2) {
+            if ($offset + 4 > $length) {
+                throw new QuicException('Truncated QUIC varint');
+            }
+
+            /** @var array{1: int} $unpacked */
+            $unpacked = \unpack('N', $data, $offset);
+
+            return ['value' => $unpacked[1] & 0x3FFF_FFFF, 'next' => $offset + 4];
+        }
+
+        if ($offset + 8 > $length) {
             throw new QuicException('Truncated QUIC varint');
         }
 
-        $value = $first & 0x3F;
+        /** @var array{1: int} $unpacked */
+        $unpacked = \unpack('J', $data, $offset);
 
-        for ($index = $offset + 1; $index < $next; $index++) {
-            $value = ($value << 8) | \ord($data[$index]);
-        }
-
-        return ['value' => $value, 'next' => $next];
+        return ['value' => $unpacked[1] & 0x3FFF_FFFF_FFFF_FFFF, 'next' => $offset + 8];
     }
 
     /**

@@ -84,8 +84,11 @@
   Huffman, dynamic table/eviction, encoder/decoder streams, blocked streams; HTTP/3
   GOAWAY и отмена request/response потоков с автоматической propagation reset/STOP_SENDING.
 - HTTP/3 server push и приоритизация — `PUSH_PROMISE`, push streams, `MAX_PUSH_ID`/
-  `CANCEL_PUSH`, `Http3Push`, `Http3Priority` (RFC 9218) и приоритетная очередь отложенных
-  записей (`defer: true`/`queueStreamData()`).
+  `CANCEL_PUSH`, `Http3Push`, `Http3Priority` (RFC 9218); приоритеты пробрасываются в
+  `QuicConnection` (`setStreamPriority()`, `pendingStreamOrder()`), где работает планировщик
+  pending-пакетов: control первыми, data по urgency, non-incremental → incremental, FIFO,
+  round-robin для incremental, перестроение при смене приоритета и приоритетные ретрансмиссии;
+  control/QPACK streams имеют `u=0`.
 - WebTransport over HTTP/2 — транспортно-независимый слой `Http2WebTransportSession`/
   `Http2WebTransportStream` + `StreamTransport`/`DatagramTransport`/in-memory тестовый
   транспорт, capsules/flow-control/drain/close/reset.
@@ -106,8 +109,9 @@
   по serial; `CertificateValidator` подключается явно (по умолчанию trust store не проверяется).
 - QUIC: нет ECN-congestion response, persistent congestion и slow-start pacing до первого
   RTT-замера; coalesced защищённые датаграммы; только QUIC v1 и AES-128-GCM в connection.
-- HTTP/3: приоритизация работает для отложенных записей (`defer: true`/`queueStreamData()`),
-  полного per-stream scheduler в `QuicConnection` и backpressure очереди запросов нет.
+- HTTP/3: нет полного backpressure очереди запросов и ограничения одновременных открытых
+  потоков сверх QUIC transport limits; per-stream priority scheduler в `QuicConnection`
+  при этом реализован.
 - WebTransport: draft-ietf-webtrans-http3-17, не финальный RFC; WebTransport over HTTP/2
   реализован транспортно-независимым слоем (`WebTransport\Http2\*`, in-memory транспорт),
   адаптер поверх `Renesans\Http2\Http2Connection` не подключён.

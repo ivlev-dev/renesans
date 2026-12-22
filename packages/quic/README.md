@@ -160,9 +160,12 @@ composer require renesans/quic
     `CANCEL_PUSH` (0x03); `pushPromise()`, `onPushPromise()`, `onPush()`, `pushes()`,
     `Http3Push`, отмена push и проверка GOAWAY/лимитов.
   - **Приоритизация RFC 9218:** `Http3Priority` (u=0..7, incremental, default u=3/i=0),
-    `setStreamPriority()`/`streamPriority()`/`priority` в request/response и приоритетная
-    очередь отложенных записей `request(..., defer: true)`/`queueStreamData()`/
-    `flushPendingWrites()`.
+    `setStreamPriority()`/`streamPriority()`/`priority` в request/response; QUIC-планировщик
+    `QuicConnection` (`setStreamPriority()`/`streamPriority()`/`pendingStreamOrder()`):
+    control/ACK первыми, затем data по urgency, non-incremental раньше incremental, FIFO и
+    round-robin для incremental; смена приоритета перестраивает очередь, ретрансмиссии
+    используют актуальный приоритет; HTTP/3 control/QPACK streams имеют `u=0`; отложенные
+    записи `request(..., defer: true)`/`queueStreamData()`/`flushPendingWrites()`.
   - **Capsules:** `CapsuleDecoder` с лимитом размера capsule (1 MiB), partial/coalesced
     буферы, unknown capsules игнорируются, close/drain payload валидируется.
 - `QPack`/`QPackDynamicTable`/`QPackEncoder`/`QPackDecoder`/`QPackHuffman` — QPACK:
@@ -227,9 +230,9 @@ $decoded = PacketCodec::decode($datagram);
   нет ECN-congestion response, persistent congestion и полноценного slow-start pacing
   (pacing включается после первого RTT-замера); coalesced защищённые датаграммы не
   реализованы.
-- HTTP/3: приоритизация применяется к явно отложенным записям (`defer: true`/
-  `queueStreamData()`); обычные `request()`/`respond()` пишут в QUIC сразу, полноценного
-  per-stream scheduler в `QuicConnection` и полного backpressure очереди запросов нет.
+- HTTP/3: нет полного backpressure очереди запросов и ограничения на число одновременных
+  открытых потоков сверх QUIC transport limits; per-stream priority scheduler в
+  `QuicConnection` при этом реализован.
 - WebTransport: спецификация draft-ietf-webtrans-http3-17 (не финальный RFC); WebTransport
   over HTTP/2 реализован транспортно-независимым слоем с in-memory транспортом, адаптер
   поверх `Renesans\Http2\Http2Connection` не подключён.

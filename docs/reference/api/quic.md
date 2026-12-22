@@ -1238,6 +1238,8 @@ QUIC v1 connection state machine for client and server over datagram transport. 
 - `public function openUnidirectionalStream(): int`
 - `public function peerConnectionId(): ?Renesans\Quic\ConnectionId`
 - `public function peerTransportParameters(): ?Renesans\Quic\Transport\TransportParameters`
+- `public function pendingSendFrameCount(): int` — Number of packet-sized entries waiting in the send scheduler queue.
+- `public function pendingStreamOrder(): array` — Stream IDs in the order their queued STREAM frames will be sent. Control-frame entries are not represented by a stream ID and are omitted.
 - `public function receiveDatagram(string $datagram, ?float $now = null): array`
 - `public function receivedStreamData(int $streamId): string`
 - `public function resetErrorCode(int $streamId): ?int`
@@ -1251,10 +1253,12 @@ QUIC v1 connection state machine for client and server over datagram transport. 
 - `public function sendKeyUpdate(bool $requestPeerUpdate = false): array` — Sends a TLS 1.3 KeyUpdate in 1-RTT CRYPTO stream and rotates this endpoint's send keys.
 - `public static function server(string $certificate, OpenSSLAsymmetricKey|string $privateKey, ?Renesans\Quic\Transport\TransportParameters $parameters = null, int $signatureScheme = Renesans\Quic\Tls\CertificateVerify::ECDSA_SECP256R1_SHA256, string $alpn = 'h3', bool $requireRetry = false, ?string $retrySecret = null, ?Renesans\Quic\Tls\CertificateValidator $clientCertificateValidator = null, ?Renesans\Quic\Tls\ServerTicketStore $ticketStore = null, ?string $retryPeerAddress = null, int $retryTokenTtl = self::DEFAULT_RETRY_TOKEN_TTL, ?string $statelessResetSecret = null, ?Closure $clock = null, ?Renesans\Quic\ConnectionId $localConnectionId = null): Renesans\Quic\QuicConnection`
 - `public function serverCertificate(): ?Renesans\Quic\Tls\CertificateMessage`
+- `public function setStreamPriority(int $streamId, int $urgency = self::DEFAULT_STREAM_URGENCY, bool $incremental = false): void` — Sets RFC 9218 stream priority used by the application-data send scheduler. Lower urgency is sent first, non-incremental streams are preferred over incremental streams with the same urgency, and equal priorities preserve FIFO order (and therefore STREAM offsets within one stream).
 - `public function start(): array` — Starts the client handshake and returns outgoing Initial datagrams.
 - `public function statelessResetToken(): ?string`
 - `public function stopSending(int $streamId, int $errorCode = 0): void`
 - `public function stopSendingErrorCode(int $streamId): ?int`
+- `public function streamPriority(int $streamId): array`
 - `public function writeStream(int $streamId, string $data, bool $fin = false): void`
 
 ## `Renesans\Quic\QuicException`

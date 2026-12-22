@@ -33,14 +33,18 @@ WebDAV, dev-супервизор и production process manager.
   `CertificateValidator` с pathLen/keyUsage/EKU/policies, name constraints DNS/IP/email/URI/
   DirName, политики anyPolicy/mappings/constraints, CRL/delta CRL, direct/delegated OCSP,
   OCSP POST/AIA-загрузкой и TTL-кэшем отзыва), HTTP/3 (SETTINGS, HEADERS/DATA, QPACK
-  dynamic/Huffman, GOAWAY/cancel, server push, RFC 9218 priorities) и WebTransport-h3
-  draft-17 (extended CONNECT, потоки 0x41/0x54, HTTP Datagrams, flow-control/blocked
-  capsules, DRAIN/CLOSE, reset propagation, буферизация ранних потоков/датаграмм), плюс
-  транспортно-независимый WebTransport over HTTP/2 слой, подключаемый 0-RTT replay cache,
-  Retry/Stateless Reset hardening, метрики `QuicMetrics` и UDP-тест миграции 4-tuple.
+  dynamic/Huffman, GOAWAY/cancel, server push, RFC 9218 priorities и per-stream priority
+  scheduler в `QuicConnection`: control/ACK первыми, data по urgency 0..7, non-incremental
+  раньше incremental, FIFO и round-robin для incremental, перестроение при смене
+  приоритета, ретрансмиссии с актуальным приоритетом, control/QPACK streams с `u=0`) и
+  WebTransport-h3 draft-17 (extended CONNECT, потоки 0x41/0x54, HTTP Datagrams,
+  flow-control/blocked capsules, DRAIN/CLOSE, reset propagation, буферизация ранних
+  потоков/датаграмм), плюс транспортно-независимый WebTransport over HTTP/2 слой,
+  подключаемый 0-RTT replay cache, Retry/Stateless Reset hardening, метрики `QuicMetrics`
+  и UDP-тест миграции 4-tuple.
   Не реализованы готовый сетевой адаптер distributed 0-RTT replay cache (есть callable
-  Redis adapter), OCSP nonce, адаптер WebTransport over HTTP/2 поверх `Http2Connection`,
-  per-stream priority scheduler и per-CID reset-токены/rate-limit.
+  Redis adapter), OCSP nonce, адаптер WebTransport over HTTP/2 поверх `Http2Connection`
+  и per-CID reset-токены/rate-limit.
 - **Server-Sent Events** — `Renesans\Http\Sse\SseEvent`/`SseResponse` поверх `StreamingBody`:
   многострочные `data`, `id`/`event`/`retry`, JSON-события, комментарии, `Last-Event-ID`,
   HTTP/1.1 chunked и HTTP/2.

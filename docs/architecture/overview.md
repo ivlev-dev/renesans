@@ -118,16 +118,19 @@ sequenceDiagram
   DNS/IP/email/URI/DirName, политики, CRL/delta CRL и OCSP), Retry, anti-amplification, loss detection/PTO, flow control, reset/stop streams,
   `RESET_STREAM_AT`, congestion window + pacing (`CongestionController`/`Pacer`), CID
   rotation/PATH_CHALLENGE/migration, HTTP/3 (QPACK dynamic/Huffman, GOAWAY/cancel, server
-  push, RFC 9218 priorities) и WebTransport-h3 draft-17 с flow-control/blocked capsules,
-  DRAIN/CLOSE, reset propagation, буферизацией ранних потоков/датаграмм и
-  транспортно-независимым WebTransport over HTTP/2 слоем. `CertificateValidator` покрывает
-  name constraints (DNS/IP/email/URI/DirName), политики с anyPolicy/mappings/constraints,
-  CRL/delta CRL, direct/delegated OCSP, OCSP POST/AIA-загрузку и TTL-кэш отзыва; поддержан
-  0-RTT с подключаемым replay cache и учётом в congestion/loss, Retry/Stateless Reset
-  hardening, метриками `QuicMetrics` и UDP-тестом миграции 4-tuple. Нет готового сетевого
-  адаптера distributed 0-RTT replay cache (есть callable Redis adapter), OCSP nonce,
-  адаптера WebTransport over HTTP/2 поверх `Http2Connection`, per-stream priority scheduler
-  и per-CID reset-токенов/rate-limit.
+  push, RFC 9218 priorities и per-stream priority scheduler в `QuicConnection`:
+  control/ACK первыми, data по urgency, non-incremental раньше incremental, FIFO и
+  round-robin для incremental, перестроение при смене приоритета, приоритетные
+  ретрансмиссии, control/QPACK streams с `u=0`) и WebTransport-h3 draft-17 с
+  flow-control/blocked capsules, DRAIN/CLOSE, reset propagation, буферизацией ранних
+  потоков/датаграмм и транспортно-независимым WebTransport over HTTP/2 слоем.
+  `CertificateValidator` покрывает name constraints (DNS/IP/email/URI/DirName), политики
+  с anyPolicy/mappings/constraints, CRL/delta CRL, direct/delegated OCSP, OCSP POST/AIA-загрузку
+  и TTL-кэш отзыва; поддержан 0-RTT с подключаемым replay cache и учётом в congestion/loss,
+  Retry/Stateless Reset hardening, метриками `QuicMetrics` и UDP-тестом миграции 4-tuple.
+  Нет готового сетевого адаптера distributed 0-RTT replay cache (есть callable Redis
+  adapter), OCSP nonce, адаптера WebTransport over HTTP/2 поверх `Http2Connection` и
+  per-CID reset-токенов/rate-limit.
 - **Безопасность по умолчанию.** `renesans/security` добавляет CSP/nonce, HSTS и Permissions
   Policy; `TrustedProxies`/`ClientIpResolver` используются rate-limit и access log; парсеры
   покрываются детерминированными fuzz/conformance-тестами.

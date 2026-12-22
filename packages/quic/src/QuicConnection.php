@@ -30,6 +30,7 @@ use Renesans\Quic\Frame\ResetStreamAtFrame;
 use Renesans\Quic\Frame\ResetStreamFrame;
 use Renesans\Quic\Frame\StopSendingFrame;
 use Renesans\Quic\Frame\StreamFrame;
+use Renesans\Quic\Observability\QuicMetrics;
 use Renesans\Quic\Packet\HandshakePacket;
 use Renesans\Quic\Packet\InitialPacket;
 use Renesans\Quic\Packet\RetryPacket;
@@ -153,6 +154,14 @@ final class QuicConnection
     private int $bytesReceived = 0;
 
     private int $bytesSent = 0;
+
+    private int $packetsSent = 0;
+
+    private int $packetsReceived = 0;
+
+    private int $packetsLost = 0;
+
+    private int $retransmissions = 0;
 
     private bool $serverTransportParametersValidated = false;
 
@@ -586,6 +595,7 @@ final class QuicConnection
             }
 
             $this->receivedPacketNumbers[$numberSpace][$packet->packetNumber] = true;
+            $this->packetsReceived++;
 
             if ($packet->packetNumber > $this->largestReceived[$numberSpace]) {
                 $this->largestReceived[$numberSpace] = $packet->packetNumber;
@@ -1167,6 +1177,8 @@ final class QuicConnection
                     continue;
                 }
 
+                $this->packetsLost++;
+
                 if ($level === self::LEVEL_APPLICATION) {
                     $this->congestion->onPacketsLost($packet['size']);
                     $congestionLoss = true;
@@ -1189,6 +1201,7 @@ final class QuicConnection
         }
 
         foreach ($due as [$level, $frames]) {
+            $this->retransmissions++;
             $this->ptoCount[self::packetNumberSpace($level)]++;
             $this->queuePacket($level, $frames);
         }
@@ -1588,6 +1601,7 @@ final class QuicConnection
 
         $packetSize = \strlen($protected);
         $this->bytesSent += $packetSize;
+        $this->packetsSent++;
         $this->outgoingDatagrams[] = $protected;
 
         if ($level === self::LEVEL_APPLICATION && $ackPayload !== null) {
@@ -1634,6 +1648,7 @@ final class QuicConnection
         }
 
         $this->bytesSent += $packetSize;
+        $this->packetsSent++;
         $this->outgoingDatagrams[] = $protected;
 
         if ($ackPayload !== null) {
@@ -1758,6 +1773,7 @@ final class QuicConnection
         }
 
         $this->bytesSent += $packetSize;
+        $this->packetsSent++;
         $this->outgoingDatagrams[] = $protected;
         $this->ackPending = false;
         $this->ackDeadline = null;
@@ -2550,6 +2566,8 @@ final class QuicConnection
                     continue;
                 }
 
+                $this->packetsLost++;
+
                 if ($level === self::LEVEL_APPLICATION) {
                     $this->congestion->onPacketsLost($packet['size']);
                 }
@@ -2569,6 +2587,7 @@ final class QuicConnection
                 $this->congestion->onCongestionEvent();
 
                 foreach ($lost as [$lostLevel, $frames]) {
+                    $this->retransmissions++;
                     $this->queuePacket($lostLevel, $frames);
                 }
             }
@@ -2893,8 +2912,33 @@ final class QuicConnection
         $this->earlyFallbackFrames = [];
 
         foreach ($frames as $frame) {
+            $this->retransmissions++;
             $this->queuePacket(self::LEVEL_APPLICATION, [$frame]);
         }
+    }
+
+    public function metrics(): QuicMetrics
+    {
+        return new QuicMetrics(
+            role: $this->role,
+            connected: $this->handshakeComplete,
+            closed: $this->closed,
+            earlyDataAccepted: $this->isEarlyDataAccepted(),
+            pathValidated: $this->pathValidated,
+            smoothedRttMs: $this->smoothedRtt * 1000.0,
+            latestRttMs: $this->latestRtt * 1000.0,
+            minRttMs: $this->minRtt * 1000.0,
+            congestionWindow: $this->congestion->window(),
+            bytesInFlight: $this->congestion->bytesInFlight(),
+            slowStartThreshold: $this->congestion->slowStartThreshold(),
+            packetsSent: $this->packetsSent,
+            packetsReceived: $this->packetsReceived,
+            packetsLost: $this->packetsLost,
+            retransmissions: $this->retransmissions,
+            bytesSent: $this->bytesSent,
+            bytesReceived: $this->bytesReceived,
+            pendingSendFrames: \count($this->pendingSendFrames),
+        );
     }
 
     private function assertConnected(): void

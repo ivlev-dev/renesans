@@ -72,6 +72,17 @@ final class CongestionLossTest extends TestCase
         self::assertSame($payload, $server->receivedStreamData($streamId));
         self::assertTrue($server->isStreamFinished($streamId));
         self::assertSame(0, $client->bytesInFlight());
+
+        $metrics = $client->metrics();
+        self::assertTrue($metrics->connected);
+        self::assertFalse($metrics->closed);
+        self::assertGreaterThan(0, $metrics->packetsSent);
+        self::assertGreaterThan(0, $metrics->packetsReceived);
+        self::assertGreaterThan(0, $metrics->packetsLost);
+        self::assertGreaterThan(0, $metrics->retransmissions);
+        self::assertSame(0, $metrics->bytesInFlight);
+        self::assertSame($client->congestionWindow(), $metrics->congestionWindow);
+        self::assertSame($metrics->toArray()['packets_lost'], $metrics->packetsLost);
     }
 
     #[Test]

@@ -151,4 +151,5 @@ $hub->disconnect($connection); // очистка комнат/presence
   запускайте в отдельной корутине.
 - **Ограничения:** исходящая запись синхронная через `WebSocketConnection::sendText()` с
   мьютексом (без отдельной очереди/timing-out); `maxRoomSize` считается по локальным членам
-  воркера; SSE в ядро не входит.
+  воркера. Для однонаправленных событий сервер → клиент используйте [SSE](sse.md)
+  (`Renesans\Http\Sse\SseEvent`/`SseResponse`) поверх `StreamingBody`.

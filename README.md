@@ -55,7 +55,8 @@ ORM, миграции, очереди, планировщик, полноцен�
   таймауты, `reusePort`, TLS 1.2/1.3, ALPN.
 - **HTTP/1.1 и HTTP/2** [`renesans/http`](packages/http/README.md),
   [`renesans/http2`](packages/http2/README.md): h2c, TLS/ALPN, server push, chunked/streaming,
-  сжатие `gzip`/`deflate`/`zstd`/`brotli`, Range/ETag, precompressed-статика, slowloris-защита.
+  сжатие `gzip`/`deflate`/`zstd`/`brotli`, Server-Sent Events (`SseEvent`/`SseResponse`),
+  Range/ETag, precompressed-статика, slowloris-защита.
 - **HTTP-клиент** [`renesans/http-client`](packages/http-client/README.md): PSR-18, HTTP/1.1 и
   HTTP/2 (ALPN/h2c/Upgrade/push), асинхронный DNS с кешем и coalescing, пул соединений, лимиты
   активных соединений, idle-sweep, streaming, редиректы, таймауты.
@@ -64,6 +65,9 @@ ORM, миграции, очереди, планировщик, полноцен�
 - **WebSocket** [`renesans/websocket`](packages/websocket/README.md): RFC 6455 сервер/клиент,
   `ws://`/`wss://`, проверка `Origin` и аутентификация до `101`, комнаты/presence/broadcast,
   pub/sub-мост для нескольких воркеров.
+- **Server-Sent Events (SSE):** [`SseEvent`/`SseResponse`](docs/guides/sse.md) поверх `StreamingBody`
+  для HTTP/1.1 и HTTP/2 — многострочные события, `id`/`event`/`retry`, JSON-события, комментарии,
+  `Last-Event-ID` и инкрементальная отдача без буферизации.
 
 ### Приложение и API
 
@@ -933,7 +937,9 @@ php benchmarks/bin/check-thresholds.php --quick
   возможные операции (например, Redis pipeline — одна операция); профиль запроса хранится
   in-memory (ограниченный LRU).
 - **WebSocket:** broadcast/presence в нескольких воркерах требуют shared store/bridge
-  (Redis); нет встроенного SSE.
+  (Redis). SSE реализован в `renesans/http` (`Renesans\Http\Sse`), но история событий и
+  heartbeat остаются на стороне приложения.
+- **WebTransport/HTTP/3:** не поддерживаются; транспорт ограничен TCP/TLS с HTTP/1.1 и HTTP/2.
 - **Экосистема:** нет GraphQL/gRPC, multi-tenancy, платежей/SMS/push, админ-панели, встроенной
   обработки изображений; есть HTTP-клиенты Qdrant/Manticore без индексатора.
 - **Пакетные границы:** ряд пакетов (`cache`, `logger`, `migrations`, `orm`, `queue`,

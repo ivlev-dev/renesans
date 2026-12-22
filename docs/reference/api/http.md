@@ -4,7 +4,7 @@
 
 [← API Reference](index.md)
 
-Namespace: `Renesans\Http`, `Renesans\Http\Cache`, `Renesans\Http\Compression`, `Renesans\Http\Cors`, `Renesans\Http\Dev`, `Renesans\Http\Error`, `Renesans\Http\Events`, `Renesans\Http\Exception`, `Renesans\Http\Maintenance`, `Renesans\Http\Multipart`, `Renesans\Http\Routing`, `Renesans\Http\Routing\Exception`, `Renesans\Http\Serialization`, `Renesans\Http\Versioning`. Публичных типов: 75.
+Namespace: `Renesans\Http`, `Renesans\Http\Cache`, `Renesans\Http\Compression`, `Renesans\Http\Cors`, `Renesans\Http\Dev`, `Renesans\Http\Error`, `Renesans\Http\Events`, `Renesans\Http\Exception`, `Renesans\Http\Maintenance`, `Renesans\Http\Multipart`, `Renesans\Http\Routing`, `Renesans\Http\Routing\Exception`, `Renesans\Http\Serialization`, `Renesans\Http\Sse`, `Renesans\Http\Versioning`. Публичных типов: 77.
 
 ## `Renesans\Http\Cache\CacheEntry`
 
@@ -903,6 +903,45 @@ Dependency-free normalizer for arrays, scalars, JsonSerializable values, dates, 
 - Реализует: `Stringable`, `Throwable`
 
 _Публичных членов, объявленных в этом типе, нет._
+
+## `Renesans\Http\Sse\SseEvent`
+
+**final readonly class** · namespace `Renesans\Http\Sse`
+
+Immutable Server-Sent Event according to the WHATWG EventSource format.
+
+**Properties**
+
+- `public readonly ?int $retry`
+- `public readonly ?string $comment`
+- `public readonly ?string $event`
+- `public readonly ?string $id`
+- `public readonly string $data`
+
+**Methods**
+
+- `public function __construct(string $data = '', ?string $id = null, ?string $event = null, ?int $retry = null, ?string $comment = null)`
+- `public static function comment(string $comment): Renesans\Http\Sse\SseEvent`
+- `public function format(): string` — Serializes the event including the terminating blank line.
+- `public static function json(array $payload, ?string $event = null, ?string $id = null, ?int $retry = null): Renesans\Http\Sse\SseEvent`
+- `public static function message(string $data, ?string $event = null, ?string $id = null, ?int $retry = null): Renesans\Http\Sse\SseEvent`
+
+## `Renesans\Http\Sse\SseResponse`
+
+**final class** · namespace `Renesans\Http\Sse`
+
+Factory and helpers for Server-Sent Events responses.
+
+**Cases / Constants**
+
+- `public const string CONTENT_TYPE = 'text/event-stream'`
+
+**Methods**
+
+- `public static function create(Traversable|callable|array $events, array $headers = []): Psr\Http\Message\ResponseInterface`
+- `public static function encode(Traversable|callable|array $events): Generator`
+- `public static function fromRequest(Psr\Http\Message\ServerRequestInterface $request, Traversable|callable|array $events, array $headers = []): Psr\Http\Message\ResponseInterface`
+- `public static function lastEventId(Psr\Http\Message\ServerRequestInterface $request): ?string`
 
 ## `Renesans\Http\StaticFileHandler`
 

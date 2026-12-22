@@ -3,7 +3,7 @@
 > Сгенерировано `scripts/generate-api-reference.php`. Не редактируйте вручную.
 > Обновить: `php scripts/generate-api-reference.php` (или `make docs-api`).
 
-Публичный API пакетов `renesans/*` (Namespace `Renesans\...`). Внутренние типы (namespace `...\Internal` и PHPDoc `@internal`) исключены. Всего пакетов: **59**, публичных типов: **1325**.
+Публичный API пакетов `renesans/*` (Namespace `Renesans\...`). Внутренние типы (namespace `...\Internal` и PHPDoc `@internal`) исключены. Всего пакетов: **59**, публичных типов: **1327**.
 
 | Пакет | Публичных типов | Страница |
 |-------|----------------:|----------|
@@ -30,7 +30,7 @@
 | `renesans/filesystem` | 25 | [filesystem.md](filesystem.md) |
 | `renesans/http-client` | 7 | [http-client.md](http-client.md) |
 | `renesans/http-message` | 13 | [http-message.md](http-message.md) |
-| `renesans/http` | 75 | [http.md](http.md) |
+| `renesans/http` | 77 | [http.md](http.md) |
 | `renesans/http2` | 24 | [http2.md](http2.md) |
 | `renesans/jwt` | 27 | [jwt.md](jwt.md) |
 | `renesans/logger` | 8 | [logger.md](logger.md) |

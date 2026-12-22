@@ -216,6 +216,9 @@ $server->setPushHandler(static function (ServerRequestInterface $request): itera
 });
 ```
 
+Для однонаправленных событий сервер → клиент используйте готовый слой
+[Server-Sent Events](sse.md) (`Renesans\Http\Sse\SseEvent`/`SseResponse`) поверх `StreamingBody`.
+
 ## TLS, ALPN и HTTP/2
 
 ```php

@@ -1,6 +1,6 @@
 # renesans/http
 
-Корутиновый HTTP/1.1 и HTTP/2-сервер для Renesans: PSR-15 middleware, роутер, статические файлы с кешированием и precompressed-сайдкарами, сжатие ответов (`gzip`/`deflate`/`zstd`/`br`), in-memory кеш ответов, WebSocket/произвольный `Upgrade`, потоковые запросы и ответы, HTTP/2 Server Push, TLS с ALPN (`h2`/`http/1.1`), h2c (prior knowledge и `Upgrade: h2c`).
+Корутиновый HTTP/1.1 и HTTP/2-сервер для Renesans: PSR-15 middleware, роутер, статические файлы с кешированием и precompressed-сайдкарами, сжатие ответов (`gzip`/`deflate`/`zstd`/`br`), in-memory кеш ответов, WebSocket/произвольный `Upgrade`, потоковые запросы и ответы, Server-Sent Events (`Renesans\Http\Sse`), HTTP/2 Server Push, TLS с ALPN (`h2`/`http/1.1`), h2c (prior knowledge и `Upgrade: h2c`).
 
 Пространство имён: `Renesans\Http`.
 
@@ -479,6 +479,34 @@ new StreamingBody(StreamInterface|resource|callable|iterable $source)
 - `iterable`/`Traversable` — поток строковых чанков (генератор, `Iterator`); чанки отдаются по мере итерации.
 
 `StreamingBody` не seekable и не writable (если только это не делегат), `getSize()` возвращает `null` для генераторов/труб, `getMetadata()` сообщает `stream_type: streaming`. Любая ошибка чтения источника прерывает соединение, не завершая chunked-поток.
+
+## Server-Sent Events (SSE)
+
+[`SseEvent`](src/Sse/SseEvent.php) и [`SseResponse`](src/Sse/SseResponse.php) формируют
+`text/event-stream`-ответ поверх [`StreamingBody`](#streamingbody) без буферизации:
+
+```php
+use Renesans\Http\Sse\SseEvent;
+use Renesans\Http\Sse\SseResponse;
+use function Renesans\Coroutine\delay;
+
+$response = SseResponse::create(static function (): Generator {
+    yield SseEvent::message('connected', event: 'open');
+    foreach ([1, 2, 3] as $n) {
+        delay(1.0);
+        yield SseEvent::json(['n' => $n], event: 'tick', id: (string) $n);
+    }
+    yield SseEvent::comment('done');
+});
+```
+
+По умолчанию выставляются `Content-Type: text/event-stream`, `Cache-Control: no-cache`,
+`X-Accel-Buffering: no`; свои заголовки передаются вторым аргументом. `SseEvent` поддерживает
+`data`/`id`/`event`/`retry`/`comment`, многострочные `data` и `SseEvent::json()`; `format()`
+завершает кадр пустой строкой. `SseResponse::fromRequest()` — вариант фабрики с запросом,
+`lastEventId($request)` читает и обрезает `Last-Event-ID`, `encode()` принимает `iterable` или
+ленивый `callable(): iterable` из `SseEvent`/строк. Работает в HTTP/1.1 (chunked) и HTTP/2;
+WebTransport/HTTP/3 не поддерживаются.
 
 ## Потоковые запросы и ответы
 

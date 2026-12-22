@@ -36,6 +36,7 @@ nav:
       - HTTP API-слой: guides/http-api.md
       - Dev-инструменты: guides/dev-tools.md
       - WebSocket: guides/websocket.md
+      - Server-Sent Events (SSE): guides/sse.md
       - События: guides/events.md
       - Файлы и S3/MinIO: guides/filesystem.md
       - Переводы и локализация: guides/translation.md

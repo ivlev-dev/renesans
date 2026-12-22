@@ -13,7 +13,8 @@ WebDAV, dev-супервизор и production process manager.
   `Channel`, `Mutex`, `Semaphore`, `TaskGroup`, отмена.
 - **HTTP/1.1 и HTTP/2** — keep-alive, pipelining, chunked и потоковые тела, PSR-15 middleware,
   роутер с группами/именованными маршрутами/per-route middleware и контроллерами, CORS,
-  `multipart/form-data`, content negotiation, Problem Details (RFC 9457), статика с
+  `multipart/form-data`, content negotiation, Server-Sent Events (SSE, `SseEvent`/`SseResponse`),
+  Problem Details (RFC 9457), статика с
   precompressed-сайдкарами, сжатие gzip/deflate/zstd/brotli, in-memory и Redis-кэш ответов, TLS
   с ALPN `h2`/`http/1.1`, h2c prior knowledge/`Upgrade`, Server Push, защита от slowloris,
   backpressure/инкрементальный парсер HTTP/2, upgrade через middleware, maintenance mode,
@@ -23,6 +24,9 @@ WebDAV, dev-супервизор и production process manager.
   idle-sweep, синхронный режим вне корутин.
 - **WebSocket** — сервер/клиент RFC 6455 (`ws://`/`wss://`), Origin/аутентификация до `101`,
   hub с комнатами/presence/broadcast и pub/sub-мостом для нескольких воркеров.
+- **Server-Sent Events** — `Renesans\Http\Sse\SseEvent`/`SseResponse` поверх `StreamingBody`:
+  многострочные `data`, `id`/`event`/`retry`, JSON-события, комментарии, `Last-Event-ID`,
+  HTTP/1.1 chunked и HTTP/2.
 - **Данные** — пул соединений (без гонок `lastInsertId`), собственные драйверы PostgreSQL, MySQL,
   SQLite (без PDO), MongoDB/ODM, Redis RESP2/RESP3; TLS/ACL для Redis/БД/MongoDB, LRU prepared
   statements; PSR-6/16 кэш (батчи, теги, single-flight, безопасная сериализация); DataMapper ORM
@@ -112,6 +116,7 @@ $app = new Application(__DIR__, new Config([
 - [HTTP API-слой: роутинг, CORS, multipart, ошибки, версии](guides/http-api.md)
 - [Dev-инструменты: страницы ошибок, профайлер, maintenance](guides/dev-tools.md)
 - [WebSocket](guides/websocket.md)
+- [Server-Sent Events (SSE)](guides/sse.md)
 - [События](guides/events.md)
 - [Файлы, S3/MinIO и загрузки](guides/filesystem.md)
 - [Переводы и локализация](guides/translation.md)

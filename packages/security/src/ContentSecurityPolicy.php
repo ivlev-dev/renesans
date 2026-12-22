@@ -52,6 +52,19 @@ final class ContentSecurityPolicy
     private static array $valuesCache = [];
 
     /**
+     * @var array<string, ContentSecurityPolicy>
+     */
+    private static array $parsedCache = [];
+
+    private static int $parsedCacheBytes = 0;
+
+    private const int PARSED_CACHE_LIMIT = 4096;
+
+    private const int PARSED_CACHE_MAX_ENTRY_BYTES = 8192;
+
+    private const int PARSED_CACHE_MAX_BYTES = 524288;
+
+    /**
      * @var array<string, list<string>>
      */
     private array $directives = [];
@@ -105,6 +118,12 @@ final class ContentSecurityPolicy
             return new self([], $reportOnly);
         }
 
+        $cacheKey = ($reportOnly ? 'R:' : 'P:') . $trimmed;
+
+        if (isset(self::$parsedCache[$cacheKey])) {
+            return clone self::$parsedCache[$cacheKey];
+        }
+
         $policy = new self([], $reportOnly);
 
         foreach (explode(';', $trimmed) as $segment) {
@@ -126,8 +145,40 @@ final class ContentSecurityPolicy
         }
 
         $policy->toStringCache = null;
+        self::cacheParsedPolicy($cacheKey, $trimmed, $policy);
 
-        return $policy;
+        return clone $policy;
+    }
+
+    private static function cacheParsedPolicy(string $cacheKey, string $trimmed, ContentSecurityPolicy $policy): void
+    {
+        if (strlen($trimmed) > self::PARSED_CACHE_MAX_ENTRY_BYTES) {
+            return;
+        }
+
+        $entryBytes = strlen($cacheKey);
+
+        while (
+            self::$parsedCache !== []
+            && (
+                count(self::$parsedCache) >= self::PARSED_CACHE_LIMIT
+                || self::$parsedCacheBytes + $entryBytes > self::PARSED_CACHE_MAX_BYTES
+            )
+        ) {
+            foreach (self::$parsedCache as $oldKey => $_) {
+                self::$parsedCacheBytes -= strlen($oldKey);
+                unset(self::$parsedCache[$oldKey]);
+
+                break;
+            }
+        }
+
+        if (self::$parsedCacheBytes < 0) {
+            self::$parsedCacheBytes = 0;
+        }
+
+        self::$parsedCache[$cacheKey] = $policy;
+        self::$parsedCacheBytes += $entryBytes;
     }
 
     public static function nonceValue(string $nonce): string

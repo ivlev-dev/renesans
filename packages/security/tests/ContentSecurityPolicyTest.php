@@ -214,4 +214,58 @@ final class ContentSecurityPolicyTest extends TestCase
         $this->expectException(InvalidSecurityHeaderException::class);
         (new ContentSecurityPolicy())->addDirectiveValue('default-src', "'self' 'unsafe-inline'");
     }
+
+    public function testFromStringCacheReturnsIndependentInstances(): void
+    {
+        $header = "default-src 'self'; script-src 'self'";
+        $first = ContentSecurityPolicy::fromString($header);
+        $nonce = $first->addNonce('script-src');
+
+        self::assertNotNull($nonce);
+        self::assertStringContainsString('nonce-', $first->toString());
+
+        $second = ContentSecurityPolicy::fromString($header);
+        self::assertNull($second->getNonce());
+        self::assertSame($header, $second->toString());
+
+        $reportOnly = ContentSecurityPolicy::fromString($header, true);
+        self::assertTrue($reportOnly->isReportOnly());
+        self::assertFalse(ContentSecurityPolicy::fromString($header)->isReportOnly());
+        self::assertSame($header, $reportOnly->toString());
+        self::assertNotSame($second, ContentSecurityPolicy::fromString($header));
+    }
+
+    public function testFromStringCacheIsBoundedByEntriesAndBytes(): void
+    {
+        $cacheSize = \Closure::bind(
+            static fn (): int => count(self::$parsedCache),
+            null,
+            ContentSecurityPolicy::class,
+        );
+        self::assertIsCallable($cacheSize);
+
+        $longHeader = "default-src 'self'; img-src " . str_repeat('a', 9000);
+        $beforeLong = $cacheSize();
+        ContentSecurityPolicy::fromString($longHeader);
+        self::assertSame($beforeLong, $cacheSize());
+
+        for ($i = 0; $i < 4400; $i++) {
+            $policy = ContentSecurityPolicy::fromString(
+                "default-src 'self'; img-src https://cdn{$i}.example.com; script-src 'self' 'nonce-abc{$i}'",
+            );
+            self::assertSame(["'self'"], $policy->getDirective('default-src'));
+        }
+
+        $stats = \Closure::bind(
+            static fn (): array => [count(self::$parsedCache), self::$parsedCacheBytes],
+            null,
+            ContentSecurityPolicy::class,
+        );
+        self::assertIsCallable($stats);
+        $result = $stats();
+        self::assertIsArray($result);
+        self::assertLessThanOrEqual(4096, $result[0]);
+        self::assertLessThanOrEqual(524288, $result[1]);
+        self::assertGreaterThan(0, $result[0]);
+    }
 }

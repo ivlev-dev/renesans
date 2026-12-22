@@ -45,6 +45,12 @@ use Renesans\Quic\Frame\StreamFrame;
 use Renesans\Quic\FrameCodec;
 use Renesans\Quic\Packet\InitialPacket;
 use Renesans\Quic\PacketCodec;
+use Renesans\Quic\Tls\ClientHello;
+use Renesans\Quic\Tls\HandshakeMessage;
+use Renesans\Quic\Tls\HandshakeType;
+use Renesans\Quic\Tls\Tls13Extensions;
+use Renesans\Quic\Tls\Tls13KeySchedule;
+use Renesans\Quic\Tls\X25519;
 use Renesans\Redis\RedisClient;
 use Renesans\Redis\RedisOptions;
 use Renesans\Scheduler\CronExpression;
@@ -417,6 +423,35 @@ $cases = [
         stats('quic:packet_open_initial', static function () use ($protected, $keys): void {
             PacketCipher::open($protected, $keys);
         }, 5000, $rounds);
+
+        $client = X25519::generate();
+        $server = X25519::generate();
+        stats('quic:tls_x25519_shared_secret', static function () use ($client, $server): void {
+            $client->sharedSecret($server->publicKey);
+        }, 2000, $rounds);
+
+        $hello = new ClientHello(
+            random: str_repeat("\x11", 32),
+            extensions: [
+                Tls13Extensions::supportedVersionsClient(),
+                Tls13Extensions::supportedGroups(),
+                Tls13Extensions::keyShareClient($client->publicKey),
+                Tls13Extensions::alpn(['h3']),
+            ],
+        );
+        $helloWire = $hello->encode();
+        stats('quic:tls_client_hello_decode', static function () use ($helloWire): void {
+            ClientHello::fromMessage(HandshakeMessage::decode($helloWire));
+        }, 20000, $rounds);
+
+        $early = Tls13KeySchedule::earlySecret();
+        $shared = $client->sharedSecret($server->publicKey);
+        $hash = Tls13KeySchedule::transcriptHash($helloWire);
+        stats('quic:tls_handshake_secrets', static function () use ($early, $shared, $hash): void {
+            $hs = Tls13KeySchedule::handshakeSecret($early, $shared);
+            Tls13KeySchedule::clientHandshakeTrafficSecret($hs, $hash);
+            Tls13KeySchedule::serverHandshakeTrafficSecret($hs, $hash);
+        }, 20000, $rounds);
     },
     'rejected-candidates' => static function (int $rounds): void {
         $profiles = [];

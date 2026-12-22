@@ -1,8 +1,9 @@
 # renesans/quic
 
-Проводной кодек QUIC v1/v2 для Renesans: varint, packet number, заголовки пакетов и фреймы
-(RFC 9000). Без внешних зависимостей; это фундамент будущего QUIC/HTTP-3/WebTransport
-транспорта, а не полноценный QUIC-стек.
+Фундамент QUIC/TLS 1.3 для Renesans: проводной кодек QUIC v1/v2 (varint, packet number,
+заголовки пакетов, фреймы RFC 9000), packet/header protection AES-128-GCM, Retry integrity,
+TLS 1.3 key schedule/X25519/handshake-сообщения. Без внешних зависимостей; это фундамент
+будущего QUIC/HTTP-3/WebTransport транспорта, а не полноценный QUIC-стек.
 
 Пространство имён: `Renesans\Quic`.
 
@@ -33,6 +34,17 @@ composer require renesans/quic
 - `PacketCipher` — AES-128-GCM packet protection и header protection (sample/AES-ECB) для
   Initial/Handshake/0-RTT/Short пакетов; `protect()`/`open()` с проверкой тега.
 - `RetryIntegrity` — Retry integrity tag (RFC 9000 §5.8): `sign()`/`verify()`/`computeTag()`.
+- `X25519`/`X25519KeyPair` — генерация/импорт X25519-ключей и ECDHE shared secret через OpenSSL.
+- `Tls13KeySchedule`/`Transcript` — TLS 1.3 key schedule для `TLS_AES_128_GCM_SHA256`:
+  early/derived/handshake/master/c hs/s hs/ap traffic secrets, finished key/verify_data,
+  traffic upd и QUIC packet keys через `quic key`/`quic iv`/`quic hp`.
+- `HandshakeMessage`/`HandshakeCodec`/`HandshakeType` — 24-битный handshake framing без record layer
+  (QUIC CRYPTO stream).
+- `ClientHello`/`ServerHello`/`EncryptedExtensions`/`CertificateMessage`/`CertificateEntry`/
+  `CertificateVerify`/`Finished` — кодирование/разбор TLS 1.3 handshake-сообщений.
+- `TlsExtension`/`ExtensionCodec`/`ExtensionType`/`Tls13Extensions` — расширения TLS 1.3:
+  supported_versions, supported_groups, key_share X25519, signature_algorithms, ALPN (h3),
+  quic_transport_parameters и парсеры.
 
 ```php
 use Renesans\Quic\ConnectionId;
@@ -58,7 +70,9 @@ $decoded = PacketCodec::decode($datagram);
 
 ## Что ещё НЕ реализовано
 
-- TLS 1.3 handshake (ClientHello/ServerHello, key schedule для Handshake/1-RTT ключей).
+- Полный TLS 1.3 handshake state machine: сборка/отправка ClientHello, обработка ServerHello/
+  EncryptedExtensions/Certificate/CertificateVerify/Finished, проверка подписи и цепочки
+  сертификатов, PSK/0-RTT/session tickets и KeyUpdate.
 - UDP-транспорт: базовый `UdpSocket`/`UdpDatagram` добавлен в [`renesans/server`](../server/README.md),
   но связывание QUIC-соединения с датаграммами/таймерами ещё не реализовано.
 - Потеря пакетов, congestion control, потоки, flow control и connection state machine.
@@ -66,7 +80,8 @@ $decoded = PacketCodec::decode($datagram);
 - HTTP/3 (QFrames, QPACK) и WebTransport (extended CONNECT/HTTP Datagrams).
 
 Планируемый порядок: (1) wire codec — готово; (2) packet protection/Retry integrity и UDP-сокет —
-готово; (3) TLS 1.3 handshake; (4) recovery/streams/flow control; (5) HTTP/3;
+готово; (3) TLS 1.3 handshake-сообщения, key schedule и X25519 — готово (state machine и
+сертификаты — следующий шаг); (4) recovery/streams/flow control; (5) HTTP/3;
 (6) WebTransport поверх HTTP/3.
 
 ## Тесты

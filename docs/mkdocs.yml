@@ -37,6 +37,7 @@ nav:
       - Dev-инструменты: guides/dev-tools.md
       - WebSocket: guides/websocket.md
       - Server-Sent Events (SSE): guides/sse.md
+      - QUIC, HTTP/3 и WebTransport: guides/quic.md
       - События: guides/events.md
       - Файлы и S3/MinIO: guides/filesystem.md
       - Переводы и локализация: guides/translation.md

@@ -4,34 +4,25 @@ declare(strict_types=1);
 
 namespace Renesans\Quic\WebTransport\Http2;
 
+use Renesans\Http2\Connection\Stream;
+
 /**
  * Per-stream state of the HTTP/2 wire connection.
  *
  * @internal
  */
-final class Http2StreamState
+final class Http2StreamState extends Stream
 {
     public string $sendBuffer = '';
 
     public bool $finQueued = false;
 
-    public bool $endStreamSent = false;
-
-    public bool $endStreamReceived = false;
-
-    public bool $headersSent = false;
-
-    public bool $headersReceived = false;
-
-    public bool $reset = false;
-
-    public int $pendingReceiveCredit = 0;
-
     public function __construct(
-        public readonly int $id,
-        public int $sendWindow,
-        public int $receiveWindow,
-        public readonly bool $localInitiated,
+        int $id,
+        int $sendWindow,
+        int $receiveWindow,
+        bool $localInitiated,
     ) {
+        parent::__construct($id, $localInitiated, $sendWindow, $receiveWindow);
     }
 }

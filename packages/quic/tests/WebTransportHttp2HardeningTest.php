@@ -504,8 +504,7 @@ final class WebTransportHttp2HardeningTest extends TestCase
             },
         );
 
-        $unackedProperty = new ReflectionProperty(Http2Connection::class, 'unackedReceiveBytes');
-        self::assertNotSame([], $unackedProperty->getValue($serverAdapter->connection()));
+        self::assertNotSame([], $serverAdapter->connection()->flowControl()->withheldStreamCredits());
         self::assertLessThan(65535, $serverAdapter->connection()->streamReceiveWindow($sessionStreamId));
         self::assertFalse($serverSession->isClosed());
 
@@ -525,7 +524,7 @@ final class WebTransportHttp2HardeningTest extends TestCase
 
         self::assertSame($payload, $received);
         self::assertLessThanOrEqual(65535, $serverAdapter->connection()->streamReceiveWindow($sessionStreamId));
-        self::assertSame([], $unackedProperty->getValue($serverAdapter->connection()));
+        self::assertSame([], $serverAdapter->connection()->flowControl()->withheldStreamCredits());
         self::assertGreaterThan(0, $serverAdapter->connection()->stats()['window_updates_sent']);
     }
 
@@ -692,9 +691,6 @@ final class WebTransportHttp2HardeningTest extends TestCase
     {
         $payload = \str_repeat('0123456789abcdef', 2500);
         self::assertSame(40000, \strlen($payload));
-        $unackedProperty = new ReflectionProperty(Http2Connection::class, 'unackedReceiveBytes');
-        $windowProperty = new ReflectionProperty(Http2Connection::class, 'connectionReceiveWindow');
-        $pendingCreditProperty = new ReflectionProperty(Http2Connection::class, 'connectionPendingReceiveCredit');
         $streamsProperty = new ReflectionProperty(Http2WebTransportSession::class, 'streams');
         $pendingIncomingProperty = new ReflectionProperty(Http2WebTransportSession::class, 'pendingIncomingStreams');
 
@@ -733,7 +729,7 @@ final class WebTransportHttp2HardeningTest extends TestCase
             },
             5.0,
         );
-        self::assertNotSame([], $unackedProperty->getValue($serverAdapter->connection()));
+        self::assertNotSame([], $serverAdapter->connection()->flowControl()->withheldStreamCredits());
         self::assertCount(1, $pendingIncomingProperty->getValue($serverSession));
         self::assertSame([], $streamsProperty->getValue($serverSession));
 
@@ -747,11 +743,11 @@ final class WebTransportHttp2HardeningTest extends TestCase
             },
         );
 
-        self::assertSame([], $unackedProperty->getValue($serverAdapter->connection()));
+        self::assertSame([], $serverAdapter->connection()->flowControl()->withheldStreamCredits());
         self::assertSame(
             65535,
-            $windowProperty->getValue($serverAdapter->connection())
-                + $pendingCreditProperty->getValue($serverAdapter->connection()),
+            $serverAdapter->connection()->flowControl()->connectionReceiveWindow()
+                + $serverAdapter->connection()->flowControl()->connectionPendingReceiveCredit(),
         );
         self::assertSame([], $streamsProperty->getValue($serverSession));
         self::assertSame([], $pendingIncomingProperty->getValue($serverSession));
@@ -805,7 +801,7 @@ final class WebTransportHttp2HardeningTest extends TestCase
             },
             5.0,
         );
-        self::assertNotSame([], $unackedProperty->getValue($serverAdapterB->connection()));
+        self::assertNotSame([], $serverAdapterB->connection()->flowControl()->withheldStreamCredits());
 
         $serverSessionB->close(0, 'done');
         $this->pumpUntil(
@@ -815,11 +811,11 @@ final class WebTransportHttp2HardeningTest extends TestCase
             },
         );
 
-        self::assertSame([], $unackedProperty->getValue($serverAdapterB->connection()));
+        self::assertSame([], $serverAdapterB->connection()->flowControl()->withheldStreamCredits());
         self::assertSame(
             65535,
-            $windowProperty->getValue($serverAdapterB->connection())
-                + $pendingCreditProperty->getValue($serverAdapterB->connection()),
+            $serverAdapterB->connection()->flowControl()->connectionReceiveWindow()
+                + $serverAdapterB->connection()->flowControl()->connectionPendingReceiveCredit(),
         );
         self::assertSame([], $streamsProperty->getValue($serverSessionB));
         self::assertSame([], $pendingIncomingProperty->getValue($serverSessionB));
@@ -1108,16 +1104,17 @@ final class WebTransportHttp2HardeningTest extends TestCase
         $transport->inbound .= FrameCodec::encode(Frame::data(1, $padded, false));
         $adapter->pump();
 
-        $unackedProperty = new ReflectionProperty(Http2Connection::class, 'unackedReceiveBytes');
-        $windowProperty = new ReflectionProperty(Http2Connection::class, 'connectionReceiveWindow');
-        self::assertNotSame([], $unackedProperty->getValue($connection));
-        self::assertLessThan(65535, $windowProperty->getValue($connection));
+        self::assertNotSame([], $connection->flowControl()->withheldStreamCredits());
+        self::assertLessThan(65535, $connection->flowControl()->connectionReceiveWindow());
 
         $session = $adapter->acceptSession(1);
         self::assertTrue($session->isEstablished());
-        self::assertSame([], $unackedProperty->getValue($connection));
-        $pendingCreditProperty = new ReflectionProperty(Http2Connection::class, 'connectionPendingReceiveCredit');
-        self::assertSame(65535, $windowProperty->getValue($connection) + $pendingCreditProperty->getValue($connection));
+        self::assertSame([], $connection->flowControl()->withheldStreamCredits());
+        self::assertSame(
+            65535,
+            $connection->flowControl()->connectionReceiveWindow()
+                + $connection->flowControl()->connectionPendingReceiveCredit(),
+        );
 
         $transport->outbound = '';
         $transport->inbound .= FrameCodec::encode(Frame::headers(
@@ -1129,13 +1126,14 @@ final class WebTransportHttp2HardeningTest extends TestCase
         $transport->outbound = '';
         $transport->inbound .= FrameCodec::encode(Frame::data(3, \str_repeat('y', 1024), false));
         $adapter->pump();
-        self::assertNotSame([], $unackedProperty->getValue($connection));
+        self::assertNotSame([], $connection->flowControl()->withheldStreamCredits());
 
         $adapter->rejectSession(3, 403, ['x-reason' => 'denied']);
-        self::assertSame([], $unackedProperty->getValue($connection));
+        self::assertSame([], $connection->flowControl()->withheldStreamCredits());
         self::assertSame(
             65535,
-            $windowProperty->getValue($connection) + $pendingCreditProperty->getValue($connection),
+            $connection->flowControl()->connectionReceiveWindow()
+                + $connection->flowControl()->connectionPendingReceiveCredit(),
         );
         $response = $this->findFrame($transport->outbound, FrameType::HEADERS, 3);
         self::assertNotNull($response);

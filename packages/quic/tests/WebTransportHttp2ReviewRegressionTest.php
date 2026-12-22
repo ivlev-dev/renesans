@@ -395,10 +395,6 @@ final class WebTransportHttp2ReviewRegressionTest extends TestCase
         $this->waitHandshake($pair);
         [$clientAdapter, $serverAdapter] = $pair;
 
-        $unacked = new ReflectionProperty(Http2Connection::class, 'unackedReceiveBytes');
-        $window = new ReflectionProperty(Http2Connection::class, 'connectionReceiveWindow');
-        $pending = new ReflectionProperty(Http2Connection::class, 'connectionPendingReceiveCredit');
-
         $serverSession = null;
         $serverAdapter->onConnectRequest(
             static function (int $streamId) use ($serverAdapter, &$serverSession): void {
@@ -449,11 +445,11 @@ final class WebTransportHttp2ReviewRegressionTest extends TestCase
                 },
             );
 
-            self::assertSame([], $unacked->getValue($serverAdapter->connection()));
+            self::assertSame([], $serverAdapter->connection()->flowControl()->withheldStreamCredits());
             self::assertSame(
                 65535,
-                $window->getValue($serverAdapter->connection())
-                    + $pending->getValue($serverAdapter->connection()),
+                $serverAdapter->connection()->flowControl()->connectionReceiveWindow()
+                    + $serverAdapter->connection()->flowControl()->connectionPendingReceiveCredit(),
             );
             self::assertFalse($serverAdapter->connection()->isFailed());
         }

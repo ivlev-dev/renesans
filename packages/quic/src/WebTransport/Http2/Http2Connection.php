@@ -5,6 +5,17 @@ declare(strict_types=1);
 namespace Renesans\Quic\WebTransport\Http2;
 
 use InvalidArgumentException;
+use Renesans\Http2\Connection\ConnectionCore;
+use Renesans\Http2\Connection\ConnectionError;
+use Renesans\Http2\Connection\FlowControl;
+use Renesans\Http2\Connection\FlowControlConfig;
+use Renesans\Http2\Connection\FrameValidator;
+use Renesans\Http2\Connection\HeaderValidator as SharedHeaderValidator;
+use Renesans\Http2\Connection\HpackBlockScanner;
+use Renesans\Http2\Connection\PriorityStore;
+use Renesans\Http2\Connection\Role;
+use Renesans\Http2\Connection\SettingsState;
+use Renesans\Http2\Connection\StreamRegistry;
 use Renesans\Http2\ConnectionPreface;
 use Renesans\Http2\ErrorCode;
 use Renesans\Http2\Exception\CompressionException;
@@ -18,62 +29,36 @@ use Renesans\Http2\FrameType;
 use Renesans\Http2\GoAway;
 use Renesans\Http2\Hpack\HpackDecoder;
 use Renesans\Http2\Hpack\HpackEncoder;
-use Renesans\Http2\Ping;
 use Renesans\Http2\RstStream;
 use Renesans\Http2\Settings;
 use Renesans\Http2\WindowUpdate;
 
 /**
- * Incremental HTTP/2 wire connection built directly on the renesans/http2
- * frame and HPACK codec.
- *
- * The connection performs the client/server preface and SETTINGS handshake,
- * tracks HPACK header blocks with CONTINUATION assembly, implements stream
- * and connection flow control, emits WINDOW_UPDATE/RST_STREAM/GOAWAY and
- * exposes frame callbacks for upper-layer protocols such as WebTransport.
- * Reads and writes are driven by explicit pump() calls over a non-blocking
- * duplex ByteTransport.
+ * Incremental HTTP/2 wire connection built on the shared renesans/http2
+ * connection layer (SETTINGS state, stream registry, flow control, header
+ * block assembly and frame validation).
  */
 final class Http2Connection
 {
     private const int DEFAULT_WINDOW = 65535;
 
-    private const int MAX_WINDOW = 0x7FFFFFFF;
-
     private const int UNLIMITED_CONCURRENT_STREAMS = 0xFFFFFFFF;
 
-    private const int MAX_PRIORITY_ENTRIES = 256;
+    private readonly ConnectionCore $core;
 
-    private Settings $localSettings;
+    private readonly SettingsState $settingsState;
 
-    private Settings $peerSettings;
+    private readonly FlowControl $flow;
 
-    /** @var array<int, int> */
-    private array $localExtraSettings = [];
+    private readonly StreamRegistry $streams;
 
-    /** @var array<int, int> */
-    private array $peerExtraSettings = [];
-
-    /** @var array<int, int> */
-    private array $ackedLocalExtraSettings = [];
-
-    /** @var list<array<int, int>> */
-    private array $pendingLocalExtraSnapshots = [];
+    private readonly PriorityStore $priorities;
 
     private readonly FrameParser $parser;
 
     private readonly HpackEncoder $encoder;
 
     private readonly HpackDecoder $decoder;
-
-    /** @var array<int, Http2StreamState> */
-    private array $streams = [];
-
-    /** @var array<int, array{dependency: int, weight: int}> */
-    private array $priorities = [];
-
-    /** @var array<int, int> */
-    private array $unackedReceiveBytes = [];
 
     private string $outbound = '';
 
@@ -103,24 +88,6 @@ final class Http2Connection
     private ?ErrorCode $failureCode = null;
 
     private string $failureMessage = '';
-
-    private int $nextClientStreamId = 1;
-
-    private int $lastClientStreamId = 0;
-
-    private int $connectionSendWindow = self::DEFAULT_WINDOW;
-
-    private int $connectionReceiveWindow = self::DEFAULT_WINDOW;
-
-    private int $connectionPendingReceiveCredit = 0;
-
-    private ?int $pendingHeadersStreamId = null;
-
-    private string $pendingHeadersBlock = '';
-
-    private bool $pendingHeadersEndStream = false;
-
-    private int $pendingContinuationFrames = 0;
 
     /** @var array<string, int> */
     private array $stats = [];
@@ -165,31 +132,38 @@ final class Http2Connection
             maxFrameSize: FrameCodec::DEFAULT_MAX_FRAME_SIZE,
             maxHeaderListSize: $this->maxHeaderBytes,
         );
-        $standardOverrides = [];
-
-        foreach ($extraSettings as $id => $value) {
-            if ($id < 0 || $id > 0xFFFF) {
-                throw new InvalidArgumentException('SETTINGS identifier must be in range 0..65535');
-            }
-
+        $role = $this->isServer ? Role::WebTransportServer : Role::WebTransportClient;
+        $extensionValidator = static function (int $id, int $value): void {
             WebTransportHttp2Settings::validateValue($id, $value);
-
-            if (WebTransportHttp2Settings::isStandardSetting($id)) {
-                $standardOverrides[$id] = $value;
-            } else {
-                $this->localExtraSettings[$id] = $value;
-            }
-        }
-
-        if ($standardOverrides !== []) {
-            $baseSettings = self::withStandardSettingOverrides($baseSettings, $standardOverrides);
-        }
-
-        $this->localSettings = $baseSettings;
-        $this->peerSettings = new Settings(maxConcurrentStreams: self::UNLIMITED_CONCURRENT_STREAMS);
-        $this->parser = new FrameParser($this->localSettings->maxFrameSize);
+        };
+        $effectiveLocal = SettingsState::effectiveLocalSettings($baseSettings, $extraSettings, $extensionValidator);
+        $streamCreditThreshold = \max(1, \intdiv($effectiveLocal->initialWindowSize, 2));
+        $connectionCreditThreshold = \intdiv(self::DEFAULT_WINDOW, 2);
+        $this->core = new ConnectionCore(
+            $role,
+            $baseSettings,
+            $extraSettings,
+            $extensionValidator,
+            new FlowControlConfig(
+                localInitialWindowSize: $effectiveLocal->initialWindowSize,
+                peerInitialWindowSize: self::DEFAULT_WINDOW,
+                connectionSendWindow: self::DEFAULT_WINDOW,
+                connectionReceiveWindow: self::DEFAULT_WINDOW,
+                connectionCreditThreshold: $connectionCreditThreshold,
+                connectionCreditLowWatermark: $connectionCreditThreshold,
+                streamCreditThreshold: $streamCreditThreshold,
+                streamCreditLowWatermark: $streamCreditThreshold,
+            ),
+            new Settings(maxConcurrentStreams: self::UNLIMITED_CONCURRENT_STREAMS),
+            $this->maxContinuationFrames,
+        );
+        $this->settingsState = $this->core->settings;
+        $this->flow = $this->core->flow;
+        $this->streams = $this->core->streams;
+        $this->priorities = $this->core->priorities;
+        $this->parser = new FrameParser($effectiveLocal->maxFrameSize);
         $this->encoder = new HpackEncoder();
-        $this->decoder = new HpackDecoder($this->localSettings->headerTableSize);
+        $this->decoder = new HpackDecoder($effectiveLocal->headerTableSize);
 
         $this->stats = [
             'frames_sent' => 0,
@@ -319,46 +293,22 @@ final class Http2Connection
 
     public function localSettings(): Settings
     {
-        return $this->localSettings;
+        return $this->settingsState->local();
     }
 
     public function peerSettings(): Settings
     {
-        return $this->peerSettings;
+        return $this->settingsState->peer();
     }
 
     public function localSetting(int $id): int
     {
-        if (WebTransportHttp2Settings::isStandardSetting($id)) {
-            return match ($id) {
-                Settings::HEADER_TABLE_SIZE => $this->localSettings->headerTableSize,
-                Settings::ENABLE_PUSH => $this->localSettings->enablePush ? 1 : 0,
-                Settings::MAX_CONCURRENT_STREAMS => $this->localSettings->maxConcurrentStreams,
-                Settings::INITIAL_WINDOW_SIZE => $this->localSettings->initialWindowSize,
-                Settings::MAX_FRAME_SIZE => $this->localSettings->maxFrameSize,
-                Settings::MAX_HEADER_LIST_SIZE => $this->localSettings->maxHeaderListSize,
-                default => 0,
-            };
-        }
-
-        return $this->localExtraSettings[$id] ?? 0;
+        return $this->settingsState->localSetting($id);
     }
 
     public function peerSetting(int $id): int
     {
-        if (WebTransportHttp2Settings::isStandardSetting($id)) {
-            return match ($id) {
-                Settings::HEADER_TABLE_SIZE => $this->peerSettings->headerTableSize,
-                Settings::ENABLE_PUSH => $this->peerSettings->enablePush ? 1 : 0,
-                Settings::MAX_CONCURRENT_STREAMS => $this->peerSettings->maxConcurrentStreams,
-                Settings::INITIAL_WINDOW_SIZE => $this->peerSettings->initialWindowSize,
-                Settings::MAX_FRAME_SIZE => $this->peerSettings->maxFrameSize,
-                Settings::MAX_HEADER_LIST_SIZE => $this->peerSettings->maxHeaderListSize,
-                default => 0,
-            };
-        }
-
-        return $this->peerExtraSettings[$id] ?? 0;
+        return $this->settingsState->peerSetting($id);
     }
 
     /**
@@ -368,16 +318,12 @@ final class Http2Connection
      */
     public function ackedLocalExtraSettings(): array
     {
-        return $this->ackedLocalExtraSettings;
+        return $this->settingsState->ackedLocalExtraSettings();
     }
 
     public function ackedLocalSetting(int $id): int
     {
-        if (WebTransportHttp2Settings::isStandardSetting($id)) {
-            return $this->localSetting($id);
-        }
-
-        return $this->ackedLocalExtraSettings[$id] ?? 0;
+        return $this->settingsState->ackedLocalSetting($id);
     }
 
     /**
@@ -385,7 +331,7 @@ final class Http2Connection
      */
     public function localExtraSettings(): array
     {
-        return $this->localExtraSettings;
+        return $this->settingsState->localExtraSettings();
     }
 
     /**
@@ -393,7 +339,12 @@ final class Http2Connection
      */
     public function peerExtraSettings(): array
     {
-        return $this->peerExtraSettings;
+        return $this->settingsState->peerExtraSettings();
+    }
+
+    public function flowControl(): FlowControl
+    {
+        return $this->flow;
     }
 
     /**
@@ -412,32 +363,8 @@ final class Http2Connection
             throw new InvalidArgumentException('SETTINGS update must contain at least one entry');
         }
 
-        $standardOverrides = [];
-
-        foreach ($entries as $id => $value) {
-            if ($id < 0 || $id > 0xFFFF) {
-                throw new InvalidArgumentException('SETTINGS identifier must be in range 0..65535');
-            }
-
-            WebTransportHttp2Settings::validateValue($id, $value);
-
-            if (WebTransportHttp2Settings::isStandardSetting($id)) {
-                $standardOverrides[$id] = $value;
-            }
-        }
-
-        if ($standardOverrides !== []) {
-            $this->localSettings = self::withStandardSettingOverrides($this->localSettings, $standardOverrides);
-        }
-
-        foreach ($entries as $id => $value) {
-            if (!WebTransportHttp2Settings::isStandardSetting($id)) {
-                $this->localExtraSettings[$id] = $value;
-            }
-        }
-
-        $this->pendingLocalExtraSnapshots[] = $this->localExtraSettings;
-        $this->queueFrame(self::encodeSettingsFrame($entries));
+        $frame = $this->settingsState->updateLocal($entries);
+        $this->queueFrame($frame);
         $this->stats['settings_sent']++;
         $this->flush();
     }
@@ -473,22 +400,24 @@ final class Http2Connection
      */
     public function priorities(): array
     {
-        return $this->priorities;
+        return $this->priorities->all();
     }
 
     public function streamSendWindow(int $streamId): ?int
     {
-        return $this->streams[$streamId]->sendWindow ?? null;
+        return $this->streams->get($streamId)?->sendWindow;
     }
 
     public function streamReceiveWindow(int $streamId): ?int
     {
-        return $this->streams[$streamId]->receiveWindow ?? null;
+        return $this->streams->get($streamId)?->receiveWindow;
     }
 
     public function hasStream(int $streamId): bool
     {
-        return isset($this->streams[$streamId]) && !$this->streams[$streamId]->reset;
+        $stream = $this->streams->get($streamId);
+
+        return $stream !== null && !$stream->reset;
     }
 
     /**
@@ -501,24 +430,16 @@ final class Http2Connection
             return;
         }
 
-        $unacked = $this->unackedReceiveBytes[$streamId] ?? 0;
+        $release = $this->flow->releaseStreamCredit($streamId, $bytes);
 
-        if ($unacked <= 0) {
+        if ($release <= 0) {
             return;
         }
 
-        $release = \min($bytes, $unacked);
-
-        if ($release === $unacked) {
-            unset($this->unackedReceiveBytes[$streamId]);
-        } else {
-            $this->unackedReceiveBytes[$streamId] = $unacked - $release;
-        }
-
         $this->addConnectionCredit($release);
-        $stream = $this->streams[$streamId] ?? null;
+        $stream = $this->streams->get($streamId);
 
-        if ($stream !== null && !$stream->reset && !$stream->endStreamReceived) {
+        if ($stream instanceof Http2StreamState && !$stream->reset && !$stream->endStreamReceived) {
             $this->addStreamCredit($stream, $release);
         }
 
@@ -539,16 +460,25 @@ final class Http2Connection
             throw new Http2TransportException(ErrorCode::REFUSED_STREAM, 'HTTP/2 connection received GOAWAY');
         }
 
-        if ($this->nextClientStreamId > Frame::MAX_STREAM_ID - 1) {
+        $next = $this->streams->peekNextLocalStreamId();
+
+        if ($next === null) {
             throw new Http2TransportException(ErrorCode::REFUSED_STREAM, 'HTTP/2 stream identifiers exhausted');
         }
 
-        if ($this->peerSettingsReceived && $this->activeLocalStreamCount() >= $this->peerSettings->maxConcurrentStreams) {
+        if (
+            $this->peerSettingsReceived
+            && $this->streams->activeLocalCount() >= $this->settingsState->peer()->maxConcurrentStreams
+        ) {
             throw new Http2TransportException(ErrorCode::REFUSED_STREAM, 'HTTP/2 peer stream concurrency limit reached');
         }
 
-        $streamId = $this->nextClientStreamId;
-        $this->nextClientStreamId += 2;
+        $streamId = $this->streams->allocateLocalStreamId();
+
+        if ($streamId === null) {
+            throw new Http2TransportException(ErrorCode::REFUSED_STREAM, 'HTTP/2 stream identifiers exhausted');
+        }
+
         $this->createStream($streamId, true);
 
         return $streamId;
@@ -559,9 +489,9 @@ final class Http2Connection
      */
     public function sendHeaders(int $streamId, array $headers, bool $endStream = false): void
     {
-        $stream = $this->streams[$streamId] ?? null;
+        $stream = $this->streams->get($streamId);
 
-        if ($stream === null) {
+        if (!$stream instanceof Http2StreamState) {
             throw new Http2TransportException(ErrorCode::PROTOCOL_ERROR, 'HEADERS for unknown HTTP/2 stream');
         }
 
@@ -578,11 +508,11 @@ final class Http2Connection
 
             $normalizedName = \strtolower($header[0]);
 
-            if (!HeaderValidator::isValidName($normalizedName)) {
+            if (!SharedHeaderValidator::isValidName($normalizedName)) {
                 throw new InvalidArgumentException('Invalid HTTP/2 header name');
             }
 
-            if (!HeaderValidator::isValidValue($header[1])) {
+            if (!SharedHeaderValidator::isValidValue($header[1])) {
                 throw new InvalidArgumentException('Invalid HTTP/2 header value');
             }
 
@@ -590,7 +520,7 @@ final class Http2Connection
         }
 
         $block = $this->encoder->encode($normalized);
-        $maxFrameSize = $this->peerSettings->maxFrameSize;
+        $maxFrameSize = $this->settingsState->peer()->maxFrameSize;
         $blockLength = \strlen($block);
         $endStreamFlag = $endStream ? Flags::END_STREAM : 0;
 
@@ -617,10 +547,10 @@ final class Http2Connection
             }
         }
 
-        $stream->headersSent = true;
+        $stream->markHeadersSent();
 
         if ($endStream) {
-            $stream->endStreamSent = true;
+            $stream->markLocalEnd();
             $stream->finQueued = false;
         }
 
@@ -630,9 +560,9 @@ final class Http2Connection
 
     public function sendData(int $streamId, string $data, bool $endStream = false): void
     {
-        $stream = $this->streams[$streamId] ?? null;
+        $stream = $this->streams->get($streamId);
 
-        if ($stream === null) {
+        if (!$stream instanceof Http2StreamState) {
             throw new Http2TransportException(ErrorCode::PROTOCOL_ERROR, 'DATA for unknown HTTP/2 stream');
         }
 
@@ -658,9 +588,9 @@ final class Http2Connection
 
     public function resetStream(int $streamId, int $errorCode): void
     {
-        $stream = $this->streams[$streamId] ?? null;
+        $stream = $this->streams->get($streamId);
 
-        if ($stream === null) {
+        if (!$stream instanceof Http2StreamState) {
             throw new Http2TransportException(ErrorCode::PROTOCOL_ERROR, 'RST_STREAM for unknown HTTP/2 stream');
         }
 
@@ -668,11 +598,10 @@ final class Http2Connection
             return;
         }
 
-        $stream->reset = true;
-        $stream->endStreamSent = true;
-        $stream->endStreamReceived = true;
+        $stream->markReset();
         $stream->sendBuffer = '';
         $stream->finQueued = false;
+        $this->flow->discardStreamCredit($stream);
         $this->queueResetFrame($streamId, $errorCode);
         $this->notifyReset($streamId, $errorCode);
         $this->removeStream($streamId);
@@ -685,20 +614,7 @@ final class Http2Connection
         int $weight = 16,
         bool $exclusive = false,
     ): void {
-        if ($streamId < 1 || $streamId > Frame::MAX_STREAM_ID) {
-            throw new InvalidArgumentException('PRIORITY stream ID must be in range 1..2147483647');
-        }
-
-        if ($streamDependency < 0 || $streamDependency > Frame::MAX_STREAM_ID || $streamDependency === $streamId) {
-            throw new InvalidArgumentException('Invalid PRIORITY stream dependency');
-        }
-
-        if ($weight < 1 || $weight > 256) {
-            throw new InvalidArgumentException('PRIORITY weight must be in range 1..256');
-        }
-
-        $dependency = $streamDependency | ($exclusive ? 0x80000000 : 0);
-        $payload = \pack('NC', $dependency, $weight - 1);
+        $payload = FrameValidator::encodePriorityPayload($streamId, $streamDependency, $weight, $exclusive);
         $this->queueFrame(new Frame(FrameType::PRIORITY->value, 0, $streamId, $payload));
         $this->stats['priority_frames_sent']++;
         $this->flush();
@@ -781,62 +697,9 @@ final class Http2Connection
             $this->stats['bytes_sent'] += \strlen(ConnectionPreface::BYTES);
         }
 
-        $entries = self::settingsEntries($this->localSettings);
-
-        foreach ($this->localExtraSettings as $id => $value) {
-            $entries[$id] = $value;
-        }
-
-        $this->pendingLocalExtraSnapshots[] = $this->localExtraSettings;
-        $this->queueFrame(self::encodeSettingsFrame($entries));
+        $this->queueFrame($this->settingsState->initialLocalFrame());
         $this->stats['settings_sent']++;
         $this->flush();
-    }
-
-    /**
-     * @return array<int, int>
-     */
-    private static function settingsEntries(Settings $settings): array
-    {
-        return [
-            Settings::HEADER_TABLE_SIZE => $settings->headerTableSize,
-            Settings::ENABLE_PUSH => $settings->enablePush ? 1 : 0,
-            Settings::MAX_CONCURRENT_STREAMS => $settings->maxConcurrentStreams,
-            Settings::INITIAL_WINDOW_SIZE => $settings->initialWindowSize,
-            Settings::MAX_FRAME_SIZE => $settings->maxFrameSize,
-            Settings::MAX_HEADER_LIST_SIZE => $settings->maxHeaderListSize,
-        ];
-    }
-
-    /**
-     * @param array<int, int> $entries
-     */
-    private static function encodeSettingsFrame(array $entries): Frame
-    {
-        $payload = '';
-
-        foreach ($entries as $id => $value) {
-            $payload .= \pack('nN', $id, $value);
-        }
-
-        return Frame::settings($payload);
-    }
-
-    /**
-     * @param array<int, int> $overrides
-     */
-    private static function withStandardSettingOverrides(Settings $settings, array $overrides): Settings
-    {
-        return new Settings(
-            headerTableSize: $overrides[Settings::HEADER_TABLE_SIZE] ?? $settings->headerTableSize,
-            enablePush: isset($overrides[Settings::ENABLE_PUSH])
-                ? $overrides[Settings::ENABLE_PUSH] === 1
-                : $settings->enablePush,
-            maxConcurrentStreams: $overrides[Settings::MAX_CONCURRENT_STREAMS] ?? $settings->maxConcurrentStreams,
-            initialWindowSize: $overrides[Settings::INITIAL_WINDOW_SIZE] ?? $settings->initialWindowSize,
-            maxFrameSize: $overrides[Settings::MAX_FRAME_SIZE] ?? $settings->maxFrameSize,
-            maxHeaderListSize: $overrides[Settings::MAX_HEADER_LIST_SIZE] ?? $settings->maxHeaderListSize,
-        );
     }
 
     private function flush(): bool
@@ -905,6 +768,8 @@ final class Http2Connection
             $this->failConnection(ErrorCode::COMPRESSION_ERROR, $error->getMessage());
         } catch (ProtocolException $error) {
             $this->failConnection(ErrorCode::PROTOCOL_ERROR, $error->getMessage());
+        } catch (ConnectionError $error) {
+            $this->failConnection($error->errorCode, $error->getMessage());
         } catch (Http2TransportException $error) {
             $this->failConnection($error->errorCode, $error->getMessage());
         }
@@ -912,8 +777,10 @@ final class Http2Connection
 
     private function processFrame(Frame $frame): void
     {
-        if ($this->pendingHeadersStreamId !== null) {
-            if ($frame->type !== FrameType::CONTINUATION->value || $frame->streamId !== $this->pendingHeadersStreamId) {
+        $pendingHeadersStreamId = $this->core->headers->pendingStreamId();
+
+        if ($pendingHeadersStreamId !== null) {
+            if ($frame->type !== FrameType::CONTINUATION->value || $frame->streamId !== $pendingHeadersStreamId) {
                 throw new Http2TransportException(ErrorCode::PROTOCOL_ERROR, 'Expected CONTINUATION frame');
             }
 
@@ -954,126 +821,27 @@ final class Http2Connection
 
     private function handleSettings(Frame $frame): void
     {
-        if ($frame->streamId !== 0) {
-            throw new Http2TransportException(ErrorCode::PROTOCOL_ERROR, 'SETTINGS frame must be on stream 0');
+        try {
+            $update = $this->settingsState->applyPeerFrame($frame);
+        } catch (ConnectionError $error) {
+            throw new Http2TransportException($error->errorCode, $error->getMessage());
         }
 
-        if (($frame->flags & Flags::ACK) !== 0) {
-            if ($frame->payload !== '') {
-                throw new Http2TransportException(ErrorCode::FRAME_SIZE_ERROR, 'SETTINGS ACK must have empty payload');
-            }
-
+        if ($update->acknowledged) {
             $this->stats['settings_ack_received']++;
             $this->settingsAcked = true;
-
-            if ($this->pendingLocalExtraSnapshots !== []) {
-                $this->ackedLocalExtraSettings = \array_shift($this->pendingLocalExtraSnapshots);
-            }
 
             return;
         }
 
-        if (\strlen($frame->payload) % 6 !== 0) {
-            throw new Http2TransportException(ErrorCode::FRAME_SIZE_ERROR, 'SETTINGS payload length must be a multiple of 6');
-        }
-
         try {
-            $decodedSettings = Settings::fromFrame($frame);
-        } catch (ProtocolException $error) {
-            if (\str_contains($error->getMessage(), 'INITIAL_WINDOW_SIZE exceeds')) {
-                throw new Http2TransportException(ErrorCode::FLOW_CONTROL_ERROR, $error->getMessage());
-            }
-
-            throw $error;
+            $this->flow->applyPeerInitialWindowSize($update->next->initialWindowSize, $this->streams->all());
+        } catch (ConnectionError $error) {
+            throw new Http2TransportException($error->errorCode, $error->getMessage());
         }
 
-        $present = [];
-        $payloadLength = \strlen($frame->payload);
-
-        for ($offset = 0; $offset < $payloadLength; $offset += 6) {
-            $entry = \unpack('nid', $frame->payload, $offset);
-
-            if ($entry === false) {
-                throw new Http2TransportException(ErrorCode::FRAME_SIZE_ERROR, 'Unable to decode SETTINGS entry');
-            }
-
-            $present[$entry['id']] = true;
-        }
-
-        $newPeerExtraSettings = $this->peerExtraSettings;
-
-        for ($offset = 0; $offset < $payloadLength; $offset += 6) {
-            $entry = \unpack('nid/Nvalue', $frame->payload, $offset);
-
-            if ($entry === false) {
-                throw new Http2TransportException(ErrorCode::FRAME_SIZE_ERROR, 'Unable to decode SETTINGS entry');
-            }
-
-            $id = $entry['id'];
-            $value = $entry['value'];
-
-            if (WebTransportHttp2Settings::isStandardSetting($id)) {
-                continue;
-            }
-
-            if ($id === WebTransportHttp2Settings::ENABLE_CONNECT_PROTOCOL && $value > 1) {
-                throw new Http2TransportException(
-                    ErrorCode::PROTOCOL_ERROR,
-                    'SETTINGS_ENABLE_CONNECT_PROTOCOL must be 0 or 1',
-                );
-            }
-
-            if ($id === WebTransportHttp2Settings::WT_ENABLED && $value > 1) {
-                throw new Http2TransportException(
-                    ErrorCode::PROTOCOL_ERROR,
-                    'SETTINGS_WT_ENABLED must be 0 or 1',
-                );
-            }
-
-            $newPeerExtraSettings[$id] = $value;
-        }
-
-        $oldSettings = $this->peerSettings;
-        $newSettings = new Settings(
-            headerTableSize: isset($present[Settings::HEADER_TABLE_SIZE])
-                ? $decodedSettings->headerTableSize
-                : $oldSettings->headerTableSize,
-            enablePush: isset($present[Settings::ENABLE_PUSH])
-                ? $decodedSettings->enablePush
-                : $oldSettings->enablePush,
-            maxConcurrentStreams: isset($present[Settings::MAX_CONCURRENT_STREAMS])
-                ? $decodedSettings->maxConcurrentStreams
-                : $oldSettings->maxConcurrentStreams,
-            initialWindowSize: isset($present[Settings::INITIAL_WINDOW_SIZE])
-                ? $decodedSettings->initialWindowSize
-                : $oldSettings->initialWindowSize,
-            maxFrameSize: isset($present[Settings::MAX_FRAME_SIZE])
-                ? $decodedSettings->maxFrameSize
-                : $oldSettings->maxFrameSize,
-            maxHeaderListSize: isset($present[Settings::MAX_HEADER_LIST_SIZE])
-                ? $decodedSettings->maxHeaderListSize
-                : $oldSettings->maxHeaderListSize,
-        );
-
-        $delta = $newSettings->initialWindowSize - $oldSettings->initialWindowSize;
-
-        foreach ($this->streams as $stream) {
-            if ($delta === 0) {
-                break;
-            }
-
-            $stream->sendWindow += $delta;
-
-            if ($stream->sendWindow > self::MAX_WINDOW) {
-                throw new Http2TransportException(ErrorCode::FLOW_CONTROL_ERROR, 'Stream send window overflow');
-            }
-        }
-
-        $this->peerSettings = $newSettings;
-        $this->peerExtraSettings = $newPeerExtraSettings;
-
-        if ($this->encoder->getMaxTableSize() !== $newSettings->headerTableSize) {
-            $this->encoder->setMaxTableSize($newSettings->headerTableSize);
+        if ($this->encoder->getMaxTableSize() !== $update->next->headerTableSize) {
+            $this->encoder->setMaxTableSize($update->next->headerTableSize);
         }
 
         $this->stats['settings_received']++;
@@ -1085,18 +853,14 @@ final class Http2Connection
 
     private function handlePing(Frame $frame): void
     {
-        if ($frame->streamId !== 0) {
-            throw new Http2TransportException(ErrorCode::PROTOCOL_ERROR, 'PING frame must be on stream 0');
+        try {
+            $ping = FrameValidator::decodePing($frame);
+        } catch (ConnectionError $error) {
+            throw new Http2TransportException($error->errorCode, $error->getMessage());
         }
-
-        if (\strlen($frame->payload) !== Ping::PAYLOAD_SIZE) {
-            throw new Http2TransportException(ErrorCode::FRAME_SIZE_ERROR, 'PING payload must be exactly 8 bytes');
-        }
-
-        $ping = Ping::decode($frame);
 
         if (!$ping['ack']) {
-            $this->queueFrame(Ping::encode($ping['opaqueData'], true));
+            $this->queueFrame(Frame::ping($ping['opaqueData'], true));
             $this->flush();
         }
     }
@@ -1107,29 +871,15 @@ final class Http2Connection
             throw new Http2TransportException(ErrorCode::PROTOCOL_ERROR, 'PRIORITY frame must not be on stream 0');
         }
 
-        if (\strlen($payload) !== 5) {
-            $this->failStream($streamId, ErrorCode::FRAME_SIZE_ERROR);
+        try {
+            $priority = FrameValidator::decodePriorityPayload($payload, $streamId);
+        } catch (ConnectionError $error) {
+            $this->failStream($streamId, $error->errorCode);
 
             return;
         }
 
-        $unpacked = \unpack('Ndependency/Cweight', $payload);
-
-        if ($unpacked === false) {
-            $this->failStream($streamId, ErrorCode::PROTOCOL_ERROR);
-
-            return;
-        }
-
-        $dependency = $unpacked['dependency'] & Frame::MAX_STREAM_ID;
-
-        if ($dependency === $streamId) {
-            $this->failStream($streamId, ErrorCode::PROTOCOL_ERROR);
-
-            return;
-        }
-
-        $this->setPriority($streamId, $dependency, $unpacked['weight'] + 1);
+        $this->priorities->update($streamId, $priority['dependency'], $priority['weight']);
         $this->stats['priority_frames_received']++;
     }
 
@@ -1139,102 +889,57 @@ final class Http2Connection
             throw new Http2TransportException(ErrorCode::PROTOCOL_ERROR, 'HEADERS frame must not be on stream 0');
         }
 
-        $length = \strlen($payload);
-        $offset = 0;
-        $padding = 0;
+        $block = null;
+        $endStream = false;
+        $completed = $this->core->headers->startFlat(
+            $streamId,
+            $flags,
+            $payload,
+            $this->maxHeaderBytes,
+            $block,
+            $endStream,
+        );
+        $priority = $this->core->headers->lastPriority();
 
-        if (($flags & Flags::PADDED) !== 0) {
-            if ($length < 1) {
-                throw new Http2TransportException(ErrorCode::PROTOCOL_ERROR, 'Missing HEADERS padding length');
+        if ($priority !== null) {
+            if ($priority['dependency'] === $streamId) {
+                throw new Http2TransportException(ErrorCode::PROTOCOL_ERROR, 'Stream cannot depend on itself');
             }
 
-            $padding = \ord($payload[0]);
-            $offset = 1;
+            $this->priorities->update($streamId, $priority['dependency'], $priority['weight']);
         }
 
-        if (($flags & Flags::PRIORITY) !== 0) {
-            if ($length - $offset < 5) {
-                throw new Http2TransportException(ErrorCode::PROTOCOL_ERROR, 'Truncated HEADERS priority fields');
-            }
-
-            $unpacked = \unpack('Ndependency/Cweight', \substr($payload, $offset, 5));
-            $offset += 5;
-
-            if ($unpacked !== false) {
-                $dependency = $unpacked['dependency'] & Frame::MAX_STREAM_ID;
-
-                if ($dependency === $streamId) {
-                    throw new Http2TransportException(ErrorCode::PROTOCOL_ERROR, 'Stream cannot depend on itself');
-                }
-
-                $this->setPriority($streamId, $dependency, $unpacked['weight'] + 1);
-            }
-        }
-
-        if ($padding > $length - $offset) {
-            throw new Http2TransportException(ErrorCode::PROTOCOL_ERROR, 'Invalid HEADERS padding');
-        }
-
-        $fragment = $padding > 0
-            ? \substr($payload, $offset, $length - $offset - $padding)
-            : \substr($payload, $offset);
-
-        if (\strlen($fragment) > $this->maxHeaderBytes) {
-            throw new Http2TransportException(ErrorCode::ENHANCE_YOUR_CALM, 'Header block is too large');
-        }
-
-        $endStream = ($flags & Flags::END_STREAM) !== 0;
         $this->stats['header_frames_received']++;
 
-        if (($flags & Flags::END_HEADERS) !== 0) {
-            $this->finishHeaders($streamId, $fragment, $endStream);
-
-            return;
+        if ($completed) {
+            $this->finishHeaders($streamId, $block ?? '', $endStream);
         }
-
-        $this->pendingHeadersStreamId = $streamId;
-        $this->pendingHeadersBlock = $fragment;
-        $this->pendingHeadersEndStream = $endStream;
-        $this->pendingContinuationFrames = 0;
     }
 
     private function handleContinuation(int $flags, string $payload): void
     {
-        if ($this->pendingHeadersStreamId === null) {
+        $pendingStreamId = $this->core->headers->pendingStreamId();
+
+        if ($pendingStreamId === null) {
             throw new Http2TransportException(ErrorCode::PROTOCOL_ERROR, 'Unexpected CONTINUATION frame');
         }
 
-        $this->pendingContinuationFrames++;
         $this->stats['continuation_frames_received']++;
+        $block = $this->core->headers->appendFrame(
+            new Frame(FrameType::CONTINUATION->value, $flags, $pendingStreamId, $payload),
+            $this->maxHeaderBytes,
+        );
 
-        if ($this->pendingContinuationFrames > $this->maxContinuationFrames) {
-            throw new Http2TransportException(ErrorCode::ENHANCE_YOUR_CALM, 'Too many CONTINUATION frames');
-        }
-
-        if (\strlen($this->pendingHeadersBlock) + \strlen($payload) > $this->maxHeaderBytes) {
-            throw new Http2TransportException(ErrorCode::ENHANCE_YOUR_CALM, 'Header block is too large');
-        }
-
-        $this->pendingHeadersBlock .= $payload;
-
-        if (($flags & Flags::END_HEADERS) === 0) {
+        if ($block === null) {
             return;
         }
 
-        $streamId = $this->pendingHeadersStreamId;
-        $block = $this->pendingHeadersBlock;
-        $endStream = $this->pendingHeadersEndStream;
-        $this->pendingHeadersStreamId = null;
-        $this->pendingHeadersBlock = '';
-        $this->pendingHeadersEndStream = false;
-        $this->pendingContinuationFrames = 0;
-        $this->finishHeaders($streamId, $block, $endStream);
+        $this->finishHeaders($block->streamId, $block->block, $block->endStream);
     }
 
     private function finishHeaders(int $streamId, string $block, bool $endStream): void
     {
-        $this->inspectHeaderBlock($block);
-
+        HpackBlockScanner::validate($block, $this->maxHeaderCount);
         $decoded = $this->decoder->decode($block);
 
         if (
@@ -1244,12 +949,12 @@ final class Http2Connection
             throw new Http2TransportException(ErrorCode::ENHANCE_YOUR_CALM, 'Decoded header list is too large');
         }
 
-        $stream = $this->streams[$streamId] ?? null;
+        $stream = $this->streams->get($streamId);
         $isNewStream = false;
 
         if ($stream === null) {
             if (!$this->isServer) {
-                if ($this->isPreviouslyOpenedStreamId($streamId)) {
+                if ($this->streams->isPreviouslyOpened($streamId)) {
                     $this->queueResetFrame($streamId, ErrorCode::STREAM_CLOSED);
 
                     return;
@@ -1258,13 +963,13 @@ final class Http2Connection
                 throw new Http2TransportException(ErrorCode::PROTOCOL_ERROR, 'HEADERS for unknown HTTP/2 stream');
             }
 
-            if (($streamId % 2) !== 1 || $streamId <= $this->lastClientStreamId) {
+            if (!$this->streams->isValidNewPeerStreamId($streamId)) {
                 throw new Http2TransportException(ErrorCode::PROTOCOL_ERROR, 'Invalid client stream identifier');
             }
 
-            $this->lastClientStreamId = $streamId;
+            $this->streams->markPeerStreamId($streamId);
 
-            if ($this->activePeerStreamCount() >= $this->localSettings->maxConcurrentStreams) {
+            if ($this->streams->activePeerCount() >= $this->settingsState->local()->maxConcurrentStreams) {
                 $this->queueResetFrame($streamId, ErrorCode::REFUSED_STREAM);
 
                 return;
@@ -1284,10 +989,22 @@ final class Http2Connection
             }
         }
 
-        $isTrailers = $stream->headersReceived;
-        $isRequest = $this->isServer && !$stream->localInitiated;
-        $isResponse = !$this->isServer && $stream->localInitiated;
-        $validationError = $this->validateHeaderList($decoded, $isRequest, $isResponse, $isTrailers);
+        $streamState = $stream instanceof Http2StreamState ? $stream : null;
+
+        if ($streamState === null) {
+            throw new Http2TransportException(ErrorCode::PROTOCOL_ERROR, 'Invalid HTTP/2 stream state');
+        }
+
+        $isTrailers = $streamState->headersReceived;
+        $isRequest = $this->isServer && !$streamState->localInitiated;
+        $isResponse = !$this->isServer && $streamState->localInitiated;
+        $validationError = SharedHeaderValidator::validateHeaderList(
+            $decoded,
+            $isRequest,
+            $isResponse,
+            $isTrailers,
+            $this->core->role->allowsExtendedConnect(),
+        );
 
         if ($validationError !== null) {
             $this->failStream($streamId, ErrorCode::PROTOCOL_ERROR);
@@ -1319,10 +1036,10 @@ final class Http2Connection
             }
         }
 
-        $stream->headersReceived = true;
+        $streamState->markHeadersReceived();
 
         if ($endStream) {
-            $stream->endStreamReceived = true;
+            $streamState->markRemoteEnd();
         }
 
         if ($this->headersListener !== null) {
@@ -1332,312 +1049,42 @@ final class Http2Connection
         $this->maybeCleanupStream($streamId);
     }
 
-    /**
-     * Lightweight HPACK block scanner that counts header fields before the
-     * decoder allocates header arrays. This bounds indexed-reference
-     * amplification and rejects truncated representations early.
-     */
-    private function inspectHeaderBlock(string $block): void
-    {
-        $length = \strlen($block);
-        $offset = 0;
-        $fieldCount = 0;
-
-        while ($offset < $length) {
-            $byte = \ord($block[$offset]);
-
-            if (($byte & 0x80) !== 0) {
-                $this->readHpackInteger($block, $offset, 7);
-                $fieldCount++;
-            } elseif (($byte & 0x40) !== 0) {
-                $nameIndex = $this->readHpackInteger($block, $offset, 6);
-
-                if ($nameIndex === 0) {
-                    $this->skipHpackString($block, $offset);
-                }
-
-                $this->skipHpackString($block, $offset);
-                $fieldCount++;
-            } elseif (($byte & 0x20) !== 0) {
-                $this->readHpackInteger($block, $offset, 5);
-            } else {
-                $nameIndex = $this->readHpackInteger($block, $offset, 4);
-
-                if ($nameIndex === 0) {
-                    $this->skipHpackString($block, $offset);
-                }
-
-                $this->skipHpackString($block, $offset);
-                $fieldCount++;
-            }
-
-            if ($fieldCount > $this->maxHeaderCount) {
-                throw new Http2TransportException(ErrorCode::ENHANCE_YOUR_CALM, 'Header list exceeds maximum header count');
-            }
-        }
-    }
-
-    private function readHpackInteger(string $block, int &$offset, int $prefixBits): int
-    {
-        $length = \strlen($block);
-
-        if ($offset < 0 || $offset >= $length) {
-            throw new CompressionException('Unexpected end of HPACK data while decoding integer');
-        }
-
-        $max = (1 << $prefixBits) - 1;
-        $value = \ord($block[$offset++]) & $max;
-
-        if ($value < $max) {
-            return $value;
-        }
-
-        $shift = 0;
-
-        while (true) {
-            if ($offset >= $length) {
-                throw new CompressionException('Unexpected end of HPACK data while decoding integer');
-            }
-
-            if ($shift > 56) {
-                throw new CompressionException('HPACK integer overflow');
-            }
-
-            $byte = \ord($block[$offset++]);
-            $chunk = $byte & 0x7F;
-            $increment = $chunk << $shift;
-
-            if ($increment > PHP_INT_MAX - $value) {
-                throw new CompressionException('HPACK integer overflow');
-            }
-
-            $value += $increment;
-
-            if (($byte & 0x80) === 0) {
-                return $value;
-            }
-
-            $shift += 7;
-        }
-    }
-
-    private function skipHpackString(string $block, int &$offset): void
-    {
-        $length = \strlen($block);
-
-        if ($offset >= $length) {
-            throw new CompressionException('Unexpected end of HPACK data while decoding string');
-        }
-
-        $byte = \ord($block[$offset]);
-        $low = $byte & 0x7F;
-
-        if ($low !== 0x7F) {
-            $stringLength = $low;
-            $offset++;
-        } else {
-            $stringLength = $this->readHpackInteger($block, $offset, 7);
-        }
-
-        if ($stringLength > $length - $offset) {
-            throw new CompressionException('HPACK string length exceeds remaining data');
-        }
-
-        $offset += $stringLength;
-    }
-
-    /**
-     * @param list<array<int, mixed>> $headers
-     */
-    private function validateHeaderList(array $headers, bool $isRequest, bool $isResponse, bool $isTrailers): ?string
-    {
-        $pseudo = [];
-        $seenRegular = false;
-        $hasHost = false;
-
-        foreach ($headers as $header) {
-            if (!isset($header[0], $header[1]) || !\is_string($header[0]) || !\is_string($header[1])) {
-                return 'Malformed header entry';
-            }
-
-            $name = $header[0];
-            $value = $header[1];
-
-            if (!HeaderValidator::isValidName($name)) {
-                return 'Invalid header name';
-            }
-
-            if (!HeaderValidator::isValidValue($value)) {
-                return 'Invalid header value';
-            }
-
-            if ($name[0] === ':') {
-                if ($seenRegular) {
-                    return 'Pseudo-header after regular header';
-                }
-
-                if (!\in_array($name, [':method', ':scheme', ':authority', ':path', ':status', ':protocol'], true)) {
-                    return 'Unknown pseudo-header';
-                }
-
-                if (isset($pseudo[$name])) {
-                    return 'Duplicate pseudo-header';
-                }
-
-                $pseudo[$name] = $value;
-
-                continue;
-            }
-
-            $seenRegular = true;
-
-            if (\in_array($name, ['connection', 'keep-alive', 'proxy-connection', 'transfer-encoding', 'upgrade'], true)) {
-                return 'Connection-specific header is forbidden';
-            }
-
-            if ($name === 'te' && \strtolower(\trim($value)) !== 'trailers') {
-                return 'TE header may only contain trailers';
-            }
-
-            if ($name === 'host') {
-                $hasHost = true;
-            }
-        }
-
-        if ($isTrailers) {
-            return $pseudo === [] ? null : 'Pseudo-header in trailing headers';
-        }
-
-        if ($isRequest) {
-            if (isset($pseudo[':status'])) {
-                return 'Response pseudo-header in request';
-            }
-
-            $method = $pseudo[':method'] ?? null;
-
-            if ($method === null || $method === '') {
-                return 'Missing :method pseudo-header';
-            }
-
-            if ($method === 'CONNECT') {
-                $authority = $pseudo[':authority'] ?? null;
-
-                if ($authority === null || $authority === '') {
-                    return 'Missing :authority pseudo-header for CONNECT';
-                }
-
-                if (isset($pseudo[':protocol'])) {
-                    if ($pseudo[':protocol'] === '') {
-                        return 'Empty :protocol pseudo-header';
-                    }
-
-                    $scheme = $pseudo[':scheme'] ?? null;
-                    $path = $pseudo[':path'] ?? null;
-
-                    if ($scheme !== 'http' && $scheme !== 'https') {
-                        return 'Missing or invalid :scheme pseudo-header for extended CONNECT';
-                    }
-
-                    if ($path === null || $path === '' || $path[0] !== '/') {
-                        return 'Missing or invalid :path pseudo-header for extended CONNECT';
-                    }
-                } elseif (isset($pseudo[':scheme']) || isset($pseudo[':path'])) {
-                    return 'CONNECT request must not include :scheme or :path without :protocol';
-                }
-            } else {
-                if (isset($pseudo[':protocol'])) {
-                    return 'Unexpected :protocol pseudo-header';
-                }
-
-                $scheme = $pseudo[':scheme'] ?? null;
-                $path = $pseudo[':path'] ?? null;
-
-                if ($scheme !== 'http' && $scheme !== 'https') {
-                    return 'Missing or invalid :scheme pseudo-header';
-                }
-
-                if ($path === null || $path === '') {
-                    return 'Missing :path pseudo-header';
-                }
-
-                if (!isset($pseudo[':authority']) && !$hasHost) {
-                    return 'Missing :authority pseudo-header';
-                }
-            }
-
-            return null;
-        }
-
-        if ($isResponse) {
-            if (
-                isset($pseudo[':method'])
-                || isset($pseudo[':scheme'])
-                || isset($pseudo[':authority'])
-                || isset($pseudo[':path'])
-                || isset($pseudo[':protocol'])
-            ) {
-                return 'Request pseudo-header in response';
-            }
-
-            $status = $pseudo[':status'] ?? null;
-
-            if ($status === null || \preg_match('/^[1-5][0-9]{2}$/', $status) !== 1) {
-                return 'Missing or invalid :status pseudo-header';
-            }
-
-            if ($status === '101') {
-                return 'HTTP/2 forbids 101 Switching Protocols status';
-            }
-
-            return null;
-        }
-
-        return null;
-    }
-
     private function handleData(int $flags, int $streamId, string $payload): void
     {
         if ($streamId === 0) {
             throw new Http2TransportException(ErrorCode::PROTOCOL_ERROR, 'DATA frame must not be on stream 0');
         }
 
-        $length = \strlen($payload);
-        $offset = 0;
-        $padding = 0;
+        $flowLength = \strlen($payload);
 
-        if (($flags & Flags::PADDED) !== 0) {
-            if ($length < 1) {
-                throw new Http2TransportException(ErrorCode::PROTOCOL_ERROR, 'Missing DATA padding length');
-            }
-
-            $padding = \ord($payload[0]);
-            $offset = 1;
+        try {
+            $data = FrameValidator::extractDataPayload($flags, $payload);
+        } catch (ConnectionError $error) {
+            throw new Http2TransportException($error->errorCode, $error->getMessage());
         }
 
-        if ($padding > $length - $offset) {
-            throw new Http2TransportException(ErrorCode::PROTOCOL_ERROR, 'Invalid DATA padding');
+        try {
+            $this->flow->receiveConnection($flowLength);
+        } catch (ConnectionError $error) {
+            throw new Http2TransportException($error->errorCode, $error->getMessage());
         }
 
-        $data = $padding > 0
-            ? \substr($payload, $offset, $length - $offset - $padding)
-            : \substr($payload, $offset);
-        $flowLength = $length;
-
-        if ($flowLength > $this->connectionReceiveWindow) {
-            throw new Http2TransportException(ErrorCode::FLOW_CONTROL_ERROR, 'Connection receive window exceeded');
-        }
-
-        $this->connectionReceiveWindow -= $flowLength;
-        $stream = $this->streams[$streamId] ?? null;
+        $stream = $this->streams->get($streamId);
 
         if ($stream === null) {
             $this->addConnectionCredit($flowLength);
 
-            if ($this->isPreviouslyOpenedStreamId($streamId)) {
+            if ($this->streams->isPreviouslyOpened($streamId)) {
                 $this->queueResetFrame($streamId, ErrorCode::STREAM_CLOSED);
             } else {
                 throw new Http2TransportException(ErrorCode::PROTOCOL_ERROR, 'DATA frame on idle HTTP/2 stream');
             }
+
+            return;
+        }
+
+        if (!$stream instanceof Http2StreamState) {
+            $this->addConnectionCredit($flowLength);
 
             return;
         }
@@ -1666,14 +1113,13 @@ final class Http2Connection
             return;
         }
 
-        if ($flowLength > $stream->receiveWindow) {
+        if (!$this->flow->receiveStream($stream, $flowLength)) {
             $this->addConnectionCredit($flowLength);
             $this->sendStreamResetFrame($streamId, ErrorCode::FLOW_CONTROL_ERROR);
 
             return;
         }
 
-        $stream->receiveWindow -= $flowLength;
         $dataBytes = \strlen($data);
         $paddingBytes = $flowLength - $dataBytes;
 
@@ -1686,8 +1132,8 @@ final class Http2Connection
         }
 
         if ($endStream) {
-            $stream->endStreamReceived = true;
-            $stream->pendingReceiveCredit = 0;
+            $stream->markRemoteEnd();
+            $this->flow->discardStreamCredit($stream);
         }
 
         $consumedBytes = $dataBytes;
@@ -1703,9 +1149,9 @@ final class Http2Connection
         }
 
         if ($dataBytes > 0) {
-            $activeStream = $this->streams[$streamId] ?? null;
+            $activeStream = $this->streams->get($streamId);
 
-            if ($activeStream === null || $activeStream->reset) {
+            if (!$activeStream instanceof Http2StreamState || $activeStream->reset) {
                 $this->addConnectionCredit($dataBytes);
             } else {
                 if ($consumedBytes > 0) {
@@ -1719,7 +1165,7 @@ final class Http2Connection
                 $remaining = $dataBytes - $consumedBytes;
 
                 if ($remaining > 0) {
-                    $this->unackedReceiveBytes[$streamId] = ($this->unackedReceiveBytes[$streamId] ?? 0) + $remaining;
+                    $this->flow->withholdStreamCredit($streamId, $remaining);
                 }
             }
         }
@@ -1729,48 +1175,42 @@ final class Http2Connection
 
     private function handleRstStream(Frame $frame): void
     {
-        $streamId = $frame->streamId;
-
-        if ($streamId === 0) {
-            throw new Http2TransportException(ErrorCode::PROTOCOL_ERROR, 'RST_STREAM stream ID must not be zero');
+        try {
+            $errorCode = FrameValidator::decodeRstStream($frame);
+        } catch (ConnectionError $error) {
+            throw new Http2TransportException($error->errorCode, $error->getMessage());
         }
 
-        if (\strlen($frame->payload) !== 4) {
-            throw new Http2TransportException(ErrorCode::FRAME_SIZE_ERROR, 'RST_STREAM payload must be exactly 4 bytes');
-        }
-
-        $stream = $this->streams[$streamId] ?? null;
+        $stream = $this->streams->get($frame->streamId);
 
         if ($stream === null) {
-            if ($this->isPreviouslyOpenedStreamId($streamId)) {
+            if ($this->streams->isPreviouslyOpened($frame->streamId)) {
                 return;
             }
 
             throw new Http2TransportException(ErrorCode::PROTOCOL_ERROR, 'RST_STREAM on idle HTTP/2 stream');
         }
 
-        $errorCode = RstStream::decode($frame);
+        if ($stream instanceof Http2StreamState) {
+            $stream->markReset();
+            $stream->sendBuffer = '';
+            $stream->finQueued = false;
+            $this->flow->discardStreamCredit($stream);
+        }
+
         $this->stats['rst_streams_received']++;
-        $stream->reset = true;
-        $stream->endStreamSent = true;
-        $stream->endStreamReceived = true;
-        $stream->sendBuffer = '';
-        $stream->finQueued = false;
-        $this->notifyReset($streamId, $errorCode);
-        $this->removeStream($streamId);
+        $this->notifyReset($frame->streamId, $errorCode);
+        $this->removeStream($frame->streamId);
     }
 
     private function handleGoAway(Frame $frame): void
     {
-        if ($frame->streamId !== 0) {
-            throw new Http2TransportException(ErrorCode::PROTOCOL_ERROR, 'GOAWAY frame must be on stream 0');
+        try {
+            $goAway = FrameValidator::decodeGoAway($frame);
+        } catch (ConnectionError $error) {
+            throw new Http2TransportException($error->errorCode, $error->getMessage());
         }
 
-        if (\strlen($frame->payload) < 8) {
-            throw new Http2TransportException(ErrorCode::FRAME_SIZE_ERROR, 'GOAWAY payload must be at least 8 bytes');
-        }
-
-        $goAway = GoAway::decode($frame);
         $this->receivedGoAway = $goAway;
         $this->stats['go_away_received']++;
 
@@ -1778,15 +1218,18 @@ final class Http2Connection
             ($this->goAwayListener)($goAway['lastStreamId'], $goAway['errorCode'], $goAway['debugData']);
         }
 
-        $streams = $this->streams;
+        $streams = $this->streams->all();
 
         foreach ($streams as $stream) {
+            if (!$stream instanceof Http2StreamState) {
+                continue;
+            }
+
             if ($stream->localInitiated && $stream->id > $goAway['lastStreamId'] && !$stream->reset) {
-                $stream->reset = true;
-                $stream->endStreamSent = true;
-                $stream->endStreamReceived = true;
+                $stream->markReset();
                 $stream->sendBuffer = '';
                 $stream->finQueued = false;
+                $this->flow->discardStreamCredit($stream);
                 $this->notifyReset($stream->id, ErrorCode::REFUSED_STREAM->value);
                 $this->removeStream($stream->id);
             }
@@ -1797,25 +1240,25 @@ final class Http2Connection
     {
         $streamId = $frame->streamId;
 
-        if (\strlen($frame->payload) !== 4) {
-            throw new Http2TransportException(ErrorCode::FRAME_SIZE_ERROR, 'WINDOW_UPDATE payload must be exactly 4 bytes');
-        }
-
         try {
-            $decoded = WindowUpdate::decode($frame);
-        } catch (ProtocolException $error) {
-            if ($streamId === 0) {
-                throw new Http2TransportException(ErrorCode::PROTOCOL_ERROR, $error->getMessage());
+            $increment = FrameValidator::decodeWindowUpdateIncrement($streamId, $frame->payload);
+        } catch (ConnectionError $error) {
+            if ($error->errorCode === ErrorCode::FRAME_SIZE_ERROR) {
+                throw new Http2TransportException($error->errorCode, $error->getMessage());
             }
 
-            $stream = $this->streams[$streamId] ?? null;
+            if ($streamId === 0) {
+                throw new Http2TransportException($error->errorCode, $error->getMessage());
+            }
+
+            $stream = $this->streams->get($streamId);
 
             if ($stream === null) {
-                if ($this->isPreviouslyOpenedStreamId($streamId)) {
+                if ($this->streams->isPreviouslyOpened($streamId)) {
                     return;
                 }
 
-                throw new Http2TransportException(ErrorCode::PROTOCOL_ERROR, $error->getMessage());
+                throw new Http2TransportException($error->errorCode, $error->getMessage());
             }
 
             if ($stream->reset) {
@@ -1827,14 +1270,11 @@ final class Http2Connection
             return;
         }
 
-        $increment = $decoded['increment'];
-
         if ($streamId === 0) {
-            if ($this->connectionSendWindow + $increment > self::MAX_WINDOW) {
+            if (!$this->flow->tryAddConnectionSendWindow($increment)) {
                 throw new Http2TransportException(ErrorCode::FLOW_CONTROL_ERROR, 'Connection send window overflow');
             }
 
-            $this->connectionSendWindow += $increment;
             $this->stats['window_updates_received']++;
             $this->flushData();
             $this->flush();
@@ -1842,10 +1282,10 @@ final class Http2Connection
             return;
         }
 
-        $stream = $this->streams[$streamId] ?? null;
+        $stream = $this->streams->get($streamId);
 
         if ($stream === null) {
-            if ($this->isPreviouslyOpenedStreamId($streamId)) {
+            if ($this->streams->isPreviouslyOpened($streamId)) {
                 return;
             }
 
@@ -1858,13 +1298,12 @@ final class Http2Connection
             return;
         }
 
-        if ($stream->sendWindow + $increment > self::MAX_WINDOW) {
+        if (!$this->flow->tryAddStreamSendWindow($stream, $increment)) {
             $this->sendStreamResetFrame($streamId, ErrorCode::FLOW_CONTROL_ERROR);
 
             return;
         }
 
-        $stream->sendWindow += $increment;
         $this->flushData();
         $this->flush();
     }
@@ -1875,16 +1314,16 @@ final class Http2Connection
             return;
         }
 
-        $this->connectionPendingReceiveCredit += $bytes;
-        $threshold = \intdiv(self::DEFAULT_WINDOW, 2);
+        try {
+            $increment = $this->flow->creditConnection($bytes);
+        } catch (ConnectionError $error) {
+            throw new Http2TransportException($error->errorCode, $error->getMessage());
+        }
 
-        if ($this->connectionPendingReceiveCredit < $threshold && $this->connectionReceiveWindow > $threshold) {
+        if ($increment === null) {
             return;
         }
 
-        $increment = $this->connectionPendingReceiveCredit;
-        $this->connectionPendingReceiveCredit = 0;
-        $this->connectionReceiveWindow += $increment;
         $this->queueFrame(WindowUpdate::encode(0, $increment));
         $this->stats['window_updates_sent']++;
     }
@@ -1895,16 +1334,18 @@ final class Http2Connection
             return;
         }
 
-        $stream->pendingReceiveCredit += $bytes;
-        $threshold = \max(1, \intdiv($this->localSettings->initialWindowSize, 2));
+        try {
+            $increment = $this->flow->creditStream($stream, $bytes);
+        } catch (ConnectionError $error) {
+            $this->sendStreamResetFrame($stream->id, $error->errorCode);
 
-        if ($stream->pendingReceiveCredit < $threshold && $stream->receiveWindow > $threshold) {
             return;
         }
 
-        $increment = $stream->pendingReceiveCredit;
-        $stream->pendingReceiveCredit = 0;
-        $stream->receiveWindow += $increment;
+        if ($increment === null) {
+            return;
+        }
+
         $this->queueFrame(WindowUpdate::encode($stream->id, $increment));
         $this->stats['window_updates_sent']++;
     }
@@ -1915,11 +1356,13 @@ final class Http2Connection
             return;
         }
 
-        $streams = $this->streams;
+        $streams = $this->streams->all();
         \ksort($streams);
 
         foreach ($streams as $stream) {
-            $this->flushStreamData($stream);
+            if ($stream instanceof Http2StreamState) {
+                $this->flushStreamData($stream);
+            }
         }
     }
 
@@ -1931,9 +1374,7 @@ final class Http2Connection
 
         while (!$stream->endStreamSent && $stream->sendBuffer !== '') {
             $available = \min(
-                $this->peerSettings->maxFrameSize,
-                $this->connectionSendWindow,
-                $stream->sendWindow,
+                $this->flow->availableSend($stream, $this->settingsState->peer()->maxFrameSize),
                 \strlen($stream->sendBuffer),
             );
 
@@ -1944,15 +1385,14 @@ final class Http2Connection
             $chunk = \substr($stream->sendBuffer, 0, $available);
             $stream->sendBuffer = \substr($stream->sendBuffer, $available);
             $endStream = $stream->sendBuffer === '' && $stream->finQueued;
+            $this->flow->consumeSend($stream, $available);
             $this->queueFrame(Frame::data($stream->id, $chunk, $endStream));
             $this->stats['data_frames_sent']++;
             $this->stats['data_payload_bytes_sent'] += $available;
-            $this->connectionSendWindow -= $available;
-            $stream->sendWindow -= $available;
 
             if ($endStream) {
                 $stream->finQueued = false;
-                $stream->endStreamSent = true;
+                $stream->markLocalEnd();
             }
         }
 
@@ -1960,7 +1400,7 @@ final class Http2Connection
             $this->queueFrame(Frame::data($stream->id, '', true));
             $this->stats['data_frames_sent']++;
             $stream->finQueued = false;
-            $stream->endStreamSent = true;
+            $stream->markLocalEnd();
         }
 
         if ($stream->endStreamReceived && $stream->sendBuffer === '') {
@@ -1972,61 +1412,13 @@ final class Http2Connection
     {
         $stream = new Http2StreamState(
             $streamId,
-            $this->peerSettings->initialWindowSize,
-            $this->localSettings->initialWindowSize,
+            $this->settingsState->peer()->initialWindowSize,
+            $this->settingsState->local()->initialWindowSize,
             $localInitiated,
         );
-        $this->streams[$streamId] = $stream;
+        $this->streams->add($stream);
 
         return $stream;
-    }
-
-    private function activeLocalStreamCount(): int
-    {
-        $count = 0;
-
-        foreach ($this->streams as $stream) {
-            if ($stream->localInitiated) {
-                $count++;
-            }
-        }
-
-        return $count;
-    }
-
-    private function activePeerStreamCount(): int
-    {
-        $count = 0;
-
-        foreach ($this->streams as $stream) {
-            if (!$stream->localInitiated) {
-                $count++;
-            }
-        }
-
-        return $count;
-    }
-
-    private function isPreviouslyOpenedStreamId(int $streamId): bool
-    {
-        if ($this->isServer) {
-            return ($streamId % 2) === 1 && $streamId <= $this->lastClientStreamId;
-        }
-
-        return ($streamId % 2) === 1 && $streamId < $this->nextClientStreamId;
-    }
-
-    private function setPriority(int $streamId, int $dependency, int $weight): void
-    {
-        if (!isset($this->priorities[$streamId]) && \count($this->priorities) >= self::MAX_PRIORITY_ENTRIES) {
-            $oldest = \array_key_first($this->priorities);
-            unset($this->priorities[$oldest]);
-        }
-
-        $this->priorities[$streamId] = [
-            'dependency' => $dependency,
-            'weight' => $weight,
-        ];
     }
 
     private function queueResetFrame(int $streamId, ErrorCode|int $errorCode): void
@@ -2044,7 +1436,7 @@ final class Http2Connection
 
     private function failStream(int $streamId, ErrorCode $errorCode): void
     {
-        if (!isset($this->streams[$streamId])) {
+        if (!$this->streams->has($streamId)) {
             $this->queueResetFrame($streamId, $errorCode);
 
             return;
@@ -2055,17 +1447,16 @@ final class Http2Connection
 
     private function sendStreamResetFrame(int $streamId, ErrorCode $errorCode): void
     {
-        $stream = $this->streams[$streamId] ?? null;
+        $stream = $this->streams->get($streamId);
 
-        if ($stream === null || $stream->reset) {
+        if (!$stream instanceof Http2StreamState || $stream->reset) {
             return;
         }
 
-        $stream->reset = true;
-        $stream->endStreamSent = true;
-        $stream->endStreamReceived = true;
+        $stream->markReset();
         $stream->sendBuffer = '';
         $stream->finQueued = false;
+        $this->flow->discardStreamCredit($stream);
         $this->queueResetFrame($streamId, $errorCode);
         $this->notifyReset($streamId, $errorCode->value);
         $this->removeStream($streamId);
@@ -2073,15 +1464,22 @@ final class Http2Connection
 
     private function removeStream(int $streamId): void
     {
-        if (!isset($this->streams[$streamId])) {
+        $stream = $this->streams->get($streamId);
+
+        if ($stream === null) {
             return;
         }
 
-        unset($this->streams[$streamId], $this->priorities[$streamId]);
+        $this->streams->removeId($streamId);
+        $this->priorities->remove($streamId);
 
-        if (isset($this->unackedReceiveBytes[$streamId])) {
-            $bytes = $this->unackedReceiveBytes[$streamId];
-            unset($this->unackedReceiveBytes[$streamId]);
+        if ($stream instanceof Http2StreamState) {
+            $this->flow->discardStreamCredit($stream);
+        }
+
+        $bytes = $this->flow->clearStreamCredit($streamId);
+
+        if ($bytes > 0) {
             $this->addConnectionCredit($bytes);
         }
 
@@ -2092,9 +1490,9 @@ final class Http2Connection
 
     private function maybeCleanupStream(int $streamId): void
     {
-        $stream = $this->streams[$streamId] ?? null;
+        $stream = $this->streams->get($streamId);
 
-        if ($stream === null) {
+        if (!$stream instanceof Http2StreamState) {
             return;
         }
 
@@ -2113,7 +1511,7 @@ final class Http2Connection
 
     private function lastPeerStreamId(): int
     {
-        return $this->isServer ? $this->lastClientStreamId : 0;
+        return $this->isServer ? $this->streams->getLastPeerStreamId() : 0;
     }
 
     private function shouldFinalizeClose(): bool
@@ -2131,9 +1529,7 @@ final class Http2Connection
         $this->failureCode = $code;
         $this->failureMessage = $message;
         $this->closing = true;
-        $this->pendingHeadersStreamId = null;
-        $this->pendingHeadersBlock = '';
-        $this->pendingHeadersEndStream = false;
+        $this->core->headers->reset();
 
         if (!$this->goAwaySent) {
             $this->queueFrame(GoAway::encode($this->lastPeerStreamId(), $code, $message));
@@ -2167,13 +1563,10 @@ final class Http2Connection
         $this->closed = true;
         $this->closing = false;
         $this->outbound = '';
-        $this->streams = [];
-        $this->priorities = [];
-        $this->unackedReceiveBytes = [];
-        $this->pendingHeadersStreamId = null;
-        $this->pendingHeadersBlock = '';
-        $this->pendingHeadersEndStream = false;
-        $this->pendingContinuationFrames = 0;
+        $this->streams->clear();
+        $this->priorities->clear();
+        $this->flow->clearWithheldStreamCredits();
+        $this->core->headers->reset();
         $this->transport->close();
         $this->notifyClosed();
     }

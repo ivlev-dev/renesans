@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Renesans\Quic\WebTransport\Http2;
 
 use InvalidArgumentException;
+use Renesans\Http2\Connection\SettingsState;
 
 /**
  * HTTP/2 SETTINGS identifiers and error codes used by WebTransport over
@@ -50,7 +51,7 @@ final class WebTransportHttp2Settings
 
     public static function isStandardSetting(int $id): bool
     {
-        return $id >= 1 && $id <= 6;
+        return SettingsState::isStandardSetting($id);
     }
 
     public static function validateValue(int $id, int $value): void

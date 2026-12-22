@@ -127,7 +127,8 @@ foreach ($result->warnings() as $warning) { /* ... */ }
 
 `OpenApiHandler` принимает `Document`, `OpenApi` или `OpenApiGenerator`, отвечает `200` с
 `Content-Type: application/json; charset=utf-8`, поддерживает `GET`/`HEAD`, на остальные методы —
-`405` с `Allow: GET, HEAD`. `SwaggerUiHandler` отдаёт HTML с CDN Swagger UI и экранирует заголовок
+`405` с `Allow: GET, HEAD`. `SwaggerUiHandler` отдаёт HTML с CDN Swagger UI, зафиксированным на
+`swagger-ui-dist@5.36.0` с SRI (`integrity` + `crossorigin="anonymous"`) и экранирует заголовок
 и URL спецификации.
 
 ## Ограничения
@@ -153,7 +154,8 @@ docker compose exec -T php ./vendor/bin/phpstan analyse --memory-limit=1G packag
 
 - `OpenApiRequestValidator` принимает `Document`/`OpenApi`/`OpenApiGenerator`/массив/JSON-строку/
   путь к JSON-файлу (`fromArray()`, `fromJsonFile()`, `fromGenerator()`, `fromRouter()`),
-  кеширует распарсенный документ (`compiledCacheDirectory`). Сопоставляет path+method по
+  кеширует распарсенный документ (`compiledCacheDirectory`: JSON-файл `openapi-<sha1>.json`,
+  каталог `0700`, файл `0600`, без исполнения PHP-кода; переиспользуется, пока исходник не изменился). Сопоставляет path+method по
   `{param}`-шаблонам (статические пути приоритетнее, `HEAD` → `GET`), разрешает `$ref`
   (`#/components/...`), проверяет path/query/header/cookie-параметры (required, type/coercion,
   format, enum, min/max/length/pattern, массивы `form`/`simple`/`spaceDelimited`/`pipeDelimited`)

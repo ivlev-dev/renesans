@@ -95,14 +95,22 @@ $policy->isAllowed('https://hooks.example.com/hook'); // true
 $policy->isAllowed('http://169.254.169.254/latest/meta-data'); // false
 ```
 
-`allowed_hosts` действует даже при `allow_private=true`. DNS-проверка — только проверка перед
-запросом, не pinning IP: возможен DNS rebinding, поэтому дополнительно ограничивайте egress на
-сетевом уровне. Редиректы не преследуются: клиент должен иметь `followRedirects: false`,
-`maxRedirects: 0`, а любой `3xx` считается ошибкой доставки. Провайдер создаёт такой клиент сам.
+`allowed_hosts` действует даже при `allow_private=true`. Для защиты от DNS rebinding
+`WebhookDispatcher` оборачивает `HttpClient` в производный клиент с `followRedirects: false`,
+`maxRedirects: 0` и connection-time `addressFilter` (`WebhookAddressPolicyInterface::
+isAddressAllowed()`): хост резолвится один раз, каждый IP проверяется, TCP-connect идёт на
+проверенный литерал (IP pinning с сохранением `Host`/SNI). Произвольный PSR-18 клиент нужно
+пометить `SafeWebhookHttpClientInterface` (обязан не следовать редиректам и возвращать `3xx`) или
+явно разрешить небезопасный dev-флаг `allowUnsafeRedirectingClient: true`/конфиг
+`webhooks.allow_unsafe_redirecting_client = true`; иначе `InvalidArgumentException`. Любой `3xx`
+(и редирект внутри небезопасного клиента) считается ошибкой доставки и не преследуется;
+дополнительно ограничивайте egress на сетевом уровне.
 
 ## Подпись и проверка входящих
 
-`WebhookSigner` подписывает `"{timestamp}.{raw_body}"` через HMAC-SHA256:
+`WebhookSigner` подписывает каноническую строку `"{webhookId}.{timestamp}.{raw_body}"` через
+HMAC-SHA256 (заголовок `X-Webhook-Signature: v1=<hex>`), поэтому смена `X-Webhook-Id` делает
+подпись невалидной:
 
 ```php
 use Renesans\Webhooks\WebhookConsumerVerifier;
@@ -115,15 +123,26 @@ $headers = $signer->headers($secret, $webhookId, $rawBody, $timestamp);
 // Ротация секретов: принимаем старый и новый
 $signature = $signer->signature([$newSecret, $oldSecret], $webhookId, $rawBody, $timestamp);
 
-$verifier = new WebhookConsumerVerifier([$newSecret, $oldSecret], tolerance: 300);
+$replayStore = new Renesans\Webhooks\InMemoryWebhookReplayStore(); // общий Redis/SQL store для multi-worker
+$verifier = new WebhookConsumerVerifier(
+    [$newSecret, $oldSecret],
+    tolerance: 300,
+    replayStore: $replayStore, // опционально: WebhookReplayStoreInterface
+);
 $verifier->verify($rawBody, $headers);      // bool
 $verifier->verifyOrFail($rawBody, $headers); // InvalidWebhookSignatureException
 ```
 
 `verify()` использует `hash_equals`, проверяет числовой timestamp и окно
 `abs(now - ts) <= tolerance` (по умолчанию 300 секунд), поддерживает несколько `v1=` сигнатур
-через пробел. `WebhookConsumerVerifier` ищет заголовки регистронезависимо (включая PSR-7
-списки значений) и отклоняет отсутствующие/дублирующиеся заголовки.
+через пробел и при наличии `replayStore` отклоняет повторный `webhookId` в пределах окна
+(`WebhookReplayStoreInterface`; для multi-worker реализуйте общий backend, например Redis
+`SET NX EX`/уникальный индекс в БД). `WebhookConsumerVerifier` ищет заголовки `X-Webhook-Id`,
+`X-Webhook-Timestamp`, `X-Webhook-Signature` регистронезависимо (включая PSR-7 списки значений),
+отклоняет отсутствующие/дублирующиеся заголовки и проверяет совпадение `id` JSON-payload с
+`X-Webhook-Id`. Legacy-подпись без привязки ID (`"{timestamp}.{raw_body}"`) принимается только
+явной опцией `new WebhookSigner(allowLegacySignatures: true)` — для миграции; по умолчанию
+отклоняется.
 
 ## Доставка, повторы, DLQ и очередь
 
@@ -234,28 +253,34 @@ return [
 // config/app.php
 return [
     'providers' => [
-        \Renesans\Webhooks\WebhooksServiceProvider::class,
+        \Renesans\Bindings\Webhooks\WebhooksServiceProvider::class,
     ],
 ];
 ```
 
-Провайдер регистрирует `WebhookSigner`, `WebhookDeliveryPolicy`, `WebhookStoreInterface`,
+`WebhooksServiceProvider` живёт в `renesans/application-bindings` (namespace
+`Renesans\Bindings\Webhooks`). Провайдер регистрирует `WebhookSigner`, `WebhookDeliveryPolicy`,
+`WebhookStoreInterface`,
 `WebhookDeliveryStoreInterface`, `WebhookUrlPolicyInterface`, `WebhookDispatcher`,
 `WebhookEventBridge`, `WebhookDeliveryJobHandler`. Уже зарегистрированные в контейнере сервисы
 (включая `Psr\Http\Client\ClientInterface`/`HttpClient::class`) не перезаписываются.
 `endpoints` добавляются при `boot()` только если endpoint с таким `id` ещё отсутствует;
 относительные `path` считаются от `Application::basePath()`. Свой `HttpClient` создаётся с
 запретом редиректов, `maxResponseBytes` из политики и закрывается при `Application::shutdown()`.
-Ошибки конфигурации — `Renesans\Webhooks\Exception\WebhookException`.
+Ошибки конфигурации — `Renesans\Webhooks\Exception\WebhookException`. Для произвольного
+`http_client` без `SafeWebhookHttpClientInterface` требуется явный небезопасный dev-opt-in
+`allow_unsafe_redirecting_client` в секции `webhooks`.
 
 ## Ограничения
 
 - Ретраи синхронные (`dispatch`/`deliverJob` с `usleep`, либо одна попытка на `retryFailed`);
   фонового воркера и автоочистки DLQ нет.
 - Нет шифрования секретов/payload в JSON-хранилищах (только `0600`).
-- DNS-проверка SSRF не устраняет rebinding; нужен сетевой egress-контроль или свой клиент с
-  фиксацией IP.
-- Внешний PSR-18 клиент должен сам запрещать редиректы и задавать таймауты.
+- Для `HttpClient`/IP pinning закрывает TOCTOU DNS rebinding; при использовании
+  `SafeWebhookHttpClientInterface`/`allowUnsafeRedirectingClient` гарантии pinning и запрета
+  редиректов лежат на клиенте, поэтому дополнительно нужен сетевой egress-контроль.
+- Внешний PSR-18 клиент должен реализовывать `SafeWebhookHttpClientInterface` (не следовать
+  редиректам, возвращать `3xx`, задавать таймауты); иначе он отклоняется (кроме явного dev-флага).
 - JSON-хранилища подходят для умеренных объёмов; для нагрузки реализуйте интерфейсы поверх
   БД/Redis.
 

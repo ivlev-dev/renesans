@@ -93,8 +93,11 @@ $redisCache = new SimpleCache($redisStore);
 ```
 
 Ключи PSR-16 не должны содержать `{}()/\@:`; ключи PSR-6 — только `A-Za-z0-9_.`.
-`FileStore` пишет атомарно через временный файл + `rename()`. `RedisStore` требует корутину и
-сериализует значения через PHP `serialize()`.
+`FileStore` пишет атомарно через временный файл + `rename()`, каталоги `0700`, файлы `0600`;
+`FileStore`/`RedisStore` декодируют значения с явным allowlist классов (по умолчанию только
+скаляры/массивы). `RedisStore` требует корутину. `RedisClient` для удалённых хостов включает TLS с
+проверкой цепочки/имени по умолчанию, для loopback остаётся plaintext (явный `tls: false` — dev
+opt-out).
 
 ## Сервис-провайдер
 
@@ -104,7 +107,7 @@ $redisCache = new SimpleCache($redisStore);
 declare(strict_types=1);
 
 use Renesans\Application\Application;
-use Renesans\Cache\CacheServiceProvider;
+use Renesans\Bindings\Cache\CacheServiceProvider;
 use Renesans\Cache\SimpleCache;
 use Renesans\Config\Config;
 use Renesans\Config\Env;

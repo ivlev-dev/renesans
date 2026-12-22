@@ -144,7 +144,8 @@ docker compose exec -T php ./vendor/bin/phpstan analyse --memory-limit=1G packag
   `stopPropagation()` и трейтом `StoppableEventTrait`). `EventDispatcher` можно использовать как
   PSR-14 dispatcher/listener provider; события, реализующие только PSR
   `StoppableEventInterface`, также останавливают распространение.
-- `EventServiceProvider` регистрирует `EventDispatcher` и PSR-алиасы, читает секцию `events`:
+- `Renesans\Bindings\Events\EventServiceProvider` (из `renesans/application-bindings`) регистрирует
+  `EventDispatcher` и PSR-алиасы, читает секцию `events`:
   - `listeners`: `event => callable|string|[listener, priority]|list<...>` (замыкания, классы,
     сервисы, `Class::method`, wildcard `user.*`/`*`); слушатели регистрируются в `register()`,
     строковые сервисы резолвятся лениво;
@@ -160,9 +161,9 @@ docker compose exec -T php ./vendor/bin/phpstan analyse --memory-limit=1G packag
   диспетчер в `HttpServer` автоматически; ошибки слушателей изолируются.
 
 ```php
-use Renesans\Events\EventServiceProvider;
+use Renesans\Bindings\Events\EventServiceProvider;
 
-// config/app.php: 'providers' => [EventServiceProvider::class, ...]
+// config/app.php: 'providers' => [\Renesans\Bindings\Events\EventServiceProvider::class, ...]
 $app->register(new EventServiceProvider());
 $app->boot();
 $dispatcher = $app->get(\Psr\EventDispatcher\EventDispatcherInterface::class);

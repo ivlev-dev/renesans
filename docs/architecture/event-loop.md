@@ -30,7 +30,9 @@ flowchart TD
 - `onReadable()`/`onWritable()`/`onStream()` возвращают `StreamWatcher`; потоки переводятся в
   неблокирующий режим; повторная регистрация читателя без снятия — `LogicException`.
 - `onSignal()` использует `pcntl_async_signals(true)` и внутренний pipe; после отмены последнего
-  watcher'а восстанавливается `SIG_DFL`.
+  watcher'а восстанавливается `SIG_DFL`. `ext-pcntl` необязателен (`suggest`): без него сам цикл
+  и таймеры/потоки работают, а `onSignal()` бросает `EventLoopException` (`Signal handling requires
+  the pcntl extension`).
 - `run()` выходит, когда нет таймеров/watcher'ов/колбэков; `runOnce()` выполняет один тик;
   `stop()` прерывает цикл на следующем шаге. Ошибки колбэков уходят в `setErrorHandler()`, иначе
   пробрасываются из `run()`.
@@ -139,5 +141,7 @@ Loop::run();
 - `DI` — асинхронные фабрики, `getAsync()`, `withScope()` и авто-scope на корутину.
 - `Database`, `Redis`, `HTTP-клиент`, `DNS` — внутри корутины ожидают I/O, не блокируя цикл.
 - `HttpServer` и `TcpServer` — каждый handler соединения/HTTP/2-потока выполняется в корутине.
-- `HttpKernel`/`Runtime` — graceful shutdown и перезагрузка по сигналам через `onSignal()`.
+- `HttpKernel`/`Runtime` — graceful shutdown и перезагрузка по сигналам через `onSignal()`
+  (при отсутствии `ext-pcntl` `HttpKernel::run()` работает без обработчиков сигналов, а `Runtime`
+  требует `pcntl`/`posix`).
 - `DevServer` — супервизор опрашивает inotify-батчи с таймаутом, не блокируя обработку сигналов.

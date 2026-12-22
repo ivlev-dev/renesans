@@ -1,11 +1,14 @@
 # Очереди и планировщик
 
-Пакеты: [`renesans/queue`](../../packages/queue/README.md) и
-[`renesans/scheduler`](../../packages/scheduler/README.md).
+Пакеты: [`renesans/queue`](../../packages/queue/README.md),
+[`renesans/scheduler`](../../packages/scheduler/README.md) и
+[`renesans/application-bindings`](../../packages/application-bindings/README.md) (ServiceProvider'ы,
+`ConsoleKernel` и CLI-команды).
 
-Оба пакета поставляются с опциональными service provider'ами, консольными командами и
-graceful shutdown для фоновых процессов. Провайдеры ленивы: если вы не добавили их в
-`app.providers` и не запросили сервисы из контейнера, они не влияют на приложение.
+Доменные пакеты поставляют классы очередей/планировщика, а service provider'ы, `ConsoleKernel` и
+CLI-команды — `renesans/application-bindings`. Провайдеры ленивы: если вы не добавили их в
+`app.providers` и не запросили сервисы из контейнера, они не влияют на приложение. Graceful
+shutdown фоновых процессов работает при наличии `ext-pcntl` (опционально/`suggest`).
 
 ## Очереди: конфигурация и провайдер
 
@@ -61,14 +64,15 @@ declare(strict_types=1);
 // config/app.php
 return [
     'providers' => [
-        \Renesans\Logger\LoggerServiceProvider::class,
-        \Renesans\Orm\OrmServiceProvider::class,
-        \Renesans\Queue\QueueServiceProvider::class,
+        \Renesans\Bindings\Logger\LoggerServiceProvider::class,
+        \Renesans\Bindings\Orm\OrmServiceProvider::class,
+        \Renesans\Bindings\Queue\QueueServiceProvider::class,
     ],
 ];
 ```
 
-`QueueServiceProvider` регистрирует `HandlerRegistry(true)`, `JobHandlerResolverInterface`,
+`Renesans\Bindings\Queue\QueueServiceProvider` регистрирует `HandlerRegistry(true)`,
+`JobHandlerResolverInterface`,
 `WorkerOptions`, `QueueManager`, `Queue`, `Worker` и добавляет в `console.commands` команды
 `queue:work`, `queue:failed`, `queue:retry`, `queue:flush`. Таблицы очереди для database-драйвера
 создаются через `QueueSchema` (см. [`database.md`](database.md)).
@@ -108,7 +112,9 @@ php bin/console queue:flush
 ## Graceful shutdown воркеров
 
 `queue:work` устанавливает обработчики `SIGTERM`/`SIGINT` через `pcntl_signal` с
-`pcntl_async_signals(true)` и вызывает `Worker::requestStop()`. Воркер:
+`pcntl_async_signals(true)` (если доступен `ext-pcntl`; расширение опционально/`suggest`, без него
+сигналы не перехватываются, поэтому для production-демонов установите его) и вызывает
+`Worker::requestStop()`. Воркер:
 
 1. завершает текущую задачу (`ack` при успехе, `release` с backoff при повторе,
    `fail` в dead-letter после исчерпания попыток);
@@ -193,13 +199,13 @@ return [
 // config/app.php
 'providers' => [
     // ...
-    \Renesans\Scheduler\SchedulerServiceProvider::class,
+    \Renesans\Bindings\Scheduler\SchedulerServiceProvider::class,
 ],
 ```
 
 `tasks` может быть массивом или `Closure`/callable, возвращающим массив (фабрика получает
 `Application`). Задачи можно добавлять и программно через `$app->get(Scheduler::class)->add(...)`
-— существующий API планировщика не меняется. `SchedulerServiceProvider` регистрирует
+— существующий API планировщика не меняется. `Renesans\Bindings\Scheduler\SchedulerServiceProvider` регистрирует
 `Scheduler` с хранилищем `memory`/`redis`, таймзоной, логгером и добавляет команды
 `schedule:run`, `schedule:work`, `schedule:list`.
 
@@ -222,9 +228,10 @@ php bin/console schedule:work --no-immediate
 - `schedule:list` — таблица зарегистрированных задач: выражение, таймзона, следующий запуск
   (`nextRunForTask()`), `withoutOverlapping`, TTL блокировки.
 
-По `SIGTERM`/`SIGINT` демон завершает текущий тик (включая `Future`-задачи), освобождает
-`withoutOverlapping`-блокировки в `finally` и выходит с кодом `0`. Для нескольких экземпляров
-используйте `RedisSchedulerStore` — `claimRun()` и блокировки атомарны.
+По `SIGTERM`/`SIGINT` (при наличии `ext-pcntl`) демон завершает текущий тик (включая
+`Future`-задачи), освобождает `withoutOverlapping`-блокировки в `finally` и выходит с кодом `0`.
+Для нескольких экземпляров используйте `RedisSchedulerStore` — `claimRun()` и блокировки
+атомарны.
 
 ```ini
 # /etc/systemd/system/app-schedule.service

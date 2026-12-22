@@ -17,8 +17,18 @@ docker compose exec -T php ./vendor/bin/phpunit -c skeleton/phpunit.xml
 ```
 
 Интеграционные тесты Redis/БД используют сервисы `redis`, `postgres`, `mysql`, `mongo`, `qdrant`,
-`manticore` из `docker-compose.yml` (переменные `REDIS_HOST`, `REDIS_PORT`, `REDIS_DB` и т.п.);
-при недоступности внешних серверов соответствующие тесты пропускаются.
+`manticore` из `docker-compose.yml` (переменные `REDIS_HOST`, `REDIS_PORT`, `REDIS_DB` и т.п.).
+Единый контракт готовности — `Renesans\Testing\ServiceAvailability`
+(`requireRedis()`/`requireMongo()`/`requireQdrant()`/`requireManticore()`/`requireTcpService()`):
+
+- недоступный сервис по умолчанию даёт `markTestSkipped` с диагностикой endpoint'а;
+- `RENESANS_TEST_SKIP_SERVICES=1|all|<список>` принудительно пропускает сервисные тесты;
+- `RENESANS_TEST_REQUIRE_SERVICES=1|all|<список>` (или `allowSkip=false`) запрещает skip и валит
+  тест с понятной ошибкой; CI выставляет `RENESANS_TEST_REQUIRE_SERVICES=1`, `CI=true`,
+  `RENESANS_REQUIRE_EXTENSIONS=1`;
+- `RENESANS_REQUIRE_EXTENSIONS=1` (или `CI`) требует обязательные расширения окружения;
+- `PasswordHasher`/`PasswordAlgorithm::isAvailable()` probes Argon2i и пропускает соответствующие
+  тесты, если сборка PHP его не поддерживает; дефолт остаётся Argon2id.
 
 ## PHPStan
 
@@ -28,15 +38,18 @@ make analyse ARGS="packages/orm/src"
 docker compose exec -T php ./vendor/bin/phpstan analyse --memory-limit=1G packages/oauth2-server packages/oidc
 ```
 
-Уровень 8, baseline отсутствует; анализируются `src`, `packages` (без тестов пакетов),
-`skeleton/src`, корневые `tests` и `benchmarks/src`. Код должен соответствовать `strict_types=1`,
-PSR-12 и строгой типизации.
+Уровень 8, baseline отсутствует; анализируются `src`, `packages` (кроме `packages/*/tests`),
+`skeleton/src`, корневые `tests` и `benchmarks/src`. В CI PHPStan запускается с текущим
+исключением `packages/*/tests` (это технический долг: ~1485 ошибок в ~400 файлах тестов
+пакетов; исключение задокументировано в `phpstan.neon` и будет снято отдельным проходом после
+чистки тестов). Код должен соответствовать `strict_types=1`, PSR-12 и строгой типизации.
 
 Стиль проверяется PHP-CS-Fixer (конфигурация [`.php-cs-fixer.dist.php`](../../.php-cs-fixer.dist.php),
-`@PSR12`): `composer cs` — проверка всего репозитория, `composer cs:fix` (или `make cs-fix` в Docker) — автоисправление.
-Существующие пакеты пока содержат исторический долг форматирования, поэтому в CI под
-`php-cs-fixer --dry-run` включены чистые каталоги `skeleton/src` и `benchmarks/src`; новые
-изменения в пакетах также должны быть отформатированы по PSR-12.
+`@PSR12`): `composer cs` — проверка всего репозитория, `composer cs:fix` (или `make cs-fix` в Docker)
+— автоисправление. CI (`static-analysis`) запускает `php-cs-fixer fix --dry-run --diff` для всего
+проекта (а не только `skeleton/src`/`benchmarks/src`), а также проверяет drift API reference:
+после `php scripts/generate-api-reference.php` каталог `docs/reference/api` должен оставаться
+неизменённым (достаточно `git status --porcelain -- docs/reference/api`).
 
 ## Тестирование HTTP-обработчиков
 
@@ -75,22 +88,28 @@ $response = $dispatcher->handle($request);
 ## Пакет `renesans/testing`
 
 [`renesans/testing`](../../packages/testing/README.md) — dev-пакет с in-process клиентом и фейками
-без реальных сокетов, серверов и сети:
+без реальных сокетов, серверов и сети. Базовый пакет **не требует PHPUnit в runtime**; PHPUnit-
+хелперы (`ResponseAssertions`, `MailerTester`, `FakeMailer`, `FakeHttpClient`) вынесены в
+[`renesans/testing-phpunit`](../../packages/testing-phpunit/README.md) (namespace
+`Renesans\Testing\PhpUnit`), старые имена `Renesans\Testing\*` работают как BC-алиасы при
+установленном `testing-phpunit`:
 
 - `TestClient`/`HttpTestClient` (`fromHandler`, `fromRouter`, `fromApplication`) и `TestResponse` —
   запросы `get`/`post`/`put`/`patch`/`delete`/`json`/`postJson`, cookie jar, `withServerParam`,
   `withCsrf('/auth/csrf', 'X-CSRF-Token', true)`, `withAuth($kit)`/`loginAs()`, `RequestBuilder`;
 - `AuthTestKit`, `SessionTestHelper`, `UserFactory`, `TestUser` — готовый стек `SessionGuard`,
   `PasswordAuthenticator`, `RememberMeManager`, `Gate` и `AuthManager` на in-memory хранилищах;
-- `MailerTester`/`FakeMailer` — обёртка `Mailer` + `MemoryTransport` с assertions
-  `assertSentTo`/`assertSentCount`, извлечением ссылок `extractLinks()`/`link()` и токенов
-  `extractTokens()`/`token()` из писем;
-- `FakeHttpClient` — PSR-18 клиент с маршрутами `on()`, очередью `queue()`, журналом
-  `requests()`/`assertSent()` для OAuth2/OIDC, S3, webhook и исходящих запросов;
+- `MailerTester`/`FakeMailer` (из `testing-phpunit`) — обёртка `Mailer` + `MemoryTransport` с
+  assertions `assertSentTo`/`assertSentCount`, извлечением ссылок `extractLinks()`/`link()` и
+  токенов `extractTokens()`/`token()` из писем;
+- `FakeHttpClient` (из `testing-phpunit`) — PSR-18 клиент с маршрутами `on()`, очередью `queue()`,
+  журналом `requests()`/`assertSent()` для OAuth2/OIDC, S3, webhook и исходящих запросов;
 - `TestClock` — управляемое время (`set`/`advance`/`rewind`, `toClosure()`) для сессий, JWT, 2FA,
   rate limit и remember-me;
 - `JwtTestHelper` — `JwtManager` с `HmacKey` и `TestClock`: `token()`, `expiredToken()`, `decode()`;
-- `ResponseAssertions` — общие PHPUnit-проверки статуса, заголовков и JSON-тела ответа.
+- `ResponseAssertions` (из `testing-phpunit`) — общие PHPUnit-проверки статуса, заголовков и
+  JSON-тела ответа;
+- `ServiceAvailability` — единый readiness/skip-контракт интеграционных тестов (см. выше).
 
 ```php
 <?php
@@ -116,9 +135,11 @@ $response->json('status');  // 'ok'
 
 `TestClient` не выполняет редиректы и не парсит multipart автоматически (для upload используйте
 `RequestBuilder::withMultipart()`/`withFile()`), а `MailerTester` ищет ссылки/токены в
-`Message::$textBody`/`$htmlBody`. Пакет совместим с PHPUnit 12/13 и рассчитан на подключение через
-`composer require --dev renesans/testing:^0.1.0`. Для интеграционных тестов `skeleton` использует
-настоящий middleware pipeline из конфигурации и тесты `-c skeleton/phpunit.xml`.
+`Message::$textBody`/`$htmlBody`. Базовый `renesans/testing` подключается как
+`composer require --dev renesans/testing:^0.1.0`, PHPUnit-хелперы — отдельно
+`composer require --dev renesans/testing-phpunit:^0.1.0` (требует `phpunit/phpunit` `^12.0 || ^13.0`;
+совместимость с PHPUnit 12/13). Для интеграционных тестов `skeleton` использует настоящий
+middleware pipeline из конфигурации и тесты `-c skeleton/phpunit.xml`.
 
 ## Сквозной сценарий: HTTP → auth → письмо → проверка
 
@@ -205,14 +226,24 @@ php benchmarks/bin/check-thresholds.php --quick
 `.github/workflows/ci.yml` выполняет:
 
 - `composer-validate` — `composer validate --strict` для корня, `skeleton`, всех `packages/*/composer.json`
-  и `benchmarks/composer.json`, `composer audit --locked` (root и benchmarks) и `php -l` по `src`,
-  `packages`, `skeleton/src`, `skeleton/tests`, `tests` и `benchmarks`;
+  и `benchmarks/composer.json`, `php scripts/check-package-dependencies.php` (`deps:check`),
+  `composer audit --locked` (root и benchmarks) и `php -l` по `src`, `packages`, `skeleton/src`,
+  `skeleton/tests`, `tests` и `benchmarks`;
 - `tests` — PHPUnit корневого `phpunit.xml` с сервисами Postgres/MySQL/Mongo/Redis/Qdrant/Manticore
-  и покрытием PCOV (`coverage.xml` загружается артефактом), затем PHPUnit `-c skeleton/phpunit.xml`;
-- `static-analysis` — PHPStan level 8 и PHP-CS-Fixer (`--dry-run`) для `skeleton/src`/`benchmarks/src`;
+  (`CI=true`, `RENESANS_REQUIRE_EXTENSIONS=1`, `RENESANS_TEST_REQUIRE_SERVICES=1`) и покрытием PCOV
+  (`coverage.xml`), затем coverage-гейт
+  `php scripts/check-coverage.php --coverage=coverage.xml --min-total=20 --min-critical=10`
+  (критичные пакеты: `http`, `quic`, `jwt`, `auth`, `security` — минимум 10% строк каждый), затем
+  PHPUnit `-c skeleton/phpunit.xml`;
+- `static-analysis` — PHPStan level 8 (`phpstan.neon`, исключение `packages/*/tests`), проверка
+  drift API reference (`generate-api-reference.php` → `docs/reference/api` без изменений) и
+  PHP-CS-Fixer `fix --dry-run --diff` для всего проекта;
+- `docs` — `mkdocs build --strict --config-file docs/mkdocs.yml` (ошибки ссылок/навигации валят job);
 - `thresholds-check` — на каждый push/PR: сборка основного и benchmark-образов, подъём сервисов,
-  quick-прогоны всех групп бенчмарков и проверка `check-thresholds.php --quick` по свежим отчётам;
-  отчёты сохраняются артефактом `benchmark-reports` (в git `benchmarks/results/` не хранится).
+  quick-прогоны всех групп (`run-http2.php --quick`, `run-http-features.php --quick`,
+  `run-http-client.php --h2c --quick`, `run-servers.php --quick`, `run-all.php --quick`,
+  `run-packages.php --quick`) и проверка `check-thresholds.php --quick` по свежим отчётам; отчёты
+  сохраняются артефактом `benchmark-reports` (в git `benchmarks/results/` не хранится).
 
 ## Фабрики сущностей и сиды в тестах
 

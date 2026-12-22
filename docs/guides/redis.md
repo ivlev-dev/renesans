@@ -157,7 +157,9 @@ docker compose exec -T php ./vendor/bin/phpstan analyse --memory-limit=1G packag
 - **TLS:** схемы `redis://`, `rediss://`, `unix://`, `redis+unix://`; `RedisOptions::fromDsn()`/
   `fromArray()`. Опции `tls`, `tlsCaFile`, `tlsCert`, `tlsKey`, `tlsPassphrase`, `tlsPeerName`,
   `tlsVerifyPeer` (по умолчанию `true`), `tlsVerifyPeerName` (`true`), `tlsMinVersion` (`'1.2'`,
-  также `'1.3'`). Неблокирующий TLS handshake через event loop/таймаут, проверка CA/имени/SNI;
+  также `'1.3'`). По умолчанию TLS включён для удалённых хостов и выключен для loopback
+  (`localhost`/`127.0.0.0/8`/`::1`/Unix-сокета); явный `tls: false` — документированный dev
+  opt-out. Неблокирующий TLS handshake через event loop/таймаут, проверка CA/имени/SNI;
   для Unix-сокета с TLS требуется явный `tlsPeerName`.
 - **Аутентификация/ACL:** `AUTH password`, `AUTH username password` (Redis 6+), алиас `auth`
   (строка, `[user, pass]`, map) в опциях/DSN; `NOAUTH`/`WRONGPASS` на `HELLO 3` завершают

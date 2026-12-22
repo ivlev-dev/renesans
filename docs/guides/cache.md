@@ -76,7 +76,7 @@ int|DateInterval|null $ttl = null)` выполняет single-flight: парал
 
 ```php
 use Renesans\Application\Application;
-use Renesans\Cache\CacheServiceProvider;
+use Renesans\Bindings\Cache\CacheServiceProvider;
 use Renesans\Cache\SimpleCache;
 use Renesans\Config\Config;
 use Renesans\Config\Env;
@@ -160,6 +160,13 @@ docker compose exec -T php ./vendor/bin/phpstan analyse --memory-limit=1G packag
   конкурентные вызовы одного ключа в процессе/воркере (ожидание через корутины), ошибка
   пробрасывается ожидающим, рекурсивный вызов — `LogicException`. Работает в пределах одного
   процесса, не межворкерно.
+- **Смежные файловые кэши:** `ConfigCache` (`renesans/config`) пишет PHP-файл кэша атомарно с
+  правами каталога `0700`/файла `0600`, проверяет свежесть `config/*.php` **и** `.env`/`.env.local`
+  (изменение окружения инвалидирует кэш), запрещает объекты/замыкания/ресурсы и декодирует payload
+  с `allowed_classes=false` без объектов; `ReflectionCache` (`renesans/reflection`) использует
+  `unserialize(..., ['allowed_classes' => false])`, никогда не исполняет кэш как PHP, пишет
+  `0700`/`0600` и проверяет владельца/права; `OpenApiRequestValidator` кэширует документ в
+  JSON-файл (`openapi-<sha1>.json`, `0700`/`0600`) без исполнения PHP-кода.
 - **HTTP response cache:** `ResponseCacheMiddleware` принимает `ResponseCacheStoreInterface`.
   `MemoryResponseCacheStore` — O(1) LRU (двусвязный список + map, `Vary`-бакеты, TTL,
   `expiredCount`/`evictionCount`), `RedisResponseCacheStore` — общий кеш для нескольких воркеров

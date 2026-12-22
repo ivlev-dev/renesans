@@ -4,6 +4,7 @@
 [`renesans/di`](../../packages/di/README.md),
 [`renesans/application`](../../packages/application/README.md),
 [`renesans/console`](../../packages/console/README.md),
+[`renesans/application-bindings`](../../packages/application-bindings/README.md),
 [`renesans/logger`](../../packages/logger/README.md).
 
 ## Конфигурация и окружение
@@ -185,7 +186,7 @@ declare(strict_types=1);
 use Psr\Log\LoggerInterface;
 use Renesans\Application\Application;
 use Renesans\Config\Config;
-use Renesans\Logger\LoggerServiceProvider;
+use Renesans\Bindings\Logger\LoggerServiceProvider;
 
 $app = new Application(__DIR__, new Config([
     'logging' => [
@@ -209,7 +210,9 @@ $logger->info('Пользователь {user} вошёл', ['user' => 'иван
 ## Консоль
 
 Команда наследует `AbstractCommand`, описывает аргументы/опции в `configure()` и возвращает код
-выхода из `execute()`. `ConsoleKernel` подключает команды из секции `console.commands`.
+выхода из `execute()`. `Renesans\Bindings\Console\ConsoleKernel` (из `renesans/application-bindings`) подключает команды
+из секции `console.commands`; провайдеры и команды вынесены из доменных пакетов в
+`renesans/application-bindings` (`Renesans\Bindings\<Domain>\...`).
 
 ```php
 <?php
@@ -219,7 +222,7 @@ declare(strict_types=1);
 use Renesans\Application\Application;
 use Renesans\Config\Config;
 use Renesans\Console\AbstractCommand;
-use Renesans\Console\ConsoleKernel;
+use Renesans\Bindings\Console\ConsoleKernel;
 use Renesans\Console\Input;
 use Renesans\Console\InputArgument;
 use Renesans\Console\InputDefinition;
@@ -266,5 +269,8 @@ exit((new ConsoleKernel($app))->run());
 
 Встроенные команды: `list`, `help`. Глобальные опции: `--help`, `--quiet`, `--verbose`,
 `--no-interaction`, `--ansi`, `--no-ansi`. Коды возврата: `0` успех, `2` неизвестная команда или
-невалидный ввод, `1` исключение команды. Подробнее — в
-[`packages/console/README.md`](../../packages/console/README.md).
+невалидный ввод, `1` исключение команды. `Application`/`Console` не требуют `ext-pcntl`, а
+`ConfigCache` пишет кэш `0700`/`0600` и инвалидируется при изменении `config/*.php` или
+`.env`/`.env.local`; `LineFormatter` экранирует CR/LF и управляющие символы. Подробнее — в
+[`packages/console/README.md`](../../packages/console/README.md) и
+[`packages/application-bindings/README.md`](../../packages/application-bindings/README.md).

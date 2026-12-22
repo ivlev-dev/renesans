@@ -3,7 +3,10 @@
 Пакеты: [`renesans/webauthn`](../../packages/webauthn/README.md),
 [`renesans/two-factor`](../../packages/two-factor/README.md),
 [`renesans/auth`](../../packages/auth/README.md),
-[`renesans/auth-storage`](../../packages/auth-storage/README.md).
+[`renesans/auth-passkeys`](../../packages/auth-passkeys/README.md),
+[`renesans/auth-audit`](../../packages/auth-audit/README.md),
+[`renesans/auth-storage-webauthn`](../../packages/auth-storage-webauthn/README.md),
+[`renesans/auth-storage-two-factor`](../../packages/auth-storage-two-factor/README.md).
 
 ## WebAuthn: регистрация
 
@@ -115,11 +118,21 @@ flowchart TD
 - `TwoFactorStoreInterface` — активный секрет, pending-секрет, pending recovery-хеши, флаг enabled;
 - `RecoveryCodeStoreInterface` — хеши recovery-кодов (`PasswordHasher`), атомарный `consume`;
 - `TimeStepStoreInterface` — резервация шага TOTP для replay-защиты (монотонный `lastUsed`);
-- реализации: `InMemory*`, `Redis*`, `Database*` (SQLite/PostgreSQL/MySQL через `AuthSchema`).
+- реализации: `InMemory*`, `Redis*`, `Database*` из `auth-storage-two-factor` (SQLite/PostgreSQL/
+  MySQL через `AuthSchema`). Активный и pending TOTP-секреты шифруются at rest через `SecretCipher`
+  (callbacks `encrypt($plaintext, $aad)`/`decrypt($ciphertext, $aad)`, AAD = `userId` + поле) в
+  `DatabaseTwoFactorStore` и `RedisTwoFactorStore`; без callbacks операции с секретами fail-closed
+  (`TwoFactorException`), plaintext/base64 не пишутся. Старые base64-секреты не читаются —
+  пере-enrollment/миграция; в `skeleton` callbacks построены на `Encrypter` из `APP_KEY` (≥32
+  символов, без ключа 2FA fail-closed).
+- WebAuthn challenges/credentials: `InMemory*`, `Redis*`, `Database*` из
+  `auth-storage-webauthn` (SQLite/PostgreSQL/MySQL через `AuthSchema`).
 
 ## Интеграция с AuthManager
 
-`PasskeyLoginService` связывает `WebAuthnManager` с `UserProviderInterface` и `AuthManager`:
+`Renesans\Auth\Passkeys\PasskeyLoginService` (пакет `renesans/auth-passkeys`; BC-алиас
+`Renesans\Auth\PasskeyLoginService` сохранён) связывает `WebAuthnManager` с
+`UserProviderInterface` и `AuthManager`:
 проверяет существование пользователя, завершает ceremony и вызывает `AuthManager::login()`
 (сессия + remember-cookie через `CookieJar`). `TwoFactorLoginService` не использует
 `AuthManager::attempt()` для пользователей с 2FA, чтобы не создать сессию до второго фактора;

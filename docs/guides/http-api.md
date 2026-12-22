@@ -127,7 +127,9 @@ $server->use(new CorsMiddleware(new CorsOptions(
 )));
 ```
 
-- `allowedOrigins` поддерживает `*`, точные origin и glob (`https://*.example.com`); при
+- `allowedOrigins` поддерживает `*`, точные origin и glob (`https://*.example.com`); комбинация
+  `allowedOrigins: ['*']` с `allowCredentials: true` запрещена — конструктор `CorsOptions`
+  бросает `InvalidArgumentException` (fail-fast, нужен явный список origins). При
   `allowCredentials: true` всегда возвращается конкретный origin (не `*`).
 - Preflight (`OPTIONS` + `Origin` + `Access-Control-Request-Method`) обрабатывается без handler:
   `204` с grant-заголовками и `Vary: Origin, Access-Control-Request-Method, Access-Control-Request-Headers`;

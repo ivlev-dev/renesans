@@ -60,8 +60,8 @@ savepoint-вложенность. Исключения: `ConnectionException`, `
 | Драйвер | `getName()` | Подключение | Особенности |
 |---|---|---|---|
 | `SqliteDriver` | `sqlite` | `database` или `options['path']`, по умолчанию `:memory:` | worker-процесс, `proc_open`, `ext-sqlite3`; запросы требуют корутину; `busy_timeout`, `journal_mode` (WAL для файла), `foreign_keys`, `synchronous`; ошибки `database is locked` → `DeadlockException` |
-| `PostgresDriver` | `pgsql` | TCP или Unix-сокет (`host`/`options['socket']`), порт 5432 | wire v3, `client_encoding=UTF8`, Simple/Extended Query, LRU prepared statements (`statement_cache_size`, 0 — off), `sslmode` (`disable`/`allow`/`prefer`/`require`/`verify-ca`/`verify-full`), mTLS (`sslcert`/`sslkey`/`sslpassword`), `connect_timeout`/`request_timeout`, `application_name` |
-| `MysqlDriver` | `mysql` | TCP или Unix-сокет (`options['socket']`), порт 3306 | handshake v10, `mysql_native_password` и `caching_sha2_password` (full auth требует `openssl`), `AuthSwitchRequest`, LRU prepared statements, `COM_QUERY`/`COM_STMT_*`, кодировки `utf8mb4`/`utf8`/`latin1`/`ascii`/`binary`, TLS-режимы и mTLS как у PostgreSQL, `charset` |
+| `PostgresDriver` | `pgsql` | TCP или Unix-сокет (`host`/`options['socket']`), порт 5432 | wire v3, `client_encoding=UTF8`, Simple/Extended Query, LRU prepared statements (`statement_cache_size`, 0 — off), `sslmode` (`disable`/`allow`/`prefer`/`require`/`verify-ca`/`verify-full`; по умолчанию `verify-full` для удалённых хостов и `disable` для loopback/Unix), mTLS (`sslcert`/`sslkey`/`sslpassword`), `connect_timeout`/`request_timeout`, `application_name` |
+| `MysqlDriver` | `mysql` | TCP или Unix-сокет (`options['socket']`), порт 3306 | handshake v10, `mysql_native_password` и `caching_sha2_password` (full auth требует `openssl`), `AuthSwitchRequest`, LRU prepared statements, `COM_QUERY`/`COM_STMT_*`, кодировки `utf8mb4`/`utf8`/`latin1`/`ascii`/`binary`, те же TLS-дефолты и mTLS, что у PostgreSQL, `charset` |
 
 ### PostgreSQL
 
@@ -164,17 +164,23 @@ docker compose exec -T php ./vendor/bin/phpunit packages/database-mysql/tests
 
 ## TLS и подготовленные выражения
 
-- **PostgreSQL:** `sslmode` = `disable` (по умолчанию, обратная совместимость), `allow`, `prefer`,
-  `require`, `verify-ca`, `verify-full`; корректный `SSLRequest` и отказ от downgrade при ошибке
-  handshake. Опции: `sslrootcert`/`ssl_ca`, `sslcert`/`ssl_cert`, `sslkey`/`ssl_key`,
-  `sslpassword`/`ssl_passphrase`, `ssl_peer_name`; проверка цепочки/имени/SNI для `verify-*`.
+- **PostgreSQL:** `sslmode` по умолчанию `verify-full` для удалённых хостов и `disable` для
+  `localhost`/`127.0.0.0/8`/`::1`/Unix-сокета; явные режимы `allow`, `prefer`, `require`,
+  `verify-ca`, `verify-full`, `disable`. Явный `sslmode=disable` или `allowInsecure=true`
+  (`allow_insecure=true`) — документированный dev opt-out для удалённого хоста; неизвестное или
+  конфликтующее значение — `ConnectionException`. Корректный `SSLRequest` и отказ от downgrade при
+  ошибке handshake. Опции: `sslrootcert`/`ssl_ca`, `sslcert`/`ssl_cert`, `sslkey`/`ssl_key`,
+  `sslpassword`/`ssl_passphrase`, `ssl_peer_name`; проверка цепочки/имени/SNI для `verify-*`, без
+  `sslrootcert` используется системное хранилище CA.
   Именованные prepared statements (`renesans_stmt_N`) с LRU-кешем (по умолчанию 128,
   `statement_cache_size`, `0` — отключён): повторно используется `Parse`, `Close` при
   вытеснении/закрытии, безопасный retry при `0A000 cached plan must not change result type` и
   `26000` вне транзакции.
-- **MySQL:** TLS upgrade (`CLIENT_SSL` + `SSLRequest` + `HandshakeResponse41`), те же `sslmode`
-  (`allow/prefer` откатываются на plaintext только если сервер не объявил `CLIENT_SSL`; ошибка
-  TLS-handshake не даёт молчаливого downgrade), опции CA/сертификата/ключа/пароля/peer_name;
+- **MySQL:** TLS upgrade (`CLIENT_SSL` + `SSLRequest` + `HandshakeResponse41`), те же `sslmode` и
+  дефолты (`verify-full` для удалённых хостов, `disable` для loopback/Unix; явный `disable`/
+  `allowInsecure=true` — dev opt-out); `allow/prefer` откатываются на plaintext только если сервер
+  не объявил `CLIENT_SSL`, ошибка TLS-handshake не даёт молчаливого downgrade; опции
+  CA/сертификата/ключа/пароля/peer_name;
   prepared statements с LRU-кешем (`statement_cache_size`, по умолчанию 128) и `COM_STMT_CLOSE`
   при вытеснении/закрытии/ошибке выполнения.
 - **Ограничения:** `Postgres allow`/`prefer` оба сначала запрашивают TLS (порядок попыток libpq

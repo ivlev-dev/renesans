@@ -250,7 +250,10 @@ $server->reloadTlsCertificates();
 
 HTTP/2 работает через ALPN `h2` поверх TLS, h2c prior knowledge и `Upgrade: h2c`. Поддерживаются
 мультиплексирование, flow control, `SETTINGS`/`PING`/`GOAWAY`/`RST_STREAM`, server push через
-`setPushHandler()` и те же middleware/router/streaming, что и в HTTP/1.1.
+`setPushHandler()` и те же middleware/router/streaming, что и в HTTP/1.1. Общий connection-слой
+(`Renesans\Http2\Connection\*`) используется HTTP/2-сервером, HTTP/2-клиентом и
+WebTransport over HTTP/2; `HttpServer::onWebTransport()` передаёт h2-соединения во внешний
+WebTransport-обработчик (см. [`quic.md`](quic.md)).
 
 ## Лимиты и таймауты
 
@@ -297,7 +300,9 @@ $client->close();
 
 Клиент поддерживает пул keep-alive, редиректы, gzip/deflate/br/zstd, h2c, ALPN `h2`, server push
 (`http2Push` + `setPushHandler()`), потоковые запросы/ответы и PSR-18-исключения. Вне корутины он
-сам прокручивает event loop. Подробности — в [`packages/http-client/README.md`](../../packages/http-client/README.md).
+сам прокручивает event loop. Опция `addressFilter` (`withAddressFilter()`) проверяет каждый
+разрешённый IP и пиннит TCP-connect на него (защита от DNS rebinding для webhooks/SSRF), сохраняя
+`Host`/SNI. Подробности — в [`packages/http-client/README.md`](../../packages/http-client/README.md).
 
 ## Прикладной HTTP API и связанные возможности
 

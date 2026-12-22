@@ -3,7 +3,8 @@
 Пакеты: [`renesans/application`](../../packages/application/README.md),
 [`renesans/di`](../../packages/di/README.md),
 [`renesans/config`](../../packages/config/README.md),
-[`renesans/console`](../../packages/console/README.md).
+[`renesans/console`](../../packages/console/README.md),
+[`renesans/application-bindings`](../../packages/application-bindings/README.md).
 
 ## Загрузка приложения
 
@@ -111,27 +112,35 @@ flowchart TD
 scope DI к каждому HTTP-запросу и HTTP/2-потоку через `Container::withScope()`) и `http.server` /
 `http.server_factory` (экземпляр `HttpServer`, id сервиса или callable-фабрика вместо жёсткого
 `new HttpServer`). Экземпляр `HttpServer` также можно передать в `HttpKernel::__construct()`.
-`ConsoleKernel` добавляет команды из `console.commands` (экземпляры, классы или id сервисов) и
-встроенные `list`/`help`.
+`Renesans\Bindings\Console\ConsoleKernel` (из `renesans/application-bindings`) добавляет команды
+из `console.commands` (экземпляры, классы или id сервисов) и встроенные `list`/`help`.
+`Application` требует `renesans/runtime`; `ext-pcntl` опционален (`suggest`): без него
+`HttpKernel::run()` работает без обработчиков сигналов. `Console`/`Application` не требуют
+`ext-pcntl`, `event-loop` использует его только для `onSignal()`.
 
 ## Провайдеры и инструментация
 
-- Переиспользуемые ServiceProvider'ы: `CacheServiceProvider`, `LoggerServiceProvider`,
-  `MigrationServiceProvider`, `OrmServiceProvider`, `QueueServiceProvider`,
-  `SchedulerServiceProvider`, `EventServiceProvider`, `SessionServiceProvider`,
-  `CsrfServiceProvider`, `SecurityServiceProvider`, `RateLimitServiceProvider`,
-  `ObservabilityServiceProvider`, `MailerServiceProvider`, `FilesystemServiceProvider`,
-  `WebSocketServiceProvider`, `FeaturesServiceProvider`, `WebhooksServiceProvider`.
-  Они ленивы, читают свои секции конфига, поддерживают override готовыми объектами/сервисами DI
-  и не перезаписывают явно зарегистрированные сервисы.
-- `ObservabilityServiceProvider` умеет оборачивать БД/очереди/HTTP-клиент/Redis декораторами
-  инструментации (`observability.instrumentation.*`), которые пишут метрики/спаны, не меняя
-  протоколы и не логируя ключи/значения.
-- `EventServiceProvider` регистрирует PSR-14-совместимый диспетчер и слушателей/подписчиков из
-  `events.*`; `Application` публикует lifecycle-события через `Psr\EventDispatcher\EventDispatcherInterface`.
+ServiceProvider'ы живут в [`renesans/application-bindings`](../../packages/application-bindings/README.md)
+(пространство имён `Renesans\Bindings\<Domain>`): `Cache`, `Logger`, `Migrations`, `Orm`
+(алиас `Bindings\Orm\Provider\OrmServiceProvider`), `Queue`, `Scheduler`, `Csrf`, `Events`,
+`Features`, `Filesystem`, `Mailer`, `Observability`, `RateLimit`, `Security`, `Session`,
+`Webhooks`, `WebSocket`. Они ленивы, читают свои секции конфига, поддерживают override готовыми
+объектами/сервисами DI и не перезаписывают явно зарегистрированные сервисы. Доменные пакеты
+поставляют только предметные классы/интерфейсы; консольные команды (`about`, `route:list`,
+`make:*`, `migrate*`, `queue:*`, `schedule:*`) также поставляются `application-bindings`.
+- `Renesans\Bindings\Observability\ObservabilityServiceProvider` умеет оборачивать
+  БД/очереди/HTTP-клиент/Redis декораторами инструментации (`observability.instrumentation.*`),
+  которые пишут метрики/спаны, не меняя протоколы и не логируя ключи/значения.
+- `Renesans\Bindings\Events\EventServiceProvider` регистрирует PSR-14-совместимый диспетчер и
+  слушателей/подписчиков из `events.*`; `Application` публикует lifecycle-события через
+  `Psr\EventDispatcher\EventDispatcherInterface`.
 - `HttpKernel` принимает `http.server`/`http.server_factory` (инстанс/сервис/фабрику) и полный
   набор `HttpServerOptions`/`ServerOptions`; `http.request_scope` позволяет подменить/отключить
-  request scope.
-- Известный технический долг: ряд доменных пакетов содержит ServiceProvider/Command и зависит от
-  `application`/`console`; это зафиксировано в baseline `scripts/check-package-dependencies.php`,
-  новые такие зависимости запрещены. План — вынос в отдельный интеграционный пакет.
+  request scope. Внутренняя сборка сервера/конфигурации вынесена в `Application\Internal\*`,
+  публичный API `HttpKernel` сохранён.
+- Дисциплина слоёв: baseline `scripts/check-package-dependencies.php` пуст, единственный
+  интеграционный слой — `renesans/application-bindings`; доменные пакеты не должны получать
+  зависимости от `application`/`console`. `ClientIpRateLimitKeyResolver` перенесён в
+  `Renesans\RateLimit\ClientIpRateLimitKeyResolver`; адаптеры Runtime —
+  `Renesans\Application\Runtime\HttpServerWorker`/`TcpServerWorker`; `Runtime` принимает
+  `WorkerInterface` или callable `$workerAdapter` (4-й аргумент конструктора).

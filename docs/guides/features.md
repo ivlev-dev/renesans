@@ -119,12 +119,13 @@ docker compose exec -T php ./vendor/bin/phpstan analyse --memory-limit=1G packag
   `CallableFeatureAuditLog`, `InMemoryFeatureAuditLog`.
 - `FeatureManager` принимает `audit` (интерфейс/callable); события пишутся после успешной
   мутации `define()`/`set()`/`forget()`, actor можно передать параметром.
-- `FeaturesServiceProvider`: драйверы `array`/`memory`/`json_file`/`redis`/`database`/`db`,
-  секция `features.audit`, `ensure_schema`, кеш/TTL и префиксы; готовый `FeatureStoreInterface`
-  из DI имеет приоритет.
+- `Renesans\Bindings\Features\FeaturesServiceProvider` (из `renesans/application-bindings`):
+  драйверы `array`/`memory`/`json_file`/`redis`/`database`/`db`, секция `features.audit`,
+  `ensure_schema`, кеш/TTL и префиксы; готовый `FeatureStoreInterface` из DI имеет приоритет.
 
 ## Сервис-провайдер
 
-`FeaturesServiceProvider` лениво регистрирует `FeatureManager`, `FeatureContext`,
-`FeatureStoreInterface` и драйверы из конфига `features`; созданные Redis-клиенты закрываются
-на `shutdown()`. Полные ключи конфигурации и примеры — в `packages/features/README.md`.
+`Renesans\Bindings\Features\FeaturesServiceProvider` лениво регистрирует `FeatureManager`,
+`FeatureContext`, `FeatureStoreInterface` и драйверы из конфига `features`; созданные
+Redis-клиенты закрываются на `shutdown()`. Полные ключи конфигурации и примеры — в
+`packages/features/README.md` и `packages/application-bindings/README.md`.

@@ -42,6 +42,33 @@
   duplicate PN, PTO/повтор неподтверждённых пакетов (`nextTimeout`/`onTimeout`) с таймерами
   event loop, flow control (`MAX_DATA`/`MAX_STREAM_DATA`/`MAX_STREAMS`), `RESET_STREAM`/
   `STOP_SENDING` (`resetStream`/`stopSending`).
+
+  **Security defaults (обязательно учитывать при деплое):**
+
+  - `QuicServer` по умолчанию `requireRetry: true`, per-IP token-bucket rate-limit
+    (`rateLimitPerSecond: 100.0`, `rateLimitBurst: 200`), `maxConnections: 1024`,
+    `maxConnectionsPerPeer: 8`, отбрасывает слишком короткие (<1200) и мусорные Initial-датаграммы,
+    вызывает пользовательские `onConnection` callbacks только после валидации пакета/адреса (или
+    аутентифицированного 0-RTT) и очищает невалидированные соединения старше 60 с.
+  - `QuicConnection` на сервере всегда стартует с `addressValidated = false` (даже при
+    `requireRetry: false`) и до валидации адреса не отправляет больше 3× полученных байт
+    (лишние пакеты остаются в очереди); допустимые frame types проверяются по encryption level
+    (нарушение → `PROTOCOL_VIOLATION` 0x0A до доставки); application callbacks для 0-RTT
+    вызываются только после проверки ticket/replay-cache; 1-RTT application-фреймы до завершения
+    handshake буферизуются (лимит 256 фреймов / 1 MiB). HTTP/3 `onRequest` вызывается только после
+    `isReady`/готовности соединения, `HANDSHAKE_DONE`/`NEW_TOKEN` принимаются только клиентом.
+  - `CertificateValidator`: hostname по умолчанию сверяется **только по SAN** (CN fallback —
+    только явный legacy `allowCommonNameFallback: true`); неподдерживаемые critical-расширения
+    отклоняются; CRL/delta CRL/OCSP проверяются для leaf **и всех промежуточных CA** цепочки;
+    URL отзыва/AIA проходят `FetchUrlPolicy` (HTTPS-only и public IP по умолчанию, private/
+    loopback/metadata/mapped IP и `file`/`http` блокируются, `allowInsecureRevocationUrls: true`
+    — только dev opt-in; редиректы по умолчанию запрещены/перепроверяются, запросы rate-limit'ятся,
+    IP пиннится).
+  - 0-RTT replay-cache: `InMemoryEarlyDataReplayCache` подходит только для одного процесса
+    (single-worker/тесты). В multi-worker деплое используйте
+    `ServerTicketStore::forMultiWorker($sharedCache)` или
+    `new ServerTicketStore($cache, requireSharedReplayCache: true)` — они fail-fast при
+    in-memory кэше; пример shared cache — `RedisEarlyDataReplayCache` (callable-адаптер).
 - `Http3Connection`, `Http3FrameParser`, `Http3Settings`, `QPack` — HTTP/3: control SETTINGS,
   request/response HEADERS/DATA, HTTP Datagrams, QPACK dynamic/Huffman, GOAWAY/cancel.
 - `WebTransportSession`/`WebTransportStream` — WebTransport over HTTP/3 draft-17:
@@ -271,10 +298,12 @@
 
 ## Что ещё НЕ реализовано
 
-- TLS: 0-RTT anti-replay — встроенный in-memory store или внешний callable backend
-  (`RedisEarlyDataReplayCache`), сетевого адаптера нет; RFC 5280 — `strictRevocation`
-  опционален, OCSP nonce не добавляется, неизвестные digest OID в CertID проверяются только
-  по serial; `CertificateValidator` подключается явно (по умолчанию trust store не проверяется).
+- TLS: 0-RTT anti-replay — встроенный in-memory store (только single-worker; для multi-worker
+  используйте `ServerTicketStore::forMultiWorker()`/`requireSharedReplayCache: true` с внешним
+  shared callable backend, например `RedisEarlyDataReplayCache`), готового сетевого адаптера
+  distributed replay-cache нет; RFC 5280 — `strictRevocation` опционален, OCSP nonce не
+  добавляется, неизвестные digest OID в CertID проверяются только по serial;
+  `CertificateValidator` подключается явно (по умолчанию trust store не проверяется).
 - QUIC: нет ECN-congestion response, persistent congestion и slow-start pacing до первого
   RTT-замера; coalesced защищённые датаграммы; только QUIC v1 и AES-128-GCM в connection.
 - HTTP/3: нет полного backpressure очереди запросов и ограничения одновременных открытых

@@ -1,7 +1,11 @@
 # Архитектура auth-стека
 
 Пакеты: [`renesans/auth`](../../packages/auth/README.md),
-[`renesans/auth-storage`](../../packages/auth-storage/README.md),
+[`renesans/auth-audit`](../../packages/auth-audit/README.md),
+[`renesans/auth-passkeys`](../../packages/auth-passkeys/README.md),
+[`renesans/auth-storage`](../../packages/auth-storage/README.md) (ядро схемы) и адаптеры
+`renesans/auth-storage-auth`, `-oauth2-server`, `-oauth2-client`, `-oidc`, `-webauthn`,
+`-two-factor`, `-rate-limit`,
 [`renesans/password`](../../packages/password/README.md),
 [`renesans/jwt`](../../packages/jwt/README.md),
 [`renesans/cookie`](../../packages/cookie/README.md),
@@ -199,9 +203,15 @@ sequenceDiagram
   `<prefix><selector>.<secret>`; в хранилище только selector и `sha256(plain)`. `AuthContext`
   для API-токена ограничивает abilities пересечением permissions токена и пользователя/политик.
 - **RememberMeManager** ротирует токен при каждом успешном использовании; `validatorHash` —
-  `sha256(validator)`, сравнение через `hash_equals()`.
+  `sha256(validator)`, сравнение через `hash_equals()`. `RememberTokenStoreInterface::consume()`
+  атомарен: при совпадении токен удаляется, а selector фиксируется tombstone'ом
+  (`auth_remember_token_consumed` в SQL, consumed-ключ в Redis/in-memory) на TTL токена. Повторное
+  предъявление помеченного selector возвращает `reused($userId)`, после чего `RememberMeManager`
+  вызывает `deleteForUser($userId)` (отзыв всех токенов пользователя) и отвечает удаляющей cookie.
 - **PasswordResetManager / EmailVerificationManager** выпускают одноразовые токены (в хранилище
-  SHA-256), инвалидируют прежние токены пользователя, `consume` атомарен.
+  SHA-256), инвалидируют прежние токены пользователя, `consume` атомарен. Для неизвестного
+  пользователя выполняется та же dummy-работа (сохранение/удаление токена и аудит `failure`) и
+  возвращается тот же результат, чтобы не раскрывать существование аккаунта (anti-enumeration).
 - **RateLimitMiddleware** применяется до handler для login/API; ключ по умолчанию — `REMOTE_ADDR`,
   доверенные прокси задаются явно, `X-Forwarded-For` без доверия игнорируется.
 
@@ -265,15 +275,26 @@ erDiagram
     }
 ```
 
-Production-хранилища `renesans/auth-storage` реализуют те же интерфейсы, что и in-memory/Redis
-варианты: `DatabaseRememberTokenStore`, `DatabaseApiTokenStore`, `DatabasePasswordResetStore`,
-`DatabaseEmailVerificationStore`, `DatabaseCredentialStore`, `DatabaseChallengeStore`,
-`DatabaseTwoFactorStore`, `DatabaseRecoveryCodeStore`, `DatabaseTimeStepStore`,
-`DatabaseRateLimitStore`, а также SQL-хранилища OAuth2/OIDC (clients, codes, access/refresh,
-client/OIDC states, discovery/JWKS). Device/PAR/DPoP replay-хранилища реализованы в Redis и
-in-memory вариантах. Схема создаётся идемпотентно через
-`AuthSchema::create($connection)` (с опциональным префиксом таблиц) и может использоваться в
-миграции `renesans/migrations`.
+Production-хранилища реализуют те же интерфейсы, что и in-memory/Redis варианты, и разнесены по
+пакетам-адаптерам (ядро `renesans/auth-storage` оставляет `AuthSchema`, `TableNames`, `Dialect`,
+`AbstractDatabaseStore` и не зависит от доменных пакетов):
+
+| Пакет-адаптер | Namespace | Классы |
+|---------------|-----------|--------|
+| `auth-storage-auth` | `Renesans\AuthStorage\Auth` | `DatabaseApiTokenStore`, `DatabaseRememberTokenStore` (tombstones reuse detection), `DatabasePasswordResetStore`, `DatabaseEmailVerificationStore` |
+| `auth-storage-oauth2-server` | `Renesans\AuthStorage\OAuth2\Server` | `DatabaseClientStore`, `DatabaseAuthorizationCodeStore`, `DatabaseAccessTokenStore`, `DatabaseRefreshTokenStore` |
+| `auth-storage-oauth2-client` | `Renesans\AuthStorage\OAuth2\Client` | `DatabaseAuthorizationStateStore`, `DatabaseTokenStore` |
+| `auth-storage-webauthn` | `Renesans\AuthStorage\WebAuthn` | `DatabaseChallengeStore`, `DatabaseCredentialStore` |
+| `auth-storage-two-factor` | `Renesans\AuthStorage\TwoFactor` | `DatabaseTwoFactorStore`, `DatabaseRecoveryCodeStore`, `DatabaseTimeStepStore` |
+| `auth-storage-oidc` | `Renesans\AuthStorage\Oidc` | `DatabaseOidcAuthorizationStateStore`, `DatabaseDiscoveryCache`, `DatabaseJwksCache` |
+| `auth-storage-rate-limit` | `Renesans\AuthStorage\RateLimit` | `DatabaseRateLimitStore` |
+
+Каждый адаптер регистрирует BC-алиасы старых FQCN `Renesans\AuthStorage\Database*` (работают
+при установленном адаптере). Device/PAR/DPoP replay-хранилища реализованы в Redis и in-memory
+вариантах. Схема создаётся идемпотентно через `AuthSchema::create($connection)` (с опциональным
+префиксом таблиц), включает таблицу `auth_remember_token_consumed` и может использоваться в
+миграции `renesans/migrations`; для существующих БД с прежней схемой перезапустите миграцию/
+`AuthSchema` (идемпотентно добавит новую таблицу).
 
 ## Production-расширения auth-стека
 
@@ -282,7 +303,12 @@ in-memory вариантах. Схема создаётся идемпотент
   с remember-me и ротацией сессии. `PasskeyLoginService` объединяет `WebAuthnManager` с
   `AuthManager`, поддерживает discoverable-вход, `remember` и clone detection по `signCount`.
   Challenge/секреты/recovery-коды/time steps хранятся в Redis или SQL, recovery-коды — только
-  хеши через `renesans/password`.
+  хеши через `renesans/password`. Активный и pending TOTP-секреты шифруются at rest в
+  `DatabaseTwoFactorStore`/`RedisTwoFactorStore` через callbacks `encrypt`/`decrypt` с AAD
+  `userId + field`; без callbacks операции с секретами fail-closed (`TwoFactorException`), а
+  старые base64/plaintext-секреты не читаются — требуется повторный enrollment/миграция. В
+  `skeleton` callbacks построены на `Encrypter` из `APP_KEY` (≥32 символов; без ключа 2FA
+  fail-closed).
 - **Password reset и подтверждение email.** `PasswordResetManager` и `EmailVerificationManager`
   выпускают одноразовые токены (в хранилище SHA-256), инвалидируют прежние токены пользователя;
   `consume`/`verify` атомарны в Redis (Lua) и SQL (CAS/транзакции), TTL настраивается опциями.
@@ -291,7 +317,8 @@ in-memory вариантах. Схема создаётся идемпотент
   `AuthContext` ограничивает abilities пересечением permissions токена и пользователя/политик.
 - **Rate limiting и CSRF.** `RateLimitMiddleware` стоит до auth/handler на login/API/2FA/passkeys,
   поддерживает `FixedWindow`/`SlidingWindow`/`TokenBucket`, `InMemory`/`Redis`/SQL-хранилища и
-  `ClientIpRateLimitKeyResolver` (доверенные прокси из `renesans/security`); `CsrfMiddleware`
+  `Renesans\RateLimit\ClientIpRateLimitKeyResolver` (доверенные прокси/`ClientIpResolver` из
+  `renesans/security`; пакет `security` не зависит от `rate-limit`); `CsrfMiddleware`
   проверяет `X-CSRF-Token`/`_token` на небезопасных методах, токен ротируется после входа.
 - **Security-заголовки и прокси.** `SecurityHeadersMiddleware` добавляет CSP с nonce,
   Permissions-Policy, HSTS (с учётом HTTPS за `TrustedProxies`), COOP/CORP и удаляет
@@ -323,12 +350,20 @@ in-memory вариантах. Схема создаётся идемпотент
   `AccessControl` инвалидируется по ревизии; `Gate`/`AuthContext`/`RequireRoleMiddleware`/
   `RequireAbilityMiddleware` учитывают иерархию, импликации прав и wildcard. В `skeleton` таблицы
   создаются миграцией `create_rbac_tables`.
-- **Audit log:** `AuditEvent`/`AuditAction`/`AuditOutcome`/`AuditTrail` + реализации
-  `InMemoryAuditLog`, `PsrAuditLogger`, `CallableAuditLog`, `NullAuditLog`; `SensitiveDataMasker`
-  рекурсивно скрывает пароли/токены/заголовки. События пишут `AuthManager` (login/logout/session),
-  `PasswordAuthenticator`/`PasswordResetManager`, `ApiTokenManager`, `PasskeyLoginService`
-  (+`removePasskey`), `TwoFactorManager`, RBAC-мутации. Без настроенного лога — no-op.
+- **Audit log:** пакет `renesans/auth-audit` (namespace `Renesans\Auth\Audit`):
+  `AuditEvent`/`AuditAction`/`AuditOutcome`/`AuditTrail` + реализации `InMemoryAuditLog`,
+  `PsrAuditLogger`, `CallableAuditLog`, `NullAuditLog`; `SensitiveDataMasker` рекурсивно скрывает
+  пароли/токены/заголовки. События пишут `AuthManager` (login/logout/session),
+  `PasswordAuthenticator`/`PasswordResetManager`/`EmailVerificationManager`, `ApiTokenManager`,
+  `PasskeyLoginService` из `renesans/auth-passkeys` (+`removePasskey`), `TwoFactorManager`,
+  RBAC-мутации. Без настроенного лога — no-op.
+- **Passkeys:** `Renesans\Auth\Passkeys\PasskeyLoginService`/`PasskeyAuthenticator`/
+  `PasskeyAuthenticationResult`/`PasskeyException` вынесены в `renesans/auth-passkeys` (BC-алиасы
+  `Renesans\Auth\Passkey*` сохранены). `renesans/auth` больше не требует `renesans/webauthn`.
 - **JWT/ослабление не допускается по умолчанию:** `requireExpiration=true`, минимальная длина
-  HMAC-секрета проверяется по алгоритму; API-токены с пустыми permissions — deny-all, выпуск
-  токенов разрешён только интерактивной сессии; device verification требует доверенного
-  пользователя и fail-closed rate limiter; PKCE `plain` выключен по умолчанию.
+  HMAC-секрета проверяется по алгоритму, `alg` и `typ` пиннятся настройками `JwtOptions`
+  (`typ: null` отключает проверку `typ` только явно); API-токены с пустыми permissions — deny-all,
+  выпуск токенов разрешён только интерактивной сессии; device verification требует доверенного
+  пользователя и fail-closed rate limiter; PKCE `plain` выключен по умолчанию; OIDC требует HTTPS
+  для issuer/endpoints (`allowInsecureHttp` только для loopback/dev и `allowedEndpointHosts`
+  для несовпадающих хостов).

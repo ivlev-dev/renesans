@@ -139,7 +139,9 @@ $hub->disconnect($connection); // очистка комнат/presence
   broadcast в одну/несколько комнат/всем, `except`, `sendRaw`/`broadcastRaw*`, JSON-конверт
   `HubMessage` (`toJson`/`fromJson`/`fromMessage`). Только открытым соединениям; ошибки записи
   изолируются (`onDeliveryError`), закрытые соединения удаляются.
-- Авторизация `authorizer` fail-closed при исключении/`false`; лимиты `HubOptions`; хуки
+- Авторизация `authorizer` fail-closed при исключении/`false`; `HubOptions(allowAnonymous: false)`
+  по умолчанию, поэтому `join()` без `authorizer` отклоняется (`false`); для намеренно публичного
+  доступа задайте `allowAnonymous: true` или передайте `authorizer`. Лимиты `HubOptions`; хуки
   `onEnter/onLeave/onPresenceUpdate`.
 - **Presence:** `PresenceStoreInterface` + `InMemoryPresenceStore` (snapshot, дедупликация по
   `participantId`, удаление пустых комнат, лимит размера metadata, optional события

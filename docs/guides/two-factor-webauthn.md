@@ -1,8 +1,11 @@
 # Двухфакторная аутентификация и WebAuthn/passkeys
 
 Пакеты: [`renesans/two-factor`](../../packages/two-factor/README.md),
-[`renesans/webauthn`](../../packages/webauthn/README.md). Интеграция с `renesans/auth` описана в
-[`packages/auth/README.md`](../../packages/auth/README.md).
+[`renesans/webauthn`](../../packages/webauthn/README.md),
+[`renesans/auth-passkeys`](../../packages/auth-passkeys/README.md),
+[`renesans/auth-storage-two-factor`](../../packages/auth-storage-two-factor/README.md),
+[`renesans/auth-storage-webauthn`](../../packages/auth-storage-webauthn/README.md). Интеграция с
+`renesans/auth` описана в [`packages/auth/README.md`](../../packages/auth/README.md).
 
 ## 2FA: TOTP/HOTP, recovery-коды и challenge-flow
 
@@ -127,7 +130,13 @@ try {
 попыток. `verifyCode()` при успехе логинит пользователя (с remember-me и ротацией сессии) и очищает
 challenge. Для распределённого развёртывания используйте `RedisTwoFactorStore`,
 `RedisRecoveryCodeStore`, `RedisTimeStepStore` или SQL-хранилища `DatabaseTwoFactorStore`,
-`DatabaseRecoveryCodeStore`, `DatabaseTimeStepStore`.
+`DatabaseRecoveryCodeStore`, `DatabaseTimeStepStore` из `renesans/auth-storage-two-factor`
+(namespace `Renesans\AuthStorage\TwoFactor`, старые FQCN — BC-алиасы). Активный и pending
+TOTP-секреты шифруются at rest через callbacks `encrypt($plaintext, $aad)`/`decrypt($ciphertext,
+$aad)` с AAD = `userId` + поле (`SecretCipher`); без callbacks операции с секретами fail-closed
+(`TwoFactorException`), plaintext/base64 не пишутся. Старые base64-секреты не читаются — нужен
+повторный enrollment/миграция. В `skeleton` callbacks построены на `Encrypter` из `APP_KEY` (≥32
+символа; без `APP_KEY` 2FA fail-closed).
 
 ## WebAuthn / passkeys
 
@@ -182,7 +191,7 @@ $newSignCount = $result->newSignCount;
 
 declare(strict_types=1);
 
-use Renesans\Auth\PasskeyLoginService;
+use Renesans\Auth\Passkeys\PasskeyLoginService;
 
 $passkeys = new PasskeyLoginService($manager, $provider, $auth);
 
@@ -193,14 +202,19 @@ $authentication = $passkeys->beginAuthentication(null);
 $result = $passkeys->finishAuthenticationFromJson($request, $authenticationPayload, remember: true);
 ```
 
-`PasskeyLoginService` проверяет существование пользователя, привязывает credential к userId из
-challenge, а после успешной аутентификации вызывает `AuthManager::login()` и возвращает
-`PasskeyAuthenticationResult` (`credential`, `user`, `remember`).
+`PasskeyLoginService` (пакет `renesans/auth-passkeys`, namespace `Renesans\Auth\Passkeys`;
+BC-алиас `Renesans\Auth\PasskeyLoginService` сохранён) проверяет существование пользователя,
+привязывает credential к userId из challenge, а после успешной аутентификации вызывает
+`AuthManager::login()` и возвращает `PasskeyAuthenticationResult` (`credential`, `user`,
+`remember`).
 
 ### Безопасность в production
 
 - `InMemory*` хранилища подходят только для тестов и однопроцессных сценариев; используйте
-  `RedisChallengeStore`/`RedisCredentialStore` или `DatabaseChallengeStore`/`DatabaseCredentialStore`.
+  `RedisChallengeStore`/`RedisCredentialStore` или `DatabaseChallengeStore`/`DatabaseCredentialStore`
+  из `renesans/auth-storage-webauthn` (SQLite/PostgreSQL/MySQL через `AuthSchema`).
+- Хранилища 2FA из `renesans/auth-storage-two-factor` требуют callbacks шифрования для операций с
+  секретами; recovery-коды хранятся только как хеши `PasswordHasher` (Argon2id в production).
 - Для `packed` attestation с `x5c` передайте в `WebAuthnManager` callback проверки цепочки
   сертификатов: без него принимается любой валидный X.509 leaf с корректной подписью.
 - `rpId` передаётся в ASCII/punycode, без схемы, порта и пути; `allowedOrigins` нормализуются и

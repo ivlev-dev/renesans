@@ -3,8 +3,11 @@
 Пакеты: [`renesans/password`](../../packages/password/README.md),
 [`renesans/jwt`](../../packages/jwt/README.md),
 [`renesans/auth`](../../packages/auth/README.md),
+[`renesans/auth-audit`](../../packages/auth-audit/README.md),
+[`renesans/auth-passkeys`](../../packages/auth-passkeys/README.md),
 [`renesans/rate-limit`](../../packages/rate-limit/README.md),
-[`renesans/auth-storage`](../../packages/auth-storage/README.md).
+[`renesans/auth-storage`](../../packages/auth-storage/README.md) (ядро схемы) и SQL-адаптеры
+`renesans/auth-storage-*`.
 
 ## Пароли
 
@@ -43,6 +46,8 @@ $legacy = new PasswordHasher(new PasswordHasherOptions(
 
 `PasswordHasher` по умолчанию использует Argon2id (64 MiB, 4 прохода, 2 потока), поддерживает
 Argon2i/bcrypt legacy, `verifyAndRehash()`, `info()`, `verifyDummy()` (защита от timing-атак).
+`PasswordAlgorithm::isAvailable()` проверяет алгоритм в текущей сборке PHP (тесты Argon2i
+пропускаются, если он недоступен), `PasswordAlgorithm::default()` — `Argon2id`.
 `PasswordPolicy::bcryptCompatible()` ограничивает пароль 72 байтами.
 
 ## Пользователи, guards и AuthManager
@@ -134,9 +139,11 @@ $userFromToken = $jwtGuard->authenticate(
 `requiredClaims`, `leeway` и отзыв (`InMemoryJwtRevocation`). По умолчанию `exp` при валидации
 обязателен (`requireExpiration: true`): подписанный токен без `exp` отклоняется
 `InvalidClaimException`; ослабить проверку можно только явным `requireExpiration: false` в
-`JwtOptions`/`JwtValidationOptions`. `JwtGuard` stateless: `login()` и `logout()` бросают
-`AuthenticationException`; `ttl = 0`/`null` при выпуске создаёт токен без `exp`, который затем не
-пройдёт `validate()` при настройках по умолчанию.
+`JwtOptions`/`JwtValidationOptions`. `alg` в заголовке должен быть известным и совпадать с
+`JwtOptions::algorithm` (если задан), `none` отклоняется; `typ` проверяется при настроенном
+`JwtOptions::typ` (по умолчанию `'JWT'`, `typ: null` отключает проверку). `JwtGuard` stateless:
+`login()` и `logout()` бросают `AuthenticationException`; `ttl = 0`/`null` при выпуске создаёт
+токен без `exp`, который затем не пройдёт `validate()` при настройках по умолчанию.
 
 ## Gate, роли и политики
 
@@ -183,9 +190,14 @@ $rememberMe = new RememberMeManager(
 ```
 
 Токен состоит из `selector:validator`; в хранилище лежит только `sha256(validator)`. При успешной
-аутентификации токен ротируется, при истечении/неизвестном пользователе возвращается удаляющая cookie,
-при неверном валидаторе токен не удаляется (защита от DoS). Для production есть
-`RedisRememberTokenStore`.
+аутентификации токен атомарно расходуется и ротируется; использованный selector фиксируется
+tombstone'ом (`auth_remember_token_consumed` в SQL, consumed-ключ в Redis/in-memory) на TTL токена.
+Повторное предъявление расходованного selector даёт reuse detection: `RememberMeManager` отзывает
+все remember-токены пользователя (`deleteForUser`) и возвращает удаляющую cookie; при
+истечении/неизвестном пользователе также возвращается удаляющая cookie, при неверном валидаторе
+токен не удаляется (защита от DoS). Для production есть `RedisRememberTokenStore` и
+`DatabaseRememberTokenStore` (из `renesans/auth-storage-auth`). Для существующих SQL-баз
+перезапустите миграцию/`AuthSchema`, чтобы создать таблицу `auth_remember_token_consumed`.
 
 ## API-токены (Personal Access Tokens)
 
@@ -229,7 +241,8 @@ $revoked = $apiTokens->revoke($issued->token->id);
 Принимается из `Authorization: Bearer rnsp_...` или `X-API-Key: rnsp_...`. Контекст получает
 `guard = 'api'`, а `can()`/`RequireAbilityMiddleware` учитывают пересечение permissions токена и
 прав пользователя. Реализации хранилищ: `InMemoryApiTokenStore`, `RedisApiTokenStore`,
-`DatabaseApiTokenStore` (из `renesans/auth-storage`).
+`DatabaseApiTokenStore` (из `renesans/auth-storage-auth`, namespace
+`Renesans\AuthStorage\Auth`; старые FQCN доступны как BC-алиасы).
 
 ## Password reset и подтверждение email
 
@@ -262,7 +275,11 @@ $verification = $emailVerification->request('user-1');
 $verifiedUser = $emailVerification->verify($plainTokenFromLink);
 ```
 
-Токены одноразовые, хранятся только SHA-256 хеши, для production есть Redis- и Database-реализации.
+Токены одноразовые, хранятся только SHA-256 хеши, для production есть Redis- и Database-реализации
+(`renesans/auth-storage-auth`). `PasswordResetManager::request()` и
+`EmailVerificationManager::request()` для неизвестного пользователя выполняют ту же dummy-работу
+(сохранение/удаление временного токена, аудит `failure`) и возвращают результат той же формы, чтобы
+по времени/ответу нельзя было определить существование аккаунта (anti-enumeration).
 
 ## Rate limiting
 
@@ -294,10 +311,11 @@ $middleware = new RateLimitMiddleware(
 ```
 
 Алгоритмы: `FixedWindow`, `SlidingWindow`, `TokenBucket`; хранилища: `InMemoryRateLimitStore`,
-`RedisRateLimitStore` (атомарные Lua-скрипты), `DatabaseRateLimitStore` (CAS в SQL).
-`RateLimitMiddleware` возвращает `429` + `Retry-After` и заголовки `RateLimit-*`, поддерживает
-несколько правил, `ClientIpKeyResolver` (с явным списком доверенных прокси), `UserOrIpKeyResolver`
-и кастомные резолверы/обработчики `onExceeded`.
+`RedisRateLimitStore` (атомарные Lua-скрипты), `DatabaseRateLimitStore` (CAS в SQL, пакет
+`renesans/auth-storage-rate-limit`). `RateLimitMiddleware` возвращает `429` + `Retry-After` и
+заголовки `RateLimit-*`, поддерживает несколько правил, `ClientIpRateLimitKeyResolver` (из
+`Renesans\RateLimit`, с явным списком доверенных прокси/`ClientIpResolver`),
+`UserOrIpKeyResolver` и кастомные резолверы/обработчики `onExceeded`.
 
 ## 2FA и passkeys в потоке входа
 
@@ -309,7 +327,7 @@ remember-me:
 
 declare(strict_types=1);
 
-use Renesans\Auth\PasskeyLoginService;
+use Renesans\Auth\Passkeys\PasskeyLoginService;
 use Renesans\TwoFactor\TwoFactorLoginService;
 
 $twoFactorLogin = new TwoFactorLoginService($twoFactor, $challenges, $passwordAuthenticator, $auth);
@@ -329,11 +347,18 @@ $passkeyResult = $passkeys->finishAuthenticationFromJson($request, $browserPaylo
 
 `TwoFactorLoginService::attempt()` не вызывает `AuthManager::login()` при включённом втором факторе —
 создаётся challenge в сессии с TTL и лимитом попыток, `verifyCode()` завершает вход с remember-me и
-ротацией сессии. `PasskeyLoginService` проверяет challenge, привязку credential к пользователю,
-clone detection по `signCount` и после успешной аутентификации вызывает `AuthManager::login()`.
+ротацией сессии. `Renesans\Auth\Passkeys\PasskeyLoginService` (пакет `renesans/auth-passkeys`;
+BC-алиас `Renesans\Auth\PasskeyLoginService`) проверяет challenge, привязку credential к
+пользователю, clone detection по `signCount` и после успешной аутентификации вызывает
+`AuthManager::login()`.
 Для распределённого развёртывания используйте `RedisTwoFactorStore`, `RedisRecoveryCodeStore`,
 `RedisTimeStepStore`, `RedisCredentialStore`, `RedisChallengeStore` или SQL-хранилища
-`renesans/auth-storage`. После успешного входа/2FA/passkeys ротируйте сессию и CSRF-токен
+`renesans/auth-storage-two-factor`/`renesans/auth-storage-webauthn` (`DatabaseTwoFactorStore`,
+`DatabaseRecoveryCodeStore`, `DatabaseTimeStepStore`, `DatabaseCredentialStore`,
+`DatabaseChallengeStore`). Активный и pending TOTP-секреты шифруются at rest callbacks
+`encrypt`/`decrypt` с AAD `userId + field`; без callbacks хранилища fail-closed (`TwoFactorException`),
+старые base64-секреты не читаются (нужен re-enrollment). В `skeleton` callbacks построены на
+`Encrypter` из `APP_KEY` (≥32 символа; без ключа 2FA fail-closed). После успешного входа/2FA/passkeys ротируйте сессию и CSRF-токен
 (`CsrfMiddleware::rotate()`), см. [Сессии, cookies и CSRF](sessions-cookies-csrf.md).
 
 ## Security-заголовки, доверенные прокси и fuzz-тесты
@@ -345,7 +370,7 @@ clone detection по `signCount` и после успешной аутентиф
 
 declare(strict_types=1);
 
-use Renesans\Security\ClientIpRateLimitKeyResolver;
+use Renesans\RateLimit\ClientIpRateLimitKeyResolver;
 use Renesans\Security\ClientIpResolver;
 use Renesans\Security\CspBuilder;
 use Renesans\Security\PermissionsPolicy;
@@ -381,19 +406,23 @@ $headers = new SecurityHeadersMiddleware(new SecurityHeadersOptions(
 
 ## Хранилища для production
 
-`renesans/auth-storage` предоставляет SQL-схему `AuthSchema` (SQLite/PostgreSQL/MySQL) и реализации
-`DatabaseRememberTokenStore`, `DatabaseApiTokenStore`, `DatabasePasswordResetStore`,
-`DatabaseEmailVerificationStore`, `DatabaseRateLimitStore`, а также хранилища для
-OAuth2/OIDC/WebAuthn/2FA с атомарными consume/revoke-family/CAS. Redis-варианты из `auth`,
-`session`, `rate-limit`, `oauth2-server`, `oauth2-client`, `oidc`, `webauthn` и `two-factor`
-взаимозаменяемы с SQL/in-memory (device/PAR/DPoP replay-хранилища доступны в Redis и in-memory
-вариантах); при нескольких воркерах используйте общие Redis/SQL-хранилища. Подробнее — в
+`renesans/auth-storage` — ядро (`AuthSchema`, `TableNames`, `Dialect`, `AbstractDatabaseStore`),
+которое создаёт идемпотентную SQL-схему для SQLite/PostgreSQL/MySQL (включая
+`auth_remember_token_consumed`). Доменные SQL-адаптеры вынесены в отдельные пакеты с BC-алиасами
+старых FQCN `Renesans\AuthStorage\Database*`: `auth-storage-auth` (`DatabaseRememberTokenStore`,
+`DatabaseApiTokenStore`, `DatabasePasswordResetStore`, `DatabaseEmailVerificationStore`),
+`auth-storage-rate-limit`, `auth-storage-oauth2-server`, `auth-storage-oauth2-client`,
+`auth-storage-oidc`, `auth-storage-two-factor` (TOTP-секреты шифруются at rest callbacks/AAD,
+fail-closed), `auth-storage-webauthn`. Redis-варианты из `auth`, `session`, `rate-limit`,
+`oauth2-server`, `oauth2-client`, `oidc`, `webauthn` и `two-factor` взаимозаменяемы с
+SQL/in-memory (device/PAR/DPoP replay-хранилища доступны в Redis и in-memory вариантах); при
+нескольких воркерах используйте общие Redis/SQL-хранилища. Подробнее — в
 [`packages/auth-storage/README.md`](../../packages/auth-storage/README.md).
 
 ## Skeleton: готовый auth API
 
 В [`skeleton/`](../../skeleton/README.md) собран рабочий JSON API на SQLite (`users` +
-таблицы `renesans/auth-storage` с префиксом `app_`) с middleware
+таблицы схемы `renesans/auth-storage` с префиксом `app_`) с middleware
 `RequestId -> SecurityHeaders -> Session -> RateLimit -> Auth -> Csrf`:
 
 | Группа | Эндпоинты |
@@ -407,7 +436,8 @@ OAuth2/OIDC/WebAuthn/2FA с атомарными consume/revoke-family/CAS. Redi
 Небезопасные запросы требуют CSRF-токен (`X-CSRF-Token` или `_token`) и cookie сессии; API-клиенты
 используют `Authorization: Bearer rnsp_...` или `X-API-Key` на `/api/me`. Настройки паролей, TTL
 токенов, 2FA, WebAuthn, сессий и лимитов лежат в `config/auth.php`/`config/session.php` и
-`skeleton/.env.example` (`APP_*`, `DB_*`, `SESSION_*`, `AUTH_*`, `WEBAUTHN_*`, `MAIL_*`). Письма
+`skeleton/.env.example` (`APP_*`, `APP_KEY` — обязателен для шифрования TOTP-секретов 2FA, `DB_*`,
+`SESSION_*`, `AUTH_*`, `WEBAUTHN_*`, `MAIL_*`). Письма
 подтверждения email и сброса пароля отправляет `App\Service\AccountMailer` через `renesans/mailer`:
 безопасный дефолт — `smtp` в production и `memory` в остальных окружениях (`MemoryTransport` для
 тестов/dev), также доступны `null` (`NullTransport`) и `log` (`LogTransport`, только локальная
@@ -455,6 +485,9 @@ docker compose exec -T php ./vendor/bin/phpunit -c skeleton/phpunit.xml
 
 ## Audit log
 
+Пакет [`renesans/auth-audit`](../../packages/auth-audit/README.md), namespace
+`Renesans\Auth\Audit` (перенесён из `renesans/auth` без изменения namespace).
+
 - `AuditEvent`, `AuditAction`, `AuditOutcome`, `AuditTrail`, `AuditQuery`,
   `AuditLogInterface`/`AuditLogReaderInterface`; реализации `InMemoryAuditLog`,
   `PsrAuditLogger`, `CallableAuditLog` (свой sink/БД), `NullAuditLog`.
@@ -465,6 +498,7 @@ docker compose exec -T php ./vendor/bin/phpunit -c skeleton/phpunit.xml
 - Интеграция (опционально, без логгера — no-op): `AuthManager` (`auth.login.success/failed`,
   `auth.logout`, `session.invalidated`), `PasswordAuthenticator` (`password.changed`),
   `PasswordResetManager`, `ApiTokenManager` (`api_token.issued/revoked/revoked_all/rotated`),
-  `PasskeyLoginService` (+`removePasskey()`), `TwoFactorManager`, RBAC-мутации.
+  `PasskeyLoginService` из `renesans/auth-passkeys` (+`removePasskey()`), `TwoFactorManager`,
+  RBAC-мутации.
 - Пример: `$audit = new InMemoryAuditLog(); $manager = new AuthManager(..., audit: $audit);`
   В production подключайте `PsrAuditLogger` или `CallableAuditLog` в ваше хранилище/лог-систему.

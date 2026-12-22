@@ -18,22 +18,27 @@ PHP 8.6. Три технических опоры:
 
 ```mermaid
 flowchart TD
-    App["Application, Console, Skeleton"] --> Http["HTTP/1.1 + HTTP/2 Server, Router, Middleware"]
-    App --> Auth["Auth, OAuth2, OIDC, WebAuthn, TwoFactor, RateLimit"]
-    App --> Data["ORM, Migrations, Cache, Session, Queue"]
-    Http --> Server["TcpServer, TLS, ALPN"]
+    Skeleton["Skeleton / приложение"] --> App["Application, Console, Skeleton"]
+    Skeleton --> Bindings["application-bindings: ServiceProviders, ConsoleKernel, команды"]
+    Bindings --> App
+    Bindings --> Http["HTTP/1.1 + HTTP/2 Server, Router, Middleware"]
+    Bindings --> Auth["Auth, AuthAudit, AuthPasskeys, OAuth2, OIDC, WebAuthn, TwoFactor, RateLimit"]
+    Bindings --> Data["ORM, Migrations, Cache, Session, Queue, Scheduler"]
+    Http --> Server["TcpServer, TLS, ALPN, UDP"]
     Http --> Message["PSR-7/PSR-17 http-message"]
-    Http --> Http2["HTTP/2 Frames + HPACK"]
+    Http --> Http2["renesans/http2: Frames/HPACK + Connection\*"]
     Http --> Ws["WebSocket"]
-    Auth --> Storage["Redis, SQL AuthStorage, AuthStorage Schema"]
+    Http --> Quic["QUIC / HTTP3 / WebTransport"]
+    Quic --> Http2
+    Quic --> Server
+    Auth --> Storage["Redis (suggest) + AuthStorage core + auth-storage-* адаптеры"]
     Auth --> Crypto["Password, JWT, Encryption, Cookie"]
     Data --> DB["Database Core + Postgres/MySQL/SQLite/Mongo"]
-    Data --> Redis["Redis RESP3 Client"]
+    Data --> Redis["Redis RESP3 Client (optional suggest)"]
     Server --> Loop["EventLoop"]
     Loop --> Poll["Native Polling API"]
     DB --> Loop
     Redis --> Loop
-    Auth --> Crypto
     Auth --> Session["Session + CSRF + Cookie"]
     App --> DI["DI Container + Config + Logger"]
     Ws --> Http
@@ -41,22 +46,25 @@ flowchart TD
 
 Направление зависимостей — от прикладных пакетов к транспорту, данным и рантайму. Пакеты не
 содержат циклических зависимостей: например, `renesans/http` не знает о `renesans/auth`, а
-`renesans/rate-limit` читает `AuthContext` только по строке класса-атрибута.
+`renesans/rate-limit` читает `AuthContext` только по строке класса-атрибута. `renesans/security`
+больше не зависит от `rate-limit` (`ClientIpRateLimitKeyResolver` перенесён в
+`Renesans\RateLimit`), `renesans/auth-storage` больше не тянет доменные пакеты, а
+`renesans/runtime` не зависит от `renesans/http`/`renesans/server`.
 
 ## Пакеты по зонам ответственности
 
 | Зона | Пакеты | Назначение |
 |------|--------|------------|
 | Рантайм | `event-loop`, `coroutine`, `reflection` | Event loop на Polling API, корутины/Future/каналы, кэш рефлексии |
-| Каркас | `config`, `di`, `application`, `console`, `logger` | Конфигурация/`.env`, PSR-11 DI, жизненный цикл приложения, CLI, PSR-3 |
-| Транспорт и протоколы | `server`, `http-message`, `http2`, `http`, `http-client`, `websocket`, `quic`, `webhooks`, `dns` | TCP/TLS и UDP, PSR-7/17, HTTP/2 framing/HPACK, HTTP-сервер и клиент, WebSocket, QUIC-кодек и packet protection, исходящие вебхуки, DNS |
+| Каркас и интеграция | `config`, `di`, `application`, `console`, `application-bindings`, `logger`, `runtime` | Конфигурация/`.env`, PSR-11 DI, жизненный цикл приложения, CLI, провайдеры/команды/ConsoleKernel, PSR-3, production process manager |
+| Транспорт и протоколы | `server`, `http-message`, `http2`, `http`, `http-client`, `websocket`, `quic`, `webhooks`, `dns` | TCP/TLS и UDP, PSR-7/17, HTTP/2 framing/HPACK + общий `Connection\*`, HTTP-сервер и клиент, WebSocket, QUIC/TLS1.3/HTTP3/WebTransport, исходящие вебхуки, DNS |
 | Хранилища | `database`, `database-postgres`, `database-mysql`, `database-sqlite`, `mongodb`, `mongodb-odm`, `redis`, `cache`, `migrations` | Пул соединений, драйверы БД, ORM/ODM, Redis-клиент, PSR-6/16, миграции |
 | Прикладные сервисы | `http-client`-базированные `qdrant`, `manticore`, `mailer`, `filesystem`, `scheduler`, `queue`, `events`, `state-machine`, `validation`, `serializer`, `translation`, `features`, `encryption` | Поиск, почта, файлы, планировщик/очереди, события, валидация, сериализация, i18n, флаги, шифрование |
-| Безопасность и auth | `password`, `jwt`, `cookie`, `session`, `csrf`, `auth`, `auth-storage`, `oauth2-server`, `oauth2-client`, `oidc`, `webauthn`, `two-factor`, `rate-limit`, `security` | Пароли, JWT, cookies/сессии/CSRF, guards/Gate/API-токены, OAuth2/OIDC, passkeys, 2FA, лимиты, security-заголовки |
-| Прочее | `webdav`, `dev-server`, `runtime`, `testing`, `observability`, `openapi`, `webhooks` | WebDAV Class 2, dev-супервизор, production process manager, тестовые хелперы/фабрики, метрики/трассировка/health/профайлер, OpenAPI 3.1, вебхуки |
+| Безопасность и auth | `password`, `jwt`, `cookie`, `session`, `csrf`, `auth`, `auth-audit`, `auth-passkeys`, `auth-storage`, `auth-storage-auth`, `auth-storage-oauth2-server`, `auth-storage-oauth2-client`, `auth-storage-oidc`, `auth-storage-webauthn`, `auth-storage-two-factor`, `auth-storage-rate-limit`, `oauth2-server`, `oauth2-client`, `oidc`, `webauthn`, `two-factor`, `rate-limit`, `security` | Пароли, JWT, cookies/сессии/CSRF, guards/Gate/API-токены, аудит, passkeys, OAuth2/OIDC, WebAuthn, 2FA, лимиты, security-заголовки, SQL-адаптеры |
+| Прочее | `webdav`, `dev-server`, `testing`, `testing-phpunit`, `observability`, `openapi` | WebDAV Class 2, dev-супервизор, тестовые хелперы/фабрики, PHPUnit-хелперы, метрики/трассировка/health/профайлер, OpenAPI 3.1 |
 
 Полная таблица с namespace и ссылками на README — в [справочнике пакетов](../reference/packages.md).
-У всех 60 пакетов есть собственный `README.md` с примерами и описанием публичного API; справочник
+У всех **71** пакета есть собственный `README.md` с примерами и описанием публичного API; справочник
 пакетов и эта страница синхронизированы с актуальным составом `packages/*`.
 
 Сквозные возможности поверх пакетов: `renesans/observability` (health/readiness, Prometheus,
@@ -106,9 +114,13 @@ sequenceDiagram
   HTTP/2-поток; `HttpKernel` по умолчанию подключает `ContainerRequestScope` поверх
   `Container::withScope()`.
 - **Только хеши секретов в хранилищах.** Пароли — Argon2id/bcrypt, OAuth2/API/remember/reset-токены —
-  SHA-256, JWT проверяются криптографически и при необходимости отзываются.
+  SHA-256, remember-me дополнительно хранит tombstone использованных selector
+  (`auth_remember_token_consumed`) и отзывает семейство/пользователя при reuse; TOTP-секреты
+  шифруются at rest (AAD = userId + поле) с fail-closed без encrypter/`APP_KEY`; JWT проверяются
+  криптографически (pinned `alg`/`typ`) и при необходимости отзываются.
 - **Production-хранилища взаимозаменяемы.** Для сессий, кэша, rate-limit, OAuth2/OIDC, WebAuthn и 2FA
-  есть in-memory (тесты), Redis и SQL (`renesans/auth-storage`) реализации с атомарными операциями.
+  есть in-memory (тесты), Redis (опционально через `suggest`) и SQL (`renesans/auth-storage` +
+  адаптеры `renesans/auth-storage-*`) реализации с атомарными операциями.
 - **Наблюдаемость и пороги.** `renesans/observability` даёт health/readiness, метрики Prometheus,
   W3C tracing с OTLP/HTTP и access log; `benchmarks/thresholds.json` фиксирует минимальные значения
   ключевых бенчмарков, а CI проверяет их на свежих quick-отчётах (job `thresholds-check`).
@@ -143,7 +155,22 @@ sequenceDiagram
   обычных HTTP/2-потоков, а также per-CID reset-токенов/rate-limit.
 - **Безопасность по умолчанию.** `renesans/security` добавляет CSP/nonce, HSTS и Permissions
   Policy; `TrustedProxies`/`ClientIpResolver` используются rate-limit и access log; парсеры
-  покрываются детерминированными fuzz/conformance-тестами.
+  покрываются детерминированными fuzz/conformance-тестами. Дополнительно: CORS запрещает
+  `allowedOrigins=['*']` с `allowCredentials=true` (`InvalidArgumentException`); OIDC требует HTTPS
+  для issuer/endpoints (`allowedEndpointHosts`, `allowInsecureHttp` только для loopback/dev);
+  WebSocket Hub fail-closed (`allowAnonymous: false`); webhooks привязывают `webhookId` к подписи,
+  отклоняют редиректы/небезопасные PSR-18-клиенты и пиннят IP; PostgreSQL/MySQL/Redis/MongoDB
+  включают TLS с проверкой для удалённых хостов; Qdrant/Manticore/S3 требуют HTTPS по умолчанию;
+  `ConfigCache`/`ReflectionCache`/OpenAPI-кэш пишутся `0700`/`0600` без исполнения/небезопасного
+  `unserialize`; `LineFormatter` экранирует CR/LF/control-символы; password reset/email verification
+  выполняют dummy-работу для неизвестных пользователей.
+- **QUIC hardening.** `QuicServer` по умолчанию `requireRetry=true`, per-IP token-bucket
+  (100 pps, burst 200), `maxConnections=1024`, `maxConnectionsPerPeer=8`, отбрасывает короткие
+  Initial и вызывает callbacks только после валидации; `QuicConnection` стартует с
+  `addressValidated=false`, соблюдает 3× anti-amplification до валидации, проверяет допустимые
+  frame types по encryption level (`PROTOCOL_VIOLATION`) и доставляет application callbacks только
+  после handshake/валидации 0-RTT; HTTP/3 `onRequest` — только после ready. Для 0-RTT в
+  multi-worker используйте `ServerTicketStore::forMultiWorker()`/`requireSharedReplayCache`.
 
 ## Дисциплина зависимостей пакетов
 
@@ -159,15 +186,27 @@ sequenceDiagram
   в `suggest` + guard (`function_exists`/`defined`/`class_exists`/`extension_loaded`);
 - в графе `require` между пакетами не должно быть прямых циклов;
 - новые зависимости пакетов на прикладной слой (`renesans/application`, `renesans/console`)
-  запрещены: ServiceProvider/Command исторически живут внутри пакетов, поэтому существующие
-  связи зафиксированы как baseline и выводятся как известные нарушения. Предложение по
-  развязке — вынести провайдеры и команды в отдельный интеграционный пакет (например,
-  `renesans/framework-integrations`) и оставить в библиотеках только предметные классы; это
-  отдельная задача, baseline не даёт появиться новым связям.
+  запрещены. **Baseline слоёв пуст** (`layerBaseline = []`): ServiceProvider'ы, `ConsoleKernel`,
+  команды и `about`/`route:list`/`make:*` вынесены в единственный интеграционный пакет
+  `renesans/application-bindings`, которому разрешено зависеть от `application`/`console`;
+- `renesans/redis` объявлен через `suggest` в 13 пакетах (Redis-адаптеры опциональны и
+  проверяются guard'ами); `renesans/security` и `renesans/rate-limit` развязаны; `renesans/runtime`
+  не зависит от HTTP/TCP-серверов (адаптеры `Renesans\Application\Runtime\*` живут в
+  `renesans/application`);
+- `renesans/testing` не требует `phpunit/phpunit` в runtime; PHPUnit-хелперы вынесены в
+  `renesans/testing-phpunit`; `console`/`application` не требуют `ext-pcntl`, а `event-loop`
+  использует его опционально (`suggest`).
 
-Текущие известные нарушения слоёв (baseline): `cache`, `console`, `logger`, `migrations`,
-`orm`, `queue`, `scheduler`, `testing` зависят от `application` и/или `console`.
+Текущие известные нарушения слоёв (baseline): **отсутствуют**. `scripts/check-package-dependencies.php`
+проверяет граф, allowlist/suggest и слои; `renesans/application-bindings` — единственное явное
+исключение как интеграционный слой.
 
-`renesans/testing` осознанно держит `phpunit/phpunit` в `require`: assertion-хелперы и
-`TestResponse`/`ResponseAssertions` используют PHPUnit API в рантайме, а не только в тестах
-самого пакета.
+## Внутренняя декомпозиция (публичный API сохранён)
+
+Внутренние рефакторинги без изменения публичных контрактов: `QuicConnection` 3581→1785 строк,
+`Http3Connection` 2236→1777, `Http2WebTransportSession` 2075→1134, DI `Container` 1920→551,
+`HttpKernel` 1190→185, `EntityManager` 2349→1108, `UnitOfWork` 1935→708, skeleton
+`AppServiceProvider` 700→163. Общий HTTP/2 connection-слой вынесен в `Renesans\Http2\Connection\*`
+(используется сервером, клиентом и WebTransport over HTTP/2). Активные работы по оставшимся
+long-method классам (`HttpServer`, S3, `Denormalizer`, `SchemaGenerator` и др.) идут отдельно;
+после их merge API reference догенерируется повторно.

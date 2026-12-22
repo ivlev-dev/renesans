@@ -32,17 +32,21 @@ $handler->close();
 внешние `STDERR`/`STDOUT` не закрываются. `LineFormatter` поддерживает плейсхолдеры `{timestamp}`
 (`Y-m-d H:i:s`), `{level}`, `{channel}`, `{message}`, `{context}` (JSON). Интерполяция `{key}`
 выполняется за один проход; массивы/объекты сериализуются в JSON с защитой от рекурсии.
+CR/LF и управляющие ASCII-символы (0x00–0x1F, 0x7F) в channel/level/message/подставленных
+значениях экранируются, поэтому пользовательские данные не могут подделать дополнительные строки
+лога или вставить терминальные escape-последовательности.
 Секреты в контексте (`password`, `token`, `authorization`, `cookie`, `api_key`, `private_key`,
 `jwt`, `bearer` и т.п.) рекурсивно заменяются на `[REDACTED]` без учёта регистра. Исключения
 обработчиков не перехватываются; запись после `close()` даёт `LoggerException`.
 
-Конфигурация сервис-провайдера [`LoggerServiceProvider`]:
+Конфигурация сервис-провайдера [`LoggerServiceProvider`](../../packages/application-bindings/src/Logger/LoggerServiceProvider.php)
+(из `renesans/application-bindings`, namespace `Renesans\Bindings\Logger`):
 
 ```php
 use Renesans\Application\Application;
 use Renesans\Config\Config;
 use Renesans\Config\Env;
-use Renesans\Logger\LoggerServiceProvider;
+use Renesans\Bindings\Logger\LoggerServiceProvider;
 
 $app = new Application(__DIR__, new Config([
     'logging' => [

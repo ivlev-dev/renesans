@@ -48,7 +48,10 @@ make composer ARGS="install"
 `make up` собирает образ `renesans/php:8.6` (PHP 8.6 CLI NTS на базе `php:8.6-cli`, расширения
 `curl`, `zip`, `intl`, `exif`, `gd`, `mbstring`, `pcntl`, `posix`, `openssl`, `inotify`, `imagick`,
 `zstd`, `brotli` и `pcov` для coverage, Composer 2 и PIE) и поднимает сервисы: `php`, `postgres`,
-`mysql`, `mongo`, `redis`, `qdrant` (`v1.20.4`), `manticore` (`32.1.3`).
+`mysql`, `mongo`, `redis`, `qdrant` (`v1.20.4`), `manticore` (`32.1.3`).`ext-pcntl` в образе
+установлен для graceful shutdown/сигналов (`Runtime`, `queue:work`, `schedule:work`,
+`HttpKernel::run()`), но ядро (`application`, `console`, `event-loop` без `onSignal`) работает и
+без него: он объявлен опциональным (`suggest`).
 
 Полезные команды:
 
@@ -59,7 +62,8 @@ make test                                 # PHPUnit
 make test-skeleton                        # PHPUnit для skeleton
 make analyse                              # PHPStan level 8
 make lint                                 # php -l по всем PHP-файлам
-make cs                                   # проверка стиля (PHP-CS-Fixer)
+make cs                                   # проверка стиля (PHP-CS-Fixer, весь проект)
+make docs-api                             # перегенерация docs/reference/api
 make down                                 # остановить контейнеры (volumes сохраняются)
 ```
 
@@ -73,13 +77,15 @@ make composer ARGS="require renesans/coroutine"
 ## Запуск без Docker
 
 Для автономного приложения вне монорепозитория понадобится PHP 8.6 CLI с расширениями
-`sqlite3`, `pcntl`, `posix`, `openssl`, `mbstring`, `inotify` и Composer 2. В `skeleton/composer.json`
-уже настроены path-репозитории `../packages/*`:
+`sqlite3`, `posix`, `openssl`, `mbstring`, `inotify` и Composer 2; `pcntl` нужен для сигналов
+(`Runtime`/`serve`/очередей/планировщика) и указан в `suggest`, но не обязателен для ядра.
+В `skeleton/composer.json` уже настроены path-репозитории `../packages/*`:
 
 ```bash
 cd skeleton
 composer install
 cp .env.example .env
+# для 2FA: задайте APP_KEY (>=32 символа) в skeleton/.env; без него 2FA fail-closed
 php bin/console list
 ```
 
@@ -95,6 +101,10 @@ docker compose exec -T php php skeleton/public/index.php
 docker compose exec -T php ./vendor/bin/phpunit -c skeleton/phpunit.xml
 ```
 
+Перед использованием 2FA задайте `APP_KEY` (≥32 символа) в `skeleton/.env` — TOTP-секреты
+шифруются at rest (`DatabaseTwoFactorStore`), без ключа 2FA fail-closed; для существующих БД
+перезапустите миграцию/`AuthSchema` (таблица `auth_remember_token_consumed`).
+
 Проверка HTTP-сервера из другого терминала:
 
 ```bash
@@ -103,9 +113,11 @@ curl -i -H 'X-Request-Id: demo-1' http://127.0.0.1:8080/health
 
 ## Подключение пакетов вручную
 
-Текущая версия всех пакетов — `0.1.0` (см. [`CHANGELOG.md`](../../CHANGELOG.md)); в манифестах
-пакетов поле `version` не дублируется. Namespace — `Renesans\<Package>`. Минимальный пример на
-`Application` + `HttpKernel`:
+Текущая линия пакетов — `0.1.0` (невыпущенные изменения — в разделе `[Unreleased]`
+[`CHANGELOG.md`](../../CHANGELOG.md)); в манифестах пакетов поле `version` не дублируется.
+Namespace доменных пакетов — `Renesans\<Package>`, Integration-слой —
+`Renesans\Bindings\<Domain>` (`renesans/application-bindings`, 71 пакет всего). Минимальный
+пример на `Application` + `HttpKernel`:
 
 ```php
 <?php

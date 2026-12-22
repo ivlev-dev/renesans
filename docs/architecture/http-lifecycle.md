@@ -92,7 +92,14 @@ HTTP/2 поддерживает:
 - HPACK с Huffman и динамической таблицей;
 - `http2MaxConcurrentStreams`, `http2MaxFrameSize`, `http2InitialWindowSize`, лимиты тела/заголовков;
 - server push через `setPushHandler()`/`onPush()` и `PushRequest` (с учётом `SETTINGS_ENABLE_PUSH`);
+- общий connection-слой `Renesans\Http2\Connection\*` (`ConnectionCore`, `SettingsState`,
+  `StreamRegistry`, `FlowControl`, `HeaderBlockAssembler`, `FrameValidator`, `PriorityStore`)
+  используется HTTP/2-сервером, HTTP/2-клиентом и `Http2WebTransportAdapter`; публичные
+  проводные классы `Renesans\Http2\FrameParser`/`FrameCodec`/`Hpack*` сохранены;
 - те же middleware, router, error handler и `StreamingBody`, что и в HTTP/1.1.
+- `HttpServer::onWebTransport(callable $handler)` позволяет полностью передать HTTP/2-соединение
+  в WebTransport over HTTP/2 (draft-16, `Http2WebTransportServer`); обычные PSR HTTP/2-запросы на
+  этом экземпляре одновременно не обслуживаются, HTTP/1.1 и h2c upgrade работают как раньше.
 
 ## Статика, сжатие и кэш
 

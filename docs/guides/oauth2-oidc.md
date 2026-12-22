@@ -4,7 +4,8 @@
 [`renesans/oauth2-client`](../../packages/oauth2-client/README.md),
 [`renesans/oidc`](../../packages/oidc/README.md),
 [`renesans/jwt`](../../packages/jwt/README.md),
-[`renesans/auth-storage`](../../packages/auth-storage/README.md).
+[`renesans/auth-storage`](../../packages/auth-storage/README.md) и SQL-адаптеры
+`renesans/auth-storage-oauth2-server`, `-oauth2-client`, `-oidc`.
 
 ## OAuth2 server
 
@@ -103,7 +104,9 @@ $authEndpoint = AuthorizationEndpoint::withDecision(
 
 В хранилище сохраняются только SHA-256 хеши кодов/токенов и `secretHash` клиентов. Production-хранилища:
 `RedisClientStore`, `RedisAuthorizationCodeStore`, `RedisAccessTokenStore`, `RedisRefreshTokenStore`
-или `Database*Store` из `renesans/auth-storage`. JWT access-токен всё равно сохраняется в
+или `Database*Store` из `renesans/auth-storage-oauth2-server` (namespace
+`Renesans\AuthStorage\OAuth2\Server`; старые `Renesans\AuthStorage\Database*` — BC-алиасы).
+JWT access-токен всё равно сохраняется в
 `AccessTokenStore` (по хешу/`jti`), чтобы работали revocation и introspection.
 
 ## OAuth2 client
@@ -196,7 +199,18 @@ $logoutUrl = $client->buildEndSessionUrl($result->idToken(), null, 'logout-state
 кешем, генерирует `state`/`nonce`/PKCE, проверяет ID Token по JWKS (подпись, `iss`, `aud`/`azp`,
 `exp`/`iat`/`nbf`, `nonce`, `at_hash`/`c_hash`, `max_age`), загружает UserInfo и строит end-session
 URL. При неизвестном `kid` выполняется одно принудительное обновление JWKS. Redis-кеши:
-`RedisOidcAuthorizationStateStore`, `RedisDiscoveryCache`, `RedisJwksCache`.
+`RedisOidcAuthorizationStateStore`, `RedisDiscoveryCache`, `RedisJwksCache`; SQL-адаптер —
+`renesans/auth-storage-oidc` (`DatabaseOidcAuthorizationStateStore`, `DatabaseDiscoveryCache`,
+`DatabaseJwksCache`).
+
+**HTTPS-only endpoints:** `issuer` и все endpoint-ы (`authorization`, `token`, `jwks_uri`,
+`userinfo`, `revocation`, `end_session`, `introspection`, PAR, device) должны использовать
+`https://`, без userinfo/fragment. `http://` разрешён только для loopback (`localhost`/`127.0.0.1`/
+`::1`) и только при явной опции `allowInsecureHttp: true` (dev/тесты). Хосты endpoint-ов должны
+совпадать с хостом `issuer` либо входить в явный allowlist `allowedEndpointHosts`
+(`OidcOptions`, `ProviderMetadata::fromArray()`, `OidcProviderOptions`, `DiscoveryClient`);
+несовпадение — ошибка discovery/конфигурации. `RedisDiscoveryCache` сохраняет и перепроверяет
+`allowedEndpointHosts`/`allowInsecureHttp` при чтении записи.
 
 ## OIDC provider
 
@@ -321,6 +335,9 @@ $dpopMiddleware = $server->dpopMiddleware(['read']);
 `oauth2_refresh_tokens`, `oauth2_client_states`, `oauth2_client_tokens`, `oidc_client_states`,
 `oidc_discovery_cache`, `oidc_jwks_cache` и др. SQL-реализации атомарны: `consume` кодов/состояний
 выполняется условным удалением/обновлением в транзакции, отзыв семейства — по `family_id`.
+SQL-адаптеры разнесены по пакетам `renesans/auth-storage-oauth2-server`,
+`renesans/auth-storage-oauth2-client`, `renesans/auth-storage-oidc` с BC-алиасами старых FQCN
+`Renesans\AuthStorage\Database*`.
 
 См. также [`packages/oidc/README.md`](../../packages/oidc/README.md),
 [`packages/oauth2-server/README.md`](../../packages/oauth2-server/README.md),

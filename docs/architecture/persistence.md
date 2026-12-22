@@ -10,7 +10,14 @@
 [`renesans/migrations`](../../packages/migrations/README.md),
 [`renesans/redis`](../../packages/redis/README.md),
 [`renesans/cache`](../../packages/cache/README.md),
-[`renesans/auth-storage`](../../packages/auth-storage/README.md).
+[`renesans/auth-storage`](../../packages/auth-storage/README.md) (ядро) и адаптеры
+[`auth-storage-auth`](../../packages/auth-storage-auth/README.md),
+[`auth-storage-oauth2-server`](../../packages/auth-storage-oauth2-server/README.md),
+[`auth-storage-oauth2-client`](../../packages/auth-storage-oauth2-client/README.md),
+[`auth-storage-oidc`](../../packages/auth-storage-oidc/README.md),
+[`auth-storage-webauthn`](../../packages/auth-storage-webauthn/README.md),
+[`auth-storage-two-factor`](../../packages/auth-storage-two-factor/README.md),
+[`auth-storage-rate-limit`](../../packages/auth-storage-rate-limit/README.md).
 
 ## Слои доступа к данным
 
@@ -56,10 +63,10 @@ flowchart TD
 
 | Драйвер | Протокол/особенности |
 |---------|----------------------|
-| `PostgresDriver` | wire protocol v3, SCRAM/MD5, extended query, типы, транзакции/savepoints, пул |
-| `MysqlDriver` | handshake v10, `caching_sha2_password`/`mysql_native_password`, `COM_QUERY` и prepared statements |
+| `PostgresDriver` | wire protocol v3, SCRAM/MD5, extended query, типы, транзакции/savepoints, пул; TLS `verify-full` по умолчанию для удалённых хостов, plaintext только loopback/`sslmode=disable`/`allowInsecure` |
+| `MysqlDriver` | handshake v10, `caching_sha2_password`/`mysql_native_password`, `COM_QUERY` и prepared statements; те же TLS-дефолты |
 | `SqliteDriver` | worker-процесс на `ext-sqlite3`, неблокирующие pipes, без PDO; WAL, `busy_timeout`, `foreign_keys`, `synchronous` |
-| `MongoDb` | BSON-кодек, `OP_MSG`, SCRAM-SHA-256, CRUD/aggregate, курсоры; ODM с `Document`/`Id`/`Field`/`Reference` |
+| `MongoDb` | BSON-кодек, `OP_MSG`, SCRAM-SHA-256, CRUD/aggregate, курсоры; TLS включён для удалённых хостов; ODM с `Document`/`Id`/`Field`/`Reference` |
 
 SQLite worker обрабатывает один запрос за раз на соединение, но несколько соединений к одному файлу
 работают параллельно в корутинах; event loop при этом не блокируется.
@@ -119,6 +126,21 @@ sequenceDiagram
 
 ## AuthStorage: SQL-схема
 
+Ядро `renesans/auth-storage` содержит только `AuthSchema`, `TableNames`, `Dialect` и
+`AbstractDatabaseStore`; доменные адаптеры вынесены в отдельные пакеты `renesans/auth-storage-*`
+с BC-алиасами старых FQCN `Renesans\AuthStorage\Database*`:
+
+- `auth-storage-auth` (`Renesans\AuthStorage\Auth`): API-токены, remember-me (tombstones reuse
+  detection), password reset, email verification;
+- `auth-storage-oauth2-server` (`Renesans\AuthStorage\OAuth2\Server`): clients, codes,
+  access/refresh;
+- `auth-storage-oauth2-client` (`Renesans\AuthStorage\OAuth2\Client`): state, tokens;
+- `auth-storage-oidc` (`Renesans\AuthStorage\Oidc`): state, discovery cache, JWKS cache;
+- `auth-storage-webauthn` (`Renesans\AuthStorage\WebAuthn`): challenges, credentials;
+- `auth-storage-two-factor` (`Renesans\AuthStorage\TwoFactor`): secrets (шифрование at rest
+  callbacks/AAD, fail-closed), recovery codes, time steps;
+- `auth-storage-rate-limit` (`Renesans\AuthStorage\RateLimit`): CAS-бакеты rate limit.
+
 `AuthSchema` создаёт и удаляет таблицы идемпотентно для SQLite, PostgreSQL и MySQL, поддерживает
 префикс таблиц (`[A-Za-z_][A-Za-z0-9_]*`, до 16 символов). Список таблиц:
 
@@ -129,12 +151,15 @@ sequenceDiagram
 | OAuth2 device / PAR / DPoP replay | Redis/in-memory хранилища (`RedisDeviceCodeStore`, `RedisPushedAuthorizationRequestStore`, `RedisDpopReplayStore`), SQL-схемой не покрыты |
 | WebAuthn | `webauthn_credentials`, `webauthn_challenges` |
 | Two-factor | `two_factor_users`, `two_factor_recovery_codes`, `two_factor_time_steps`, `two_factor_time_step_state` |
-| Auth | `auth_remember_tokens`, `auth_api_tokens`, `auth_password_reset_tokens`, `auth_email_verification_tokens` |
+| Auth | `auth_remember_tokens`, `auth_remember_token_consumed`, `auth_api_tokens`, `auth_password_reset_tokens`, `auth_email_verification_tokens` |
 | Rate limit | `rate_limit_buckets` |
 
 Атомарность в SQL достигается транзакциями и условными `UPDATE`/`DELETE`:
 
 - `consume` кода/состояния/токена — условное удаление/пометка `used = 1` в транзакции с CAS;
+  remember-me дополнительно пишет tombstone selector в `auth_remember_token_consumed` и при
+  повторном предъявлении возвращает `reused($userId)` (требуется обновление схемы/повторный
+  `AuthSchema` для существующих БД);
 - `revokeFamily` — отзыв всех refresh/access-токенов семейства;
 - `DatabaseRecoveryCodeStore::consume` — CAS по исходному JSON-списку хешей с повтором;
 - `DatabaseTimeStepStore::reserve` — монотонная проверка шага и отсутствие активной резервации;
@@ -160,7 +185,9 @@ flowchart LR
   с fallback на RESP2, `SELECT`, `CLIENT SETNAME`.
 - `RedisStore` (PSR-6/16) хранит `serialize()` значения под `prefix . sha256(key)` с TTL `PX`.
 - `MemoryStore`/`FileStore`/`RedisStore` взаимозаменяемы через `StoreInterface`;
-  `CacheServiceProvider` собирает их по конфигурации `cache.*`.
+  `Renesans\Bindings\Cache\CacheServiceProvider` собирает их по конфигурации `cache.*`.
+  `FileStore`/`RedisStore` по умолчанию разрешают только скаляры/массивы (`allowedClasses = []`),
+  каталоги `0700`, файлы `0600`; Redis-клиент/адаптеры подключены через `suggest` и опциональны.
 - Для rate-limit/OAuth2/WebAuthn/2FA Redis-реализации используют Lua для атомарного `consume`,
   `revokeFamily`, `reserve` шага и CAS recovery-кодов; ошибки оборачиваются в доменные исключения.
 
@@ -169,7 +196,9 @@ flowchart LR
 - [`renesans/filesystem`](../../packages/filesystem/README.md) — `FilesystemInterface` с
   `LocalFilesystem` (атомарная запись, защита от выхода за root/symlink) и `S3Filesystem`
   (AWS SigV4, path-style MinIO, presigned URL, `ListObjectsV2`, `UploadManager`); локальные
-  подписанные URL проверяются через `UrlSigner`.
+  подписанные URL проверяются через `UrlSigner`; S3 endpoint HTTPS по умолчанию
+  (`allowInsecureHttp: true` — только явный dev opt-in). Qdrant/Manticore-клиенты также требуют
+  HTTPS по умолчанию.
 - [`renesans/queue`](../../packages/queue/README.md) — `InMemoryQueueDriver`, `RedisQueueDriver`
   (Lua-операции ready/delayed/reserved) и `DatabaseQueueDriver` (SQLite/PostgreSQL/MySQL, схема
   `QueueSchema` с таблицами `queue_jobs`/`queue_failed_jobs`); воркеры с visibility timeout,

@@ -57,7 +57,7 @@ flowchart TD
     Signals -->|SIGTERM/SIGINT| Graceful["graceful stop workers, waitpid, exit 0"]
     Signals -->|SIGHUP| Rolling["start new generation, wait READY, SIGTERM old"]
     Signals -->|SIGUSR1| ReloadTLS["send SIGUSR1 to ready workers"]
-    ReloadTLS --> ReloadCall["HttpServerWorker::reload() -> reloadTlsCertificates()"]
+    ReloadTLS --> ReloadCall["Renesans\\Application\\Runtime\\HttpServerWorker::reload() -> reloadTlsCertificates()"]
     Master --> Monitor["RSS /proc/<pid>/status every memoryCheckInterval"]
     Monitor -->|exceeds memoryLimitMb| RestartMem["SIGTERM worker, new worker without backoff penalty"]
     Monitor -->|worker crashed| Backoff["restart slot with exponential backoff"]
@@ -66,9 +66,12 @@ flowchart TD
     Ready --> Master
 ```
 
-- Фабрика воркера возвращает `WorkerInterface`, `HttpServer` или `TcpServer`; серверы автоматически
-  оборачиваются в `HttpServerWorker`/`TcpServerWorker`. Альтернативно можно передать команду воркера
-  (строку или argv; воркер получает `RENESANS_WORKER_ID` и `RENESANS_WORKER_GENERATION`).
+- Фабрика воркера возвращает `Renesans\Runtime\WorkerInterface`; адаптеры
+  `Renesans\Application\Runtime\HttpServerWorker`/`TcpServerWorker` живут в `renesans/application`
+  (сам `renesans/runtime` не зависит от HTTP/TCP-серверов). Если фабрика возвращает сервер,
+  передайте 4-м аргументом конструктора `Runtime` callable `$workerAdapter`, оборачивающий
+  результат в `WorkerInterface`. Альтернативно можно передать команду воркера (строку или argv;
+  воркер получает `RENESANS_WORKER_ID` и `RENESANS_WORKER_GENERATION`).
 - Масштабирование по соединениям — несколько серверов на одном порту с `ServerOptions(reusePort: true)`:
   Linux распределяет TCP-соединения через `SO_REUSEPORT`; отдельный accept-процесс не нужен.
 - Rolling reload (`SIGHUP`): новые воркеры поднимаются и подтверждают готовность, только затем
@@ -84,8 +87,9 @@ flowchart TD
 
 ## Взаимодействие с Application и HttpKernel
 
-- `HttpKernel` поднимает `HttpServer` по конфигурации `http.*`, слушает `SIGTERM`/`SIGINT`,
-  останавливает сервер с `http.shutdown_timeout` и вызывает `Application::shutdown()`.
+- `HttpKernel` поднимает `HttpServer` по конфигурации `http.*`, слушает `SIGTERM`/`SIGINT`
+  (при наличии `ext-pcntl`; `application` не требует его обязательно), останавливает сервер с
+  `http.shutdown_timeout` и вызывает `Application::shutdown()`.
 - В одиночном процессе `HttpKernel` удобен для простых деплоев; `Runtime` добавляет мульти-воркеры,
   rolling reload, контроль памяти и TLS reload.
 - `Application::shutdown()` освобождает ресурсы DI-контейнера: пулы БД/Redis, логгеры, кэш-клиенты.

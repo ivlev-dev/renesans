@@ -182,7 +182,13 @@ sequenceDiagram
 - проверяются `iss` (точное совпадение), `aud` (строка/массив с `client_id`, `azp` при нескольких
   audience), `exp`/`iat`/`nbf` с leeway, `nonce` (кроме refresh), `sub`, `at_hash`/`c_hash`,
   `auth_time` при `max_age`;
-- state одноразовый (`consume`) с TTL 600 секунд.
+- state одноразовый (`consume`) с TTL 600 секунд;
+- **HTTPS-only:** `issuer` и все endpoint-ы (`authorization`, `token`, `jwks_uri`, `userinfo`,
+  `revocation`, `end_session`, `introspection`, PAR, device) обязаны использовать `https://`, без
+  userinfo/fragment; `http://` допускается только для loopback (`localhost`/`127.0.0.1`/`::1`) и
+  только при явном `allowInsecureHttp: true` (dev). Хосты endpoint-ов должны совпадать с хостом
+  issuer либо входить в явный allowlist `allowedEndpointHosts` (`OidcOptions`, `ProviderMetadata`,
+  `OidcProviderOptions`); иначе — ошибка discovery/конфигурации.
 
 ## OIDC Provider
 
@@ -211,16 +217,17 @@ ES256/384/512 и EdDSA.
 
 | Сущность | In-memory | Redis | SQL (`auth-storage`) |
 |----------|-----------|-------|----------------------|
-| OAuth2 clients | `InMemoryClientStore` | `RedisClientStore` | `DatabaseClientStore` |
-| Authorization codes | `InMemoryAuthorizationCodeStore` | `RedisAuthorizationCodeStore` | `DatabaseAuthorizationCodeStore` |
-| Access tokens | `InMemoryAccessTokenStore` | `RedisAccessTokenStore` | `DatabaseAccessTokenStore` |
-| Refresh tokens | `InMemoryRefreshTokenStore` | `RedisRefreshTokenStore` | `DatabaseRefreshTokenStore` |
-| OAuth2 client state/token | `InMemory*Store` | `Redis*Store` | `DatabaseAuthorizationStateStore`, `DatabaseTokenStore` |
-| OIDC state/discovery/JWKS | `InMemory*` | `Redis*Cache`, `RedisOidcAuthorizationStateStore` | `DatabaseOidcAuthorizationStateStore`, `DatabaseDiscoveryCache`, `DatabaseJwksCache` |
+| OAuth2 clients | `InMemoryClientStore` | `RedisClientStore` | `DatabaseClientStore` (`auth-storage-oauth2-server`) |
+| Authorization codes | `InMemoryAuthorizationCodeStore` | `RedisAuthorizationCodeStore` | `DatabaseAuthorizationCodeStore` (`auth-storage-oauth2-server`) |
+| Access tokens | `InMemoryAccessTokenStore` | `RedisAccessTokenStore` | `DatabaseAccessTokenStore` (`auth-storage-oauth2-server`) |
+| Refresh tokens | `InMemoryRefreshTokenStore` | `RedisRefreshTokenStore` | `DatabaseRefreshTokenStore` (`auth-storage-oauth2-server`) |
+| OAuth2 client state/token | `InMemory*Store` | `Redis*Store` | `DatabaseAuthorizationStateStore`, `DatabaseTokenStore` (`auth-storage-oauth2-client`) |
+| OIDC state/discovery/JWKS | `InMemory*` | `Redis*Cache`, `RedisOidcAuthorizationStateStore` | `DatabaseOidcAuthorizationStateStore`, `DatabaseDiscoveryCache`, `DatabaseJwksCache` (`auth-storage-oidc`) |
 | Device codes / PAR / DPoP replay | `InMemoryDeviceCodeStore`, `InMemoryPushedAuthorizationRequestStore`, `InMemoryDpopReplayStore` | `RedisDeviceCodeStore`, `RedisPushedAuthorizationRequestStore`, `RedisDpopReplayStore` | — |
 
 Redis-реализации используют Lua для атомарного `consume()` и `revokeFamily()`; SQL-реализации —
-транзакции и условные `UPDATE`/`DELETE` (CAS). TTL в SQL не удаляет записи сам: вызывайте
-`purge()`/`cleanup()`/`gc()` по расписанию.
+транзакции и условные `UPDATE`/`DELETE` (CAS), старые имена `Renesans\AuthStorage\Database*`
+доступны как BC-алиасы при установленном соответствующем `auth-storage-*` адаптере. TTL в SQL не
+удаляет записи сам: вызывайте `purge()`/`cleanup()`/`gc()` по расписанию.
 
 См. также [гайд OAuth2/OIDC](../guides/oauth2-oidc.md).

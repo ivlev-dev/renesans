@@ -187,9 +187,12 @@ CoroutineRunner::run(static function () use ($em): void {
 });
 ```
 
-`OrmServiceProvider` регистрирует пулы, `EntityManager`, `MetadataFactory`, `EventManager`, `SchemaTool`
-по конфигурации `database.connections` и `orm.classes`. `MigrationServiceProvider` добавляет миграции.
-Команды: `orm:schema:create`, `orm:schema:drop`, `make:entity`, `migrate*`, `make:migration`.
+`Renesans\Bindings\Orm\OrmServiceProvider` и `Renesans\Bindings\Migrations\MigrationServiceProvider`
+(пакет `renesans/application-bindings`) регистрируют пулы, `EntityManager`, `MetadataFactory`,
+`EventManager`, `SchemaTool` по конфигурации `database.connections` и `orm.classes`, а также
+добавляют миграции и команды `orm:schema:create`, `orm:schema:drop`, `make:entity`, `migrate*`,
+`make:migration`. Доменные пакеты `orm`/`migrations` поставляют только классы/интерфейсы и
+`Migrator`/`SchemaWiper` (без зависимости от `application`/`console`).
 
 ## Схемы очередей и auth-хранилищ
 
@@ -198,9 +201,20 @@ CoroutineRunner::run(static function () use ($em): void {
 - `renesans/queue`: `QueueSchema` создаёт `queue_jobs`/`queue_failed_jobs` (с опциональным
   префиксом) и умеет отдавать `statements()`/`toSql('sqlite'|'pgsql'|'mysql')` для миграции;
   `DatabaseQueueDriver` работает через `ConnectionInterface` (лучше через `ConnectionPool`).
-- `renesans/auth-storage`: `AuthSchema::statements('sqlite'|'pgsql'|'mysql')` создаёт таблицы
-  OAuth2/OIDC/WebAuthn/2FA/remember/API/password-reset/email-verification/rate-limit; в `skeleton`
+- `renesans/auth-storage`: ядро `AuthSchema` (`statements('sqlite'|'pgsql'|'mysql')`, `create()`,
+  `drop()`) создаёт таблицы OAuth2/OIDC/WebAuthn/2FA/remember/API/password-reset/email-verification/
+  rate-limit, включая `auth_remember_token_consumed` (tombstone reuse detection); для существующих
+  БД перезапустите миграцию/`AuthSchema` (идемпотентно добавит таблицу). SQL-классы хранилищ
+  разнесены по пакетам `auth-storage-auth` (`DatabaseRememberTokenStore`, `DatabaseApiTokenStore`,
+  `DatabasePasswordResetStore`, `DatabaseEmailVerificationStore`), `auth-storage-oauth2-server`,
+  `auth-storage-oauth2-client`, `auth-storage-oidc`, `auth-storage-webauthn`,
+  `auth-storage-two-factor`, `auth-storage-rate-limit` (namespace `Renesans\AuthStorage\<Domain>`,
+  старые FQCN `Renesans\AuthStorage\Database*` — BC-алиасы при установленном адаптере). В `skeleton`
   таблицы с префиксом `app_` создаются миграцией `20261216000100_create_auth_tables.php`.
+- **TLS-дефолты драйверов:** PostgreSQL/MySQL автоматически включают `verify-full` для удалённых
+  хостов и оставляют plaintext только для loopback/Unix-сокета; `sslmode=disable`/`allowInsecure=true`
+  — явный dev opt-out. MongoDB/Redis включают TLS для удалённых хостов; `tls: false` — явный
+  dev opt-out. Передавайте CA/клиентские сертификаты для приватных/self-signed CA.
 
 ```php
 <?php
@@ -228,7 +242,7 @@ $sql = $queueSchema->toSql('sqlite');
   `DatabaseSeeder`, `SeederRegistry`, `SeederRunner` (топологический порядок зависимостей,
   обнаружение циклов, логи `Seeding:`/`Seeded:`, повторный запуск пропускается). Команды:
   `db:seed [--class=...] [--force]`, `migrate:seed`, `make:seeder <Name> [--path=] [--force]`.
-  Конфиг `seeders.classes`/`seeders.path` читает `MigrationServiceProvider`.
+  Конфиг `seeders.classes`/`seeders.path` читает `Renesans\Bindings\Migrations\MigrationServiceProvider`.
 - **Фабрики (`renesans/testing`):** `Factory<T>` — `make(array $attrs = [])`, `create()`,
   `count($n)`, `times($n)`, `state(array|callable)`, `sequence()`, `makeMany/createMany`;
   автозаполнение `#[Column]` по метаданным ORM (включая embedded и generated id), связи

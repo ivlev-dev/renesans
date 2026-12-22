@@ -186,7 +186,7 @@ $sent = $mailer->sendTemplate(
   `ShouldQueue` (`Renesans\Mailer\Notification\ShouldQueue` или любой интерфейс с коротким
   именем `ShouldQueue`, включая очереди пакета) включает фоновую отправку; `maxAttempts()`
   передаётся в job/очередь.
-- `MailerServiceProvider`: регистрирует `TemplateRendererInterface`, `NotificationManager`,
+- `Renesans\Bindings\Mailer\MailerServiceProvider` (из `renesans/application-bindings`): регистрирует `TemplateRendererInterface`, `NotificationManager`,
   `MailChannel` и каналы из `mailer.notifications`/`mail.notifications`, шаблоны из
   `mailer.templates`; существующие сервисы в контейнере не перезаписываются.
 - Ограничения: строковые шаблоны без условий/циклов, layout только у PHP-рендерера; фоновые

@@ -48,13 +48,16 @@
   `TlsOptions` с `SIGHUP`/`SIGUSR1`-перезагрузкой сертификатов).
 - Redis: обязательный `requirepass` (`REDIS_PASSWORD`), доступ только из приватной сети без
   публикации портов; healthcheck использует `REDISCLI_AUTH`, приложение получает пароль через
-  `REDIS_PASSWORD`/конфиг соединения. `renesans/redis` поддерживает TLS (`rediss://`/опции
-  `tls*`, TLS 1.2+/1.3, проверка CA/имени/SNI) и ACL (`AUTH username password`), поэтому для
-  внешнего Redis включайте `tlsVerifyPeer`/`tlsVerifyPeerName`/`tlsCaFile` и не отключайте
-  проверку сертификата. Для PostgreSQL/MySQL включайте TLS опциями подключения `sslmode`
-  (`require`/`verify-full`) и `sslrootcert`/`sslcert`/`sslkey`; MongoDB поддерживает TLS
-  (`tls`, `tlsCAFile`, `tlsCertificateKeyFile`, `tlsVerifyPeer` и др.) и SCRAM-SHA-256 —
-  используйте их для внешних/облачных кластеров.
+  `REDIS_PASSWORD`/конфиг соединения. `renesans/redis` по умолчанию включает TLS 1.2+/1.3 с
+  проверкой цепочки/имени для удалённых хостов и оставляет plaintext только для loopback (явный
+  `tls: false` — dev opt-out); для внешнего Redis укажите CA/mTLS (`tlsCaFile`/`tlsCert`/`tlsKey`),
+  ACL (`AUTH username password`) и не отключайте `tlsVerifyPeer`/`tlsVerifyPeerName`. Для
+  PostgreSQL/MySQL `sslmode` по умолчанию `verify-full` для удалённых хостов (loopback — `disable`);
+  передайте `sslrootcert`/`sslcert`/`sslkey` для приватного CA/mTLS; явный `sslmode=disable`/
+  `allowInsecure=true` — только dev. MongoDB по умолчанию включает TLS для удалённых хостов и
+  поддерживает `tlsCAFile`/`tlsCertificateKeyFile`; используйте TLS + SCRAM-SHA-256 для
+  внешних/облачных кластеров. Qdrant/Manticore/S3 требуют HTTPS (plaintext http — явный
+  `allowInsecureHttp: true` только для localhost/dev).
 - Секреты не логируйте и не передавайте в командную строку контейнеров, где они видны в
   `docker inspect`/`ps`; не допускайте `MAIL_MAILER=log` в production (он пишет тела писем и токены).
 
@@ -88,8 +91,8 @@ use Renesans\Http\HttpServer;
 use Renesans\Http\HttpServerOptions;
 use Renesans\Http\Message\Response;
 use Renesans\Logger\Logger;
-use Renesans\Logger\LoggerServiceProvider;
-use Renesans\Runtime\HttpServerWorker;
+use Renesans\Application\Runtime\HttpServerWorker;
+use Renesans\Bindings\Logger\LoggerServiceProvider;
 use Renesans\Runtime\Runtime;
 use Renesans\Runtime\RuntimeOptions;
 use Renesans\Server\ServerOptions;
@@ -128,10 +131,17 @@ $runtime = new Runtime(
 exit($runtime->run());
 ```
 
+Фабрика `Runtime` должна вернуть `Renesans\Runtime\WorkerInterface`; адаптеры
+`Renesans\Application\Runtime\HttpServerWorker`/`TcpServerWorker` живут в `renesans/application`
+(сам `renesans/runtime` не зависит от HTTP/TCP-серверов). Если фабрика возвращает `HttpServer`/
+`TcpServer`, передайте 4-м аргументом конструктора `Runtime` callable `$workerAdapter`, который
+оборачивает результат в `WorkerInterface`.
+
 Каждый воркер создаёт собственный сервер с `ServerOptions(reusePort: true)`; Linux распределяет
 входящие соединения по `SO_REUSEPORT`. Это работает для HTTP, WebSocket и TCP без общего
 accept-процесса. Вместо фабрики можно передать команду воркера (строку или argv); воркер получает
-`RENESANS_WORKER_ID` и `RENESANS_WORKER_GENERATION`.
+`RENESANS_WORKER_ID` и `RENESANS_WORKER_GENERATION`. `Runtime` требует `ext-pcntl`/`posix`;
+`Application`/`HttpKernel` без `ext-pcntl` работают без обработчиков сигналов.
 
 ### Сигналы
 
@@ -291,15 +301,16 @@ MIME-заголовки и логи `LogTransport`.
   экспоненциальным backoff (`retryBackoff * multiplier^(attempts-1)`), после исчерпания
   `maxAttempts` пишет dead-letter и поддерживает `requestStop()`, `maxJobs`, `maxTime`,
   `memoryLimitBytes`, `stopWhenEmpty`. Payload сериализуется только в JSON, без `unserialize`.
-  `QueueServiceProvider` регистрирует сервисы/воркер из конфигурации, а команды `queue:work`
-  (graceful `SIGTERM`/`SIGINT`), `queue:failed`, `queue:retry`, `queue:flush` — управляют
-  фоновыми воркерами и failed-задачами.
+  `Renesans\Bindings\Queue\QueueServiceProvider` регистрирует сервисы/воркер из конфигурации, а
+  команды `queue:work` (graceful `SIGTERM`/`SIGINT` при наличии `ext-pcntl`), `queue:failed`,
+  `queue:retry`, `queue:flush` — управляют фоновыми воркерами и failed-задачами.
 - [`renesans/scheduler`](../../packages/scheduler/README.md) — `CronExpression` (5 полей, таймзона
   и DST), `Scheduler::runDue()` с атомарным `claimRun()` и блокировками `withoutOverlapping`;
   `RedisSchedulerStore` использует Lua для занятия минуты и `SET NX EX` для блокировки.
-  `SchedulerServiceProvider` регистрирует планировщик и задачи из `scheduler.tasks`, команды
-  `schedule:run`, `schedule:list`, `schedule:work` (демон спит до следующей due-минуты и
-  корректно завершается по `SIGINT`/`SIGTERM`); альтернатива — системный cron с `runDue()`.
+  `Renesans\Bindings\Scheduler\SchedulerServiceProvider` регистрирует планировщик и задачи из
+  `scheduler.tasks`, команды `schedule:run`, `schedule:list`, `schedule:work` (демон спит до
+  следующей due-минуты и корректно завершается по `SIGINT`/`SIGTERM` при наличии `ext-pcntl`);
+  альтернатива — системный cron с `runDue()`.
 
 Воркеры очередей, Redis-хранилища планировщика и асинхронные обработчики должны работать внутри
 корутин/`EventLoop` и корректно завершаться по сигналу (через `requestStop()`/`stop()`). Готовые
@@ -331,14 +342,35 @@ MIME-заголовки и логи `LogTransport`.
   зависимостей `healthy`, `/health/live` и `/health/ready` отвечают `200` до приёма трафика;
 - `SessionOptions::default()` (`secure: true`, `httpOnly: true`, `SameSite=Lax`) и подписанные cookie;
 - пароли — Argon2id (`PasswordHasher` по умолчанию), 2FA/passkeys для критичных аккаунтов;
-- JWT — асимметричные алгоритмы/`KeySet`, короткий TTL, revocation при необходимости;
-- OAuth2 — confidential-клиенты, PKCE для public, ротация refresh-токенов, SQL/Redis-хранилища,
-  при необходимости device grant/PAR/DPoP/JAR/JARM (см. [OAuth2/OIDC](../guides/oauth2-oidc.md));
-- rate limiting на login/API через `RedisRateLimitStore` или `DatabaseRateLimitStore`;
-- Redis/БД для сессий, кэша, auth-хранилищ, очередей и блокировок планировщика при нескольких воркерах;
+- JWT — асимметричные алгоритмы/`KeySet`, короткий TTL, pinned `alg`/`typ`, revocation при
+  необходимости;
+- OAuth2 — confidential-клиенты, PKCE для public (`S256` по умолчанию, `plain` только явно),
+  ротация refresh-токенов, SQL/Redis-хранилища, при необходимости device grant/PAR/DPoP/JAR/JARM;
+  OIDC — HTTPS-only issuer/endpoints и `allowedEndpointHosts` (см.
+  [OAuth2/OIDC](../guides/oauth2-oidc.md));
+- rate limiting на login/API через `RedisRateLimitStore` или `DatabaseRateLimitStore` (SQL-адаптер
+  `renesans/auth-storage-rate-limit`);
+- Redis/БД для сессий, кэша, auth-хранилищ (`auth-storage-*`), очередей и блокировок
+  планировщика при нескольких воркерах; для существующих БД после обновления перезапустите
+  `AuthSchema`/миграцию (таблица `auth_remember_token_consumed`);
+- 2FA: `APP_KEY` (≥32 символа) для шифрования TOTP-секретов at rest; без него 2FA fail-closed
+  (`DatabaseTwoFactorStore`/`RedisTwoFactorStore` требуют callbacks), старые base64-секреты
+  требуют re-enrollment;
+- CORS: не комбинируйте `allowedOrigins: ['*']` с `allowCredentials: true` (fail-fast);
+  WebSocket Hub держите fail-closed (`allowAnonymous: false` по умолчанию);
+- webhooks: HTTPS, `SafeWebhookUrlPolicy` без `allowPrivate`, IP pinning (`addressFilter`),
+  safe PSR-18 клиент (`SafeWebhookHttpClientInterface`/`HttpClient`), ротация секретов, replay store,
+  мониторинг DLQ; `allowLegacySignatures`/`allowUnsafeRedirectingClient` — только временно/dev;
+- кэши `ConfigCache`/`ReflectionCache`/OpenAPI — `0700`/`0600` на хосте/volume, без общего
+  доступа; `SwaggerUiHandler` использует зафиксированный `swagger-ui-dist@5.36.0` с SRI;
+  Qdrant/Manticore/S3 — HTTPS (без `allowInsecureHttp`);
 - `SecurityHeadersMiddleware` (CSP/nonce, HSTS, Permissions-Policy), `TrustedProxies`/`ClientIpResolver`
   и корректные `trustedProxies` для rate-limit/access log; CSRF на изменяющих запросах;
 - почта через SMTP с TLS/AUTH и DKIM, секреты — из `EnvSecrets`/`JsonFileSecrets`, не из репозитория;
+- QUIC/WebTransport: `QuicServer` с Retry/rate-limit/лимитами по умолчанию; 0-RTT в multi-worker
+  только с общим replay-cache (`ServerTicketStore::forMultiWorker()`/`requireSharedReplayCache`),
+  не полагайтесь на in-memory default; `CertificateValidator` с `allowInsecureRevocationUrls=false`
+  и SAN-only проверкой;
 - миграции применяются до старта новой версии, проверка `/health/live` и `/health/ready`;
 - зависимости и образы обновляются регулярно: `composer audit` в CI, Dependabot (`.github/dependabot.yml`)
   для Composer, GitHub Actions и Docker-образов;

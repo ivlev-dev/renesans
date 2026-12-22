@@ -202,13 +202,54 @@ $app = new Application(__DIR__, new Config([
 
 ### Лицензия, версии и границы
 
-- Лицензия — MIT (`LICENSE`); проект следует Semantic Versioning, текущая линия пакетов — `0.1.0`
-  (см. `CHANGELOG.md`).
+- Лицензия — MIT (`LICENSE`); проект следует Semantic Versioning, текущая линия пакетов — `0.1.0`,
+  невыпущенные изменения — в разделе `[Unreleased]` (`CHANGELOG.md`).
 - Фреймворк API-only (без шаблонизатора); production-деплой поддерживается только собственным
   runtime `renesans/runtime` (без адаптеров PHP-FPM/RoadRunner и аналогов).
 - JWT-валидация по умолчанию требует `exp`; OAuth2 PKCE по умолчанию разрешает только `S256`
   (`plain` — только явной опцией `allowPlainPkce: true`).
 - В `skeleton` подключены `SecurityHeadersMiddleware` и `/health`, `/health/live`, `/health/ready`.
+
+### Актуальные security-дефолты и миграции
+
+- **71 пакет** (добавлены `application-bindings`, `auth-audit`, `auth-passkeys`,
+  `auth-storage-auth`/`-oauth2-server`/`-oauth2-client`/`-oidc`/`-webauthn`/`-two-factor`/
+  `-rate-limit`, `testing-phpunit`); ServiceProvider'ы, `ConsoleKernel` и прикладные команды
+  перенесены в `renesans/application-bindings` (`Renesans\Bindings\<Domain>`), baseline слоёв
+  в `scripts/check-package-dependencies.php` пуст. `ClientIpRateLimitKeyResolver` теперь
+  `Renesans\RateLimit\ClientIpRateLimitKeyResolver`, адаптеры Runtime —
+  `Renesans\Application\Runtime\{HttpServerWorker,TcpServerWorker}`; SQL-хранилища auth
+  разнесены по `auth-storage-*` с BC-алиасами старых FQCN; `testing` не требует PHPUnit в runtime
+  (`testing-phpunit`), `console`/`application` — без обязательного `ext-pcntl`.
+- **QUIC/HTTP-3/WebTransport:** `QuicServer` по умолчанию `requireRetry=true`, per-IP rate-limit
+  100 pps/burst 200, `maxConnections=1024`, `maxConnectionsPerPeer=8`, callbacks после валидации;
+  frame-level enforcement по encryption level, 3× anti-amplification до `addressValidated`,
+  HTTP/3 `onRequest` после ready; `FetchUrlPolicy` для revocation/AIA — HTTPS-only/public IP по
+  умолчанию, private/file/http только явным opt-in, редиректы/rate-limit; SAN-only hostname
+  (`allowCommonNameFallback` legacy opt-in), critical extensions, отзыв leaf+intermediates; для
+  0-RTT в multi-worker — `ServerTicketStore::forMultiWorker()`/`requireSharedReplayCache`.
+- **Web/auth:** CORS `allowedOrigins=['*']` + `allowCredentials=true` → `InvalidArgumentException`;
+  OIDC HTTPS-only issuer/endpoints (`allowedEndpointHosts`, `allowInsecureHttp` только loopback/dev);
+  WebSocket Hub fail-closed (`allowAnonymous: false`); webhooks привязывают `webhookId` к HMAC-подписи,
+  требуют replay-store/safe PSR-18 клиент/`HttpClient` с pinning (`SafeWebhookHttpClientInterface`,
+  `allowLegacySignatures`/`allowUnsafeRedirectingClient` только opt-in), редиректы/`3xx` отклоняются;
+  JWT пиннит `alg`/`typ`; password reset/email verification anti-enumeration dummy-работой;
+  TOTP-секреты шифруются callbacks/AAD (fail-closed, старые base64 не читаются, `APP_KEY` ≥32
+  символа в skeleton); remember-me атомарный consume + tombstones (`auth_remember_token_consumed`,
+  для существующих БД перезапустите `AuthSchema`/миграцию).
+- **Хранилища/утилиты:** PostgreSQL/MySQL/Redis/MongoDB включают TLS с проверкой для удалённых
+  хостов (plaintext только loopback/явный `sslmode=disable`/`allowInsecure`/`tls=false`);
+  Qdrant/Manticore/S3 — HTTPS по умолчанию; `ConfigCache`/`ReflectionCache`/OpenAPI-кэш —
+  `0700`/`0600` (ConfigCache инвалидируется по `.env`, ReflectionCache не исполняет PHP, OpenAPI
+  кэширует JSON); `LineFormatter` экранирует CR/LF/control; `SwaggerUiHandler` фиксирован на
+  `swagger-ui-dist@5.36.0` с SRI.
+- **Тесты/CI/бенчмарки:** `ServiceAvailability` + `RENESANS_TEST_REQUIRE_SERVICES`/
+  `RENESANS_TEST_SKIP_SERVICES`/`RENESANS_REQUIRE_EXTENSIONS`/`CI=true`; CI запускает h2c-бенчмарк
+  клиента, PHP-CS-Fixer по всему проекту, API-drift, MkDocs strict и coverage-гейт
+  `scripts/check-coverage.php --min-total=20 --min-critical=10`; `run-packages.php --only=...`
+  пишет частичный отчёт, `run-micro.php --self-test` проверяет медиану (чётные/нечётные раунды).
+- **English docs** поддерживаются с частичным паритетом (ключевые auth/cache/console/queue/
+  installation/production обновлены; канонический полный набор — русские гайды в этом индексе).
 
 Дополнительно: [`README.en.md`](../README.en.md), [`benchmarks/THRESHOLDS.md`](../benchmarks/THRESHOLDS.md),
 [`skeleton/README.md`](../skeleton/README.md), [`benchmarks/README.md`](../benchmarks/README.md) и

@@ -127,7 +127,7 @@ hop'ов (защита от spoofing); `ForwardedHeader::parse()` строго �
 use Renesans\RateLimit\RateLimitMiddleware;
 use Renesans\RateLimit\RateLimitRule;
 use Renesans\RateLimit\UserOrIpKeyResolver;
-use Renesans\Security\ClientIpRateLimitKeyResolver;
+use Renesans\RateLimit\ClientIpRateLimitKeyResolver;
 
 $ipResolver = new ClientIpResolver(new TrustedProxies(['10.0.0.0/8']));
 $keyResolver = new ClientIpRateLimitKeyResolver($ipResolver);
@@ -165,25 +165,66 @@ docker compose exec -T php ./vendor/bin/phpstan analyse --memory-limit=1G packag
 
 ## Расширенная безопасность (сводка)
 
-- **TLS БД/Redis/MongoDB:** PostgreSQL/MySQL поддерживают `sslmode=disable/allow/prefer/require/
-  verify-ca/verify-full` (см. `database-drivers.md`); Redis — `rediss://`/TLS 1.2+/CA/сертификаты/
-  ACL (`redis.md`); MongoDB — TLS + SCRAM-SHA-256 (`docs/guides/database-drivers.md` и
-  `packages/mongodb/README.md`). По умолчанию проверка сертификата/имени включена.
-- **JWT/OAuth2:** `exp` обязателен по умолчанию (`requireExpiration=true`), минимальная длина
-  HMAC-секрета (≥32/48/64 байт по алгоритму), `decodeUnverified()` помечен deprecated как
-  debug-only; PKCE `plain` отключён по умолчанию, требуется явный `code_challenge_method` и
-  `S256`; device verification требует аутентифицированного пользователя из доверенного
-  атрибута и fail-closed rate limiter.
+- **TLS БД/Redis/MongoDB:** PostgreSQL/MySQL при неуказанном `sslmode` используют `verify-full` для
+  удалённых хостов и `disable` для loopback/Unix-сокета; `sslmode=disable`/`allowInsecure=true`
+  (или `allow_insecure`) — только явный dev opt-out. Redis/MongoDB по умолчанию включают TLS для
+  удалённых хостов и plaintext только для loopback (`tls: false` — явный dev opt-out). Проверка
+  цепочки/имени включена по умолчанию; для Qdrant/Manticore/S3 требуется HTTPS
+  (`allowInsecureHttp: true` — только явный dev opt-in).
+- **Web/CORS/OIDC/WebSocket:** `CorsOptions(allowedOrigins: ['*'], allowCredentials: true)` бросает
+  `InvalidArgumentException` (нужен явный список origins); при `allowCredentials` возвращается
+  конкретный origin. OIDC требует HTTPS для issuer и всех endpoints, хосты endpoint'ов — хост
+  issuer либо `allowedEndpointHosts`; `allowInsecureHttp` допускает HTTP только для loopback/dev.
+  WebSocket Hub по умолчанию fail-closed (`HubOptions::allowAnonymous = false`, `join()` без
+  authorizer отклоняется); `Origin` проверяется до `101`.
+- **JWT/OAuth2:** `exp` обязателен по умолчанию (`requireExpiration=true`), `alg` и `typ` пиннятся
+  `JwtOptions` (`typ: null` отключает проверку `typ` только явно), `none`/несовпадение алгоритма
+  отклоняются; минимальная длина HMAC-секрета (≥32/48/64 байт по алгоритму),
+  `decodeUnverified()` помечен deprecated как debug-only; PKCE `plain` отключён по умолчанию,
+  требуется явный `code_challenge_method` и `S256`; device verification требует
+  аутентифицированного пользователя из доверенного атрибута и fail-closed rate limiter.
 - **API-токены:** permissions хранятся как список; пустой список = deny-all; выпуск/отзыв
   токенов только из интерактивной сессии (не по API-токену/remember-me); permissions нового
   токена пересекаются с текущим.
-- **Rate limit:** корректный разбор `Forwarded`/`X-Forwarded-For` справа налево с trusted
-  proxies и валидацией IP; in-memory store с TTL/LRU; Redis `EVALSHA`+fallback.
-- **Секреты:** `ValueNormalizer`/`Logger::interpolate()` маскируют чувствительные поля;
+- **Пароли/2FA/remember-me/reset:** password reset и email verification для неизвестного
+  пользователя выполняют ту же dummy-работу и возвращают тот же результат (anti-enumeration);
+  TOTP-секреты шифруются at rest через `SecretCipher` callbacks с AAD (`userId` + поле),
+  fail-closed без encrypter (`APP_KEY` ≥32 символов в skeleton), старые base64-секреты не
+  читаются; remember-me атомарно расходует токен и пишет tombstone
+  (`auth_remember_token_consumed`), при повторном selector отзывает токены пользователя;
+  для существующих БД перезапустите `AuthSchema`/миграцию.
+- **Кэши и секреты:** `ConfigCache`/`ReflectionCache`/OpenAPI-кэш создают каталоги `0700`, файлы
+  `0600`; `ConfigCache` проверяет свежесть `.env`/`config/*.php` и использует
+  `allowed_classes=false`; `ReflectionCache` не исполняет кэш как PHP; OpenAPI-кэш — JSON без
+  исполнения кода; `Cache`/`FileStore`/`RedisStore` разрешают объекты только через явный allowlist.
+  `LineFormatter` экранирует CR/LF и управляющие символы, чтобы значения из запроса не подделывали
+  строки лога. `ValueNormalizer`/`Logger::interpolate()` маскируют чувствительные поля;
   `LogTransport` не пишет тело письма по умолчанию; `RedisOptions`/`MongoClientOptions`
   редактируют пароли в `__debugInfo()`; `.env.example` без рабочих паролей, Docker Compose
   требует явные значения.
-- **Webhooks:** `SafeWebhookUrlPolicy` (SSRF, fail-closed), HMAC-подписи с ротацией и
-  replay-окном, `hash_equals`, запрет редиректов; см. `webhooks.md`.
+- **Webhooks:** `SafeWebhookUrlPolicy` (SSRF, fail-closed), HMAC-SHA256 подпись привязана к
+  `{webhookId}.{timestamp}.{raw_body}`, формат `v1=<hex>`, legacy-подпись без ID только по
+  `allowLegacySignatures: true`; `WebhookConsumerVerifier` с `WebhookReplayStoreInterface`;
+  редиректы и `3xx` отклоняются; PSR-18 клиент оборачивается в non-redirecting/pinning
+  (`HttpClient` с `addressFilter`), произвольный клиент требуется пометить
+  `SafeWebhookHttpClientInterface` или явно разрешить `allowUnsafeRedirectingClient: true`
+  (только dev); см. `webhooks.md`.
+- **QUIC/HTTP-3/WebTransport:** `QuicServer` по умолчанию `requireRetry=true`, per-IP token-bucket
+  (100 pps, burst 200), `maxConnections=1024`, `maxConnectionsPerPeer=8`, короткие/мусорные
+  Initial отбрасываются, callbacks вызываются только после валидации; `QuicConnection` стартует
+  с `addressValidated=false` и соблюдает 3× anti-amplification до валидации; frame types
+  проверяются по encryption level (`PROTOCOL_VIOLATION`), application callbacks 0-RTT — только
+  после проверки ticket/replay-cache, HTTP/3 `onRequest` — только после ready. Revocation/AIA
+  fetcher использует `FetchUrlPolicy` (HTTPS-only и public IP по умолчанию, private/http/file
+  только явным opt-in, редиректы запрещены/перепроверяются, rate-limit), SAN-only hostname
+  (`allowCommonNameFallback` — legacy opt-in), критические расширения отклоняются, отзыв
+  проверяется для leaf и промежуточных CA. Для 0-RTT в multi-worker используйте
+  `ServerTicketStore::forMultiWorker($sharedCache)`/`requireSharedReplayCache: true`.
+- **Rate limit:** корректный разбор `Forwarded`/`X-Forwarded-For` справа налево с trusted
+  proxies и валидацией IP; `ClientIpRateLimitKeyResolver` находится в `Renesans\RateLimit`
+  (`renesans/security` больше от `rate-limit` не зависит); in-memory store с TTL/LRU; Redis
+  `EVALSHA`+fallback.
+- **Swagger UI:** `SwaggerUiHandler` фиксирован на `swagger-ui-dist@5.36.0` и подключает CSS/JS с
+  SRI (`integrity` + `crossorigin="anonymous"`), экранируя заголовок и URL спецификации.
 - **Логи и PII:** в production отключите `APP_DEBUG`, проверяйте `LogTransport`,
   `AccessLogMiddleware` (trusted proxies), audit log sink и маскирование.

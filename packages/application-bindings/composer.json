@@ -46,7 +46,10 @@
     "autoload": {
         "psr-4": {
             "Renesans\\Bindings\\": "src/"
-        }
+        },
+        "files": [
+            "src/aliases.php"
+        ]
     },
     "autoload-dev": {
         "psr-4": {

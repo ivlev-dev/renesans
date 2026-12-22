@@ -6,8 +6,7 @@
     "require": {
         "php": "^8.6",
         "ext-openssl": "*",
-        "renesans/server": "^0.1.0",
-        "ext-sodium": "*"
+        "renesans/server": "^0.1.0"
     },
     "autoload": {
         "psr-4": {
@@ -18,5 +17,8 @@
         "psr-4": {
             "Renesans\\Quic\\Tests\\": "tests/"
         }
+    },
+    "suggest": {
+        "ext-sodium": "Ускоряет X25519 (scalar multiplication) в TLS 1.3 handshake; без расширения используется OpenSSL fallback."
     }
 }

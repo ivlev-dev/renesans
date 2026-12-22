@@ -5,16 +5,22 @@ declare(strict_types=1);
 namespace Renesans\Quic\Tls;
 
 use InvalidArgumentException;
+use Random\RandomException;
 use Renesans\Quic\QuicException;
+use Renesans\Quic\Tls\Internal\X25519OpenSsl;
 use SodiumException;
 
 final class X25519
 {
     public static function generate(): X25519KeyPair
     {
+        if (!\extension_loaded('sodium')) {
+            return X25519OpenSsl::generate();
+        }
+
         try {
             return self::fromPrivateKey(\random_bytes(32));
-        } catch (\Random\RandomException $exception) {
+        } catch (RandomException $exception) {
             throw new QuicException('Failed to generate X25519 key pair', 0, $exception);
         }
     }
@@ -23,6 +29,10 @@ final class X25519
     {
         if (\strlen($privateKeyBytes) !== 32) {
             throw new InvalidArgumentException('X25519 private key must be 32 bytes');
+        }
+
+        if (!\extension_loaded('sodium')) {
+            return X25519OpenSsl::fromPrivateKey($privateKeyBytes);
         }
 
         try {

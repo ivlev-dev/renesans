@@ -2697,13 +2697,15 @@
             "dist": {
                 "type": "path",
                 "url": "packages/quic",
-                "reference": "571fab5e8cd2dacbd860b9c80f8f362445276f07"
+                "reference": "259a879d03d6b08f104d683e7521ba0a7150e362"
             },
             "require": {
                 "ext-openssl": "*",
-                "ext-sodium": "*",
                 "php": "^8.6",
                 "renesans/server": "^0.1.0"
+            },
+            "suggest": {
+                "ext-sodium": "Ускоряет X25519 (scalar multiplication) в TLS 1.3 handshake; без расширения используется OpenSSL fallback."
             },
             "type": "library",
             "autoload": {

@@ -1320,7 +1320,7 @@ Server-side TLS 1.3 1-RTT handshake state machine for QUIC CRYPTO streams. Suppo
 
 **Methods**
 
-- `public function __construct(string $privateKeyBytes, string $publicKey)`
+- `public function __construct(string $privateKeyBytes, string $publicKey, ?OpenSSLAsymmetricKey $openSslPrivateKey = null)`
 - `public function sharedSecret(string $peerPublicKey): string`
 
 ## `Renesans\Quic\Tls\X509`

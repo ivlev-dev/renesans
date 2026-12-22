@@ -96,8 +96,10 @@ HTTP-тесты — в `packages/http/tests`). Сгенерированный
   Для HTTP обычно достаточно метапакета `renesans/http`; для тестов прикладного слоя без
   сервера — `renesans/http-core`, для сервера без метапакета — `renesans/http-server`.
 - Все пакеты используют `declare(strict_types=1)`, ориентируются на PSR-12 (PHP-CS-Fixer:
-  `.php-cs-fixer.dist.php`, `composer cs`) и проверяются PHPStan level 8; гигиена исходников
-  (`catch`/`@`/`eval`/`unserialize`) проверяется `php scripts/check-code-hygiene.php`.
+  `.php-cs-fixer.dist.php`, `composer cs`, проверка всего проекта) и проверяются PHPStan level 8,
+  включая `packages/*/tests` (0 ошибок); гигиена исходников
+  (`catch`/`@`/`eval`/`unserialize`) проверяется `php scripts/check-code-hygiene.php`
+  (единственный allowlist — `eval` в `ProxyGenerator.php`).
 - Публичные API описаны в `packages/<name>/README.md`; примеры и граничные случаи — в
   `packages/<name>/tests/`. Сгенерированный API Reference обновляется `make docs-api`;
   CI проверяет drift (`git status --porcelain -- docs/reference/api`).

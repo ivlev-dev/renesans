@@ -272,9 +272,10 @@ $app = new Application(__DIR__, new Config([
   CR/LF/control; `SwaggerUiHandler` фиксирован на `swagger-ui-dist@5.36.0` с SRI.
 - **Тесты/CI/бенчмарки:** `ServiceAvailability` + `RENESANS_TEST_REQUIRE_SERVICES`/
   `RENESANS_TEST_SKIP_SERVICES`/`RENESANS_REQUIRE_EXTENSIONS`/`CI=true`; CI запускает h2c-бенчмарк
-  клиента, проверку гигиены кода (`scripts/check-code-hygiene.php`: обоснованные пустые `catch`/
-  `@`, `eval` только по allowlist, `unserialize` с `allowed_classes`), PHP-CS-Fixer по всему
-  проекту, API-drift, MkDocs strict и coverage-гейт
+  клиента, PHPStan level 8 (включая `packages/*/tests` всех 76 пакетов, 0 ошибок), проверку
+  гигиены кода (`scripts/check-code-hygiene.php`: обоснованные пустые `catch`/`@`, временных
+  allowlist нет, `eval` только по allowlist `ProxyGenerator`, `unserialize` с `allowed_classes`),
+  PHP-CS-Fixer по всему проекту, API-drift, MkDocs strict и coverage-гейт
   `scripts/check-coverage.php --min-total=20 --min-critical=10`; `run-packages.php --only=...`
   пишет частичный отчёт, `run-micro.php --self-test` проверяет медиану (чётные/нечётные раунды).
 - **English docs** поддерживаются с частичным паритетом (ключевые auth/cache/console/queue/

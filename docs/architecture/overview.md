@@ -233,9 +233,10 @@ sequenceDiagram
 
 Текущие известные нарушения слоёв (baseline): **отсутствуют**. `scripts/check-package-dependencies.php`
 проверяет граф, allowlist/suggest и слои; `renesans/application-bindings` — единственное явное
-исключение как интеграционный слой. Гигиена исходников (`packages/*/src`: обоснованные пустой
-`catch`/`@`, `eval` только по allowlist, `unserialize` с `allowed_classes`) проверяется
-`scripts/check-code-hygiene.php` в CI job `static-analysis`.
+исключение как интеграционный слой. Гигиена исходников (`packages/*/src`: пустой `catch`/`@`
+только с обоснованием, `eval` только по allowlist, `unserialize` с `allowed_classes`; временных
+allowlist для `catch`/`@` нет) проверяется `scripts/check-code-hygiene.php` в CI job
+`static-analysis`. PHPStan level 8 охватывает `packages/*/tests` наравне с `src` (0 ошибок).
 
 ## Внутренняя декомпозиция и производительность (публичный API сохранён)
 

@@ -128,12 +128,13 @@ php scripts/check-code-hygiene.php          # пустой catch/@ с обосн
 комментарием-обоснованием, `@`-подавление только с комментарием на той же/предыдущей строке,
 языковой `eval()` запрещён вне allowlist (`packages/orm/src/Internal/ProxyGenerator.php`),
 `unserialize()` обязан указывать `allowed_classes` и не может использовать
-`allowed_classes => true`; возвращает `0` при отсутствии нарушений и `1` при их наличии.
+`allowed_classes => true`; временных allowlist для `catch`/`@` нет (только `eval` в
+`ProxyGenerator.php`), возвращает `0` при отсутствии нарушений и `1` при их наличии.
 
 CI `docs` собирает MkDocs в strict-режиме (`mkdocs build --strict --config-file docs/mkdocs.yml`),
-`static-analysis` запускает PHPStan level 8 (без `packages/*/tests`: тесты приведены к level 8,
-исключение снимается отдельным follow-up), проверку гигиены кода, API-drift и PHP-CS-Fixer
-для всего проекта, `tests` — PHPUnit + coverage-гейт + skeleton-тесты.
+`static-analysis` запускает PHPStan level 8 (включая `packages/*/tests`, 0 ошибок), проверку
+гигиены кода, API-drift и PHP-CS-Fixer для всего проекта, `tests` — PHPUnit + coverage-гейт +
+skeleton-тесты.
 
 ## Бенчмарки и пороги
 

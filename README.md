@@ -1015,11 +1015,12 @@ php scripts/check-code-hygiene.php             # catch/@/eval/unserialize пра
   benchmarks, `deps:check`, `composer audit --locked`, `php -l`; PHPUnit с PCOV и coverage-гейтом
   `php scripts/check-coverage.php --coverage=coverage.xml --min-total=20 --min-critical=10`
   (критичные пакеты `http`, `quic`, `jwt`, `auth`, `security`), затем skeleton; PHPStan level 8
-  (тесты пакетов приведены к level 8, исключение `packages/*/tests` пока сохранено в
-  `phpstan.neon` до отдельного follow-up-включения), проверка
-  drift API reference (`generate-api-reference.php`), проверка гигиены кода
-  (`scripts/check-code-hygiene.php`: обоснование пустых `catch`/`@`, `eval` только по allowlist,
-  `unserialize` с `allowed_classes`), PHP-CS-Fixer `--dry-run` по всему проекту;
+  по всем путям `phpstan.neon` — `src`, `packages` (включая `packages/*/tests` всех пакетов),
+  `skeleton/src`, корневые `tests` и `benchmarks/src` (0 ошибок), проверка drift API reference
+  (`generate-api-reference.php`), проверка гигиены кода
+  (`scripts/check-code-hygiene.php`: обоснование пустых `catch`/`@`, `eval` только по allowlist
+  `ProxyGenerator`, `unserialize` с `allowed_classes`; временных allowlist для `catch`/`@` нет),
+  PHP-CS-Fixer `--dry-run` по всему проекту;
   job `docs` собирает MkDocs `build --strict`; job `thresholds-check` выполняет quick-прогоны всех
   групп (включая `run-http-client.php --h2c --quick`) и проверяет пороги `check-thresholds.php
   --quick`. В CI создаётся `.env` с `openssl rand -hex 32` для обязательных паролей.
@@ -1031,7 +1032,8 @@ php scripts/check-code-hygiene.php             # catch/@/eval/unserialize пра
   комментарием-обоснованием, `@`-подавление только с комментарием на той же/предыдущей строке,
   языковой `eval()` запрещён вне allowlist (`packages/orm/src/Internal/ProxyGenerator.php`),
   `unserialize()` обязан указывать `allowed_classes` и не может разрешать
-  `allowed_classes => true`; выполняется шагом CI `static-analysis`.
+  `allowed_classes => true`; временные allowlist для `catch`/`@` удалены, выполняется шагом CI
+  `static-analysis`.
 - `scripts/generate-api-reference.php`: 76 пакетов (75 с `src/`; `renesans/http` — метапакет) /
   актуальные публичные типы (BC-алиасы не дублируются как основные namespace; страницы API
   формируются по пакетам с `src/`);

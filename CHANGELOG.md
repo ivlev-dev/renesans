@@ -62,7 +62,9 @@ hardening по умолчанию.
   пустой `catch` только с комментарием-обоснованием, `@`-подавление только с комментарием на
   той же/предыдущей строке, языковой `eval()` запрещён вне allowlist
   (`packages/orm/src/Internal/ProxyGenerator.php`), `unserialize()` обязан указывать
-  `allowed_classes` и не может разрешать `allowed_classes => true`.
+  `allowed_classes` и не может разрешать `allowed_classes => true`. Временные allowlist для
+  `catch`/`@` (event-loop/coroutine) удалены: все случаи обоснованы комментариями, allowlist
+  остался только для `eval`.
 - BC-алиасы: все перенесённые ServiceProvider'ы сохранены под старыми FQCN через
   `src/aliases.php` (`autoload.files` в `renesans/application-bindings`), а
   `Renesans\Security\ClientIpRateLimitKeyResolver` — как алиас
@@ -128,15 +130,18 @@ hardening по умолчанию.
   вынесены в quic/http/openapi/serializer/filesystem/orph/билдеры провайдеров, публичные FQCN
   сохранены.
 - **Тесты/CI:** CI запускает `composer validate --strict`, `deps:check`, `composer audit --locked`,
-  `php -l`, PHPUnit с PCOV и coverage-гейтом, PHPStan level 8 (тесты пакетов приведены к level 8
-  отдельными проходами; исключение `packages/*/tests` в `phpstan.neon` пока сохранено и будет
-  снято отдельным follow-up-включением), проверку гигиены кода
-  (`scripts/check-code-hygiene.php`: 112 обоснованных пустых `catch`, обоснованные `@`-подавления,
-  `eval` только по allowlist `ProxyGenerator`, `unserialize` с `allowed_classes`), API-drift,
-  PHP-CS-Fixer по всему проекту, MkDocs `build --strict` и `thresholds-check` с
-  `run-http-client.php --h2c --quick`.
-  `packages/security` добавляет `renesans/rate-limit` в `require-dev`, поэтому тесты пакета
-  запускаются автономно. `PasswordAlgorithm` проверяет доступность Argon2i (тесты пропускаются,
+  `php -l`, PHPUnit с PCOV и coverage-гейтом, PHPStan level 8 по всем путям `phpstan.neon` —
+  `src`, `packages` (включая `packages/*/tests` всех 76 пакетов), `skeleton/src`, корневые `tests`
+  и `benchmarks/src` (0 ошибок; baseline отсутствует), проверку гигиены кода
+  (`scripts/check-code-hygiene.php`: пустой `catch` и `@` только с комментарием-обоснованием,
+  временные allowlist для event-loop/coroutine удалены, `eval` только по allowlist
+  `ProxyGenerator`, `unserialize` с `allowed_classes`), API-drift, PHP-CS-Fixer `--dry-run` по
+  всему проекту, MkDocs `build --strict` и `thresholds-check` с `run-http-client.php --h2c --quick`.
+  Глобальный PHP-CS-Fixer отформатировал проект (`@PSR12`, включая тесты пакетов и корневые
+  тесты), dry-run проходит по всем файлам. `packages/security` объявляет все тестовые зависимости
+  (`renesans/application`, `application-bindings`, `config`, `cookie`, `jwt`, `rate-limit`,
+  `webauthn`) в `require-dev`, поэтому тесты пакета разрешаются и запускаются автономно.
+  `PasswordAlgorithm` проверяет доступность Argon2i (тесты пропускаются,
   если его нет; дефолт — Argon2id); `packages/server` корректно ждёт запись/закрытие.
 - **Бенчмарки:** `run-packages.php --only=...` пишет частичный
   `packages-<only>-latest.json` и не перезаписывает полный `packages-latest.json`; `run-micro.php

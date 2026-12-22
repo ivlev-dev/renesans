@@ -38,12 +38,10 @@ make analyse ARGS="packages/orm/src"
 docker compose exec -T php ./vendor/bin/phpstan analyse --memory-limit=1G packages/oauth2-server packages/oidc
 ```
 
-Уровень 8, baseline отсутствует; анализируются `src`, `packages` (кроме `packages/*/tests`),
-`skeleton/src`, корневые `tests` и `benchmarks/src`. Тесты пакетов приведены к PHPStan level 8
-(отдельные проходы по http/websocket/quic/dns и остальным пакетам), но в `phpstan.neon` пока
-сохранено исключение `packages/*/tests`: тесты будут включены в анализ отдельным follow-up после
-снятия исключения (до этого CI PHPStan проверяет остальные пути). Код должен соответствовать
-`strict_types=1`, PSR-12 и строгой типизации.
+Уровень 8, baseline отсутствует; анализируются `src`, `packages` (включая `packages/*/tests`
+всех 76 пакетов), `skeleton/src`, корневые `tests` и `benchmarks/src` — 0 ошибок. Тесты пакетов
+включены в PHPStan job CI (`static-analysis`) и проверяются наравне с `src`. Код должен
+соответствовать `strict_types=1`, PSR-12 и строгой типизации.
 
 Стиль проверяется PHP-CS-Fixer (конфигурация [`.php-cs-fixer.dist.php`](../../.php-cs-fixer.dist.php),
 `@PSR12`): `composer cs` — проверка всего репозитория, `composer cs:fix` (или `make cs-fix` в Docker)
@@ -68,6 +66,9 @@ php scripts/check-code-hygiene.php
   (`packages/orm/src/Internal/ProxyGenerator.php` — генерация proxy-классов ORM);
 - `unserialize()` обязан указывать `allowed_classes` и не может использовать
   `allowed_classes => true`.
+
+Временные allowlist для обоснованных `catch`/`@` в event-loop/coroutine удалены: все случаи
+обоснованы комментариями, единственный allowlist — `eval` в `ProxyGenerator.php`.
 
 Шаг «Проверить гигиену кода» выполняется в CI job `static-analysis` после PHPStan. Это не
 замена ревью/статическому анализу, а защита от необоснованных подавлений и небезопасной
@@ -284,10 +285,10 @@ php benchmarks/bin/check-thresholds.php --quick
   `php scripts/check-coverage.php --coverage=coverage.xml --min-total=20 --min-critical=10`
   (критичные пакеты: `http`, `quic`, `jwt`, `auth`, `security` — минимум 10% строк каждый), затем
   PHPUnit `-c skeleton/phpunit.xml`;
-- `static-analysis` — PHPStan level 8 (`phpstan.neon`, исключение `packages/*/tests` пока
-  сохранено: тесты уже приведены к level 8 и будут включены отдельным follow-up), проверка
-  гигиены кода (`scripts/check-code-hygiene.php`: обоснованные пустой `catch`/`@`, `eval` вне
-  allowlist, `unserialize` с `allowed_classes`), drift API reference
+- `static-analysis` — PHPStan level 8 (`phpstan.neon`, все пути включая `packages/*/tests`,
+  0 ошибок), проверка гигиены кода (`scripts/check-code-hygiene.php`: пустой `catch`/`@` только
+  с обоснованием, временных allowlist нет, `eval` только по allowlist `ProxyGenerator`,
+  `unserialize` с `allowed_classes`), drift API reference
   (`generate-api-reference.php` → `docs/reference/api` без изменений) и PHP-CS-Fixer
   `fix --dry-run --diff` для всего проекта;
 - `docs` — `mkdocs build --strict --config-file docs/mkdocs.yml` (ошибки ссылок/навигации валят job);

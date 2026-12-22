@@ -383,7 +383,8 @@ MIME-заголовки и логи `LogTransport`.
 - миграции применяются до старта новой версии, проверка `/health/live` и `/health/ready`;
 - зависимости и образы обновляются регулярно: `composer audit` в CI, Dependabot (`.github/dependabot.yml`)
   для Composer, GitHub Actions и Docker-образов; CI также выполняет `scripts/check-code-hygiene.php`
-  (обоснованные `catch`/`@`, `eval` только по allowlist, `unserialize` с `allowed_classes`);
+  (обоснованные `catch`/`@`, временных allowlist нет, `eval` только по allowlist,
+  `unserialize` с `allowed_classes`);
 - мониторинг RSS воркеров (`memoryLimitMb`), метрик Prometheus, трейсинга/OTLP и логов ошибок;
 - тесты приложения через `renesans/testing` без сети; пороги бенчмарков (`thresholds.json`,
   `check-thresholds.php`) проверяются в CI job `thresholds-check` на свежих quick-отчётах.

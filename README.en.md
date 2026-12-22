@@ -150,8 +150,8 @@ php scripts/check-code-hygiene.php
 `scripts/check-code-hygiene.php` scans `packages/*/src`: empty `catch` requires a justification
 comment, `@` suppression requires a comment on the same/previous line, language `eval()` is
 forbidden outside the explicit allowlist (`packages/orm/src/Internal/ProxyGenerator.php`), and
-`unserialize()` must limit `allowed_classes` (never `allowed_classes => true`). It runs in the CI
-`static-analysis` job.
+`unserialize()` must limit `allowed_classes` (never `allowed_classes => true`). Temporary
+allowlists for `catch`/`@` are gone. It runs in the CI `static-analysis` job.
 
 `renesans/testing` no longer requires PHPUnit at runtime; PHPUnit helpers live in
 `renesans/testing-phpunit` (`Renesans\Testing\PhpUnit\*`, BC aliases preserved). Integration
@@ -162,8 +162,8 @@ coroutine `Loop::get()` returns its own loop); keep `Loop::set()`/`reset()` for 
 fallback. CI runs
 `composer validate --strict`, `deps:check`, `composer audit --locked`, `php -l`, PHPUnit + PCOV
 and `scripts/check-coverage.php --min-total=20 --min-critical=10` (critical packages: http, quic,
-jwt, auth, security), skeleton tests, PHPStan level 8 (package tests have been brought to level 8;
-the `packages/*/tests` exclusion remains in `phpstan.neon` until a separate follow-up enables it),
+jwt, auth, security), skeleton tests, PHPStan level 8 over all `phpstan.neon` paths (`src`,
+`packages` including `packages/*/tests`, `skeleton/src`, root `tests`, `benchmarks/src`; 0 errors),
 code-hygiene check, API drift check, PHP-CS-Fixer
 whole-project dry-run, MkDocs `build --strict`, and `thresholds-check`. Benchmarks: `run-packages.php
 --only=...` writes partial `packages-<only>-latest.json` without overwriting the full report;

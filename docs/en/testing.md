@@ -36,9 +36,9 @@ make cs
 make cs-fix
 ```
 
-PHPStan level 8, strict types, no baseline; analyzed paths: `src`, `packages` (currently
-`packages/*/tests` excluded in `phpstan.neon` — the package tests have been brought to level 8
-and will be enabled in a separate follow-up), `skeleton/src`, root `tests`, `benchmarks/src`.
+PHPStan level 8, strict types, no baseline; analyzed paths: `src`, `packages` (including
+`packages/*/tests` of all 76 packages), `skeleton/src`, root `tests`, `benchmarks/src` — 0 errors.
+Package tests are part of the CI PHPStan job (`static-analysis`) on the same terms as `src`.
 Style is checked
 with PHP-CS-Fixer (`@PSR12` config `.php-cs-fixer.dist.php`); CI runs a whole-project
 `php-cs-fixer fix --dry-run --diff`, not only skeleton/benchmarks. All code must use
@@ -67,6 +67,9 @@ The script scans `packages/*/src` (exit code 0 = clean, 1 = violations) and enfo
 - language `eval()` is forbidden except for the explicit narrow allowlist
   (`packages/orm/src/Internal/ProxyGenerator.php` for ORM proxy generation);
 - `unserialize()` must pass `allowed_classes` and must never use `allowed_classes => true`.
+
+Temporary allowlists for justified `catch`/`@` in event-loop/coroutine are gone: every case is
+justified by a comment, and the only allowlist left is `eval` in `ProxyGenerator.php`.
 
 CI runs this check in the `static-analysis` job after PHPStan. It complements, but does not
 replace, code review and static analysis.
@@ -226,9 +229,8 @@ Validate `docs/mkdocs.yml` YAML and relative links separately before committing 
 - External service integration tests are skipped locally when services are down (use
   `RENESANS_TEST_REQUIRE_SERVICES=1` to fail instead); CI runs them with Docker services. Run
   `make test` locally with `make up` to cover drivers/stores.
-- `packages/*/tests` are currently excluded from PHPStan in `phpstan.neon` (the tests were
-  brought to level 8; the exclusion will be removed in a separate follow-up enabling them); CI
-  runs PHPStan on the remaining paths only.
+- PHPStan level 8 covers `packages/*/tests` too; there is no baseline, so fix types instead of
+  adding ignores.
 - Benchmark thresholds depend on machine/environment; local runs are informational, CI compares
   quick reports against `benchmarks/thresholds.json` (`quick_min_ops_per_sec` for `latest.json`/
   `servers-latest.json`, JIT parity with `opcache.jit=tracing`/`128M`); `run-packages.php --only=`

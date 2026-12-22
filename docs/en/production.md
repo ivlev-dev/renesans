@@ -163,7 +163,8 @@ Prometheus scraping and OTLP/HTTP export (`POST <endpoint>/v1/traces`) in stagin
 - Secrets from env/secret store, not repository; logs redact tokens/passwords (`Logger` masks known
   secret keys); monitor `/health/ready`, Prometheus metrics, traces and error logs.
 - CI: tests with coverage gate (`scripts/check-coverage.php --min-total=20 --min-critical=10`),
-  PHPStan level 8, code-hygiene check (`scripts/check-code-hygiene.php`), whole-project
+  PHPStan level 8 over all paths including `packages/*/tests`, code-hygiene check
+  (`scripts/check-code-hygiene.php`), whole-project
   PHP-CS-Fixer, API-drift check, MkDocs strict and benchmark thresholds
   (`check-thresholds.php --quick`; HTTP client quick run uses `--h2c`).
 - 2FA secrets: `APP_KEY` >=32 chars; existing databases re-run `AuthSchema` migration

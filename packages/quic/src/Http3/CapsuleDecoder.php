@@ -32,25 +32,29 @@ final class CapsuleDecoder
      */
     public function push(string $data): array
     {
-        if ($data !== '') {
-            $this->buffer .= $data;
+        if ($this->buffer === '') {
+            if ($data === '') {
+                return [];
+            }
+
+            $buffer = $data;
+        } else {
+            $buffer = $this->buffer . $data;
         }
 
-        if (\strlen($this->buffer) > $this->maxCapsuleSize + CapsuleCodec::MAX_HEADER_SIZE) {
+        $length = \strlen($buffer);
+
+        if ($length > $this->maxCapsuleSize + CapsuleCodec::MAX_HEADER_SIZE) {
             $this->buffer = '';
 
             throw new Http3Exception('Capsule buffer exceeds maximum allowed size');
-        }
-
-        if ($this->buffer === '') {
-            return [];
         }
 
         $capsules = [];
         $offset = 0;
 
         try {
-            while (($capsule = CapsuleCodec::decodeFrom($this->buffer, $offset, $this->maxCapsuleSize)) !== null) {
+            while (($capsule = CapsuleCodec::decodeFrom($buffer, $offset, $this->maxCapsuleSize)) !== null) {
                 $capsules[] = $capsule;
             }
         } catch (Http3Exception $exception) {
@@ -59,8 +63,12 @@ final class CapsuleDecoder
             throw $exception;
         }
 
-        if ($offset > 0) {
-            $this->buffer = \substr($this->buffer, $offset);
+        if ($offset >= $length) {
+            $this->buffer = '';
+        } elseif ($offset > 0) {
+            $this->buffer = \substr($buffer, $offset);
+        } else {
+            $this->buffer = $buffer;
         }
 
         return $capsules;

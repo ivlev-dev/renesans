@@ -159,8 +159,10 @@ final class QPackDynamicTable
      */
     public function findExact(string $name, string $value): ?int
     {
-        foreach (\array_reverse($this->entries, true) as $absoluteIndex => $entry) {
-            if ($entry['name'] === $name && $entry['value'] === $value) {
+        for ($absoluteIndex = $this->insertCount - 1; $absoluteIndex >= $this->droppedCount; $absoluteIndex--) {
+            $entry = $this->entries[$absoluteIndex] ?? null;
+
+            if ($entry !== null && $entry['name'] === $name && $entry['value'] === $value) {
                 return $absoluteIndex;
             }
         }
@@ -173,8 +175,10 @@ final class QPackDynamicTable
      */
     public function findName(string $name): ?int
     {
-        foreach (\array_reverse($this->entries, true) as $absoluteIndex => $entry) {
-            if ($entry['name'] === $name) {
+        for ($absoluteIndex = $this->insertCount - 1; $absoluteIndex >= $this->droppedCount; $absoluteIndex--) {
+            $entry = $this->entries[$absoluteIndex] ?? null;
+
+            if ($entry !== null && $entry['name'] === $name) {
                 return $absoluteIndex;
             }
         }

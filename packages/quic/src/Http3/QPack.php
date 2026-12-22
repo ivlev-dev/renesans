@@ -113,7 +113,7 @@ final class QPack
         98 => ['x-frame-options', 'sameorigin'],
     ];
 
-    /** @var array<string, int>|null */
+    /** @var array<string, array<string, int>>|null */
     private static ?array $staticExact = null;
 
     /** @var array<string, int>|null */
@@ -136,8 +136,25 @@ final class QPack
 
         $bytes = "\x00\x00";
 
-        foreach ($headers as [$name, $value]) {
-            $bytes .= self::encodeString($name, 3, 0x20, $huffman, 0x08);
+        foreach ($headers as $header) {
+            $name = $header[0];
+            $value = $header[1];
+            $staticIndex = self::staticIndex($name, $value);
+
+            if ($staticIndex !== null) {
+                $bytes .= $staticIndex < 63 ? \chr((0xC0 | $staticIndex) & 0xFF) : self::encodeInt($staticIndex, 6, 0xC0);
+
+                continue;
+            }
+
+            $nameIndex = self::staticNameIndex($name);
+
+            if ($nameIndex !== null) {
+                $bytes .= $nameIndex < 15 ? \chr((0x50 | $nameIndex) & 0xFF) : self::encodeInt($nameIndex, 4, 0x50);
+            } else {
+                $bytes .= self::encodeString($name, 3, 0x20, $huffman, 0x08);
+            }
+
             $bytes .= self::encodeString($value, 7, 0x00, $huffman, 0x80);
         }
 
@@ -168,18 +185,18 @@ final class QPack
         $max = (1 << $prefixBits) - 1;
 
         if ($value < $max) {
-            return \pack('C', $firstByte | $value);
+            return \chr(($firstByte | $value) & 0xFF);
         }
 
-        $bytes = \pack('C', $firstByte | $max);
+        $bytes = \chr(($firstByte | $max) & 0xFF);
         $value -= $max;
 
         while ($value >= 128) {
-            $bytes .= \pack('C', ($value % 128) | 128);
+            $bytes .= \chr(((($value % 128) | 128)) & 0xFF);
             $value = \intdiv($value, 128);
         }
 
-        return $bytes . \pack('C', $value);
+        return $bytes . \chr($value & 0xFF);
     }
 
     public static function decodeInt(string $data, int &$offset, int $prefixBits): int
@@ -232,35 +249,74 @@ final class QPack
         bool $huffman = true,
         int $huffmanBit = 0x80,
     ): string {
-        if ($huffman) {
-            $encoded = QPackHuffman::encode($value);
+        $length = \strlen($value);
 
-            if (\strlen($encoded) < \strlen($value)) {
-                return self::encodeInt(\strlen($encoded), $prefixBits, $firstByte | $huffmanBit) . $encoded;
+        if ($huffman) {
+            if ($length > 0) {
+                $encoded = QPackHuffman::encode($value);
+
+                if (\strlen($encoded) < $length) {
+                    return self::encodeInt(\strlen($encoded), $prefixBits, $firstByte | $huffmanBit) . $encoded;
+                }
             }
+        } elseif ($length < ((1 << $prefixBits) - 1)) {
+            return \chr(($firstByte | $length) & 0xFF) . $value;
         }
 
-        return self::encodeInt(\strlen($value), $prefixBits, $firstByte) . $value;
+        return self::encodeInt($length, $prefixBits, $firstByte) . $value;
     }
 
     public static function decodeString(string $data, int &$offset, int $prefixBits, int $huffmanBit = 0x80): string
     {
-        if ($offset >= \strlen($data)) {
+        $dataLength = \strlen($data);
+
+        if ($offset >= $dataLength) {
             throw new Http3Exception('Truncated QPACK string');
         }
 
         $first = \ord($data[$offset++]);
-        $huffman = ($first & $huffmanBit) !== 0;
-        $length = self::decodeIntFromByte($data, $offset, $prefixBits, $first);
+        $max = (1 << $prefixBits) - 1;
+        $length = $first & $max;
 
-        if ($offset + $length > \strlen($data)) {
+        if ($length === $max) {
+            $shift = 0;
+
+            while (true) {
+                if ($offset >= $dataLength) {
+                    throw new Http3Exception('Truncated QPACK integer');
+                }
+
+                $byte = \ord($data[$offset++]);
+                $length += ($byte & 0x7F) << $shift;
+
+                if (($byte & 0x80) === 0) {
+                    break;
+                }
+
+                $shift += 7;
+
+                if ($shift > 56) {
+                    throw new Http3Exception('QPACK integer is too large');
+                }
+            }
+        }
+
+        if ($offset + $length > $dataLength) {
             throw new Http3Exception('Truncated QPACK string');
+        }
+
+        if ($length === 0) {
+            return '';
         }
 
         $string = \substr($data, $offset, $length);
         $offset += $length;
 
-        return $huffman ? QPackHuffman::decode($string) : $string;
+        if (($first & $huffmanBit) === 0) {
+            return $string;
+        }
+
+        return QPackHuffman::decode($string);
     }
 
     /**
@@ -278,18 +334,18 @@ final class QPack
     public static function staticIndex(string $name, string $value): ?int
     {
         if (self::$staticExact === null) {
-            self::$staticExact = [];
+            $exact = [];
 
             foreach (self::STATIC_TABLE as $index => [$entryName, $entryValue]) {
-                $key = $entryName . "\0" . $entryValue;
-
-                if (!isset(self::$staticExact[$key])) {
-                    self::$staticExact[$key] = $index;
+                if (!isset($exact[$entryName][$entryValue])) {
+                    $exact[$entryName][$entryValue] = $index;
                 }
             }
+
+            self::$staticExact = $exact;
         }
 
-        return self::$staticExact[$name . "\0" . $value] ?? null;
+        return self::$staticExact[$name][$value] ?? null;
     }
 
     public static function staticNameIndex(string $name): ?int

@@ -145,26 +145,18 @@ final class QPackEncoder
         $referencedMaxAbs = -1;
         /** @var list<int> $referencedAbs */
         $referencedAbs = [];
+        /** @var list<string|int|array{0: int, 1: string, 2: int}> $parts */
+        $parts = [];
 
-        /**
-         * @var list<array{kind: string, index: int, abs: int, name: string, value: string, sensitive: bool}> $tokens
-         */
-        $tokens = [];
-
-        foreach ($headers as [$name, $value]) {
-            $sensitive = isset(self::SENSITIVE_HEADERS[\strtolower($name)]);
+        foreach ($headers as $header) {
+            $name = $header[0];
+            $value = $header[1];
+            $sensitive = self::isSensitive($name);
 
             $staticIndex = QPack::staticIndex($name, $value);
 
             if ($staticIndex !== null) {
-                $tokens[] = [
-                    'kind' => 'static_index',
-                    'index' => $staticIndex,
-                    'abs' => 0,
-                    'name' => $name,
-                    'value' => $value,
-                    'sensitive' => false,
-                ];
+                $parts[] = $staticIndex < 63 ? \chr((0xC0 | $staticIndex) & 0xFF) : QPack::encodeInt($staticIndex, 6, 0xC0);
 
                 continue;
             }
@@ -173,23 +165,23 @@ final class QPackEncoder
 
             if ($dynamicExact !== null) {
                 if ($this->canReference($dynamicExact, $canBlock)) {
-                    $tokens[] = [
-                        'kind' => 'dynamic_index',
-                        'index' => 0,
-                        'abs' => $dynamicExact,
-                        'name' => $name,
-                        'value' => $value,
-                        'sensitive' => false,
-                    ];
-                    $referencedMaxAbs = \max($referencedMaxAbs, $dynamicExact);
+                    $parts[] = $dynamicExact;
+
+                    if ($dynamicExact > $referencedMaxAbs) {
+                        $referencedMaxAbs = $dynamicExact;
+                    }
+
                     $referencedAbs[] = $dynamicExact;
                     $hasDynamicReference = true;
                 } else {
-                    $tokens[] = $this->literalToken($name, $value, false);
+                    $dynamicAbs = $this->appendLiteral($parts, $name, $value, false);
 
-                    if ($tokens[\count($tokens) - 1]['kind'] === 'literal_dynamic_name') {
-                        $referencedMaxAbs = \max($referencedMaxAbs, $tokens[\count($tokens) - 1]['abs']);
-                        $referencedAbs[] = $tokens[\count($tokens) - 1]['abs'];
+                    if ($dynamicAbs !== null) {
+                        if ($dynamicAbs > $referencedMaxAbs) {
+                            $referencedMaxAbs = $dynamicAbs;
+                        }
+
+                        $referencedAbs[] = $dynamicAbs;
                         $hasDynamicReference = true;
                     }
                 }
@@ -205,15 +197,12 @@ final class QPackEncoder
                 $absoluteIndex = $this->insert($name, $value, $staticName, $dynamicName);
 
                 if ($canBlock) {
-                    $tokens[] = [
-                        'kind' => 'dynamic_index',
-                        'index' => 0,
-                        'abs' => $absoluteIndex,
-                        'name' => $name,
-                        'value' => $value,
-                        'sensitive' => false,
-                    ];
-                    $referencedMaxAbs = \max($referencedMaxAbs, $absoluteIndex);
+                    $parts[] = $absoluteIndex;
+
+                    if ($absoluteIndex > $referencedMaxAbs) {
+                        $referencedMaxAbs = $absoluteIndex;
+                    }
+
                     $referencedAbs[] = $absoluteIndex;
                     $hasDynamicReference = true;
 
@@ -221,46 +210,37 @@ final class QPackEncoder
                 }
 
                 if ($staticName !== null) {
-                    $tokens[] = [
-                        'kind' => 'literal_static_name',
-                        'index' => $staticName,
-                        'abs' => 0,
-                        'name' => $name,
-                        'value' => $value,
-                        'sensitive' => false,
-                    ];
+                    $parts[] = ($staticName < 15 ? \chr((0x50 | $staticName) & 0xFF) : QPack::encodeInt($staticName, 4, 0x50))
+                        . QPack::encodeString($value, 7, 0x00, $this->huffman, 0x80);
                 } elseif ($dynamicName !== null && $dynamicName < $this->knownReceivedCount) {
-                    $tokens[] = [
-                        'kind' => 'literal_dynamic_name',
-                        'index' => 0,
-                        'abs' => $dynamicName,
-                        'name' => $name,
-                        'value' => $value,
-                        'sensitive' => false,
+                    $parts[] = [
+                        $dynamicName,
+                        QPack::encodeString($value, 7, 0x00, $this->huffman, 0x80),
+                        0x40,
                     ];
-                    $referencedMaxAbs = \max($referencedMaxAbs, $dynamicName);
+
+                    if ($dynamicName > $referencedMaxAbs) {
+                        $referencedMaxAbs = $dynamicName;
+                    }
+
                     $referencedAbs[] = $dynamicName;
                     $hasDynamicReference = true;
                 } else {
-                    $tokens[] = [
-                        'kind' => 'literal',
-                        'index' => 0,
-                        'abs' => 0,
-                        'name' => $name,
-                        'value' => $value,
-                        'sensitive' => false,
-                    ];
+                    $parts[] = QPack::encodeString($name, 3, 0x20, $this->huffman, 0x08)
+                        . QPack::encodeString($value, 7, 0x00, $this->huffman, 0x80);
                 }
 
                 continue;
             }
 
-            $token = $this->literalToken($name, $value, $sensitive);
-            $tokens[] = $token;
+            $dynamicAbs = $this->appendLiteral($parts, $name, $value, $sensitive);
 
-            if ($token['kind'] === 'literal_dynamic_name') {
-                $referencedMaxAbs = \max($referencedMaxAbs, $token['abs']);
-                $referencedAbs[] = $token['abs'];
+            if ($dynamicAbs !== null) {
+                if ($dynamicAbs > $referencedMaxAbs) {
+                    $referencedMaxAbs = $dynamicAbs;
+                }
+
+                $referencedAbs[] = $dynamicAbs;
                 $hasDynamicReference = true;
             }
         }
@@ -269,48 +249,42 @@ final class QPackEncoder
         $base = $requiredInsertCount;
         $bytes = $this->encodeRequiredInsertCount($requiredInsertCount) . "\x00";
 
-        foreach ($tokens as $token) {
-            switch ($token['kind']) {
-                case 'static_index':
-                    $bytes .= QPack::encodeInt($token['index'], 6, 0xC0);
-                    break;
-                case 'dynamic_index':
-                    $relative = $base - $token['abs'] - 1;
-                    $bytes .= QPack::encodeInt($relative, 6, 0x80);
-                    break;
-                case 'literal_static_name':
-                    $bytes .= QPack::encodeInt($token['index'], 4, 0x50 | ($token['sensitive'] ? 0x20 : 0));
-                    $bytes .= QPack::encodeString($token['value'], 7, 0x00, $this->huffman, 0x80);
-                    break;
-                case 'literal_dynamic_name':
-                    $relative = $base - $token['abs'] - 1;
-                    $bytes .= QPack::encodeInt($relative, 4, 0x40 | ($token['sensitive'] ? 0x20 : 0));
-                    $bytes .= QPack::encodeString($token['value'], 7, 0x00, $this->huffman, 0x80);
-                    break;
-                default:
-                    $bytes .= QPack::encodeString(
-                        $token['name'],
-                        3,
-                        0x20 | ($token['sensitive'] ? 0x10 : 0),
-                        $this->huffman,
-                        0x08,
-                    );
-                    $bytes .= QPack::encodeString($token['value'], 7, 0x00, $this->huffman, 0x80);
-                    break;
+        foreach ($parts as $part) {
+            if (\is_string($part)) {
+                $bytes .= $part;
+
+                continue;
             }
+
+            if (\is_int($part)) {
+                $bytes .= QPack::encodeInt($base - $part - 1, 6, 0x80);
+
+                continue;
+            }
+
+            $bytes .= QPack::encodeInt($base - $part[0] - 1, 4, $part[2]) . $part[1];
         }
 
         if ($requiredInsertCount > $this->knownReceivedCount) {
             $trackedStreamId = $streamId ?? --$this->syntheticStreamId;
-            $this->blockedStreams[$trackedStreamId] = \max(
-                $this->blockedStreams[$trackedStreamId] ?? 0,
-                $requiredInsertCount,
-            );
+            $blocked = $this->blockedStreams[$trackedStreamId] ?? 0;
+
+            if ($requiredInsertCount > $blocked) {
+                $this->blockedStreams[$trackedStreamId] = $requiredInsertCount;
+            }
         }
 
         if ($streamId !== null && $referencedAbs !== []) {
-            $existing = $this->outstandingReferences[$streamId] ?? [];
-            $this->outstandingReferences[$streamId] = \array_values(\array_unique([...$existing, ...$referencedAbs]));
+            if (!isset($this->outstandingReferences[$streamId])) {
+                $this->outstandingReferences[$streamId] = \count($referencedAbs) === 1
+                    ? $referencedAbs
+                    : \array_values(\array_unique($referencedAbs));
+            } else {
+                $this->outstandingReferences[$streamId] = \array_values(\array_unique([
+                    ...$this->outstandingReferences[$streamId],
+                    ...$referencedAbs,
+                ]));
+            }
         }
 
         return $bytes;
@@ -374,8 +348,23 @@ final class QPackEncoder
         }
 
         if ($offset > 0) {
-            $this->decoderStreamBuffer = \substr($this->decoderStreamBuffer, $offset);
+            $this->decoderStreamBuffer = $offset >= $length ? '' : \substr($this->decoderStreamBuffer, $offset);
         }
+    }
+
+    private static function isSensitive(string $name): bool
+    {
+        if (isset(self::SENSITIVE_HEADERS[$name])) {
+            return true;
+        }
+
+        $length = \strlen($name);
+
+        if ($length !== 6 && $length !== 10 && $length !== 13 && $length !== 19) {
+            return false;
+        }
+
+        return isset(self::SENSITIVE_HEADERS[\strtolower($name)]);
     }
 
     private function canReference(int $absoluteIndex, bool $canBlock): bool
@@ -385,6 +374,10 @@ final class QPackEncoder
 
     private function wouldEvictOutstanding(string $name, string $value): bool
     {
+        if ($this->outstandingReferences === []) {
+            return false;
+        }
+
         $candidates = $this->table->evictionCandidates($this->table->entrySize($name, $value));
 
         if ($candidates === []) {
@@ -392,8 +385,10 @@ final class QPackEncoder
         }
 
         foreach ($this->outstandingReferences as $referenced) {
-            if (\array_intersect($candidates, $referenced) !== []) {
-                return true;
+            foreach ($referenced as $index) {
+                if (\in_array($index, $candidates, true)) {
+                    return true;
+                }
             }
         }
 
@@ -417,44 +412,41 @@ final class QPackEncoder
     }
 
     /**
-     * @return array{kind: string, index: int, abs: int, name: string, value: string, sensitive: bool}
+     * Appends a literal field line representation and returns the referenced
+     * dynamic name absolute index, if any.
+     *
+     * @param list<string|int|array{0: int, 1: string, 2: int}> $parts
      */
-    private function literalToken(string $name, string $value, bool $sensitive): array
+    private function appendLiteral(array &$parts, string $name, string $value, bool $sensitive): ?int
     {
         $staticName = QPack::staticNameIndex($name);
 
         if ($staticName !== null) {
-            return [
-                'kind' => 'literal_static_name',
-                'index' => $staticName,
-                'abs' => 0,
-                'name' => $name,
-                'value' => $value,
-                'sensitive' => $sensitive,
-            ];
+            $firstByte = 0x50 | ($sensitive ? 0x20 : 0);
+            $prefix = $staticName < 15
+                ? \chr(($firstByte | $staticName) & 0xFF)
+                : QPack::encodeInt($staticName, 4, $firstByte);
+            $parts[] = $prefix . QPack::encodeString($value, 7, 0x00, $this->huffman, 0x80);
+
+            return null;
         }
 
         $dynamicName = $this->table->findName($name);
 
-        if ($dynamicName !== null && $this->canReference($dynamicName, false)) {
-            return [
-                'kind' => 'literal_dynamic_name',
-                'index' => 0,
-                'abs' => $dynamicName,
-                'name' => $name,
-                'value' => $value,
-                'sensitive' => $sensitive,
+        if ($dynamicName !== null && $dynamicName < $this->knownReceivedCount) {
+            $parts[] = [
+                $dynamicName,
+                QPack::encodeString($value, 7, 0x00, $this->huffman, 0x80),
+                0x40 | ($sensitive ? 0x20 : 0),
             ];
+
+            return $dynamicName;
         }
 
-        return [
-            'kind' => 'literal',
-            'index' => 0,
-            'abs' => 0,
-            'name' => $name,
-            'value' => $value,
-            'sensitive' => $sensitive,
-        ];
+        $parts[] = QPack::encodeString($name, 3, 0x20 | ($sensitive ? 0x10 : 0), $this->huffman, 0x08)
+            . QPack::encodeString($value, 7, 0x00, $this->huffman, 0x80);
+
+        return null;
     }
 
     private function encodeRequiredInsertCount(int $requiredInsertCount): string

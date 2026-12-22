@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Renesans\Quic\Http3;
 
-use Renesans\Quic\QuicException;
 use Renesans\Quic\VarInt;
 
 final class CapsuleCodec
@@ -15,7 +14,22 @@ final class CapsuleCodec
 
     public static function encode(Capsule $capsule): string
     {
-        return VarInt::encode($capsule->type) . VarInt::encode(\strlen($capsule->value)) . $capsule->value;
+        return self::encodeVarInt($capsule->type)
+            . self::encodeVarInt(\strlen($capsule->value))
+            . $capsule->value;
+    }
+
+    private static function encodeVarInt(int $value): string
+    {
+        if ($value >= 0 && $value < 64) {
+            return \chr($value);
+        }
+
+        if ($value >= 0 && $value < 16_384) {
+            return \chr((0x40 | ($value >> 8)) & 0xFF) . \chr($value & 0xFF);
+        }
+
+        return VarInt::encode($value);
     }
 
     /**
@@ -104,14 +118,36 @@ final class CapsuleCodec
             return null;
         }
 
-        try {
-            $type = VarInt::decode($buffer, $offset);
-            $valueLength = VarInt::decode($buffer, $offset);
-        } catch (QuicException) {
+        $type = $first & 0x3F;
+
+        for ($index = 1; $index < $width; $index++) {
+            $type = ($type << 8) | \ord($buffer[$offset + $index]);
+        }
+
+        $offset += $width;
+
+        if ($offset >= $length) {
             $offset = $start;
 
             return null;
         }
+
+        $first = \ord($buffer[$offset]);
+        $width = 1 << ($first >> 6);
+
+        if ($offset + $width > $length) {
+            $offset = $start;
+
+            return null;
+        }
+
+        $valueLength = $first & 0x3F;
+
+        for ($index = 1; $index < $width; $index++) {
+            $valueLength = ($valueLength << 8) | \ord($buffer[$offset + $index]);
+        }
+
+        $offset += $width;
 
         if ($valueLength > $maxSize) {
             $offset = $start;
@@ -125,7 +161,7 @@ final class CapsuleCodec
             return null;
         }
 
-        $value = \substr($buffer, $offset, $valueLength);
+        $value = $valueLength === 0 ? '' : \substr($buffer, $offset, $valueLength);
         $offset += $valueLength;
 
         return new Capsule($type, $value);

@@ -198,7 +198,7 @@ final class QPackDecoder
         }
 
         if ($offset > 0) {
-            $this->encoderStreamBuffer = \substr($this->encoderStreamBuffer, $offset);
+            $this->encoderStreamBuffer = $offset >= $length ? '' : \substr($this->encoderStreamBuffer, $offset);
         }
 
         $newInserts = $this->table->insertCount() - $this->insertCountReported;
@@ -265,17 +265,30 @@ final class QPackDecoder
             throw new Http3Exception('Empty QPACK field section');
         }
 
-        $encodedInsertCount = QPack::decodeInt($block, $offset, 8);
-        $requiredInsertCount = $this->reconstructRequiredInsertCount($encodedInsertCount);
-        $base = 0;
+        $first = \ord($block[$offset++]);
+
+        if ($first < 255) {
+            $encodedInsertCount = $first;
+        } else {
+            $encodedInsertCount = QPack::decodeIntFromByte($block, $offset, 8, $first);
+        }
+
+        $requiredInsertCount = $encodedInsertCount === 0
+            ? 0
+            : $this->reconstructRequiredInsertCount($encodedInsertCount);
 
         if ($offset >= $length) {
             throw new Http3Exception('Truncated QPACK prefix');
         }
 
-        $firstBase = \ord($block[$offset]);
+        $firstBase = \ord($block[$offset++]);
         $negativeBase = ($firstBase & 0x80) !== 0;
-        $deltaBase = QPack::decodeInt($block, $offset, 7);
+        $deltaBase = $firstBase & 0x7F;
+
+        if ($deltaBase === 0x7F) {
+            $deltaBase = QPack::decodeIntFromByte($block, $offset, 7, $firstBase);
+        }
+
         $base = $negativeBase
             ? $requiredInsertCount - $deltaBase - 1
             : $requiredInsertCount + $deltaBase;
@@ -290,6 +303,9 @@ final class QPackDecoder
             throw new QPackBlockedException($streamId, $requiredInsertCount);
         }
 
+        $table = $this->table;
+        $staticTable = QPack::staticTable();
+        $staticCount = \count($staticTable);
         $headers = [];
         $maxReferencedAbs = -1;
 
@@ -299,27 +315,46 @@ final class QPackDecoder
             if (($first & 0x80) !== 0) {
                 $offset++;
                 $isStatic = ($first & 0x40) !== 0;
-                $index = QPack::decodeIntFromByte($block, $offset, 6, $first);
+                $index = $first & 0x3F;
+
+                if ($index === 0x3F) {
+                    $index = QPack::decodeIntFromByte($block, $offset, 6, $first);
+                }
 
                 if ($isStatic) {
-                    $headers[] = QPack::staticEntry($index);
+                    if ($index >= $staticCount) {
+                        throw new Http3Exception('Unknown QPACK static table index: ' . $index);
+                    }
+
+                    $headers[] = $staticTable[$index];
 
                     continue;
                 }
 
                 $absoluteIndex = $base - $index - 1;
-                $headers[] = $this->table->get($absoluteIndex);
-                $maxReferencedAbs = \max($maxReferencedAbs, $absoluteIndex);
+                $headers[] = $table->get($absoluteIndex);
+
+                if ($absoluteIndex > $maxReferencedAbs) {
+                    $maxReferencedAbs = $absoluteIndex;
+                }
 
                 continue;
             }
 
             if (($first & 0xF0) === 0x10) {
                 $offset++;
-                $index = QPack::decodeIntFromByte($block, $offset, 4, $first);
+                $index = $first & 0x0F;
+
+                if ($index === 0x0F) {
+                    $index = QPack::decodeIntFromByte($block, $offset, 4, $first);
+                }
+
                 $absoluteIndex = $base + $index;
-                $headers[] = $this->table->get($absoluteIndex);
-                $maxReferencedAbs = \max($maxReferencedAbs, $absoluteIndex);
+                $headers[] = $table->get($absoluteIndex);
+
+                if ($absoluteIndex > $maxReferencedAbs) {
+                    $maxReferencedAbs = $absoluteIndex;
+                }
 
                 continue;
             }
@@ -327,15 +362,27 @@ final class QPackDecoder
             if (($first & 0xC0) === 0x40) {
                 $offset++;
                 $isStatic = ($first & 0x10) !== 0;
-                $index = QPack::decodeIntFromByte($block, $offset, 4, $first);
+                $index = $first & 0x0F;
+
+                if ($index === 0x0F) {
+                    $index = QPack::decodeIntFromByte($block, $offset, 4, $first);
+                }
+
                 $value = QPack::decodeString($block, $offset, 7, 0x80);
 
                 if ($isStatic) {
-                    $name = QPack::staticEntry($index)[0];
+                    if ($index >= $staticCount) {
+                        throw new Http3Exception('Unknown QPACK static table index: ' . $index);
+                    }
+
+                    $name = $staticTable[$index][0];
                 } else {
                     $absoluteIndex = $base - $index - 1;
-                    $name = $this->table->get($absoluteIndex)[0];
-                    $maxReferencedAbs = \max($maxReferencedAbs, $absoluteIndex);
+                    $name = $table->get($absoluteIndex)[0];
+
+                    if ($absoluteIndex > $maxReferencedAbs) {
+                        $maxReferencedAbs = $absoluteIndex;
+                    }
                 }
 
                 $headers[] = [$name, $value];
@@ -346,15 +393,43 @@ final class QPackDecoder
             if (($first & 0xE0) === 0x20) {
                 $offset++;
                 $huffmanName = ($first & 0x08) !== 0;
-                $nameLength = QPack::decodeIntFromByte($block, $offset, 3, $first);
+                $nameLength = $first & 0x07;
+
+                if ($nameLength === 0x07) {
+                    $shift = 0;
+
+                    while (true) {
+                        if ($offset >= $length) {
+                            throw new Http3Exception('Truncated QPACK integer');
+                        }
+
+                        $byte = \ord($block[$offset++]);
+                        $nameLength += ($byte & 0x7F) << $shift;
+
+                        if (($byte & 0x80) === 0) {
+                            break;
+                        }
+
+                        $shift += 7;
+
+                        if ($shift > 56) {
+                            throw new Http3Exception('QPACK integer is too large');
+                        }
+                    }
+                }
 
                 if ($offset + $nameLength > $length) {
                     throw new Http3Exception('Truncated QPACK field name');
                 }
 
-                $rawName = \substr($block, $offset, $nameLength);
-                $offset += $nameLength;
-                $name = $huffmanName ? QPackHuffman::decode($rawName) : $rawName;
+                if ($nameLength === 0) {
+                    $name = '';
+                } else {
+                    $rawName = \substr($block, $offset, $nameLength);
+                    $offset += $nameLength;
+                    $name = $huffmanName ? QPackHuffman::decode($rawName) : $rawName;
+                }
+
                 $value = QPack::decodeString($block, $offset, 7, 0x80);
                 $headers[] = [$name, $value];
 
@@ -363,10 +438,19 @@ final class QPackDecoder
 
             if (($first & 0xF0) === 0x00) {
                 $offset++;
-                $index = QPack::decodeIntFromByte($block, $offset, 3, $first);
+                $index = $first & 0x07;
+
+                if ($index === 0x07) {
+                    $index = QPack::decodeIntFromByte($block, $offset, 3, $first);
+                }
+
                 $absoluteIndex = $base + $index;
-                $name = $this->table->get($absoluteIndex)[0];
-                $maxReferencedAbs = \max($maxReferencedAbs, $absoluteIndex);
+                $name = $table->get($absoluteIndex)[0];
+
+                if ($absoluteIndex > $maxReferencedAbs) {
+                    $maxReferencedAbs = $absoluteIndex;
+                }
+
                 $value = QPack::decodeString($block, $offset, 7, 0x80);
                 $headers[] = [$name, $value];
 
@@ -380,7 +464,9 @@ final class QPackDecoder
             throw new Http3Exception('QPACK Required Insert Count does not cover all dynamic references');
         }
 
-        unset($this->blocked[$streamId]);
+        if ($this->blocked !== []) {
+            unset($this->blocked[$streamId]);
+        }
 
         if ($requiredInsertCount > 0 && $streamId >= 0) {
             $this->decoderInstructions .= QPack::encodeInt($streamId, 7, 0x80);

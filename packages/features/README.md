@@ -182,7 +182,7 @@ $features->forget('checkout-v2', actor: 'admin-42');
 
 ## Сервис-провайдер (Application)
 
-[`FeaturesServiceProvider`](src/FeaturesServiceProvider.php) регистрирует `FeatureManager`,
+[`FeaturesServiceProvider`](../application-bindings/src/Features/FeaturesServiceProvider.php) регистрирует `FeatureManager`,
 `FeatureContext` и `FeatureStoreInterface` из секции `features`:
 
 ```php
@@ -196,7 +196,7 @@ use Renesans\Config\Env;
 use Renesans\Features\FeatureContext;
 use Renesans\Features\FeatureManager;
 use Renesans\Features\FeatureStoreInterface;
-use Renesans\Features\FeaturesServiceProvider;
+use Renesans\Bindings\Features\FeaturesServiceProvider;
 
 $app = new Application(__DIR__, new Config([
     'features' => [

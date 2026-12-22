@@ -236,7 +236,7 @@ $stored->url;
 
 ## Сервис-провайдер (Application)
 
-[`FilesystemServiceProvider`](src/FilesystemServiceProvider.php) регистрирует диски и
+[`FilesystemServiceProvider`](../application-bindings/src/Filesystem/FilesystemServiceProvider.php) регистрирует диски и
 `UploadManager` из секции `filesystem`:
 
 ```php
@@ -248,7 +248,7 @@ use Renesans\Application\Application;
 use Renesans\Config\Config;
 use Renesans\Config\Env;
 use Renesans\Filesystem\FilesystemInterface;
-use Renesans\Filesystem\FilesystemServiceProvider;
+use Renesans\Bindings\Filesystem\FilesystemServiceProvider;
 use Renesans\Filesystem\Upload\UploadManager;
 
 $app = new Application(__DIR__, new Config([

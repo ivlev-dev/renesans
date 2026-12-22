@@ -8,7 +8,7 @@
 composer require renesans/security
 ```
 
-Требования: PHP 8.6, `psr/http-message`, `psr/http-server-handler`, `psr/http-server-middleware`, `renesans/http-message`, `renesans/rate-limit`. Для fuzz-тестов пакет также подключает `renesans/cookie`, `renesans/jwt`, `renesans/webauthn`.
+Требования: PHP 8.6, `psr/http-message`, `psr/http-server-handler`, `psr/http-server-middleware`, `renesans/http-message`. Для fuzz-тестов пакет также подключает `renesans/cookie`, `renesans/jwt`, `renesans/webauthn`. `ClientIpRateLimitKeyResolver` перенесён в [`renesans/rate-limit`](../rate-limit/README.md) (`Renesans\RateLimit\ClientIpRateLimitKeyResolver`), поэтому `security` не зависит от `rate-limit`.
 
 ## Быстрый старт
 
@@ -177,7 +177,7 @@ $port = $resolver->port($request);
 
 ## Интеграция с rate-limit и auth
 
-`ClientIpRateLimitKeyResolver` реализует `RateLimitKeyResolverInterface` и использует `ClientIpResolver`:
+`Renesans\RateLimit\ClientIpRateLimitKeyResolver` (живёт в пакете `renesans/rate-limit`) реализует `RateLimitKeyResolverInterface` и использует `ClientIpResolver`:
 
 ```php
 use Renesans\RateLimit\CallableKeyResolver;
@@ -185,7 +185,7 @@ use Renesans\RateLimit\RateLimitKeyResolverInterface;
 use Renesans\RateLimit\RateLimitMiddleware;
 use Renesans\RateLimit\RateLimitRule;
 use Renesans\RateLimit\UserOrIpKeyResolver;
-use Renesans\Security\ClientIpRateLimitKeyResolver;
+use Renesans\RateLimit\ClientIpRateLimitKeyResolver;
 use Renesans\Security\ClientIpResolver;
 use Renesans\Security\TrustedProxies;
 
@@ -227,7 +227,7 @@ Nonce из `SecurityHeadersMiddleware::nonceFromRequest($request)` можно и
 
 ## Сервис-провайдер
 
-[`SecurityServiceProvider`](src/SecurityServiceProvider.php) собирает `TrustedProxies`, `ClientIpResolver`, `SecurityHeadersOptions`, `SecurityHeadersMiddleware` и `ClientIpRateLimitKeyResolver` из секции `security`. Провайдер ленив (валидация прокси/заголовков и построение middleware выполняются при `get()`) и уважает готовые сервисы контейнера или объекты в `security.trusted_proxies`, `security.client_ip_resolver`, `security.options`, `security.middleware`, `security.rate_limit_key_resolver`.
+[`SecurityServiceProvider`](../application-bindings/src/Security/SecurityServiceProvider.php) собирает `TrustedProxies`, `ClientIpResolver`, `SecurityHeadersOptions`, `SecurityHeadersMiddleware` и `ClientIpRateLimitKeyResolver` из секции `security`. Провайдер ленив (валидация прокси/заголовков и построение middleware выполняются при `get()`) и уважает готовые сервисы контейнера или объекты в `security.trusted_proxies`, `security.client_ip_resolver`, `security.options`, `security.middleware`, `security.rate_limit_key_resolver`.
 
 ```php
 <?php
@@ -238,7 +238,7 @@ use Renesans\Application\Application;
 use Renesans\Config\Config;
 use Renesans\Config\Env;
 use Renesans\Security\SecurityHeadersMiddleware;
-use Renesans\Security\SecurityServiceProvider;
+use Renesans\Bindings\Security\SecurityServiceProvider;
 
 $app = new Application(__DIR__, new Config([
     'security' => [
@@ -279,7 +279,7 @@ $middleware = $app->get(SecurityHeadersMiddleware::class);
 - `security.trusted_proxies` также принимает готовый `TrustedProxies`. Если ключ отсутствует, список прокси берётся из `rate_limit.trusted_proxies` / `rate_limits.trusted_proxies` / `auth.rate_limits.trusted_proxies`, затем пустой. `excluded_proxies` (алиас `trusted_proxies_excluded`) — исключения для `TrustedProxies`.
 - `csp`: `'strict'` (`CspBuilder::strict()`), `'default'` (`CspBuilder::default()`), `true` (= strict), `false`/`null` (выключен), готовая `ContentSecurityPolicy`, строка заголовка или массив директив. `permissions_policy`: готовая `PermissionsPolicy`, строка заголовка, массив фич или `false`/`null`.
 - Булевы ключи (`hsts*`, `x_content_type_options`, `remove_server_header`, `remove_powered_by`, `override_existing`), enum-строки (`frame_options`, `referrer_policy`, `cross_origin_*_policy`, `xss_protection`) и `custom_headers`/`csp_nonce_directives` валидируются `SecurityException` (`InvalidSecurityHeaderException`/`InvalidProxyException` для значений заголовков и прокси).
-- Регистрируются `TrustedProxies::class`, `ClientIpResolver::class`, `SecurityHeadersOptions::class`, `SecurityHeadersMiddleware::class`, `ClientIpRateLimitKeyResolver::class` (синглтоны). Для провайдера требуются `renesans/application`, `renesans/config` и `renesans/di`.
+- Регистрируются `TrustedProxies::class`, `ClientIpResolver::class`, `SecurityHeadersOptions::class`, `SecurityHeadersMiddleware::class`, `ClientIpRateLimitKeyResolver::class` (синглтоны). Провайдер вынесен в [`renesans/application-bindings`](../application-bindings/README.md); для него нужны `renesans/application`, `renesans/config`, `renesans/di` и `renesans/rate-limit`.
 
 ## Fuzz и conformance
 

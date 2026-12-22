@@ -10,7 +10,7 @@
 composer require renesans/scheduler
 ```
 
-Требования: PHP 8.6, `psr/log`, `renesans/coroutine`, `renesans/event-loop`, `renesans/redis`.
+Требования: PHP 8.6, `psr/log`, `renesans/coroutine`, `renesans/event-loop`; `renesans/redis` опционален (`suggest`) — нужен только для `RedisSchedulerStore`. Провайдер и команды вынесены в [`renesans/application-bindings`](../application-bindings/README.md).
 
 ## Быстрый старт
 
@@ -169,7 +169,7 @@ return [
 // config/app.php
 'providers' => [
     // ...
-    \Renesans\Scheduler\SchedulerServiceProvider::class,
+    \Renesans\Bindings\Scheduler\SchedulerServiceProvider::class,
 ],
 ```
 

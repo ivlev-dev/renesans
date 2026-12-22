@@ -101,7 +101,7 @@ $dispatcher->dispatch(new OrderPaid(7));
 Поддерживаются форматы слушателя `callable|string`, `[listener, priority]` и списки таких элементов. Слушатели регистрируются на этапе `register()` провайдера (строковые сервисы резолвятся лениво при вызове), подписчики — на этапе `boot()`. Некорректная структура конфигурации даёт `EventDispatcherException`.
 
 ```php
-$app->register(new \Renesans\Events\EventServiceProvider());
+$app->register(new \Renesans\Bindings\Events\EventServiceProvider());
 $app->boot();
 $dispatcher = $app->get(\Psr\EventDispatcher\EventDispatcherInterface::class);
 ```

@@ -97,7 +97,7 @@ $rolledBack = $migrator->rollback();
 
 ## Команды
 
-Команды наследуют `Renesans\Console\AbstractCommand` и требуют сервис `Migrator` в контейнере (через `MigrationServiceProvider`):
+Команды вынесены в [`renesans/application-bindings`](../application-bindings/README.md) (`Renesans\Bindings\Migrations\Command\*`), наследуют `Renesans\Console\AbstractCommand` и требуют сервис `Migrator` в контейнере (через `MigrationServiceProvider`):
 
 | Команда | Опции | Назначение |
 |---------|-------|------------|
@@ -197,8 +197,8 @@ declare(strict_types=1);
 
 use Renesans\Application\Application;
 use Renesans\Config\Config;
-use Renesans\Migrations\MigrationServiceProvider;
-use Renesans\Orm\OrmServiceProvider;
+use Renesans\Bindings\Migrations\MigrationServiceProvider;
+use Renesans\Bindings\Orm\OrmServiceProvider;
 
 $app = new Application(__DIR__, new Config([
     'database' => [

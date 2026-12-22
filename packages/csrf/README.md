@@ -181,7 +181,7 @@ $newToken = CsrfMiddleware::rotate($request);
 
 ## Сервис-провайдер
 
-[`CsrfServiceProvider`](src/CsrfServiceProvider.php) регистрирует `CsrfOptions`, `CsrfTokenManager` и `CsrfMiddleware` из секции `csrf`. Отсутствие секции даёт `CsrfOptions::default()`. Провайдер ленив и не переопределяет сервисы, уже зарегистрированные в контейнере; объекты `csrf.options`, `csrf.manager`, `csrf.middleware` также имеют приоритет над конфигом.
+[`CsrfServiceProvider`](../application-bindings/src/Csrf/CsrfServiceProvider.php) регистрирует `CsrfOptions`, `CsrfTokenManager` и `CsrfMiddleware` из секции `csrf`. Отсутствие секции даёт `CsrfOptions::default()`. Провайдер ленив и не переопределяет сервисы, уже зарегистрированные в контейнере; объекты `csrf.options`, `csrf.manager`, `csrf.middleware` также имеют приоритет над конфигом.
 
 ```php
 <?php
@@ -194,7 +194,7 @@ use Renesans\Application\Application;
 use Renesans\Config\Config;
 use Renesans\Config\Env;
 use Renesans\Csrf\CsrfMiddleware;
-use Renesans\Csrf\CsrfServiceProvider;
+use Renesans\Bindings\Csrf\CsrfServiceProvider;
 use Renesans\Http\Message\Response;
 
 $app = new Application(__DIR__, new Config([

@@ -8,7 +8,7 @@
 composer require --dev renesans/testing:^0.1.0
 ```
 
-Пакет требует `phpunit/phpunit` (`^12.0 || ^13.0`) для assertion-хелперов. Тесты и статический анализ в репозитории:
+Базовый пакет не требует `phpunit/phpunit`. PHPUnit assertion-хелперы (`ResponseAssertions`, `MailerTester`, `FakeMailer`, `FakeHttpClient`) вынесены в отдельный пакет [`renesans/testing-phpunit`](../testing-phpunit/README.md) (`composer require --dev renesans/testing-phpunit`). Тесты и статический анализ в репозитории:
 
 ```bash
 docker compose exec -T php ./vendor/bin/phpunit --testsuite Testing
@@ -51,7 +51,7 @@ $client = TestClient::fromRouter($router, [$sessionMiddleware], baseUri: 'http:/
 
 // 3. Application: берёт http.handler (по умолчанию Router::class) и http.middleware из конфига.
 //    Если приложение не загружено, вызывает boot(). Дополнительные middleware добавляются в конец цепочки.
-$client = TestClient::fromApplication($app, [$extraMiddleware], baseUri: 'http://localhost');
+$client = TestClient::fromApplication($app, [$extraMiddleware], baseUri: 'http://localhost'); // принимает Renesans\DI\ApplicationContextInterface (Application его реализует)
 ```
 
 Конструктор `TestClient` принимает:
@@ -197,7 +197,8 @@ $response->getResponse();         // исходный PSR-7 ResponseInterface
 `ResponseAssertions` — статический класс, не требующий наследования:
 
 ```php
-use Renesans\Testing\ResponseAssertions;
+use Renesans\Testing\PhpUnit\ResponseAssertions;
+// BC-алиас: use Renesans\Testing\ResponseAssertions;
 
 ResponseAssertions::assertOk($response);
 ResponseAssertions::assertStatus($response, 201);
@@ -767,7 +768,7 @@ Fake::seeded(42);
 ## Интеграция с PHPUnit
 
 - Пакет совместим с PHPUnit 12/13 (проверено на 13.5).
-- `ResponseAssertions`, `MailerTester`, `FakeHttpClient` используют `PHPUnit\Framework\Assert` из `require` пакета.
+- `ResponseAssertions`, `MailerTester`, `FakeHttpClient` живут в `renesans/testing-phpunit` (namespace `Renesans\Testing\PhpUnit`) и используют `PHPUnit\Framework\Assert`; в `renesans/testing-phpunit` доступны BC-алиасы прежних имён `Renesans\Testing\*`.
 - В тестах можно использовать `#[Test]` и `TestCase` как обычно.
 - При необходимости подключите свои тесты в `phpunit.xml` (корневой `testsuite Testing` уже есть).
 - После каждого теста очищайте временные каталоги файловых сессий/загрузок; для `Application` вызывайте `shutdown()` в `finally`.
@@ -783,4 +784,4 @@ Fake::seeded(42);
 - `MailerTester` не декодирует quoted-printable/base64 MIME для извлечения ссылок/токенов: поиск идёт по исходным `Message::$textBody`/`$htmlBody`, которые обычно являются читаемым текстом; вложения не индексируются.
 - `FakeHttpClient` не выполняет PSR-18 редиректы, не эмулирует сетевые ошибки на уровне протокола (для ошибок используйте callback, бросающий исключение) и требует явного маршрута/очереди для каждого запроса. Он подходит для OAuth2/OIDC/S3-клиентов, но специализированных `FakeOAuth2`/`FakeOidc`/`WebAuthnTestAuthenticator` в пакете нет — используйте `FakeHttpClient`, in-memory stores заинтересованных пакетов и штатные классы OAuth2/OIDC/WebAuthn.
 - `TestResponse` снимает тело ответа в конструктор; для потоковых ответов без конца (бесконечные/`StreamingBody` с незакрытым источником) читайте исходный `ResponseInterface` через `getResponse()`, а не создавайте `TestResponse`.
-- `FakeHttpClient` и `ResponseAssertions`/`MailerTester` требуют PHPUnit; пакет предназначен для `require-dev`.
+- `FakeHttpClient` и `ResponseAssertions`/`MailerTester` требуют PHPUnit и поставляются пакетом `renesans/testing-phpunit` (подключайте его в `require-dev`); сам `renesans/testing` PHPUnit не требует.

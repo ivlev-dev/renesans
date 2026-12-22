@@ -11,7 +11,7 @@ revocation, introspection, хранилища токенов и state, авто�
 composer require renesans/oauth2-client
 ```
 
-Зависимости: `php ^8.6`, `psr/http-client ^1.0`, `psr/http-message ^2.0`, `renesans/http-message ^0.1.0`, `renesans/redis ^0.1.0`.
+Зависимости: `php ^8.6`, `psr/http-client ^1.0`, `psr/http-message ^2.0`, `renesans/http-message ^0.1.0`; `renesans/redis` опционален (`suggest`) и нужен только для Redis-хранилищ.
 
 ## Быстрый старт: Authorization Code + PKCE
 

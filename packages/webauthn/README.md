@@ -13,7 +13,7 @@
 
 ## Установка
 
-Требования: PHP 8.6, `ext-openssl`, `ext-sodium`. Пакет уже подключён в корневом `composer.json` через path-репозиторий `packages/*`; Redis-хранилища используют внутренний пакет `renesans/redis`.
+Требования: PHP 8.6, `ext-openssl`, `ext-sodium`. Пакет уже подключён в корневом `composer.json` через path-репозиторий `packages/*`; Redis-хранилища используют опциональный `renesans/redis` (`suggest`).
 
 ```bash
 composer require renesans/webauthn:^0.1

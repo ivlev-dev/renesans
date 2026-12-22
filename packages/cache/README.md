@@ -72,7 +72,7 @@ $pool->save($item);
 
 ## Сервис-провайдер
 
-[`CacheServiceProvider`](src/CacheServiceProvider.php) читает конфигурацию:
+[`CacheServiceProvider`](../application-bindings/src/Cache/CacheServiceProvider.php) читает конфигурацию:
 
 ```php
 <?php
@@ -80,7 +80,7 @@ $pool->save($item);
 declare(strict_types=1);
 
 use Renesans\Application\Application;
-use Renesans\Cache\CacheServiceProvider;
+use Renesans\Bindings\Cache\CacheServiceProvider;
 use Renesans\Cache\SimpleCache;
 use Renesans\Config\Config;
 use Renesans\Config\Env;
@@ -115,7 +115,7 @@ $cache->set('key', 'value', 10);
 
 ## Интеграция
 
-Зависит от `renesans/application`, `renesans/config`, `renesans/di`, `renesans/redis`. Может использоваться и без `Application` с любым из хранилищ напрямую. Исключения: `CacheException` реализует PSR-6/PSR-16 `CacheException`, `InvalidArgumentException` — оба PSR-интерфейса `InvalidArgumentException`.
+Зависит от `renesans/config`, `renesans/di`, `renesans/coroutine`, `renesans/event-loop`. `renesans/redis` опционален (`suggest`) — нужен только для `RedisStore`, а `renesans/application-bindings` — для `CacheServiceProvider` (`Renesans\Bindings\Cache\CacheServiceProvider`). Может использоваться и без `Application` с любым из хранилищ напрямую. Исключения: `CacheException` реализует PSR-6/PSR-16 `CacheException`, `InvalidArgumentException` — оба PSR-интерфейса `InvalidArgumentException`.
 
 ## Тесты
 

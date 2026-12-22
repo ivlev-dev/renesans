@@ -1,0 +1,64 @@
+# renesans/application-bindings
+
+Интеграционный пакет верхнего уровня: сервис-провайдеры и консольные команды, связывающие предметные пакеты Renesans с [`Application`](../application/README.md) и [`Console`](../console/README.md). Доменные пакеты не зависят от `renesans/application` и `renesans/console`; все такие зависимости собраны здесь.
+
+## Установка
+
+```bash
+composer require renesans/application-bindings
+```
+
+Пакет требует PHP `^8.6`, `ext-openssl`, PSR-интерфейсы (`psr/cache`, `psr/event-dispatcher`, `psr/http-client`, `psr/http-message`, `psr/http-server-handler`, `psr/http-server-middleware`, `psr/log`, `psr/simple-cache`), `renesans/application`, `renesans/console` и предметные пакеты, провайдеры/команды которых он поставляет. Расширение `ext-pcntl` опционально (`suggest`), `renesans/auth-storage` и драйверы БД (`renesans/database-mysql|postgres|sqlite`) — опциональные интеграции (`suggest`).
+
+## Состав
+
+### ServiceProvider-ы
+
+- `Renesans\Bindings\Cache\CacheServiceProvider`
+- `Renesans\Bindings\Logger\LoggerServiceProvider`
+- `Renesans\Bindings\Migrations\MigrationServiceProvider`
+- `Renesans\Bindings\Orm\OrmServiceProvider` (алиас `Renesans\Bindings\Orm\Provider\OrmServiceProvider`)
+- `Renesans\Bindings\Queue\QueueServiceProvider`
+- `Renesans\Bindings\Scheduler\SchedulerServiceProvider`
+- `Renesans\Bindings\Csrf\CsrfServiceProvider`
+- `Renesans\Bindings\Events\EventServiceProvider`
+- `Renesans\Bindings\Features\FeaturesServiceProvider`
+- `Renesans\Bindings\Filesystem\FilesystemServiceProvider`
+- `Renesans\Bindings\Mailer\MailerServiceProvider`
+- `Renesans\Bindings\Observability\ObservabilityServiceProvider`
+- `Renesans\Bindings\RateLimit\RateLimitServiceProvider`
+- `Renesans\Bindings\Security\SecurityServiceProvider`
+- `Renesans\Bindings\Session\SessionServiceProvider`
+- `Renesans\Bindings\Webhooks\WebhooksServiceProvider`
+- `Renesans\Bindings\WebSocket\WebSocketServiceProvider`
+
+### Консоль и команды
+
+- `Renesans\Bindings\Console\ConsoleKernel`
+- `Renesans\Bindings\Console\Command\{AboutCommand, RouteListCommand, MakeCommandCommand, MakeControllerCommand, MakeMiddlewareCommand, MakeProviderCommand, MakeRequestCommand, MakeTestCommand}`
+- `Renesans\Bindings\Console\Generator\AbstractGeneratorCommand`
+- `Renesans\Bindings\Migrations\Command\*` (`migrate*`, `db:seed`, `migrate:seed`, `make:migration`, `make:seeder`)
+- `Renesans\Bindings\Orm\Command\*` (`schema:create`, `schema:drop`, `make:entity`)
+- `Renesans\Bindings\Queue\Command\*` (`queue:work`, `queue:failed`, `queue:retry`, `queue:flush`)
+- `Renesans\Bindings\Scheduler\Command\*` (`schedule:run`, `schedule:work`, `schedule:list`)
+
+## Использование
+
+```php
+use Renesans\Application\Application;
+use Renesans\Bindings\Cache\CacheServiceProvider;
+use Renesans\Bindings\Console\ConsoleKernel;
+use Renesans\Bindings\Logger\LoggerServiceProvider;
+
+$app = Application::create(__DIR__);
+$app->register(new LoggerServiceProvider());
+$app->register(new CacheServiceProvider());
+$app->boot();
+
+$kernel = new ConsoleKernel($app);
+exit($kernel->run($argv));
+```
+
+## Совместимость
+
+В 0.1.0 провайдеры и команды перенесены из предметных пакетов (`Renesans\Cache\CacheServiceProvider`, `Renesans\Migrations\Command\*`, `Renesans\Console\ConsoleKernel` и т. д.) в namespace `Renesans\Bindings\*`. Прежние имена классов больше не поставляются; обновите импорты и конфигурацию `console.commands`/`app.providers`. Адаптеры рантайма (`HttpServerWorker`/`TcpServerWorker`) перенесены в `renesans/application` (`Renesans\Application\Runtime`).

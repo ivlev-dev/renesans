@@ -180,7 +180,7 @@ $response = $app->handle($request);
 
 ## Сервис-провайдер
 
-[`SessionServiceProvider`](src/SessionServiceProvider.php) собирает хранилище, опции, менеджер и middleware из секции `session`. Провайдер ленив: `register()`/`boot()` не создают каталоги и Redis-клиенты, тяжёлые объекты строятся при первом `get()`. Готовые объекты и сервисы из DI имеют приоритет: если `SessionStoreInterface`, `SessionOptions`, `SessionManager` или `SessionMiddleware` уже зарегистрированы в контейнере (или переданы объектом в `session.store`/`options`/`manager`/`middleware`), провайдер их не переопределяет.
+[`SessionServiceProvider`](../application-bindings/src/Session/SessionServiceProvider.php) собирает хранилище, опции, менеджер и middleware из секции `session`. Провайдер ленив: `register()`/`boot()` не создают каталоги и Redis-клиенты, тяжёлые объекты строятся при первом `get()`. Готовые объекты и сервисы из DI имеют приоритет: если `SessionStoreInterface`, `SessionOptions`, `SessionManager` или `SessionMiddleware` уже зарегистрированы в контейнере (или переданы объектом в `session.store`/`options`/`manager`/`middleware`), провайдер их не переопределяет.
 
 ```php
 <?php
@@ -191,7 +191,7 @@ use Renesans\Application\Application;
 use Renesans\Config\Config;
 use Renesans\Config\Env;
 use Renesans\Session\SessionMiddleware;
-use Renesans\Session\SessionServiceProvider;
+use Renesans\Bindings\Session\SessionServiceProvider;
 
 $app = new Application(__DIR__, new Config([
     'session' => [

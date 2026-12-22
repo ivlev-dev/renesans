@@ -12,7 +12,7 @@ composer require renesans/observability
 
 Требования: PHP 8.6, `psr/http-message`, `psr/http-server-handler`, `psr/http-server-middleware`, `psr/log`, `renesans/http-client`, `renesans/http-message`, `renesans/logger`.
 
-Для инструментации БД, очередей и Redis дополнительно нужны `renesans/database`, `renesans/queue` и `renesans/redis`.
+Для инструментации БД, очередей и Redis дополнительно нужны `renesans/database`, `renesans/queue` и опциональный `renesans/redis` (`suggest`). Провайдер вынесен в [`renesans/application-bindings`](../application-bindings/README.md).
 
 ## Health / Readiness
 
@@ -438,7 +438,7 @@ $instrumented->client()->get('key'); // тот же RedisClient, hook уже у�
 
 ## Сервис-провайдер (Application)
 
-[`ObservabilityServiceProvider`](src/ObservabilityServiceProvider.php) регистрирует в DI контейнере
+[`ObservabilityServiceProvider`](../application-bindings/src/Observability/ObservabilityServiceProvider.php) регистрирует в DI контейнере
 health-, metrics-, tracing- и access-log сервисы из секции `observability`:
 
 ```php
@@ -454,7 +454,7 @@ use Renesans\Observability\Health\HealthRegistry;
 use Renesans\Observability\Metrics\MetricsHandler;
 use Renesans\Observability\Metrics\MetricsMiddleware;
 use Renesans\Observability\Metrics\MetricsRegistry;
-use Renesans\Observability\ObservabilityServiceProvider;
+use Renesans\Bindings\Observability\ObservabilityServiceProvider;
 use Renesans\Observability\Tracing\TracingMiddleware;
 
 $app = new Application(__DIR__, new Config([

@@ -128,7 +128,7 @@ $dispatcher->listen(ApplicationBooted::class, static function (ApplicationBooted
 
 Методы: `getHttpServer(): HttpServer`, `start()` (при необходимости бутит приложение и стартует сервер), `stop(?float $timeout = null)`, `isRunning()`, `run()`.
 
-`run()` вызывает `start()`, подписывается на `SIGTERM`/`SIGINT`, запускает event loop приложения, а в `finally` отменяет watcher, останавливает сервер при необходимости и вызывает `Application::shutdown()`. Ошибки настроек — `Renesans\Application\Exception\ApplicationException`.
+`run()` вызывает `start()`, при доступном `ext-pcntl` подписывается на `SIGTERM`/`SIGINT`, запускает event loop приложения, а в `finally` отменяет watcher, останавливает сервер при необходимости и вызывает `Application::shutdown()`. Ошибки настроек — `Renesans\Application\Exception\ApplicationException`.
 
 Если `http.handler` — `Renesans\Http\Router`, `HttpKernel` подключает к нему резолвер сервисов из DI-контейнера (`ContainerServiceResolver`: для аргументов — только явно зарегистрированные сервисы, чтобы DTO не подменялись автовайрингом; для контроллеров допускается автовайринг) и опциональные `http.body_mapper`/`http.validator`. Problem Details включаются по умолчанию (`http.problem_details = true`), debug-трассировка — по `http.error_debug ?? app.debug`.
 
@@ -136,7 +136,7 @@ $dispatcher->listen(ApplicationBooted::class, static function (ApplicationBooted
 
 ## Интеграция
 
-Вместе с пакетом используются [`renesans/config`](../config/README.md), [`renesans/di`](../di/README.md), [`renesans/event-loop`](../event-loop/README.md), [`renesans/http`](../http/README.md) и [`renesans/http-message`](../http-message/README.md). Для lifecycle-событий нужен `psr/event-dispatcher` (и `renesans/events` для `EventServiceProvider`). Провайдеры `LoggerServiceProvider`, `CacheServiceProvider`, `EventServiceProvider` и `ConsoleKernel` подключаются через `Application`/секции `app.providers`, `console.commands`.
+Вместе с пакетом используются [`renesans/config`](../config/README.md), [`renesans/di`](../di/README.md), [`renesans/event-loop`](../event-loop/README.md), [`renesans/http`](../http/README.md), [`renesans/http-message`](../http-message/README.md) и [`renesans/runtime`](../runtime/README.md) (адаптеры `HttpServerWorker`/`TcpServerWorker` в `Renesans\Application\Runtime`). Для lifecycle-событий нужен `psr/event-dispatcher` (и `renesans/events` для строковой интеграции диспетчера). `ext-pcntl` опционален (`suggest`): без него `HttpKernel::run()` работает без обработчиков сигналов. Провайдеры предметных пакетов, `ConsoleKernel` и консольные команды вынесены в [`renesans/application-bindings`](../application-bindings/README.md) и подключаются через `Application`/секции `app.providers`, `console.commands`.
 
 ## Тесты
 

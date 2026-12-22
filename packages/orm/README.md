@@ -176,7 +176,7 @@ $users = (new QueryBuilder($em, User::class, 'e'))
 
 - [`SchemaTool`](src/SchemaTool.php) — `createSchema()`, `dropSchema()`, `getCreateSql()`, `getDropSql()`, `getCreateTableSql()`, `getColumnDefinitions()`, `getEntityTableNames()`, `getJoinTableNames()`, `isJoinTable()`; генерирует `CREATE TABLE IF NOT EXISTS` под PostgreSQL, MySQL и SQLite, включая join-таблицы ManyToMany.
 - Команды: `orm:schema:create [--sql]`, `orm:schema:drop [--sql]`, `make:entity <ClassName> [--table=] [--path=] [--force]`.
-- [`OrmServiceProvider`](src/OrmServiceProvider.php) (также доступен как `Renesans\Orm\Provider\OrmServiceProvider`) регистрирует в DI: пулы соединений под именами `<name>`, `database.connection.<name>`, `db.<name>`, `database.default`, а также `ConnectionInterface`, `ConnectionPool`, `MetadataFactory`, `EventManager`, `EntityManager`, `SchemaTool` (и `XmlMappingLoader`, если заданы XML-маппинги). Пулы закрываются при `shutdown` приложения.
+- [`OrmServiceProvider`](../application-bindings/src/Orm/OrmServiceProvider.php) (также доступен как `Renesans\Bindings\Orm\Provider\OrmServiceProvider`) регистрирует в DI: пулы соединений под именами `<name>`, `database.connection.<name>`, `db.<name>`, `database.default`, а также `ConnectionInterface`, `ConnectionPool`, `MetadataFactory`, `EventManager`, `EntityManager`, `SchemaTool` (и `XmlMappingLoader`, если заданы XML-маппинги). Пулы закрываются при `shutdown` приложения.
 
 Конфигурация:
 

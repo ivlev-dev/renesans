@@ -130,7 +130,7 @@ Loop::run();
 
 ## Сервис-провайдер (Application)
 
-[`WebSocketServiceProvider`](src/WebSocketServiceProvider.php) настраивает `WebSocketOptions`,
+[`WebSocketServiceProvider`](../application-bindings/src/WebSocket/WebSocketServiceProvider.php) настраивает `WebSocketOptions`,
 сервер и фабрику клиента из секции `websocket`; существующий статический API
 `WebSocketClient::connect()` не меняется:
 
@@ -145,7 +145,7 @@ use Renesans\Config\Env;
 use Renesans\WebSocket\WebSocketClientFactory;
 use Renesans\WebSocket\WebSocketOptions;
 use Renesans\WebSocket\WebSocketServer;
-use Renesans\WebSocket\WebSocketServiceProvider;
+use Renesans\Bindings\WebSocket\WebSocketServiceProvider;
 
 $app = new Application(__DIR__, new Config([
     'websocket' => [

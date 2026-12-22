@@ -38,7 +38,7 @@ $handler->close();
 - [`LineFormatter`](src/LineFormatter.php) — формат по умолчанию `'[{timestamp}] {channel}.{level}: {message}'`; поддерживает плейсхолдеры `{timestamp}` (`Y-m-d H:i:s`), `{level}` (в верхнем регистре), `{channel}`, `{message}`, `{context}` (JSON). `getFormat()` возвращает строку формата.
 - [`HandlerInterface`](src/HandlerInterface.php) — `handle(LogRecord $record): void`, `close(): void`.
 - [`StreamHandler`](src/StreamHandler.php) — конструктор `new StreamHandler(mixed $stream, ?FormatterInterface $formatter = null, string $minLevel = LogLevel::DEBUG)`. `$stream` — ресурс потока, путь к файлу (открывается лениво в режиме `a`), `'stderr'` или `'stdout'`. Фильтрует записи ниже `minLevel`; внешний ресурс, `STDERR` и `STDOUT` не закрываются в `close()`; собственный файловый дескриптор закрывается. `getFormatter()`, `getMinLevel()`. Запись после `close()` даёт `LoggerException`.
-- [`LoggerServiceProvider`](src/LoggerServiceProvider.php) — регистрирует singleton `Logger` и псевдоним `Psr\Log\LoggerInterface`.
+- [`LoggerServiceProvider`](../application-bindings/src/Logger/LoggerServiceProvider.php) — регистрирует singleton `Logger` и псевдоним `Psr\Log\LoggerInterface`.
 
 ## Поведение Logger
 
@@ -57,7 +57,7 @@ declare(strict_types=1);
 
 use Renesans\Application\Application;
 use Renesans\Config\Config;
-use Renesans\Logger\LoggerServiceProvider;
+use Renesans\Bindings\Logger\LoggerServiceProvider;
 
 $app = new Application(__DIR__, new Config([
     'logging' => [

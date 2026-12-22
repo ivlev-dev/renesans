@@ -19,7 +19,7 @@ PSR-4: `Renesans\Mailer\` -> `packages/mailer/src/`, тесты `Renesans\Mailer
 
 Опциональные интеграции (в `packages/mailer/composer.json` не объявлены):
 
-- `renesans/application` — для `MailerServiceProvider` (сейчас провайдер уже опирается на `Application`/`ServiceProviderInterface`; для standalone-подключения провайдера пакет нужно добавить в `require` или `suggest`);
+- `renesans/application-bindings` — для `MailerServiceProvider` (`Renesans\Bindings\Mailer\MailerServiceProvider`), вынесенного в интеграционный пакет;
 - `renesans/queue` — для фоновой доставки уведомлений через `Queue`/`Worker`; пакет mailer зависит только от абстракций `NotificationQueueInterface`/`CallbackNotificationQueue`, поэтому зависимость нужна приложению, которое передаёт queue-адаптер.
 
 ## Быстрый старт
@@ -458,7 +458,7 @@ $queueAdapter = new CallbackNotificationQueue(
 
 ## Сервис-провайдер (Application)
 
-[`MailerServiceProvider`](src/MailerServiceProvider.php) собирает `Mailer`, транспорт,
+[`MailerServiceProvider`](../application-bindings/src/Mailer/MailerServiceProvider.php) собирает `Mailer`, транспорт,
 `MessageRenderer` и опциональный `DkimSigner` из секции `mailer` (для совместимости со старым
 `config/mail.php` поддерживается также секция `mail`, если секции `mailer` нет):
 
@@ -471,7 +471,7 @@ use Renesans\Application\Application;
 use Renesans\Config\Config;
 use Renesans\Config\Env;
 use Renesans\Mailer\Mailer;
-use Renesans\Mailer\MailerServiceProvider;
+use Renesans\Bindings\Mailer\MailerServiceProvider;
 
 $app = new Application(__DIR__, new Config([
     'mailer' => [

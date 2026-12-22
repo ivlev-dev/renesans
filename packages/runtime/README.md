@@ -1,13 +1,13 @@
 # `renesans/runtime`
 
-Production process manager для Renesans: мульти-воркерный мастер-процесс на `pcntl`/`posix`, graceful shutdown, rolling reload и перезагрузка TLS-сертификатов без рестарта.
+Production process manager для Renesans: мульти-воркерный мастер-процесс на `pcntl`/`posix`, graceful shutdown, rolling reload и перезагрузка TLS-сертификатов без рестарта. Пакет не зависит от конкретных серверов: фабрика возвращает `WorkerInterface`, а адаптеры `HttpServerWorker`/`TcpServerWorker` живут в [`renesans/application`](../application/README.md) (`Renesans\Application\Runtime`).
 
 ## Состав пакета
 
 - [`Runtime`](src/Runtime.php) — мастер-процесс: `fork` воркеров, IPC готовности через `stream_socket_pair`, отслеживание PID/статусов, рестарты с backoff и лимитом, memory limit по `VmRSS` (`/proc/<pid>/status`), обработка сигналов, `waitpid` без зомби, восстановление обработчиков сигналов в `finally`.
 - [`RuntimeOptions`](src/RuntimeOptions.php) — неизменяемая конфигурация: `workers` (>=1), `gracefulTimeout`, `maxRestarts`, `restartBackoff`, `maxRestartBackoff`, `restartResetSeconds`, `memoryLimitMb`, `memoryCheckInterval`, `startupTimeout`.
 - [`WorkerInterface`](src/WorkerInterface.php) — контракт воркера: `start()`, `run()`, `stop(?float $timeout)`, `reload()`.
-- [`HttpServerWorker`](src/HttpServerWorker.php), [`TcpServerWorker`](src/TcpServerWorker.php) — адаптеры серверов: поднимают сервер, ставят обработчики сигналов через `EventLoop`, мягко останавливают сервер и цикл, перезагружают TLS по `SIGHUP`/`SIGUSR1`, поддерживают повторный сигнал как форс-стоп.
+- `Renesans\Application\Runtime\HttpServerWorker` и `TcpServerWorker` (в [`renesans/application`](../application/README.md)) — адаптеры серверов: поднимают сервер, ставят обработчики сигналов через `EventLoop`, мягко останавливают сервер и цикл, перезагружают TLS по `SIGHUP`/`SIGUSR1`, поддерживают повторный сигнал как форс-стоп.
 - [`WorkerProcess`](src/WorkerProcess.php), [`WorkerStatus`](src/WorkerStatus.php) — состояние дочернего процесса в мастере (id слота, pid, поколение, статус, дедлайн остановки, RSS).
 - `examples/` — `serve.php`, systemd unit, Dockerfile/docker-compose и [`README`](examples/README.md).
 
@@ -25,12 +25,13 @@ $runtime = new Runtime(
     },
     new RuntimeOptions(workers: 4, gracefulTimeout: 10.0),
     $logger, // PSR-3 LoggerInterface или callable(string $level, string $message, array $context): void
+    null, // необязательный callable(mixed): WorkerInterface — адаптер результата фабрики
 );
 
 exit($runtime->run());
 ```
 
-Вместо фабрики можно передать команду воркера: строку (`/bin/sh -c`) или список argv (прямой `pcntl_exec` без shell). Воркер получает окружение `RENESANS_WORKER_ID` и `RENESANS_WORKER_GENERATION`. Фабрика может вернуть `WorkerInterface`, `HttpServer` или `TcpServer` — серверы оборачиваются в адаптеры автоматически.
+Вместо фабрики можно передать команду воркера: строку (`/bin/sh -c`) или список argv (прямой `pcntl_exec` без shell). Воркер получает окружение `RENESANS_WORKER_ID` и `RENESANS_WORKER_GENERATION`. Фабрика должна вернуть `WorkerInterface`; если она возвращает сервер (`HttpServer`/`TcpServer`), передайте четвёртым аргументом `Runtime` callable-адаптер `callable(mixed): WorkerInterface` (например, оборачивающий в `Renesans\Application\Runtime\HttpServerWorker`/`TcpServerWorker`).
 
 Для нескольких HTTP/WebSocket/TCP воркеров на одном порту каждый воркер создаёт свой сервер с `ServerOptions(reusePort: true)`: Linux распределяет входящие соединения по `SO_REUSEPORT`. Это работает для HTTP, WebSocket upgrade и произвольного TCP; не требуется общий accept-процесс.
 

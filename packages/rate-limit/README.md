@@ -8,7 +8,7 @@
 composer require renesans/rate-limit
 ```
 
-Требования: PHP 8.6, `psr/http-message`, `psr/http-server-handler`, `psr/http-server-middleware`, `renesans/http-message`, `renesans/redis`.
+Требования: PHP 8.6, `psr/http-message`, `psr/http-server-handler`, `psr/http-server-middleware`, `renesans/http-message`, `renesans/security` (для `ClientIpRateLimitKeyResolver`). `renesans/redis` опционален (`suggest`) — нужен только для `RedisRateLimitStore`. Провайдер вынесен в [`renesans/application-bindings`](../application-bindings/README.md).
 
 ## Быстрый старт
 
@@ -227,7 +227,7 @@ $loginLimiter = new RateLimitMiddleware(
 
 ## Сервис-провайдер
 
-[`RateLimitServiceProvider`](src/RateLimitServiceProvider.php) собирает хранилище, key resolver, опции, `RateLimiter` и `RateLimitMiddleware` из секции `rate_limit` (fallback: `rate_limits`, затем `auth.rate_limits`). Провайдер ленив и не переопределяет сервисы, уже зарегистрированные в контейнере; готовые объекты в `store`, `key_resolver`, `options`, `limiter`, `middleware` имеют приоритет.
+[`RateLimitServiceProvider`](../application-bindings/src/RateLimit/RateLimitServiceProvider.php) собирает хранилище, key resolver, опции, `RateLimiter` и `RateLimitMiddleware` из секции `rate_limit` (fallback: `rate_limits`, затем `auth.rate_limits`). Провайдер ленив и не переопределяет сервисы, уже зарегистрированные в контейнере; готовые объекты в `store`, `key_resolver`, `options`, `limiter`, `middleware` имеют приоритет.
 
 ```php
 <?php
@@ -238,7 +238,7 @@ use Renesans\Application\Application;
 use Renesans\Config\Config;
 use Renesans\Config\Env;
 use Renesans\RateLimit\RateLimitMiddleware;
-use Renesans\RateLimit\RateLimitServiceProvider;
+use Renesans\Bindings\RateLimit\RateLimitServiceProvider;
 
 $app = new Application(__DIR__, new Config([
     'rate_limit' => [

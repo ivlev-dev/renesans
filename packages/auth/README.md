@@ -8,7 +8,7 @@
 composer require renesans/auth
 ```
 
-Пакет использует `renesans/password`, `renesans/cookie`, `renesans/session`, `renesans/jwt`, `renesans/redis`, `renesans/webauthn` и `renesans/http-message`.
+Пакет использует `renesans/password`, `renesans/cookie`, `renesans/session`, `renesans/jwt`, `renesans/webauthn` и `renesans/http-message`; `renesans/redis` опционален (`suggest`) и нужен только для Redis-хранилищ.
 
 ## Быстрый старт
 

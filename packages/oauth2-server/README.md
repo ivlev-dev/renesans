@@ -8,7 +8,7 @@ OAuth 2.0 authorization server (RFC 6749): authorization code с обязате�
 composer require renesans/oauth2-server
 ```
 
-Требования: PHP 8.6, `psr/http-message` ^2.0, `psr/http-server-handler`, `psr/http-server-middleware`, `renesans/http-message`, `renesans/jwt`, `renesans/redis`.
+Требования: PHP 8.6, `psr/http-message` ^2.0, `psr/http-server-handler`, `psr/http-server-middleware`, `renesans/http-message`, `renesans/jwt`; `renesans/redis` опционален (`suggest`) и нужен только для Redis-хранилищ.
 
 ## Быстрый старт
 

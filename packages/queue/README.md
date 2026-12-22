@@ -10,7 +10,7 @@
 composer require renesans/queue
 ```
 
-Пакет использует `renesans/redis`, `renesans/database`, `renesans/coroutine`, `renesans/event-loop` и PSR-3 логгер. Для Redis-драйвера нужен `RedisClient`, для database-драйвера — любой `ConnectionInterface` (SQLite, PostgreSQL, MySQL, пул соединений или ORM).
+Пакет использует PSR-3 логгер, `renesans/database`, `renesans/coroutine`, `renesans/event-loop`; `renesans/redis` опционален (`suggest`) и нужен только для `RedisQueueDriver`. Провайдер и команды вынесены в [`renesans/application-bindings`](../application-bindings/README.md). Для Redis-драйвера нужен `RedisClient`, для database-драйвера — любой `ConnectionInterface` (SQLite, PostgreSQL, MySQL, пул соединений или ORM).
 
 ## Быстрый старт
 
@@ -376,7 +376,7 @@ return [
 // config/app.php
 'providers' => [
     // ...
-    \Renesans\Queue\QueueServiceProvider::class,
+    \Renesans\Bindings\Queue\QueueServiceProvider::class,
 ],
 ```
 

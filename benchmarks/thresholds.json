@@ -169,7 +169,17 @@
       {"benchmark": "dev_server_path_filter_match", "group": "dev_server", "min_ops_per_sec": 95000},
       {"benchmark": "dev_server_batch_merge", "group": "dev_server", "min_ops_per_sec": 87000},
       {"benchmark": "dev_server_watcher_create_close", "group": "dev_server", "min_ops_per_sec": 1, "allow_skipped": true, "allow_missing": true, "warn_only": true},
-      {"benchmark": "dev_server_watcher_next_batch_empty", "group": "dev_server", "min_ops_per_sec": 1, "allow_skipped": true, "allow_missing": true, "warn_only": true}
+      {"benchmark": "dev_server_watcher_next_batch_empty", "group": "dev_server", "min_ops_per_sec": 1, "allow_skipped": true, "allow_missing": true, "warn_only": true},
+      {"benchmark": "quic:connection_handshake", "group": "quic", "min_ops_per_sec": 500, "quick_min_ops_per_sec": 500},
+      {"benchmark": "http3:request_response", "group": "quic", "min_ops_per_sec": 4000, "quick_min_ops_per_sec": 4000},
+      {"benchmark": "webtransport:session_establish", "group": "quic", "min_ops_per_sec": 400, "quick_min_ops_per_sec": 400},
+      {"benchmark": "webtransport:stream_roundtrip", "group": "quic", "min_ops_per_sec": 4500, "quick_min_ops_per_sec": 4500},
+      {"benchmark": "webtransport:datagram_roundtrip", "group": "quic", "min_ops_per_sec": 9000, "quick_min_ops_per_sec": 9000},
+      {"benchmark": "quic:frames_decode_16", "group": "quic", "min_ops_per_sec": 20000, "quick_min_ops_per_sec": 20000},
+      {"benchmark": "quic:zero_rtt_handshake_and_early_data", "group": "quic", "min_ops_per_sec": 450, "quick_min_ops_per_sec": 450},
+      {"benchmark": "quic:certificate_validation_chain", "group": "quic", "min_ops_per_sec": 1400, "quick_min_ops_per_sec": 1400},
+      {"benchmark": "quic:loss_detection_retransmit_roundtrip", "group": "quic", "min_ops_per_sec": 300, "quick_min_ops_per_sec": 300},
+      {"benchmark": "http3:qpack_dynamic_huffman_roundtrip", "group": "quic", "min_ops_per_sec": 70000, "quick_min_ops_per_sec": 70000}
     ],
     "http2-latest.json": [
       {"benchmark": "http2_sequential", "runtime": "renesans/http2", "min_ops_per_sec": 2200},

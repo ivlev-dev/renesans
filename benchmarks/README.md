@@ -191,6 +191,7 @@ docker compose -f benchmarks/docker-compose.yml run --rm bench php bin/run-packa
 - `redis_cache` — Redis + PSR-6/16 Cache; `search` — Qdrant + Manticore;
 - `validation_serializer`; `webdav` — PROPFIND depth 1/infinity с блокировкой, GET/PUT, PROPPATCH, LOCK/UNLOCK, COPY/MOVE;
 - рантайм и HTTP-инфраструктура: `event_loop` (TimerQueue schedule/cancel/drain через компактный heap), `dev_server` (options/path filter/batch merge, watcher), `csrf` (middleware/токены safe/unsafe/form/exceptPaths/skipWhen);
+- QUIC/WebTransport: `quic` — запускает `run-micro.php` для `quic`, `webtransport` и `quic-features` и пишет их в `packages-latest.json` (пороги в `thresholds.json` с `group: "quic"`). Быстрый запуск: `php benchmarks/bin/run-packages.php --only=quic --quick`. В `thresholds.json` зафиксированы минимальные `ops_per_sec` для handshake, HTTP/3 request, WebTransport session/stream/datagram, 0-RTT, RFC 5280 validation, loss recovery и QPACK dynamic/Huffman;
 - `auth` — password policy/Argon2id verify, cookie format/parse/sign, session start/save, JWT HS256 issue/validate, Gate и SessionGuard;
 - `auth_production` — API-токены (issue/find/verify/rotate, Bearer/X-API-Key guard), remember-token-хранилища, password reset/email verification, PasskeyLoginService;
 - `auth_storage` — SQL-хранилища `renesans/auth-storage` для OAuth2/OIDC/WebAuthn/2FA/remember/API/reset/verification (SQLite/PostgreSQL/MySQL, пропуск недоступной БД);

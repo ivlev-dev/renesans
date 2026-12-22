@@ -267,7 +267,7 @@ $runBench('oauth2_server_revocation', 'oauth2-server', 'RevocationEndpoint POST 
     $revocation->handle(new ServerRequest('POST', 'https://auth.example.com/revoke', $authCodeHeaders, $body));
 });
 
-$jwtManager = new JwtManager(new HmacKey('jwt-bench-secret'), new JwtOptions(clock: $clock, issuer: 'https://auth.example.com'));
+$jwtManager = new JwtManager(new HmacKey('jwt-bench-secret-0123456789abcdef'), new JwtOptions(clock: $clock, issuer: 'https://auth.example.com'));
 $jwtOptions = new ServerOptions(
     issuer: 'https://auth.example.com',
     clock: $clock,

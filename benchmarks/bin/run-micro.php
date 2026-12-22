@@ -10,6 +10,7 @@ declare(strict_types=1);
  *   php benchmarks/bin/run-micro.php --list
  *   php benchmarks/bin/run-micro.php <case> [--rounds=5]
  *   php benchmarks/bin/run-micro.php all
+ *   php benchmarks/bin/run-micro.php --self-test
  *
  * Каждый запуск печатает JSON-строки с CPU-временем (getrusage), wall-временем
  * (hrtime) и пиковой памятью. Для A/B-сравнения запускайте скрипт из baseline-
@@ -101,6 +102,29 @@ function cpuSeconds(): float
 }
 
 /**
+ * Медиана: для нечётного N — центральный элемент, для чётного N — среднее двух центральных.
+ *
+ * @param list<int|float> $values
+ */
+function median(array $values): float
+{
+    $count = count($values);
+
+    if ($count === 0) {
+        return 0.0;
+    }
+
+    sort($values);
+    $middle = intdiv($count, 2);
+
+    if ($count % 2 === 1) {
+        return (float) $values[$middle];
+    }
+
+    return ((float) $values[$middle - 1] + (float) $values[$middle]) / 2.0;
+}
+
+/**
  * @param callable(): void $fn
  * @param array<string, mixed> $extra
  */
@@ -119,10 +143,8 @@ function stats(string $case, callable $fn, int $iterations, int $rounds = 5, arr
         $times[] = ['cpu_ns' => $cpu * 1_000_000_000, 'wall_ns' => hrtime(true) - $startWall];
     }
 
-    usort($times, static fn (array $a, array $b): int => $a['cpu_ns'] <=> $b['cpu_ns']);
-    $medianCpu = $times[intdiv(count($times), 2)]['cpu_ns'];
-    usort($times, static fn (array $a, array $b): int => $a['wall_ns'] <=> $b['wall_ns']);
-    $medianWall = $times[intdiv(count($times), 2)]['wall_ns'];
+    $medianCpu = median(array_column($times, 'cpu_ns'));
+    $medianWall = median(array_column($times, 'wall_ns'));
     $nsPerOp = $medianCpu / $iterations;
 
     echo json_encode([
@@ -447,8 +469,7 @@ $cases = [
             }
             $times[] = cpuSeconds() - $start;
         }
-        sort($times);
-        $median = $times[intdiv(count($times), 2)] * 1_000_000_000;
+        $median = median($times) * 1_000_000_000;
         echo json_encode([
             'case' => 'fakehttp:queue_5000',
             'iterations' => 5000,
@@ -1221,6 +1242,32 @@ foreach ($args as $arg) {
     }
     if ($arg === '--list') {
         echo implode("\n", array_keys($cases)), "\n";
+        exit(0);
+    }
+    if ($arg === '--self-test') {
+        $expectations = [
+            [[5.0], 5.0],
+            [[5.0, 1.0], 3.0],
+            [[1.0, 3.0, 2.0], 2.0],
+            [[10.0, 2.0, 8.0, 4.0], 6.0],
+            [[1.0, 2.0, 100.0, 3.0], 2.5],
+        ];
+
+        foreach ($expectations as [$values, $expected]) {
+            $actual = median($values);
+
+            if (abs($actual - $expected) > 1e-9) {
+                fwrite(STDERR, sprintf(
+                    "median self-test failed for [%s]: expected %.6f, got %.6f\n",
+                    implode(', ', array_map('strval', $values)),
+                    $expected,
+                    $actual,
+                ));
+                exit(1);
+            }
+        }
+
+        echo "median self-test OK (even and odd rounds)\n";
         exit(0);
     }
     if ($arg === 'all') {

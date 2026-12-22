@@ -67,7 +67,29 @@ wall-время через `hrtime()`, пиковая память):
 php -d opcache.enable_cli=1 benchmarks/bin/run-micro.php --list
 php -d opcache.enable_cli=1 benchmarks/bin/run-micro.php collections --rounds=5
 php -d opcache.enable_cli=1 benchmarks/bin/run-micro.php all --rounds=5
+php -d opcache.enable_cli=1 benchmarks/bin/run-micro.php --self-test
 ```
+
+Медиана считается корректно для любого `--rounds`: для нечётного N берётся центральный
+элемент, для чётного N — среднее двух центральных. `--self-test` проверяет эту функцию на
+чётных и нечётных наборах без запуска бенчмарков.
+
+### JIT/OPcache как в Docker
+
+Benchmark-образ (`benchmarks/docker/php.ini`) включает `opcache.jit=tracing` и
+`opcache.jit_buffer_size=128M`, поэтому пороги и относительные сравнения рассчитаны на этот
+профиль. Локально запускайте бенчмарки с теми же флагами (или сравнивайте A/B только с
+одинаковыми флагами; без JIT pure-PHP пути могут быть в 1.5–3.5× медленнее):
+
+```bash
+PHP_BENCH="php -d memory_limit=-1 -d opcache.enable_cli=1 -d opcache.jit=tracing -d opcache.jit_buffer_size=128M"
+$PHP_BENCH benchmarks/bin/run-micro.php all --rounds=5
+$PHP_BENCH benchmarks/bin/run-packages.php --quick
+```
+
+Отчёты (`packages-latest.json`, `http*-latest.json`, `servers-latest.json`, `latest.json`)
+содержат `environment.opcache_jit`/`opcache_jit_buffer_size` — если там `disable`, локальные
+абсолютные значения нельзя сравнивать с порогами CI.
 
 Кейсы: `router` (per-route pipeline cache), `cors` (actual/preflight), `hpack` (decode/память
 таблицы), `filestore`/`redisstore` (O(1)-эвикция кэшей, `globPattern`), `fakehttp` (`SplQueue`),
@@ -184,14 +206,14 @@ docker compose -f benchmarks/docker-compose.yml run --rm bench php bin/run-packa
 docker compose -f benchmarks/docker-compose.yml run --rm bench php bin/run-packages.php --only=database,orm --quick
 ```
 
-`bin/run-packages.php` по очереди запускает скрипты `bin/packages/*.php` (каждый поддерживает `--quick`), собирает JSON-строки замеров и пишет `benchmarks/results/packages-latest.json` и копию с меткой времени. Группы соответствуют файлам `bin/packages/*.php`:
+`bin/run-packages.php` по очереди запускает скрипты `bin/packages/*.php` (каждый поддерживает `--quick`), собирает JSON-строки замеров и пишет `benchmarks/results/packages-latest.json` и копию с меткой времени. Полный отчёт обновляет только запуск без `--only`; частичный запуск `--only=a,b` пишет `packages-a-b-latest.json` (с `config.partial=true` и `config.only`) и никогда не затирает полный `packages-latest.json`. Группы соответствуют файлам `bin/packages/*.php`:
 
 - `core` — Reflection, DI, Config, Application, Console, Logger, StateMachine, HTTP/2/DNS/WebSocket кодеки, PSR-7, HTTP-парсер/сериализатор;
 - `database` — DBAL-пул + Postgres/MySQL/SQLite; `orm`; `mongodb` — драйвер + ODM;
 - `redis_cache` — Redis + PSR-6/16 Cache; `search` — Qdrant + Manticore;
 - `validation_serializer`; `webdav` — PROPFIND depth 1/infinity с блокировкой, GET/PUT, PROPPATCH, LOCK/UNLOCK, COPY/MOVE;
 - рантайм и HTTP-инфраструктура: `event_loop` (TimerQueue schedule/cancel/drain через компактный heap), `dev_server` (options/path filter/batch merge, watcher), `csrf` (middleware/токены safe/unsafe/form/exceptPaths/skipWhen);
-- QUIC/WebTransport: `quic` — запускает `run-micro.php` для `quic`, `webtransport` и `quic-features` и пишет их в `packages-latest.json` (пороги в `thresholds.json` с `group: "quic"`). Быстрый запуск: `php benchmarks/bin/run-packages.php --only=quic --quick`. В `thresholds.json` зафиксированы минимальные `ops_per_sec` для handshake, HTTP/3 request, WebTransport session/stream/datagram, 0-RTT, RFC 5280 validation, loss recovery и QPACK dynamic/Huffman;
+- QUIC/WebTransport: `quic` — запускает `run-micro.php` для `quic`, `webtransport` и `quic-features` и пишет их в `packages-latest.json` (пороги в `thresholds.json` с `group: "quic"`); quick-профиль делает 3 раунда (медиана), full — 5. Частичный запуск: `php benchmarks/bin/run-packages.php --only=quic --quick` (отчёт `packages-quic-latest.json`, полный `packages-latest.json` не меняется). В `thresholds.json` зафиксированы минимальные `ops_per_sec` для handshake, HTTP/3 request, WebTransport session/stream/datagram, 0-RTT, RFC 5280 validation, loss recovery и QPACK dynamic/Huffman;
 - `auth` — password policy/Argon2id verify, cookie format/parse/sign, session start/save, JWT HS256 issue/validate, Gate и SessionGuard;
 - `auth_production` — API-токены (issue/find/verify/rotate, Bearer/X-API-Key guard), remember-token-хранилища, password reset/email verification, PasskeyLoginService;
 - `auth_storage` — SQL-хранилища `renesans/auth-storage` для OAuth2/OIDC/WebAuthn/2FA/remember/API/reset/verification (SQLite/PostgreSQL/MySQL, пропуск недоступной БД);

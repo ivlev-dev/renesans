@@ -9,12 +9,12 @@
   },
   "reports": {
     "latest.json": [
-      {"benchmark": "timer", "runtime": "renesans", "min_ops_per_sec": 150000},
-      {"benchmark": "timer_cancel", "runtime": "renesans", "min_ops_per_sec": 750000},
-      {"benchmark": "defer", "runtime": "renesans", "min_ops_per_sec": 450000},
-      {"benchmark": "coroutine", "runtime": "renesans", "min_ops_per_sec": 650000},
-      {"benchmark": "tcp_echo", "runtime": "renesans", "min_ops_per_sec": 80000},
-      {"benchmark": "pingpong", "runtime": "renesans", "min_ops_per_sec": 28000}
+      {"benchmark": "timer", "runtime": "renesans", "min_ops_per_sec": 150000, "quick_min_ops_per_sec": 75000},
+      {"benchmark": "timer_cancel", "runtime": "renesans", "min_ops_per_sec": 750000, "quick_min_ops_per_sec": 375000},
+      {"benchmark": "defer", "runtime": "renesans", "min_ops_per_sec": 450000, "quick_min_ops_per_sec": 225000},
+      {"benchmark": "coroutine", "runtime": "renesans", "min_ops_per_sec": 650000, "quick_min_ops_per_sec": 325000},
+      {"benchmark": "tcp_echo", "runtime": "renesans", "min_ops_per_sec": 80000, "quick_min_ops_per_sec": 40000},
+      {"benchmark": "pingpong", "runtime": "renesans", "min_ops_per_sec": 28000, "quick_min_ops_per_sec": 14000}
     ],
     "packages-latest.json": [
       {"benchmark": "reflection_class_cold", "group": "core", "min_ops_per_sec": 17000},
@@ -203,11 +203,11 @@
       {"benchmark": "http_client_h2c_concurrent", "runtime": "renesans/http-client", "min_ops_per_sec": 10800}
     ],
     "servers-latest.json": [
-      {"benchmark": "http_basic", "runtime": "renesans", "min_ops_per_sec": 25000},
-      {"benchmark": "http_framework", "runtime": "renesans", "min_ops_per_sec": 20000},
-      {"benchmark": "ws_echo_openswoole", "runtime": "renesans", "min_ops_per_sec": 26000},
-      {"benchmark": "ws_echo_renesans", "runtime": "renesans", "min_ops_per_sec": 13000},
-      {"benchmark": "tcp_raw", "runtime": "renesans", "min_ops_per_sec": 85000}
+      {"benchmark": "http_basic", "runtime": "renesans", "min_ops_per_sec": 25000, "quick_min_ops_per_sec": 12000},
+      {"benchmark": "http_framework", "runtime": "renesans", "min_ops_per_sec": 20000, "quick_min_ops_per_sec": 10000},
+      {"benchmark": "ws_echo_openswoole", "runtime": "renesans", "min_ops_per_sec": 26000, "quick_min_ops_per_sec": 5000, "allow_skipped": true, "allow_missing": true},
+      {"benchmark": "ws_echo_renesans", "runtime": "renesans", "min_ops_per_sec": 13000, "quick_min_ops_per_sec": 5000},
+      {"benchmark": "tcp_raw", "runtime": "renesans", "min_ops_per_sec": 85000, "quick_min_ops_per_sec": 40000}
     ]
   }
 }

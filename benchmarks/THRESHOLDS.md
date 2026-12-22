@@ -41,7 +41,7 @@
 |------|-------------|------------|
 | `benchmark` | да | Имя записи в `records`/`results`/`benchmarks` отчёта |
 | `min_ops_per_sec` | да | Минимальный throughput (`ops_per_sec`, для `wrk`/WS допускается `requests_per_sec`/`messages_per_sec`) |
-| `quick_min_ops_per_sec` | нет | Альтернативный порог при запуске с `--quick` (если не задан — используется `min_ops_per_sec`) |
+| `quick_min_ops_per_sec` | нет | Альтернативный порог при запуске с `--quick` (если не задан — используется `min_ops_per_sec`); для `latest.json`/`servers-latest.json` задан консервативный quick-порог (≈50% full) из-за уменьшенных итераций/длительности, full-порог не изменён |
 | `runtime` | нет | Фильтр по полю `runtime` (нужен для `servers-latest.json`, где один `benchmark` встречается у разных серверов) |
 | `group` | нет | Дополнительный фильтр по полю `group` (`packages-latest.json`) |
 | `max_errors` | нет | Максимум `errors` в записи (по умолчанию `0`); `errors > max_errors` — провал |
@@ -63,7 +63,27 @@
 оставить запас на различие CI-хостов и фоновую нагрузку. Для медленных cryptographic-бенчмарков
 (Argon2id verify, recovery-коды) запас больше — до ~40%. `dev_server_watcher_*` в текущих отчётах
 помечены `skipped` (в benchmark-образе нет констант inotify), поэтому для них явно включены
-`allow_skipped` и `allow_missing`.
+`allow_skipped` и `allow_missing`. `ws_echo_openswoole` также допускает `skipped`/`missing`:
+OpenSwoole опционален (`INSTALL_OPENSWOOLE=0`), а quick-клиент может отсутствовать без расширения.
+Quick-профили `run-all.php` и `run-servers.php` уменьшают число операций/длительность, поэтому для
+них добавлены отдельные `quick_min_ops_per_sec`; полные `min_ops_per_sec` сохранены без изменений.
+`run-micro.php` для `quic` в quick делает 3 раунда (full — 5), медиана при чётном числе раундов —
+среднее двух центральных значений.
+
+Пороги и Docker-профиль бенчмарков рассчитаны на `opcache.jit=tracing` и
+`opcache.jit_buffer_size=128M` (см. `benchmarks/docker/php.ini`). Для локального запуска с
+паритетом используйте:
+
+```bash
+php -d memory_limit=-1 -d opcache.enable_cli=1 \
+  -d opcache.jit=tracing -d opcache.jit_buffer_size=128M \
+  benchmarks/bin/check-thresholds.php --quick
+```
+
+Частичные отчёты `packages-<only>-latest.json` (после `run-packages.php --only=...`) не
+подменяют `packages-latest.json` и не участвуют в штатной проверке порогов; для точечного
+анализа их можно передать через `--file=benchmarks/results/packages-<only>-latest.json`, помня,
+что пороги для отсутствующих групп дадут `MISSING`/`FAIL`.
 
 ## Запуск
 
@@ -143,8 +163,8 @@ php benchmarks/bin/check-thresholds.php \
 В `.github/workflows/ci.yml` job `thresholds-check` выполняется на каждый push/PR и
 `workflow_dispatch`: собирает основной и benchmark-образы, поднимает сервисы (Postgres, MySQL,
 Mongo, Redis, Qdrant, Manticore), выполняет quick-прогоны всех групп бенчмарков
-(`run-http2.php`, `run-http-features.php`, `run-http-client.php`, `run-servers.php`, `run-all.php`,
-`run-packages.php`) и затем `check-thresholds.php --quick` по свежим отчётам. Каталог
+(`run-http2.php`, `run-http-features.php`, `run-http-client.php --h2c`, `run-servers.php`,
+`run-all.php`, `run-packages.php`) и затем `check-thresholds.php --quick` по свежим отчётам. Каталог
 `benchmarks/results/` в `.gitignore`, поэтому на чистом checkout отчёты генерируются job'ом, а не
 берутся из репозитория; после прогона они публикуются артефактом `benchmark-reports` (включая
 отчёты при падении). Порог не подменяется заглушкой: если обязательный отчёт или запись

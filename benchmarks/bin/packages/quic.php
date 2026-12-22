@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 $quick = in_array('--quick', $argv, true);
 $root = \dirname(__DIR__, 3);
-$rounds = $quick ? 1 : 2;
+$rounds = $quick ? 3 : 5;
 $cases = ['quic', 'webtransport', 'quic-features'];
 $command = [
     \PHP_BINARY,

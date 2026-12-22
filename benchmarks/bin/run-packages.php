@@ -110,10 +110,11 @@ if (isset($options['help'])) {
     Usage: php bin/run-packages.php [options]
 
       --quick              smaller iteration counts
-      --only=a,b           run only selected groups
+      --only=a,b           run only selected groups (saves packages-<only>-latest.json)
       --timeout=300        per-script timeout in seconds
       --help               show help
 
+    Partial run (--only=...) never overwrites the full packages-latest.json report.
     Exit codes: 0 = measured, 1 = nothing measured or failures without fallback, 2 = bad options.
 
     TXT;
@@ -195,11 +196,24 @@ foreach ($scripts as $script) {
     }
 }
 
+$partial = $only !== null;
+$latestFile = 'packages-latest.json';
+
+if ($partial) {
+    $slug = implode('-', array_map(
+        static fn (string $group): string => preg_replace('/[^A-Za-z0-9_.-]+/', '_', $group) ?? 'group',
+        $only,
+    ));
+    $slug = $slug === '' ? 'partial' : $slug;
+    $latestFile = 'packages-' . $slug . '-latest.json';
+}
+
 $report = [
     'started_at' => $startedAt,
     'config' => [
         'quick' => $quick,
         'only' => $only,
+        'partial' => $partial,
         'timeout' => $timeout,
     ],
     'environment' => [
@@ -219,10 +233,10 @@ if (!is_dir($resultsDir)) {
 }
 
 $json = json_encode($report, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . PHP_EOL;
-file_put_contents($resultsDir . '/packages-latest.json', $json);
+file_put_contents($resultsDir . '/' . $latestFile, $json);
 file_put_contents($resultsDir . '/packages-run-' . date('Ymd-His') . '.json', $json);
 
-echo "\nReport saved to benchmarks/results/packages-latest.json\n";
+echo "\nReport saved to benchmarks/results/{$latestFile}\n";
 
 if ($records === [] || $failures !== []) {
     exit(1);

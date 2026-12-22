@@ -6,6 +6,8 @@ namespace Renesans\Quic\WebTransport;
 
 final class WebTransportCapsule
 {
+    public const int DATAGRAM = 0x00;
+
     public const int MAX_DATA = 0x190B4D3D;
     public const int MAX_STREAMS_BIDI = 0x190B4D3F;
     public const int MAX_STREAMS_UNI = 0x190B4D40;

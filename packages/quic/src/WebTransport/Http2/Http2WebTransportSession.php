@@ -128,6 +128,10 @@ final class Http2WebTransportSession
         $this->sendMaxStreamsUni = $initialMaxStreamsUni;
         $this->capsuleDecoder = new CapsuleDecoder();
         $this->connectHeaders = $connectHeaders;
+
+        if ($transport instanceof SessionAwareTransport) {
+            $transport->bindSession($this);
+        }
     }
 
     /**
@@ -802,6 +806,9 @@ final class Http2WebTransportSession
                     $this->assertCapsuleEnd($offset, $value);
                     $this->blockedStreamsUniLimit = $limit;
                     $this->emitBlocked(self::BLOCKED_STREAMS_UNI, $limit);
+                    break;
+                case WebTransportCapsule::DATAGRAM:
+                    $this->deliverDatagram($value);
                     break;
                 case WebTransportCapsule::CLOSE_SESSION:
                     [$errorCode, $reason] = $this->parseClosePayload($value);

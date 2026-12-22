@@ -3445,7 +3445,7 @@
             "dist": {
                 "type": "path",
                 "url": "packages/security",
-                "reference": "d6dc5d4bcea7481737828bff28d0a6e427e28e52"
+                "reference": "85fdd6678ed501519a38bff2b0efe0f840c9133d"
             },
             "require": {
                 "php": "^8.6",
@@ -3455,7 +3455,13 @@
                 "renesans/http-message": "^0.1.0"
             },
             "require-dev": {
-                "renesans/rate-limit": "^0.1.0"
+                "renesans/application": "^0.1.0",
+                "renesans/application-bindings": "^0.1.0",
+                "renesans/config": "^0.1.0",
+                "renesans/cookie": "^0.1.0",
+                "renesans/jwt": "^0.1.0",
+                "renesans/rate-limit": "^0.1.0",
+                "renesans/webauthn": "^0.1.0"
             },
             "type": "library",
             "autoload": {

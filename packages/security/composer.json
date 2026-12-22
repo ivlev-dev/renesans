@@ -11,7 +11,13 @@
         "renesans/http-message": "^0.1.0"
     },
     "require-dev": {
-        "renesans/rate-limit": "^0.1.0"
+        "renesans/application": "^0.1.0",
+        "renesans/application-bindings": "^0.1.0",
+        "renesans/config": "^0.1.0",
+        "renesans/cookie": "^0.1.0",
+        "renesans/jwt": "^0.1.0",
+        "renesans/rate-limit": "^0.1.0",
+        "renesans/webauthn": "^0.1.0"
     },
     "autoload": {
         "psr-4": {

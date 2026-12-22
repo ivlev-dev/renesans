@@ -83,7 +83,7 @@ final class RedisQueueDriverTest extends RedisQueueTestCase
                 $driver->ack($first->message);
                 self::fail('Expected QueueDriverException');
             } catch (QueueDriverException) {
-                self::assertTrue(true);
+                self::addToAssertionCount(1);
             }
 
             self::assertSame(1, $driver->size('default'));
@@ -128,7 +128,7 @@ final class RedisQueueDriverTest extends RedisQueueTestCase
                 $driver->release($first->message, 0, 1010);
                 self::fail('Expected QueueDriverException');
             } catch (QueueDriverException) {
-                self::assertTrue(true);
+                self::addToAssertionCount(1);
             }
 
             $driver->ack($third->message);
@@ -162,7 +162,7 @@ final class RedisQueueDriverTest extends RedisQueueTestCase
                 ), 1020);
                 self::fail('Expected QueueDriverException');
             } catch (QueueDriverException) {
-                self::assertTrue(true);
+                self::addToAssertionCount(1);
             }
 
             $driver->fail($reserved->message, 1020, \RuntimeException::class, 'boom');
@@ -232,7 +232,8 @@ final class RedisQueueDriverTest extends RedisQueueTestCase
 
             self::assertSame(1, $first->size('default'));
             self::assertSame(0, $second->size('default'));
-            self::assertNull($second->reserve('default', 1000, 30));
+            $emptyReservation = $second->reserve('default', 1000, 30);
+            self::assertNull($emptyReservation);
 
             $second->push(new \Renesans\Queue\QueueMessage(
                 id: 'isolated',

@@ -12,8 +12,10 @@ use Renesans\MongoDb\Odm\Attribute\Id;
 final class ReadonlyDoc
 {
     #[Id]
+    /** @phpstan-ignore property.uninitializedReadonly (ODM hydrates readonly documents via reflection) */
     public readonly string $id;
 
     #[Field]
+    /** @phpstan-ignore property.uninitializedReadonly (ODM hydrates readonly documents via reflection) */
     public readonly string $title;
 }

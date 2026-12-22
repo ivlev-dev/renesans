@@ -81,7 +81,7 @@ final class FakeHttpClient implements ClientInterface
     }
 
     /**
-     * @param array<string, mixed> $params
+     * @return array<string, string>
      */
     public static function queryParams(string $url): array
     {

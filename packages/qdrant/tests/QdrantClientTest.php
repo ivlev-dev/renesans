@@ -36,6 +36,23 @@ final class QdrantClientTest extends TestCase
         $this->collections = [];
     }
 
+    /**
+     * @param array<string, mixed> $points
+     * @return array<array-key, mixed>
+     */
+    private function onlyPoint(array $points): array
+    {
+        self::assertCount(1, $points);
+
+        foreach ($points as $point) {
+            self::assertIsArray($point);
+
+            return $point;
+        }
+
+        self::fail('Expected one point');
+    }
+
     private function createClient(): QdrantClient
     {
         $url = getenv('QDRANT_URL');
@@ -143,8 +160,8 @@ final class QdrantClientTest extends TestCase
         $this->assertSame('b', $byId[2]['payload']['category']);
 
         $withoutVector = $client->retrieve($name, [1], ['with_payload' => true, 'with_vector' => false]);
-        $this->assertCount(1, $withoutVector);
-        $this->assertArrayNotHasKey('vector', $withoutVector[0]);
+        $withoutVectorPoint = $this->onlyPoint($withoutVector);
+        $this->assertArrayNotHasKey('vector', $withoutVectorPoint);
 
         $results = $client->search($name, [1.0, 0.0, 0.0, 0.0], 3);
         $this->assertCount(3, $results);
@@ -187,15 +204,17 @@ final class QdrantClientTest extends TestCase
         $this->assertSame('completed', $setResult['status'] ?? null);
 
         $afterSet = $client->retrieve($name, [1]);
-        $this->assertSame('updated', $afterSet[0]['payload']['tag'] ?? null);
-        $this->assertSame('first', $afterSet[0]['payload']['label'] ?? null);
+        $afterSetPoint = $this->onlyPoint($afterSet);
+        $this->assertSame('updated', $afterSetPoint['payload']['tag'] ?? null);
+        $this->assertSame('first', $afterSetPoint['payload']['label'] ?? null);
 
         $deletePayload = $client->deletePayload($name, ['tag'], [1]);
         $this->assertSame('completed', $deletePayload['status'] ?? null);
 
         $afterDelete = $client->retrieve($name, [1]);
-        $this->assertArrayNotHasKey('tag', $afterDelete[0]['payload']);
-        $this->assertSame('first', $afterDelete[0]['payload']['label'] ?? null);
+        $afterDeletePoint = $this->onlyPoint($afterDelete);
+        $this->assertArrayNotHasKey('tag', $afterDeletePoint['payload']);
+        $this->assertSame('first', $afterDeletePoint['payload']['label'] ?? null);
 
         $deletePoints = $client->deletePoints($name, [2]);
         $this->assertSame('completed', $deletePoints['status'] ?? null);
@@ -222,8 +241,8 @@ final class QdrantClientTest extends TestCase
         ]);
 
         $points = $client->retrieve($name, [10]);
-        $this->assertCount(1, $points);
-        $this->assertSame('prepared', $points[0]['payload']['kind']);
+        $point = $this->onlyPoint($points);
+        $this->assertSame('prepared', $point['payload']['kind']);
     }
 
     #[Test]

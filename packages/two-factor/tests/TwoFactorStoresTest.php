@@ -102,7 +102,6 @@ final class TwoFactorStoresTest extends TestCase
         }
 
         try {
-            /** @phpstan-ignore-next-line */
             $store->storePendingRecoveryCodes('user', ['']);
             self::fail('Expected InvalidArgumentException');
         } catch (InvalidArgumentException) {

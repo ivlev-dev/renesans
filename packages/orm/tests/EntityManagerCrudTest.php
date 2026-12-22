@@ -45,7 +45,7 @@ final class EntityManagerCrudTest extends TestCase
             self::assertFalse($em->contains($user));
 
             $loaded = $em->find(User::class, 1);
-            self::assertNotNull($loaded);
+            self::assertInstanceOf(User::class, $loaded);
             self::assertNotSame($user, $loaded);
             self::assertSame($loaded, $em->find(User::class, 1));
             self::assertSame('Alice', $loaded->getName());
@@ -53,8 +53,9 @@ final class EntityManagerCrudTest extends TestCase
             self::assertSame(30, $loaded->getAge());
             self::assertTrue($loaded->isActive());
             self::assertSame(['role' => 'admin', 'flags' => [1, 2]], $loaded->getMeta());
-            self::assertInstanceOf(DateTimeImmutable::class, $loaded->getCreatedAt());
-            self::assertSame('2024-05-06 07:08:09', $loaded->getCreatedAt()?->format('Y-m-d H:i:s'));
+            $createdAt = $loaded->getCreatedAt();
+            self::assertInstanceOf(DateTimeImmutable::class, $createdAt);
+            self::assertSame('2024-05-06 07:08:09', $createdAt->format('Y-m-d H:i:s'));
 
             $posts = $em->findAll(User::class);
             self::assertCount(1, $posts);
@@ -108,9 +109,10 @@ final class EntityManagerCrudTest extends TestCase
 
             $em->clear();
             $loaded = $em->find(User::class, $id);
-            self::assertSame('Alicia', $loaded?->getName());
-            self::assertSame('alice@example.com', $loaded?->getEmail());
-            self::assertSame(30, $loaded?->getAge());
+            self::assertInstanceOf(User::class, $loaded);
+            self::assertSame('Alicia', $loaded->getName());
+            self::assertSame('alice@example.com', $loaded->getEmail());
+            self::assertSame(30, $loaded->getAge());
         });
     }
 
@@ -130,7 +132,7 @@ final class EntityManagerCrudTest extends TestCase
             $em->detach($user);
             self::assertFalse($em->contains($user));
             $loaded = $em->find(User::class, $id);
-            self::assertNotNull($loaded);
+            self::assertInstanceOf(User::class, $loaded);
             self::assertNotSame($user, $loaded);
 
             $conn->execute('UPDATE users SET name = ?, age = ? WHERE id = ?', ['Raw', 44, $id]);
@@ -143,7 +145,7 @@ final class EntityManagerCrudTest extends TestCase
             self::assertNotSame($loaded, $em->find(User::class, $id));
 
             $fresh = $em->find(User::class, $id);
-            self::assertNotNull($fresh);
+            self::assertInstanceOf(User::class, $fresh);
             $em->remove($fresh);
             $em->flush();
             self::assertFalse($em->contains($fresh));
@@ -184,7 +186,7 @@ final class EntityManagerCrudTest extends TestCase
             $em->clear();
 
             $loaded = $em->find(CompositeKey::class, ['tenant' => 'tenant-a', 'code' => 7]);
-            self::assertNotNull($loaded);
+            self::assertInstanceOf(CompositeKey::class, $loaded);
             self::assertSame('updated', $loaded->getValue());
             self::assertSame('tenant-a', $loaded->getTenant());
             self::assertSame(7, $loaded->getCode());
@@ -228,8 +230,8 @@ final class EntityManagerCrudTest extends TestCase
 
             $a = $em1->find(Post::class, $id);
             $b = $em2->find(Post::class, $id);
-            self::assertNotNull($a);
-            self::assertNotNull($b);
+            self::assertInstanceOf(Post::class, $a);
+            self::assertInstanceOf(Post::class, $b);
             self::assertNotSame($a, $b);
 
             $a->setTitle('Updated A');
@@ -254,9 +256,10 @@ final class EntityManagerCrudTest extends TestCase
 
             $em2->clear();
             $fresh = $em2->find(Post::class, $id);
-            self::assertSame('Updated A', $fresh?->getTitle());
-            self::assertSame('Body changed', $fresh?->getBody());
-            self::assertSame(2, $fresh?->getVersion());
+            self::assertInstanceOf(Post::class, $fresh);
+            self::assertSame('Updated A', $fresh->getTitle());
+            self::assertSame('Body changed', $fresh->getBody());
+            self::assertSame(2, $fresh->getVersion());
         });
     }
 
@@ -288,7 +291,8 @@ final class EntityManagerCrudTest extends TestCase
 
             $wrapped = $em->wrapInTransaction(function (EntityManager $manager): int {
                 $user = $manager->findOneBy(User::class, ['name' => 'TxUser']);
-                $user?->setAge(23);
+                self::assertInstanceOf(User::class, $user);
+                $user->setAge(23);
                 $manager->flush();
 
                 return 123;
@@ -296,7 +300,9 @@ final class EntityManagerCrudTest extends TestCase
 
             self::assertSame(123, $wrapped);
             $em->clear();
-            self::assertSame(23, $em->findOneBy(User::class, ['name' => 'TxUser'])?->getAge());
+            $txUser = $em->findOneBy(User::class, ['name' => 'TxUser']);
+            self::assertInstanceOf(User::class, $txUser);
+            self::assertSame(23, $txUser->getAge());
         });
     }
 

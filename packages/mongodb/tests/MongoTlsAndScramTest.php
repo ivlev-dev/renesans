@@ -338,6 +338,9 @@ final class MongoTlsAndScramTest extends TestCase
         return $this->awaitFuture($future, $timeout);
     }
 
+    /**
+     * @param Future<mixed> $future
+     */
     private function awaitFuture(Future $future, float $timeout): mixed
     {
         $deadline = \hrtime(true) + (int) ($timeout * 1_000_000_000);

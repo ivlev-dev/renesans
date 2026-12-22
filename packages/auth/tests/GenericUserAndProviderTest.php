@@ -6,6 +6,7 @@ namespace Renesans\Auth\Tests;
 
 use InvalidArgumentException;
 use PHPUnit\Framework\Attributes\Test;
+use ReflectionClass;
 use PHPUnit\Framework\TestCase;
 use Renesans\Auth\GenericUser;
 use Renesans\Auth\InMemoryUserProvider;
@@ -66,13 +67,13 @@ final class GenericUserAndProviderTest extends TestCase
     public function genericUserRejectsInvalidValues(): void
     {
         $cases = [
-            static fn (): GenericUser => new GenericUser(''),
-            static fn (): GenericUser => new GenericUser("a\0b"),
-            static fn (): GenericUser => new GenericUser('id', null, ['admin' => true]),
-            static fn (): GenericUser => new GenericUser('id', null, ['']),
-            static fn (): GenericUser => new GenericUser('id', null, [], ['a' => true]),
-            static fn (): GenericUser => new GenericUser('id', null, [], [1]),
-            static fn (): GenericUser => new GenericUser('id', null, [], [], [1 => 'v']),
+            static fn (): object => (new ReflectionClass(GenericUser::class))->newInstance(''),
+            static fn (): object => (new ReflectionClass(GenericUser::class))->newInstance("a\0b"),
+            static fn (): object => (new ReflectionClass(GenericUser::class))->newInstance('id', null, ['admin' => true]),
+            static fn (): object => (new ReflectionClass(GenericUser::class))->newInstance('id', null, ['']),
+            static fn (): object => (new ReflectionClass(GenericUser::class))->newInstance('id', null, [], ['a' => true]),
+            static fn (): object => (new ReflectionClass(GenericUser::class))->newInstance('id', null, [], [1]),
+            static fn (): object => (new ReflectionClass(GenericUser::class))->newInstance('id', null, [], [], [1 => 'v']),
         ];
 
         foreach ($cases as $case) {
@@ -144,7 +145,7 @@ final class GenericUserAndProviderTest extends TestCase
         $provider->updatePassword($user, 'new-hash');
 
         $updated = $provider->retrieveById('u-1');
-        self::assertNotNull($updated);
+        self::assertInstanceOf(GenericUser::class, $updated);
         self::assertSame('new-hash', $updated->getAuthPassword());
         self::assertSame(['admin'], $updated->getRoles());
         self::assertSame(['*'], $updated->getPermissions());

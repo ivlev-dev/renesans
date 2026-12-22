@@ -70,7 +70,7 @@ final class FuzzRng
 
     public function byte(): string
     {
-        return chr($this->nextInt(0, 255));
+        return chr($this->nextInt(0, 255) & 0xFF);
     }
 
     /**

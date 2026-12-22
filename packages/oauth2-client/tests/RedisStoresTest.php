@@ -275,8 +275,9 @@ final class RedisStoresTest extends RedisTestCase
         self::assertSame(-1, $result[1]);
         self::assertNull($result[2]);
         self::assertEquals($refreshable, $result[3]);
-        self::assertTrue($result[3]?->isExpired(2000));
-        self::assertSame('refresh-1', $result[3]?->refreshToken);
+        self::assertInstanceOf(OAuth2Token::class, $result[3]);
+        self::assertTrue($result[3]->isExpired(2000));
+        self::assertSame('refresh-1', $result[3]->refreshToken);
         self::assertTrue($result[4]);
     }
 
@@ -364,10 +365,13 @@ final class RedisStoresTest extends RedisTestCase
             return [$loadedFirst, $loadedSecond, $loadedExternal, $corrupt, $existsAfterCorrupt];
         });
 
-        self::assertSame('access-1', $result[0]?->accessToken);
-        self::assertSame('access-2', $result[1]?->accessToken);
-        self::assertSame('external-3', $result[2]?->accessToken);
-        self::assertSame(['api:read'], $result[2]?->scopes);
+        self::assertInstanceOf(OAuth2Token::class, $result[0]);
+        self::assertInstanceOf(OAuth2Token::class, $result[1]);
+        self::assertInstanceOf(OAuth2Token::class, $result[2]);
+        self::assertSame('access-1', $result[0]->accessToken);
+        self::assertSame('access-2', $result[1]->accessToken);
+        self::assertSame('external-3', $result[2]->accessToken);
+        self::assertSame(['api:read'], $result[2]->scopes);
         self::assertNull($result[3]);
         self::assertSame(0, $result[4]);
     }

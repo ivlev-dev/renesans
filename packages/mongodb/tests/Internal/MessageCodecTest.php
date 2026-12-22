@@ -25,7 +25,9 @@ final class MessageCodecTest extends TestCase
         $this->assertSame(7, $header['requestId']);
         $this->assertSame(0, $header['responseTo']);
         $this->assertSame(2013, $header['opCode']);
-        $this->assertSame(0, \unpack('V', \substr($message, 16, 4))[1]);
+        $flags = \unpack('Vvalue', \substr($message, 16, 4));
+        $this->assertIsArray($flags);
+        $this->assertSame(0, $flags['value']);
         $this->assertSame(0, \ord($message[20]));
         $this->assertSame(
             ['ping' => 1, '$db' => 'admin'],
@@ -150,6 +152,10 @@ final class MessageCodecTest extends TestCase
         }
     }
 
+    /**
+     * @param array<string, mixed> $document
+     * @param int<0, 255> $sectionKind
+     */
     private function buildResponse(
         int $requestId,
         int $responseTo,

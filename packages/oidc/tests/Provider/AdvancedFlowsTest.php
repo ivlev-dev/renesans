@@ -44,7 +44,8 @@ final class AdvancedFlowsTest extends OidcTestCase
 
     private function dpopEcKey(): EcKey
     {
-        if (self::$ecPem === null) {
+        $pem = self::$ecPem;
+        if ($pem === null) {
             $resource = openssl_pkey_new([
                 'private_key_type' => OPENSSL_KEYTYPE_EC,
                 'curve_name' => 'prime256v1',
@@ -55,7 +56,7 @@ final class AdvancedFlowsTest extends OidcTestCase
             self::$ecPem = $pem;
         }
 
-        return new EcKey(self::$ecPem);
+        return new EcKey($pem);
     }
 
     /**
@@ -319,7 +320,11 @@ final class AdvancedFlowsTest extends OidcTestCase
         $authResponse = $authorizationEndpoint->handle(new ServerRequest('GET', $authRequest->url));
         $query = [];
         parse_str((string) parse_url($authResponse->getHeaderLine('Location'), PHP_URL_QUERY), $query);
-        $result = $client->exchangeAuthorizationCode($query['code'], $query['state']);
+        $code = $query['code'] ?? null;
+        self::assertIsString($code);
+        $state = $query['state'] ?? null;
+        self::assertIsString($state);
+        $result = $client->exchangeAuthorizationCode($code, $state);
 
         $userInfoHandler = $env['userInfoHandler'];
         self::assertInstanceOf(UserInfoHandler::class, $userInfoHandler);

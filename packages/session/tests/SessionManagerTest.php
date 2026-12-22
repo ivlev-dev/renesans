@@ -66,7 +66,9 @@ final class SessionManagerTest extends TestCase
         self::assertSame(1000, $loaded->getLastActivityAt());
         self::assertNull($manager->save($loaded));
         self::assertSame(1100, $loaded->getLastActivityAt());
-        self::assertSame(1100, $store->read($cookie->value)['lastActivityAt']);
+        $stored = $store->read($cookie->value);
+        self::assertNotNull($stored);
+        self::assertSame(1100, $stored['lastActivityAt']);
     }
 
     #[Test]
@@ -114,8 +116,10 @@ final class SessionManagerTest extends TestCase
         self::assertNotSame($session->id(), $cookie->value);
         self::assertSame($session->id(), $signer->verify($cookie->value, 1000));
         self::assertSame(3600, $cookie->maxAge);
-        self::assertSame(4600, $cookie->expiresAt?->getTimestamp());
-        self::assertSame('UTC', $cookie->expiresAt?->getTimezone()->getName());
+        $expiresAt = $cookie->expiresAt;
+        self::assertNotNull($expiresAt);
+        self::assertSame(4600, $expiresAt->getTimestamp());
+        self::assertSame('UTC', $expiresAt->getTimezone()->getName());
         self::assertSame('/app', $cookie->path);
         self::assertSame('example.com', $cookie->domain);
         self::assertTrue($cookie->secure);
@@ -272,7 +276,9 @@ final class SessionManagerTest extends TestCase
         self::assertNotSame($oldId, $loaded->id());
         self::assertSame($loaded->id(), $cookie->value);
         self::assertNull($store->read($oldId));
-        self::assertSame(7, $store->read($loaded->id())['data']['user']);
+        $stored = $store->read($loaded->id());
+        self::assertNotNull($stored);
+        self::assertSame(7, $stored['data']['user']);
         self::assertTrue($manager->start($this->request(['renesans_session' => $oldId]))->isNew());
     }
 
@@ -317,8 +323,10 @@ final class SessionManagerTest extends TestCase
         self::assertNotSame($oldId, $loaded->id());
         self::assertSame($loaded->id(), $cookie->value);
         self::assertNull($store->read($oldId));
-        self::assertSame([], $store->read($loaded->id())['data']);
-        self::assertNull($store->read($loaded->id())['csrfToken']);
+        $stored = $store->read($loaded->id());
+        self::assertNotNull($stored);
+        self::assertSame([], $stored['data']);
+        self::assertNull($stored['csrfToken'] ?? null);
         self::assertFalse($loaded->isDestroyed());
 
         $destroyCookie = $manager->destroy($loaded);
@@ -326,8 +334,10 @@ final class SessionManagerTest extends TestCase
         self::assertNotNull($destroyCookie);
         self::assertSame('', $destroyCookie->value);
         self::assertSame(0, $destroyCookie->maxAge);
-        self::assertSame(0, $destroyCookie->expiresAt?->getTimestamp());
-        self::assertSame('1970-01-01 00:00:00', $destroyCookie->expiresAt?->setTimezone(new DateTimeZone('UTC'))->format('Y-m-d H:i:s'));
+        $destroyExpiresAt = $destroyCookie->expiresAt;
+        self::assertNotNull($destroyExpiresAt);
+        self::assertSame(0, $destroyExpiresAt->getTimestamp());
+        self::assertSame('1970-01-01 00:00:00', $destroyExpiresAt->setTimezone(new DateTimeZone('UTC'))->format('Y-m-d H:i:s'));
         self::assertTrue($destroyCookie->secure);
         self::assertTrue($destroyCookie->httpOnly);
         self::assertSame('/', $destroyCookie->path);
@@ -405,7 +415,9 @@ final class SessionManagerTest extends TestCase
         $id = $session->id();
 
         self::assertSame(1, $store->writes);
-        self::assertSame(['notice' => 'saved'], $store->read($id)['flash'] ?? null);
+        $storedBefore = $store->read($id);
+        self::assertNotNull($storedBefore);
+        self::assertSame(['notice' => 'saved'], $storedBefore['flash'] ?? null);
 
         $now = 1100;
         $loaded = $manager->start($this->request(['renesans_session' => $id]));
@@ -414,7 +426,10 @@ final class SessionManagerTest extends TestCase
 
         self::assertSame(2, $store->writes);
         self::assertSame(0, $store->touches);
-        self::assertSame([], $store->read($id)['flash'] ?? null);
+        $storedAfter = $store->read($id);
+        self::assertNotNull($storedAfter);
+        self::assertArrayHasKey('flash', $storedAfter);
+        self::assertSame([], $storedAfter['flash']);
 
         $now = 1200;
         self::assertNull($manager->start($this->request(['renesans_session' => $id]))->getFlash('notice'));
@@ -521,6 +536,9 @@ final class SessionManagerTest extends TestCase
         self::assertNotSame($first->expiresAt, $second->expiresAt);
     }
 
+    /**
+     * @param array<string, string> $cookies
+     */
     private function request(array $cookies = []): ServerRequest
     {
         $request = new ServerRequest('GET', 'https://example.com/');

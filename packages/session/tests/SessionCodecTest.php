@@ -80,7 +80,8 @@ final class SessionCodecTest extends TestCase
     #[Test]
     public function itRejectsNonStringTopLevelKeysOnDecode(): void
     {
-        $encoded = SessionCodec::encode([0 => 'value']);
+        $encoded = (new \ReflectionMethod(SessionCodec::class, 'encode'))->invoke(null, [0 => 'value']);
+        self::assertIsString($encoded);
 
         self::assertNull(SessionCodec::decode($encoded));
     }

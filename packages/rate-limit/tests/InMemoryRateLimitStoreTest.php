@@ -534,7 +534,6 @@ final class InMemoryRateLimitStoreTest extends TestCase
         self::assertSame(1, $trigger->used);
 
         $fixedUsed = $fixedUsedProperty->getValue($store);
-        self::assertIsArray($fixedUsed);
         self::assertArrayHasKey('trigger', $fixedUsed);
         self::assertCount(1, $fixedUsed);
     }

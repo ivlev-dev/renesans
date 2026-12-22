@@ -19,6 +19,9 @@ final class JwtGuardTest extends TestCase
 {
     use AuthTestSupport;
 
+    /**
+     * @param string|list<string> $authorization
+     */
     private function requestWithAuthorization(string|array $authorization): ServerRequest
     {
         return new ServerRequest('GET', 'https://example.com/', ['Authorization' => $authorization]);

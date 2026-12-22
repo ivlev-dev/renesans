@@ -96,9 +96,7 @@ abstract class AbstractDatabaseQueueTestCase extends QueueTestCase
             try {
                 if (!$connection->isClosed()) {
                     $this->runCoroutine(static function () use ($connection): void {
-                        if (!$connection->isClosed()) {
-                            $connection->close();
-                        }
+                        $connection->close();
                     });
                 }
             } catch (\Throwable) {

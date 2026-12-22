@@ -40,6 +40,11 @@ trait AuthTestSupport
         };
     }
 
+    /**
+     * @param list<string> $roles
+     * @param list<string> $permissions
+     * @param array<string, mixed> $attributes
+     */
     protected function user(
         string $id = 'user-1',
         ?string $passwordHash = null,

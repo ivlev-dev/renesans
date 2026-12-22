@@ -204,12 +204,18 @@ final class MetadataFactoryTest extends TestCase
         self::assertSame(['tenant', 'code'], $metadata->idProperties);
         self::assertNull($metadata->getSingleIdentifierProperty());
         self::assertSame(['tenant', 'code'], $metadata->getIdentifierColumnNames());
-        self::assertSame('tenant', $metadata->getProperty('tenant')?->columnName);
-        self::assertSame('code', $metadata->getProperty('code')?->columnName);
-        self::assertSame('value', $metadata->getProperty('value')?->columnName);
-        self::assertTrue($metadata->getProperty('tenant')?->primary ?? false);
-        self::assertTrue($metadata->getProperty('code')?->primary ?? false);
-        self::assertFalse($metadata->getProperty('value')?->primary ?? true);
+        $tenant = $metadata->getProperty('tenant');
+        self::assertNotNull($tenant);
+        self::assertSame('tenant', $tenant->columnName);
+        self::assertTrue($tenant->primary);
+        $code = $metadata->getProperty('code');
+        self::assertNotNull($code);
+        self::assertSame('code', $code->columnName);
+        self::assertTrue($code->primary);
+        $value = $metadata->getProperty('value');
+        self::assertNotNull($value);
+        self::assertSame('value', $value->columnName);
+        self::assertFalse($value->primary);
     }
 
     #[Test]
@@ -260,15 +266,15 @@ final class MetadataFactoryTest extends TestCase
     public function itValidatesAttributeArguments(): void
     {
         $cases = [
-            static fn() => new Column(type: 'invalid'),
-            static fn() => new Column(type: 'int', generated: true),
-            static fn() => new Column(type: 'int', length: 0),
-            static fn() => new Column(type: 'int', precision: 2, scale: 5),
-            static fn() => new Column(type: 'int', name: ''),
-            static fn() => new ManyToOne(targetEntity: User::class, cascade: ['invalid']),
-            static fn() => new ManyToOne(targetEntity: User::class, fetch: 'sometimes'),
-            static fn() => new OneToMany(targetEntity: Post::class, mappedBy: 'author', fetch: 'never'),
-            static fn() => new OneToMany(targetEntity: Post::class, mappedBy: ''),
+            static fn () => new Column(type: 'invalid'),
+            static fn () => new Column(type: 'int', generated: true),
+            static fn () => new Column(type: 'int', length: 0),
+            static fn () => new Column(type: 'int', precision: 2, scale: 5),
+            static fn () => new Column(type: 'int', name: ''),
+            static fn () => new ManyToOne(targetEntity: User::class, cascade: ['invalid']),
+            static fn () => new ManyToOne(targetEntity: User::class, fetch: 'sometimes'),
+            static fn () => new OneToMany(targetEntity: Post::class, mappedBy: 'author', fetch: 'never'),
+            static fn () => new OneToMany(targetEntity: Post::class, mappedBy: ''),
         ];
 
         foreach ($cases as $case) {

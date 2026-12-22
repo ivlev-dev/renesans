@@ -91,8 +91,10 @@ final class XmlEntityManagerIntegrationTest extends TestCase
             self::assertSame('Alice', $loaded->getName());
             self::assertSame('Hello', $loaded->getBio());
             self::assertSame(0, $loaded->getVersion());
-            self::assertSame('Bio', $loaded->getProfile()?->getBio());
-            self::assertSame($loaded, $loaded->getProfile()?->getUser());
+            $profile = $loaded->getProfile();
+            self::assertNotNull($profile);
+            self::assertSame('Bio', $profile->getBio());
+            self::assertSame($loaded, $profile->getUser());
 
             $posts = $loaded->getPosts();
             self::assertInstanceOf(PersistentCollection::class, $posts);
@@ -122,13 +124,15 @@ final class XmlEntityManagerIntegrationTest extends TestCase
 
             $em->clear();
             $loadedUser = $em->find(XmlUser::class, 1);
-            self::assertNotNull($loadedUser);
+            self::assertInstanceOf(XmlUser::class, $loadedUser);
             $loadedUser->setName('Alicia');
             $em->flush();
             self::assertSame(1, $loadedUser->getVersion());
 
             $em->clear();
-            self::assertSame('Alicia', $em->find(XmlUser::class, 1)?->getName());
+            $loadedAlicia = $em->find(XmlUser::class, 1);
+            self::assertInstanceOf(XmlUser::class, $loadedAlicia);
+            self::assertSame('Alicia', $loadedAlicia->getName());
 
             $query = (new QueryBuilder($em, XmlPost::class, 'p'))
                 ->innerJoin('p.author', 'a')
@@ -146,7 +150,7 @@ final class XmlEntityManagerIntegrationTest extends TestCase
 
             $em->clear();
             $postToRemove = $em->find(XmlPost::class, 1);
-            self::assertNotNull($postToRemove);
+            self::assertInstanceOf(XmlPost::class, $postToRemove);
             $commentToRemove = $postToRemove->getComments()->first();
             self::assertNotNull($commentToRemove);
             $postToRemove->getComments()->remove($commentToRemove);
@@ -155,7 +159,7 @@ final class XmlEntityManagerIntegrationTest extends TestCase
 
             $em->clear();
             $userToRemove = $em->find(XmlUser::class, 1);
-            self::assertNotNull($userToRemove);
+            self::assertInstanceOf(XmlUser::class, $userToRemove);
             $em->remove($userToRemove);
             $em->flush();
             self::assertNull($em->find(XmlUser::class, 1));
@@ -204,8 +208,9 @@ final class XmlEntityManagerIntegrationTest extends TestCase
 
             $em2->clear();
             $fresh = $em2->find(XmlUser::class, $id);
-            self::assertSame('Updated A', $fresh?->getName());
-            self::assertSame(1, $fresh?->getVersion());
+            self::assertInstanceOf(XmlUser::class, $fresh);
+            self::assertSame('Updated A', $fresh->getName());
+            self::assertSame(1, $fresh->getVersion());
         });
     }
 }

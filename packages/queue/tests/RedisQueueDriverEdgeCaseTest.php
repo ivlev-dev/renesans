@@ -32,7 +32,7 @@ final class RedisQueueDriverEdgeCaseTest extends RedisQueueTestCase
                 $driver->delete($reserved->message->withReservationToken('stale'));
                 self::fail('Expected QueueDriverException');
             } catch (QueueDriverException) {
-                self::assertTrue(true);
+                self::addToAssertionCount(1);
             }
 
             self::assertSame(1, $driver->size('default'));
@@ -70,7 +70,7 @@ final class RedisQueueDriverEdgeCaseTest extends RedisQueueTestCase
                 $driver->failedJobs('default', -1);
                 self::fail('Expected InvalidArgumentException');
             } catch (InvalidArgumentException) {
-                self::assertTrue(true);
+                self::addToAssertionCount(1);
             }
 
             $driver->push(new QueueMessage(

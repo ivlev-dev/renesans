@@ -78,7 +78,7 @@ final class PermissionsPolicyTest extends TestCase
                 (new PermissionsPolicy())->feature($feature);
                 self::fail('Expected exception for feature ' . $feature);
             } catch (InvalidSecurityHeaderException) {
-                self::assertTrue(true);
+                self::addToAssertionCount(1);
             }
         }
 
@@ -87,7 +87,7 @@ final class PermissionsPolicyTest extends TestCase
                 (new PermissionsPolicy())->feature('geolocation', [$origin]);
                 self::fail('Expected exception for origin ' . $origin);
             } catch (InvalidSecurityHeaderException) {
-                self::assertTrue(true);
+                self::addToAssertionCount(1);
             }
         }
     }
@@ -109,7 +109,7 @@ final class PermissionsPolicyTest extends TestCase
                 PermissionsPolicy::fromString($header);
                 self::fail('Expected exception for header ' . $header);
             } catch (InvalidSecurityHeaderException) {
-                self::assertTrue(true);
+                self::addToAssertionCount(1);
             }
         }
     }

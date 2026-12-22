@@ -10,6 +10,9 @@ use Renesans\OAuth2\Client\OAuth2ClientOptions;
 
 final class OAuth2ClientOptionsTest extends TestCase
 {
+    /**
+     * @param array<string, mixed> $overrides
+     */
     private function validOptions(array $overrides = []): OAuth2ClientOptions
     {
         $value = static fn (string $key, mixed $default): mixed => array_key_exists($key, $overrides)

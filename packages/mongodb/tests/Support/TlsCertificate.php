@@ -65,7 +65,7 @@ CNF;
             ['config' => $configPath, 'digest_alg' => 'sha256', 'req_extensions' => 'v3_req'],
         );
 
-        if ($csr === false) {
+        if (!$csr instanceof \OpenSSLCertificateSigningRequest) {
             $this->cleanup();
             throw new RuntimeException('Unable to generate TLS certificate request');
         }

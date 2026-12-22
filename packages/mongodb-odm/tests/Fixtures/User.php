@@ -31,6 +31,9 @@ final class User
     #[Reference(targetDocument: Profile::class)]
     public ?Profile $profile = null;
 
+    /**
+     * @var list<Post>
+     */
     #[Reference(targetDocument: Post::class, name: 'post_ids', many: true)]
     public array $posts = [];
 }

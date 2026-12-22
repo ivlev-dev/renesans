@@ -74,7 +74,7 @@ final class PasswordResetManagerTest extends TestCase
         self::assertSame('u-1', $updated->getAuthIdentifier());
         self::assertNotNull($updated->getAuthPassword());
         $hasher = $this->fastHasher();
-        self::assertTrue($hasher->verify('NewPass123', $updated->getAuthPassword() ?? ''));
+        self::assertTrue($hasher->verify('NewPass123', $updated->getAuthPassword()));
         $stored = $this->provider->retrieveById('u-1');
         self::assertNotNull($stored);
         self::assertTrue($hasher->verify('NewPass123', $stored->getAuthPassword() ?? ''));
@@ -238,10 +238,4 @@ final class PasswordResetManagerTest extends TestCase
         self::assertNotSame('', $unknownResult->plainToken);
     }
 
-    private function clock(mixed &$now): \Closure
-    {
-        return static function () use (&$now): int {
-            return (int) $now;
-        };
-    }
 }

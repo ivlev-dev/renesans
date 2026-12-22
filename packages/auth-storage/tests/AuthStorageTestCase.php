@@ -46,9 +46,7 @@ abstract class AuthStorageTestCase extends TestCase
             try {
                 if (!$connection->isClosed()) {
                     $this->runCoroutine(function () use ($connection): void {
-                        if (!$connection->isClosed()) {
-                            $connection->close();
-                        }
+                        $connection->close();
                     });
                 }
             } catch (\Throwable) {

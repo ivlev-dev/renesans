@@ -46,14 +46,14 @@ final class QueryBuilderTest extends TestCase
                 ->andWhere('e.active = ?', true)
                 ->orderBy('e.age', 'ASC')
                 ->getResult();
-            self::assertSame(['Alice', 'Carol'], array_map(static fn(User $u): string => $u->getName(), $result));
+            self::assertSame(['Alice', 'Carol'], array_map(static fn (User $u): string => $u->getName(), $result));
 
             $result = (new QueryBuilder($em, User::class, 'e'))
                 ->where('e.name = ?', 'Alice')
                 ->orWhere('e.name = ?', 'Bob')
                 ->orderBy('e.name', 'ASC')
                 ->getResult();
-            self::assertSame(['Alice', 'Bob'], array_map(static fn(User $u): string => $u->getName(), $result));
+            self::assertSame(['Alice', 'Bob'], array_map(static fn (User $u): string => $u->getName(), $result));
 
             $result = (new QueryBuilder($em, User::class, 'e'))
                 ->where('e.name = :name')
@@ -76,20 +76,20 @@ final class QueryBuilderTest extends TestCase
                 ->where('a.name = ?', 'Alice')
                 ->orderBy('p.id', 'ASC')
                 ->getResult();
-            self::assertSame(['P1', 'P3'], array_map(static fn(Post $p): string => $p->getTitle(), $result));
+            self::assertSame(['P1', 'P3'], array_map(static fn (Post $p): string => $p->getTitle(), $result));
 
             $result = (new QueryBuilder($em, Post::class, 'p'))
                 ->innerJoin('p.author', 'a')
                 ->where('a.name = :name')
                 ->setParameter('name', 'Bob')
                 ->getResult();
-            self::assertSame(['P2'], array_map(static fn(Post $p): string => $p->getTitle(), $result));
+            self::assertSame(['P2'], array_map(static fn (Post $p): string => $p->getTitle(), $result));
 
             $result = (new QueryBuilder($em, Post::class, 'p'))
                 ->join('tags', 't')
                 ->where('t.label = ?', 'orm')
                 ->getResult();
-            self::assertSame(['P2'], array_map(static fn(Post $p): string => $p->getTitle(), $result));
+            self::assertSame(['P2'], array_map(static fn (Post $p): string => $p->getTitle(), $result));
 
             $result = (new QueryBuilder($em, User::class, 'u'))
                 ->join('posts', 'p')
@@ -183,12 +183,12 @@ final class QueryBuilderTest extends TestCase
             $em = $this->createManager([User::class, Post::class, Profile::class]);
 
             $cases = [
-                static fn() => (new QueryBuilder($em, Post::class, 'p'))->join('missing', 'm'),
-                static fn() => (new QueryBuilder($em, User::class, 'e'))->orderBy('e.name', 'SIDEWAYS'),
-                static fn() => (new QueryBuilder($em, User::class, 'e'))->setMaxResults(-1),
-                static fn() => (new QueryBuilder($em, User::class, 'e'))->setFirstResult(-1),
-                static fn() => (new QueryBuilder($em, User::class, 'e'))->where('e.name = :nope')->getResult(),
-                static fn() => (new QueryBuilder($em, User::class, 'e'))->where('e.name = ?')->getResult(),
+                static fn () => (new QueryBuilder($em, Post::class, 'p'))->join('missing', 'm'),
+                static fn () => (new QueryBuilder($em, User::class, 'e'))->orderBy('e.name', 'SIDEWAYS'),
+                static fn () => (new QueryBuilder($em, User::class, 'e'))->setMaxResults(-1),
+                static fn () => (new QueryBuilder($em, User::class, 'e'))->setFirstResult(-1),
+                static fn () => (new QueryBuilder($em, User::class, 'e'))->where('e.name = :nope')->getResult(),
+                static fn () => (new QueryBuilder($em, User::class, 'e'))->where('e.name = ?')->getResult(),
             ];
 
             foreach ($cases as $case) {
@@ -222,10 +222,18 @@ final class QueryBuilderTest extends TestCase
 
             $found = $repository->findBy(['active' => true], ['age' => 'ASC'], 1);
             self::assertCount(1, $found);
+            self::assertInstanceOf(User::class, $found[0]);
             self::assertSame('Alice', $found[0]->getName());
 
             $found = $repository->findBy(['age' => [20, 40]], ['name' => 'DESC']);
-            self::assertSame(['Carol', 'Bob'], array_map(static fn(User $u): string => $u->getName(), $found));
+            self::assertSame(['Carol', 'Bob'], array_map(
+                static function (object $u): string {
+                    self::assertInstanceOf(User::class, $u);
+
+                    return $u->getName();
+                },
+                $found,
+            ));
 
             $one = $repository->findOneBy(['name' => 'Bob']);
             self::assertInstanceOf(User::class, $one);
@@ -234,7 +242,8 @@ final class QueryBuilderTest extends TestCase
 
             $em->clear();
             $bob = $repository->findOneBy(['name' => 'Bob']);
-            self::assertSame($bob, $repository->find($bob?->getId()));
+            self::assertInstanceOf(User::class, $bob);
+            self::assertSame($bob, $repository->find($bob->getId()));
         });
     }
 

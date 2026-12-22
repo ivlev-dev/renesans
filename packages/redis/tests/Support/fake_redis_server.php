@@ -113,7 +113,7 @@ function fakeReadCommand($stream): ?array
         $needed = $length + 2;
 
         while (strlen($payload) < $needed) {
-            $chunk = @fread($stream, $needed - strlen($payload));
+            $chunk = @fread($stream, max(1, $needed - strlen($payload)));
 
             if (!is_string($chunk) || $chunk === '') {
                 return null;
@@ -185,7 +185,7 @@ function fakeDispatch(array $args, array $config, bool &$authenticated): string
                     && hash_equals($expectedUsername, $args[1])
                     && hash_equals($expectedPassword ?? '', $args[2]);
             } else {
-                $valid = count($args) === 2 && hash_equals($expectedPassword ?? '', $args[1]);
+                $valid = count($args) === 2 && hash_equals($expectedPassword, $args[1]);
             }
 
             if ($valid) {
@@ -229,7 +229,7 @@ function fakeDispatch(array $args, array $config, bool &$authenticated): string
     }
 }
 
-while (true) {
+for (;;) {
     $client = @stream_socket_accept($server, 10);
 
     if ($client === false) {

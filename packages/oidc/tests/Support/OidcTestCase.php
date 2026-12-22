@@ -44,7 +44,8 @@ abstract class OidcTestCase extends TestCase
 
     protected function rsaKeyWithKid(?string $kid, ?Algorithm $algorithm = Algorithm::RS256): RsaKey
     {
-        if (self::$rsaPem === null) {
+        $pem = self::$rsaPem;
+        if ($pem === null) {
             $resource = openssl_pkey_new([
                 'private_key_bits' => 2048,
                 'private_key_type' => OPENSSL_KEYTYPE_RSA,
@@ -55,12 +56,13 @@ abstract class OidcTestCase extends TestCase
             self::$rsaPem = $pem;
         }
 
-        return new RsaKey(self::$rsaPem, $kid, $algorithm);
+        return new RsaKey($pem, $kid, $algorithm);
     }
 
     protected function ecKey(string $kid = 'ec-1', ?Algorithm $algorithm = Algorithm::ES256): EcKey
     {
-        if (self::$ecPem === null) {
+        $pem = self::$ecPem;
+        if ($pem === null) {
             $resource = openssl_pkey_new([
                 'private_key_type' => OPENSSL_KEYTYPE_EC,
                 'curve_name' => 'prime256v1',
@@ -71,7 +73,7 @@ abstract class OidcTestCase extends TestCase
             self::$ecPem = $pem;
         }
 
-        return new EcKey(self::$ecPem, $kid, $algorithm);
+        return new EcKey($pem, $kid, $algorithm);
     }
 
     protected function edKey(string $kid = 'ed-1', ?Algorithm $algorithm = Algorithm::EdDSA): EdDsaKey

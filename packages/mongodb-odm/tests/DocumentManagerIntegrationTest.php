@@ -28,6 +28,7 @@ final class DocumentManagerIntegrationTest extends MongoIntegrationTestCase
             self::assertMatchesRegularExpression('/^[0-9a-f]{24}$/', $user->id);
 
             $found = $this->manager->find(User::class, $user->id);
+            self::assertInstanceOf(User::class, $found);
             self::assertSame($user, $found);
             self::assertSame('Alice', $found->name);
             self::assertSame(30, $found->age);
@@ -55,24 +56,30 @@ final class DocumentManagerIntegrationTest extends MongoIntegrationTestCase
             $this->manager->persist($user);
             $this->manager->flush();
 
-            self::assertInstanceOf(ObjectId::class, $user->id);
+            $userId = $user->id;
+            self::assertInstanceOf(ObjectId::class, $userId);
 
-            $found = $this->manager->find(ObjectIdUser::class, $user->id);
+            $found = $this->manager->find(ObjectIdUser::class, $userId);
+            self::assertInstanceOf(ObjectIdUser::class, $found);
             self::assertSame($user, $found);
 
             $this->manager->clear();
             self::assertFalse($this->manager->contains($user));
 
-            $loadedById = $this->manager->find(ObjectIdUser::class, $user->id);
-            self::assertNotNull($loadedById);
+            $loadedById = $this->manager->find(ObjectIdUser::class, $userId);
+            self::assertInstanceOf(ObjectIdUser::class, $loadedById);
+            $loadedId = $loadedById->id;
+            self::assertNotNull($loadedId);
             self::assertNotSame($user, $loadedById);
-            self::assertSame($user->id->toHex(), $loadedById->id->toHex());
+            self::assertSame($userId->toHex(), $loadedId->toHex());
             self::assertSame('Bob', $loadedById->name);
 
             $this->manager->clear();
-            $loadedByHex = $this->manager->find(ObjectIdUser::class, $user->id->toHex());
-            self::assertNotNull($loadedByHex);
-            self::assertSame($user->id->toHex(), $loadedByHex->id->toHex());
+            $loadedByHex = $this->manager->find(ObjectIdUser::class, $userId->toHex());
+            self::assertInstanceOf(ObjectIdUser::class, $loadedByHex);
+            $loadedHexId = $loadedByHex->id;
+            self::assertNotNull($loadedHexId);
+            self::assertSame($userId->toHex(), $loadedHexId->toHex());
         });
     }
 
@@ -90,7 +97,7 @@ final class DocumentManagerIntegrationTest extends MongoIntegrationTestCase
 
             $this->manager->clear();
             $loaded = $this->manager->find(User::class, $id);
-            self::assertNotNull($loaded);
+            self::assertInstanceOf(User::class, $loaded);
 
             $collection = $this->client->selectDatabase($this->databaseName)->collection('User');
             $collection->updateOne(['_id' => $id], ['$set' => ['age_years' => 99]]);
@@ -151,7 +158,7 @@ final class DocumentManagerIntegrationTest extends MongoIntegrationTestCase
             self::assertFalse($this->manager->contains($second));
 
             $reloaded = $this->manager->find(User::class, $second->id);
-            self::assertNotNull($reloaded);
+            self::assertInstanceOf(User::class, $reloaded);
             self::assertNotSame($second, $reloaded);
             self::assertSame('Second', $reloaded->name);
         });

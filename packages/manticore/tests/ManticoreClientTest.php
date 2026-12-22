@@ -43,7 +43,7 @@ final class ManticoreClientTest extends ManticoreTestCase
             $this->assertFalse($this->client()->tableExists($this->uniqueTable('missing')));
 
             $show = $this->client()->sql('SHOW TABLES');
-            $this->assertIsArray($show);
+            $this->assertNotEmpty($show);
             $names = array_column($show[0]['data'] ?? [], 'Table');
             $this->assertContains($table, $names);
 
@@ -67,7 +67,7 @@ final class ManticoreClientTest extends ManticoreTestCase
             $this->assertEqualsWithDelta(12.5, (float) $select[0]['data'][0]['price'], 0.001);
 
             $showAgain = $this->client()->sql('SHOW TABLES');
-            $this->assertIsArray($showAgain);
+            $this->assertNotEmpty($showAgain);
             $this->assertNotEmpty($showAgain[0]['data'] ?? []);
         } finally {
             $this->dropManagedTable($table);
@@ -352,7 +352,7 @@ final class ManticoreClientTest extends ManticoreTestCase
         try {
             $first->close();
             $result = $second->sql('SHOW TABLES');
-            $this->assertIsArray($result);
+            $this->assertNotEmpty($result);
         } finally {
             $second->close();
             $http->close();

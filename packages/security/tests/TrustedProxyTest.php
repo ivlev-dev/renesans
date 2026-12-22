@@ -105,7 +105,7 @@ final class TrustedProxyTest extends TestCase
                 TrustedProxy::fromString($value);
                 self::fail('Expected exception for ' . $value);
             } catch (InvalidProxyException) {
-                self::assertTrue(true);
+                self::addToAssertionCount(1);
             }
         }
     }
@@ -136,7 +136,7 @@ final class TrustedProxyTest extends TestCase
                 new TrustedProxies($entries);
                 self::fail('Expected exception for invalid entry');
             } catch (InvalidProxyException) {
-                self::assertTrue(true);
+                self::addToAssertionCount(1);
             }
         }
     }

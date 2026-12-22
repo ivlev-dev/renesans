@@ -76,7 +76,7 @@ final class QueueSchemaTest extends QueueTestCase
             static fn (): QueueSchema => new QueueSchema(str_repeat('a', 17)),
             static fn (): QueueSchema => new QueueSchema('', 'bad-name'),
             static fn (): QueueSchema => new QueueSchema('', 'same', 'same'),
-            static fn (): QueueSchema => QueueSchema::quoteIdentifier('bad name', 'pgsql'),
+            static fn (): string => QueueSchema::quoteIdentifier('bad name', 'pgsql'),
             static fn (): array => (new QueueSchema())->toSql('oracle'),
         ];
 
@@ -85,7 +85,7 @@ final class QueueSchemaTest extends QueueTestCase
                 $case();
                 self::fail('Expected InvalidArgumentException');
             } catch (InvalidArgumentException) {
-                self::assertTrue(true);
+                self::addToAssertionCount(1);
             }
         }
     }

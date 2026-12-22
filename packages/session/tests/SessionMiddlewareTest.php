@@ -54,7 +54,9 @@ final class SessionMiddlewareTest extends TestCase
         self::assertTrue($cookie->secure);
         self::assertTrue($cookie->httpOnly);
         self::assertSame('Lax', $cookie->sameSite->value);
-        self::assertSame(42, $store->read($captured->id())['data']['user']);
+        $stored = $store->read($captured->id());
+        self::assertNotNull($stored);
+        self::assertSame(42, $stored['data']['user']);
     }
 
     #[Test]
@@ -81,8 +83,10 @@ final class SessionMiddlewareTest extends TestCase
         }));
 
         self::assertSame([], $response->getHeader('Set-Cookie'));
-        self::assertSame(2, $store->read($id)['data']['counter']);
-        self::assertSame(1100, $store->read($id)['lastActivityAt']);
+        $stored = $store->read($id);
+        self::assertNotNull($stored);
+        self::assertSame(2, $stored['data']['counter']);
+        self::assertSame(1100, $stored['lastActivityAt']);
     }
 
     #[Test]
@@ -151,7 +155,9 @@ final class SessionMiddlewareTest extends TestCase
         self::assertSame($newId, $parsed->value);
         self::assertNotSame($oldId, $parsed->value);
         self::assertNull($store->read($oldId));
-        self::assertSame(7, $store->read((string) $newId)['data']['user']);
+        $stored = $store->read((string) $newId);
+        self::assertNotNull($stored);
+        self::assertSame(7, $stored['data']['user']);
     }
 
     #[Test]
@@ -378,8 +384,7 @@ final class SessionMiddlewareTest extends TestCase
 
     private function handler(\Closure $callable): RequestHandlerInterface
     {
-        return new class ($callable) implements RequestHandlerInterface
-        {
+        return new class ($callable) implements RequestHandlerInterface {
             public function __construct(private readonly \Closure $callable)
             {
             }

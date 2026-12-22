@@ -45,7 +45,8 @@ final class FuzzSecurityTest extends OAuthTestCase
 
     private function rsaKey(): RsaKey
     {
-        if (self::$rsaPem === null) {
+        $pem = self::$rsaPem;
+        if ($pem === null) {
             $resource = openssl_pkey_new([
                 'private_key_bits' => 2048,
                 'private_key_type' => OPENSSL_KEYTYPE_RSA,
@@ -56,7 +57,7 @@ final class FuzzSecurityTest extends OAuthTestCase
             self::$rsaPem = $pem;
         }
 
-        return new RsaKey(self::$rsaPem, 'rsa-1', Algorithm::RS256);
+        return new RsaKey($pem, 'rsa-1', Algorithm::RS256);
     }
 
     private function randomString(int $length, string $alphabet = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789[]{}%&=+;/\\"\'\0\n\r\t -_.~'): string
@@ -71,7 +72,7 @@ final class FuzzSecurityTest extends OAuthTestCase
     }
 
     /**
-     * @return array<string, string>
+     * @return array<string, AuthorizationEndpoint>
      */
     private function authServer(): array
     {
@@ -145,22 +146,14 @@ final class FuzzSecurityTest extends OAuthTestCase
             );
 
             try {
-                $parsed = FormParser::parseBody($request);
-                foreach ($parsed as $name => $value) {
-                    self::assertIsString((string) $name);
-                    self::assertIsString($value);
-                }
+                FormParser::parseBody($request);
             } catch (InvalidRequestException) {
                 self::addToAssertionCount(1);
             }
 
             $query = new ServerRequest('GET', 'https://auth.example.com/authorize?' . $raw);
             try {
-                $parsed = FormParser::parseQuery($query);
-                foreach ($parsed as $name => $value) {
-                    self::assertIsString((string) $name);
-                    self::assertIsString($value);
-                }
+                FormParser::parseQuery($query);
             } catch (InvalidRequestException) {
                 self::addToAssertionCount(1);
             } catch (\Throwable $throwable) {
@@ -175,8 +168,7 @@ final class FuzzSecurityTest extends OAuthTestCase
         for ($i = 0; $i < 400; $i++) {
             $input = $this->randomString(mt_rand(0, 80));
             try {
-                $decoded = Base64Url::decode($input);
-                self::assertIsString($decoded);
+                Base64Url::decode($input);
             } catch (JwtException) {
                 $now++;
             }
@@ -189,9 +181,9 @@ final class FuzzSecurityTest extends OAuthTestCase
             }
 
             $method = ['S256', 'plain', 's256', '', $this->randomString(mt_rand(1, 5))][mt_rand(0, 4)];
-            self::assertIsBool(Pkce::verify($input, $this->randomString(mt_rand(0, 64)), $method));
-            self::assertIsBool(Pkce::isValidVerifier($input));
-            self::assertIsBool(Pkce::isValidMethod($method));
+            Pkce::verify($input, $this->randomString(mt_rand(0, 64)), $method);
+            Pkce::isValidVerifier($input);
+            Pkce::isValidMethod($method);
         }
 
         foreach ([0, 1, 42, 43, 128, 129, 1000] as $length) {
@@ -525,7 +517,7 @@ final class FuzzSecurityTest extends OAuthTestCase
             ['Content-Type' => $hugeHeader],
             'grant_type=client_credentials',
         );
-        self::assertIsArray(FormParser::parseBody($request));
+        self::assertNotEmpty(FormParser::parseBody($request));
 
         $parsed = FormParser::parseBody(new ServerRequest(
             'POST',

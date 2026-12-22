@@ -55,9 +55,10 @@ final class RedisAuthorizationStateStoreTest extends RedisOidcTestCase
         self::assertGreaterThan(0, $result['ttl']);
         self::assertLessThanOrEqual(600, $result['ttl']);
         self::assertEquals($state, $result['consumed']);
-        self::assertSame('verifier-1', $result['consumed']?->codeVerifier);
-        self::assertSame('nonce-1', $result['consumed']?->nonce);
-        self::assertSame(120, $result['consumed']?->maxAge);
+        self::assertInstanceOf(OidcAuthorizationState::class, $result['consumed']);
+        self::assertSame('verifier-1', $result['consumed']->codeVerifier);
+        self::assertSame('nonce-1', $result['consumed']->nonce);
+        self::assertSame(120, $result['consumed']->maxAge);
         self::assertNull($result['replay']);
         self::assertSame(0, $result['exists']);
     }

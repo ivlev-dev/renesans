@@ -43,9 +43,7 @@ abstract class TestCase extends BaseTestCase
             try {
                 if (!$connection->isClosed()) {
                     CoroutineRunner::run(function () use ($connection): void {
-                        if (!$connection->isClosed()) {
-                            $connection->close();
-                        }
+                        $connection->close();
                     }, $this->loop);
                 }
             } catch (\Throwable) {

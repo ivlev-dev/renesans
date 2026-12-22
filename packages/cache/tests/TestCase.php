@@ -94,10 +94,14 @@ abstract class TestCase extends BaseTestCase
         $loop = Loop::get();
         $future = Coroutine::createOn($loop, $callback)->getFuture();
 
-        while (!$future->isSettled()) {
+        while (true) {
             $loop->runOnce(Duration::fromMilliseconds(10));
 
-            if (!$future->isSettled() && $loop->isIdle()) {
+            if ($future->isSettled()) {
+                break;
+            }
+
+            if ($loop->isIdle()) {
                 throw new \RuntimeException('Event loop became idle before the coroutine completed');
             }
         }

@@ -263,14 +263,19 @@ abstract class AbstractOAuth2ClientStoreTestCase extends AbstractDatabaseTestCas
             $now = 1500;
             self::assertSame(2, $store->cleanup(1500));
             self::assertSame(2, $store->count());
-            self::assertNotNull($store->get('keep'));
-            self::assertNotNull($store->get('refresh'));
+            $refreshed = $store->get('refresh');
+            self::assertNotNull($refreshed);
+            self::assertSame('refresh', $refreshed->accessToken);
 
             $otherSchema = $this->createExtraSchema();
             $other = new DatabaseTokenStore($this->connection, $otherSchema->tablePrefix(), $clock);
             $other->save(new OAuth2Token('other-token'), 'keep');
-            self::assertSame('keep', $store->get('keep')?->accessToken);
-            self::assertSame('other-token', $other->get('keep')?->accessToken);
+            $kept = $store->get('keep');
+            self::assertNotNull($kept);
+            self::assertSame('keep', $kept->accessToken);
+            $otherToken = $other->get('keep');
+            self::assertNotNull($otherToken);
+            self::assertSame('other-token', $otherToken->accessToken);
 
             $this->expectException(OAuth2ClientException::class);
             (new DatabaseTokenStore($this->connection, 'missing_tables_', $clock))->get();

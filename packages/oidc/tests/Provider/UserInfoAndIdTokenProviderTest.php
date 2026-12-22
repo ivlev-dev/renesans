@@ -23,6 +23,9 @@ use Renesans\Oidc\Tests\Support\OidcTestCase;
 
 final class UserInfoAndIdTokenProviderTest extends OidcTestCase
 {
+    /**
+     * @param list<string> $scopes
+     */
     private function issueToken(
         InMemoryAccessTokenStore $store,
         array $scopes = ['openid', 'profile', 'email'],

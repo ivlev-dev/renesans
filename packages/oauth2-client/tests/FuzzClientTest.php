@@ -60,7 +60,6 @@ final class FuzzClientTest extends TestCase
             $input = $this->random(mt_rand(0, 100));
             try {
                 $decoded = Pkce::base64UrlDecode($input);
-                self::assertIsString($decoded);
                 self::assertSame($decoded, Pkce::base64UrlDecode(Pkce::base64UrlEncode($decoded)));
             } catch (\InvalidArgumentException) {
                 self::addToAssertionCount(1);
@@ -148,7 +147,7 @@ final class FuzzClientTest extends TestCase
         ]);
 
         for ($i = 0; $i < 200; $i++) {
-            $candidate = $this->random(mt_rand(0, 120), '');
+            $candidate = $this->random(mt_rand(0, 120));
             $mutated = $valid;
             if (mt_rand(0, 1) === 0) {
                 $position = mt_rand(0, strlen($mutated) - 1);

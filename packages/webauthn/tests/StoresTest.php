@@ -65,8 +65,9 @@ final class StoresTest extends TestCase
         ), 10);
         $second = $store->consume('ch-2');
 
-        self::assertSame(['cred-1', 'cred-2'], $second?->allowCredentials);
-        self::assertNull($second?->userId);
+        self::assertNotNull($second);
+        self::assertSame(['cred-1', 'cred-2'], $second->allowCredentials);
+        self::assertNull($second->userId);
     }
 
     #[Test]
@@ -121,14 +122,14 @@ final class StoresTest extends TestCase
             $store->store('', $data, 60);
             self::fail('Empty challenge key was accepted.');
         } catch (ChallengeException) {
-            self::assertTrue(true);
+            self::addToAssertionCount(1);
         }
 
         try {
             $store->store('ch', $data, 0);
             self::fail('Zero TTL was accepted.');
         } catch (ChallengeException) {
-            self::assertTrue(true);
+            self::addToAssertionCount(1);
         }
 
         $this->expectException(ChallengeException::class);
@@ -151,7 +152,7 @@ final class StoresTest extends TestCase
                 $call();
                 self::fail('Invalid challenge data was accepted.');
             } catch (InvalidArgumentException) {
-                self::assertTrue(true);
+                self::addToAssertionCount(1);
             }
         }
     }
@@ -251,9 +252,10 @@ final class StoresTest extends TestCase
         $store->store('ch-2', $mismatch, 10);
         $stored = $store->consume('ch-2');
         self::assertNotSame($mismatch, $stored);
-        self::assertSame('ch-2', $stored?->challenge);
-        self::assertSame(1000, $stored?->createdAt);
-        self::assertSame(1010, $stored?->expiresAt);
+        self::assertNotNull($stored);
+        self::assertSame('ch-2', $stored->challenge);
+        self::assertSame(1000, $stored->createdAt);
+        self::assertSame(1010, $stored->expiresAt);
     }
 
     #[Test]
@@ -315,7 +317,7 @@ final class StoresTest extends TestCase
                 $call();
                 self::fail('Invalid credential was accepted.');
             } catch (InvalidArgumentException) {
-                self::assertTrue(true);
+                self::addToAssertionCount(1);
             }
         }
 

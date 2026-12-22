@@ -93,7 +93,7 @@ final class KeyRingTest extends TestCase
             $ring->remove('k1');
             self::fail('Current key removal must fail');
         } catch (InvalidKeyException) {
-            self::assertTrue(true);
+            self::addToAssertionCount(1);
         }
 
         $this->expectException(KeyNotFoundException::class);
@@ -109,7 +109,7 @@ final class KeyRingTest extends TestCase
             $ring->add('k1', Key::derive('dup'));
             self::fail('Duplicate key must fail');
         } catch (InvalidKeyException) {
-            self::assertTrue(true);
+            self::addToAssertionCount(1);
         }
 
         $this->expectException(KeyNotFoundException::class);
@@ -123,7 +123,7 @@ final class KeyRingTest extends TestCase
             new KeyRing([], 'k1');
             self::fail('Empty ring must fail');
         } catch (InvalidKeyException) {
-            self::assertTrue(true);
+            self::addToAssertionCount(1);
         }
 
         $this->expectException(InvalidKeyException::class);
@@ -140,14 +140,14 @@ final class KeyRingTest extends TestCase
             $ring->decrypt('v1:unknown:AAAA:AAAA:AAAA');
             self::fail('Missing key must fail');
         } catch (DecryptionException) {
-            self::assertTrue(true);
+            self::addToAssertionCount(1);
         }
 
         try {
             $ring->encryptWithKeyId('nope', 'x');
             self::fail('Missing key must fail');
         } catch (KeyNotFoundException) {
-            self::assertTrue(true);
+            self::addToAssertionCount(1);
         }
 
         $parts = explode(':', $payload);
@@ -182,7 +182,7 @@ final class KeyRingTest extends TestCase
             $ring->decrypt($payload);
             self::fail('Old payload must not decrypt with replacement key');
         } catch (DecryptionException) {
-            self::assertTrue(true);
+            self::addToAssertionCount(1);
         }
 
         $newPayload = $ring->encryptWithKeyId('k1', 'new-key-secret');

@@ -15,9 +15,15 @@ final class EmbeddedDoc
     #[Id]
     public string $id;
 
+    /**
+     * @var array<string, mixed>
+     */
     #[Field]
     public array $data = [];
 
+    /**
+     * @var array<string, mixed>
+     */
     #[Field(name: 'meta')]
     public ?array $metadata = null;
 

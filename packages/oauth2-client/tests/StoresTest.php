@@ -109,8 +109,10 @@ final class StoresTest extends TestCase
         $token = new OAuth2Token('access', refreshToken: 'ref', expiresAt: 1);
         $store->save($token);
 
-        self::assertSame($token, $store->get());
-        self::assertTrue($store->get()?->isExpired(100));
+        $loaded = $store->get();
+        self::assertNotNull($loaded);
+        self::assertSame($token, $loaded);
+        self::assertTrue($loaded->isExpired(100));
     }
 
     public function testTokenStoreRejectsEmptyKeyOnSave(): void

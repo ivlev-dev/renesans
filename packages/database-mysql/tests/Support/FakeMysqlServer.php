@@ -212,8 +212,7 @@ final class FakeMysqlServer
             case Protocol::COM_STMT_CLOSE:
                 if (\strlen($payload) >= 5) {
                     $unpacked = \unpack('Vid', $payload, 1);
-                    self::assertUnpack($unpacked);
-                    $this->closedStatements[] = $unpacked['id'];
+                    $this->closedStatements[] = self::unpackOrFail($unpacked)['id'];
                 }
                 break;
             case Protocol::COM_QUIT:
@@ -291,11 +290,14 @@ final class FakeMysqlServer
 
     /**
      * @param array<string, int>|false $unpacked
+     * @return array<string, int>
      */
-    private static function assertUnpack(array|false $unpacked): void
+    private static function unpackOrFail(array|false $unpacked): array
     {
         if ($unpacked === false) {
             throw new \RuntimeException('Malformed COM_STMT_CLOSE packet');
         }
+
+        return $unpacked;
     }
 }

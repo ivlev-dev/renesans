@@ -203,7 +203,6 @@ final class BsonRoundTripTest extends TestCase
         $decoded = Decoder::decodeDocument($bytes);
 
         $this->assertSame(['items' => ['a', 'b', 'c']], $decoded);
-        $this->assertTrue(\array_is_list($decoded['items']));
     }
 
     #[Test]

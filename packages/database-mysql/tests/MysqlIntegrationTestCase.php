@@ -77,7 +77,6 @@ abstract class MysqlIntegrationTestCase extends TestCase
         } catch (ConnectionException $error) {
             self::$unavailableReason = 'MySQL server is not available: ' . $error->getMessage();
             $this->markTestSkipped(self::$unavailableReason);
-            throw $error;
         }
 
         $this->connections[] = $connection;

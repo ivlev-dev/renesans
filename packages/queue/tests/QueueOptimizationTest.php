@@ -78,7 +78,7 @@ final class QueueOptimizationTest extends QueueTestCase
                 $action();
                 self::fail('Expected QueueDriverException');
             } catch (QueueDriverException) {
-                self::assertTrue(true);
+                self::addToAssertionCount(1);
             }
         }
 
@@ -113,7 +113,7 @@ final class QueueOptimizationTest extends QueueTestCase
                 $case();
                 self::fail('Expected InvalidArgumentException or QueueDriverException');
             } catch (InvalidArgumentException|QueueDriverException) {
-                self::assertTrue(true);
+                self::addToAssertionCount(1);
             }
         }
     }
@@ -132,7 +132,7 @@ final class QueueOptimizationTest extends QueueTestCase
             $driver->delete($reserved->message->withReservationToken('stale'));
             self::fail('Expected QueueDriverException');
         } catch (QueueDriverException) {
-            self::assertTrue(true);
+            self::addToAssertionCount(1);
         }
 
         $driver->delete($reserved->message);
@@ -180,7 +180,7 @@ final class QueueOptimizationTest extends QueueTestCase
                 $case();
                 self::fail('Expected InvalidQueueMessageException');
             } catch (InvalidQueueMessageException) {
-                self::assertTrue(true);
+                self::addToAssertionCount(1);
             }
         }
     }
@@ -189,8 +189,10 @@ final class QueueOptimizationTest extends QueueTestCase
     public function handlerRegistryTracksDuplicateCallablesAndFreshInstances(): void
     {
         $registry = new HandlerRegistry();
-        $first = static function (): void {};
-        $second = static function (): void {};
+        $first = static function (): void {
+        };
+        $second = static function (): void {
+        };
         $registry->register('one', $first);
         $registry->register('two', $first);
 

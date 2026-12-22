@@ -251,7 +251,8 @@ final class MongoIntegrationTest extends MongoTestCase
             $seen = [];
 
             foreach ($collection->find([], ['sort' => ['index' => 1], 'batchSize' => 1]) as $doc) {
-                $seen[] = $doc['index'];
+                self::assertIsArray($doc);
+                $seen[] = $doc['index'] ?? null;
             }
 
             return $seen;

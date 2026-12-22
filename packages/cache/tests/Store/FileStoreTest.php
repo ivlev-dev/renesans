@@ -114,14 +114,17 @@ final class FileStoreTest extends TestCase
         $storeB->set('key', 'b', null);
         file_put_contents($directory . '/unrelated.txt', 'keep');
 
-        self::assertSame('a', $storeA->get('key')?->value);
-        self::assertSame('b', $storeB->get('key')?->value);
+        $initialA = $storeA->get('key');
+        self::assertSame('a', $initialA?->value);
+        $initialB = $storeB->get('key');
+        self::assertSame('b', $initialB?->value);
         self::assertCount(2, glob($directory . '/*.cache') ?: []);
 
         self::assertTrue($storeA->clear());
 
         self::assertNull($storeA->get('key'));
-        self::assertSame('b', $storeB->get('key')?->value);
+        $remaining = $storeB->get('key');
+        self::assertSame('b', $remaining?->value);
         self::assertCount(1, glob($directory . '/*.cache') ?: []);
         self::assertFileExists($directory . '/unrelated.txt');
     }

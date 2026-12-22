@@ -102,7 +102,8 @@ final class TagAwareCacheItemPoolTest extends TestCase
         $item->set('value');
         self::assertTrue($pool->saveDeferred($item));
         self::assertTrue($pool->commit());
-        self::assertSame('value', $pool->getItems(['deferred'])['deferred']->get());
+        $items = [...$pool->getItems(['deferred'])];
+        self::assertSame('value', $items['deferred']->get());
 
         self::assertTrue($pool->invalidateTags([]));
 

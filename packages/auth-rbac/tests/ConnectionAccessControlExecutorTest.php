@@ -91,6 +91,9 @@ final class FakeRbacConnection
         }
 
         return new class () {
+            /**
+             * @return list<array<string, mixed>>
+             */
             public function rows(): array
             {
                 return [['id' => 1, 'name' => 'editor']];

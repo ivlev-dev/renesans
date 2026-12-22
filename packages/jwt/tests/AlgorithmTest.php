@@ -118,14 +118,15 @@ final class AlgorithmTest extends TestCase
             [\str_repeat('x', 63), Algorithm::HS512],
             [\str_repeat('x', 64), Algorithm::HS512],
         ] as [$secret, $algorithm]) {
-            $valid = $algorithm === null
-                ? \strlen($secret) >= 32
-                : \strlen($secret) >= match ($algorithm) {
-                    Algorithm::HS256 => 32,
-                    Algorithm::HS384 => 48,
-                    Algorithm::HS512 => 64,
-                    default => 0,
-                };
+            if ($algorithm === null) {
+                $valid = \strlen($secret) >= 32;
+            } elseif ($algorithm === Algorithm::HS256) {
+                $valid = \strlen($secret) >= 32;
+            } elseif ($algorithm === Algorithm::HS384) {
+                $valid = \strlen($secret) >= 48;
+            } else {
+                $valid = \strlen($secret) >= 64;
+            }
 
             try {
                 new HmacKey($secret, null, $algorithm);

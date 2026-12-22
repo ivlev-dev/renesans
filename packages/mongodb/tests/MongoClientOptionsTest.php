@@ -102,7 +102,7 @@ final class MongoClientOptionsTest extends TestCase
 
         foreach ($cases as $arguments) {
             try {
-                new MongoClientOptions(...$arguments);
+                (new \ReflectionClass(MongoClientOptions::class))->newInstanceArgs($arguments);
                 $this->fail('Expected InvalidArgumentException');
             } catch (InvalidArgumentException) {
                 $this->addToAssertionCount(1);

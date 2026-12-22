@@ -102,8 +102,9 @@ final class AuthenticationTest extends TestCase
         $emptyOwned = $this->manager->beginAuthentication('user-without-credentials', [$cred1]);
         self::assertSame([], $emptyOwned->publicKey['allowCredentials']);
         $emptyData = $this->challengeStore->consume($emptyOwned->challenge, 1700000000);
-        self::assertSame([], $emptyData?->allowCredentials);
-        self::assertSame('user-without-credentials', $emptyData?->userId);
+        self::assertInstanceOf(ChallengeData::class, $emptyData);
+        self::assertSame([], $emptyData->allowCredentials);
+        self::assertSame('user-without-credentials', $emptyData->userId);
 
         $explicit = $this->manager->beginAuthentication(null, [$cred2]);
         self::assertSame([
@@ -137,7 +138,7 @@ final class AuthenticationTest extends TestCase
                 $call();
                 self::fail('Invalid authentication input was accepted.');
             } catch (\InvalidArgumentException|AuthenticationException) {
-                self::assertTrue(true);
+                self::addToAssertionCount(1);
             }
         }
     }
@@ -242,7 +243,7 @@ final class AuthenticationTest extends TestCase
                 $this->manager->finishAuthentication(AuthenticationResponse::fromArray($payload));
                 self::fail('Invalid client data was accepted.');
             } catch (InvalidClientDataException) {
-                self::assertTrue(true);
+                self::addToAssertionCount(1);
             }
         }
 
@@ -254,7 +255,7 @@ final class AuthenticationTest extends TestCase
             $this->manager->finishAuthentication(AuthenticationResponse::fromArray($payload));
             self::fail('Malformed clientDataJSON was accepted.');
         } catch (InvalidClientDataException) {
-            self::assertTrue(true);
+            self::addToAssertionCount(1);
         }
 
         $payload = $this->authPayload('cred-1', $options->challenge, $key);
@@ -282,7 +283,7 @@ final class AuthenticationTest extends TestCase
             $this->manager->finishAuthentication(AuthenticationResponse::fromArray($wrong));
             self::fail('Wrong challenge was accepted.');
         } catch (ChallengeException) {
-            self::assertTrue(true);
+            self::addToAssertionCount(1);
         }
 
         $unknown = $this->authPayload('cred-1', Base64Url::encode(random_bytes(32)), $key);
@@ -320,7 +321,7 @@ final class AuthenticationTest extends TestCase
             $this->manager->finishAuthentication(AuthenticationResponse::fromArray($badPayload));
             self::fail('Wrong signature was accepted.');
         } catch (AuthenticationException) {
-            self::assertTrue(true);
+            self::addToAssertionCount(1);
         }
 
         $validPayload = $this->authPayload('cred-1', $options->challenge, $key);
@@ -367,7 +368,7 @@ final class AuthenticationTest extends TestCase
             $this->manager->finishAuthentication(AuthenticationResponse::fromArray($withAt));
             self::fail('Authentication data with AT flag was accepted.');
         } catch (InvalidAuthenticatorDataException) {
-            self::assertTrue(true);
+            self::addToAssertionCount(1);
         }
 
         $requiredOptions = new WebAuthnOptions(
@@ -434,7 +435,7 @@ final class AuthenticationTest extends TestCase
             $this->manager->finishAuthentication(AuthenticationResponse::fromArray($unknownPayload));
             self::fail('Unknown credential was accepted.');
         } catch (CredentialNotFoundException) {
-            self::assertTrue(true);
+            self::addToAssertionCount(1);
         }
 
         $this->registerCredential('user-1', $key, 'cred-1');
@@ -522,7 +523,7 @@ final class AuthenticationTest extends TestCase
             $this->manager->finishAuthentication(AuthenticationResponse::fromArray($lower));
             self::fail('Lower signCount was accepted.');
         } catch (CredentialCloneDetectedException) {
-            self::assertTrue(true);
+            self::addToAssertionCount(1);
         }
 
         $this->registerCredential('passkey-user', $key, 'passkey-cred', 0);
@@ -564,7 +565,7 @@ final class AuthenticationTest extends TestCase
                 AuthenticationResponse::fromJson($badJson);
                 self::fail('Malformed authentication JSON was accepted.');
             } catch (AuthenticationException) {
-                self::assertTrue(true);
+                self::addToAssertionCount(1);
             }
         }
 
@@ -572,7 +573,7 @@ final class AuthenticationTest extends TestCase
             new AuthenticationResponse('x', 'y', 'z', '');
             self::fail('Empty credentialId was accepted.');
         } catch (\InvalidArgumentException) {
-            self::assertTrue(true);
+            self::addToAssertionCount(1);
         }
 
         $this->expectException(AuthenticationException::class);
@@ -612,7 +613,7 @@ final class AuthenticationTest extends TestCase
             $this->manager->finishAuthentication(AuthenticationResponse::fromArray($invalid));
             self::fail('Origin with whitespace was accepted.');
         } catch (InvalidClientDataException) {
-            self::assertTrue(true);
+            self::addToAssertionCount(1);
         }
     }
 

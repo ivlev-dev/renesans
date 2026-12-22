@@ -20,6 +20,9 @@ use function Renesans\Coroutine\delay;
 
 final class PoolIntegrationTest extends RedisTestCase
 {
+    /**
+     * @param array<string, mixed>|null $options
+     */
     private function createPool(?RedisPoolOptions $poolOptions = null, ?array $options = null): RedisPool
     {
         return $this->trackPool(
@@ -95,13 +98,18 @@ final class PoolIntegrationTest extends RedisTestCase
         $pool = $this->createPool(new RedisPoolOptions(maxConnections: 1));
         $held = $this->runInCoroutine(fn (): RedisConnection => $pool->acquire());
 
+        $initialStats = $pool->stats();
         self::assertSame(
             ['created' => 1, 'idle' => 0, 'active' => 1, 'waiting' => 0, 'closed' => false],
-            $pool->stats(),
+            $initialStats,
         );
 
         $waiter = async(fn (): RedisConnection => $pool->acquire());
-        $this->pumpUntil(static fn (): bool => $pool->stats()['waiting'] === 1);
+        $this->pumpUntil(static function () use ($pool): bool {
+            $stats = $pool->stats();
+
+            return $stats['waiting'] === 1;
+        });
 
         $this->runInCoroutine(function () use ($pool, $held): void {
             $connection = $held;

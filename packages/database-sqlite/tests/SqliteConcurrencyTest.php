@@ -10,6 +10,7 @@ use Renesans\Database\Exception\ConnectionException;
 use Renesans\Database\Exception\DeadlockException;
 use Renesans\Database\Sqlite\SqliteConnection;
 use Renesans\Database\Sqlite\SqliteDriver;
+
 use function Renesans\Coroutine\all;
 use function Renesans\Coroutine\async;
 use function Renesans\Coroutine\await;
@@ -63,8 +64,12 @@ final class SqliteConcurrencyTest extends SqliteTestCase
             };
 
             $futures = [
-                async($worker, $first, 'a'),
-                async($worker, $second, 'b'),
+                async(static function () use ($worker, $first): void {
+                    $worker($first, 'a');
+                }),
+                async(static function () use ($worker, $second): void {
+                    $worker($second, 'b');
+                }),
             ];
             await(all($futures));
 
@@ -96,9 +101,15 @@ final class SqliteConcurrencyTest extends SqliteTestCase
             };
 
             await(all([
-                async($worker, $db, 100),
-                async($worker, $db, 200),
-                async($worker, $db, 300),
+                async(static function () use ($worker, $db): void {
+                    $worker($db, 100);
+                }),
+                async(static function () use ($worker, $db): void {
+                    $worker($db, 200);
+                }),
+                async(static function () use ($worker, $db): void {
+                    $worker($db, 300);
+                }),
             ]));
         });
     }
@@ -211,9 +222,9 @@ final class SqliteConcurrencyTest extends SqliteTestCase
         $process = $property->getValue($connection);
         $this->assertIsResource($process);
         $status = \proc_get_status($process);
-        $this->assertIsArray($status);
-        $this->assertIsInt($status['pid']);
+        $pid = $status['pid'];
+        $this->assertGreaterThan(0, $pid);
 
-        return $status['pid'];
+        return $pid;
     }
 }

@@ -9,6 +9,7 @@ require_once __DIR__ . '/TestCase.php';
 use PHPUnit\Framework\Attributes\Test;
 use Renesans\Database\ConnectionInterface;
 use Renesans\Database\ConnectionOptions;
+use Renesans\Database\DriverInterface;
 use Renesans\Database\Exception\ConnectionException;
 use Renesans\Orm\EntityManager;
 use Renesans\Orm\SchemaTool;
@@ -62,15 +63,15 @@ final class DatabaseDriversIntegrationTest extends TestCase
             $em->clear();
 
             $loaded = $em->find(DriverCheckEntity::class, $entity->getId());
-            self::assertNotNull($loaded);
+            self::assertInstanceOf(DriverCheckEntity::class, $loaded);
             self::assertSame('one', $loaded->getName());
             $loaded->setName('two');
             $em->flush();
             $em->clear();
 
             $updated = $em->find(DriverCheckEntity::class, $entity->getId());
-            self::assertSame('two', $updated?->getName());
-            self::assertNotNull($updated);
+            self::assertInstanceOf(DriverCheckEntity::class, $updated);
+            self::assertSame('two', $updated->getName());
             $em->remove($updated);
             $em->flush();
             self::assertNull($em->find(DriverCheckEntity::class, $entity->getId()));
@@ -100,6 +101,7 @@ final class DatabaseDriversIntegrationTest extends TestCase
         );
 
         $instance = new $class();
+        self::assertInstanceOf(DriverInterface::class, $instance);
 
         return $instance->connect($options, $this->loop);
     }

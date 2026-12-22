@@ -95,6 +95,9 @@ abstract class OAuthTestCase extends TestCase
         return $this->formPost($params, $headers);
     }
 
+    /**
+     * @return array{0: OAuth2Server, 1: InMemoryClientStore, 2: InMemoryAuthorizationCodeStore, 3: InMemoryAccessTokenStore, 4: InMemoryRefreshTokenStore, 5: ServerOptions}
+     */
     protected function createDefaults(?ServerOptions $options = null): array
     {
         $options ??= new ServerOptions(clock: $this->clock());
@@ -192,6 +195,7 @@ abstract class OAuthTestCase extends TestCase
     }
 
     /**
+     * @param array<string, string> $overrides
      * @return array{code: string, location: string}
      */
     protected function obtainAuthorizationCode(
@@ -204,7 +208,6 @@ abstract class OAuthTestCase extends TestCase
         $query = parse_url($location, PHP_URL_QUERY);
         self::assertIsString($query);
         parse_str($query, $parsed);
-        self::assertIsArray($parsed);
         self::assertArrayHasKey('code', $parsed);
         self::assertIsString($parsed['code']);
 
@@ -212,6 +215,7 @@ abstract class OAuthTestCase extends TestCase
     }
 
     /**
+     * @param array<string, string> $authOverrides
      * @param array<string, string> $tokenOverrides
      * @return array<string, mixed>
      */

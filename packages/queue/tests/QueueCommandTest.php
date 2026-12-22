@@ -211,7 +211,9 @@ final class QueueCommandTest extends QueueTestCase
             $calls++;
 
             if ($calls === 1) {
-                posix_kill(getmypid(), SIGTERM);
+                $pid = getmypid();
+                self::assertNotFalse($pid);
+                posix_kill($pid, SIGTERM);
             }
         });
         $manager->push('signal.job');

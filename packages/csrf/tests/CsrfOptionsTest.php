@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Renesans\Csrf\Tests;
 
 use InvalidArgumentException;
+use Psr\Http\Message\ServerRequestInterface;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 use Renesans\Csrf\CsrfOptions;
@@ -30,7 +31,7 @@ final class CsrfOptionsTest extends TestCase
     #[Test]
     public function itSupportsSkipWhenAndCustomValues(): void
     {
-        $skip = static fn (ServerRequest $request): bool => $request->getUri()->getPath() === '/internal';
+        $skip = static fn (ServerRequestInterface $request): bool => $request->getUri()->getPath() === '/internal';
         $options = new CsrfOptions(
             headerName: 'X-XSRF-TOKEN',
             fieldName: 'csrf',

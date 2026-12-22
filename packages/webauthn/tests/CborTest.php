@@ -261,7 +261,7 @@ final class CborTest extends TestCase
                 $this->decoder->decode($invalid);
                 self::fail('Invalid UTF-8 text was accepted.');
             } catch (InvalidCborException) {
-                self::assertTrue(true);
+                self::addToAssertionCount(1);
             }
         }
 
@@ -269,7 +269,7 @@ final class CborTest extends TestCase
             $this->encoder->encode("\xc3\x28");
             self::fail('Invalid non-ASCII UTF-8 text was encoded.');
         } catch (CborException) {
-            self::assertTrue(true);
+            self::addToAssertionCount(1);
         }
     }
 
@@ -281,7 +281,7 @@ final class CborTest extends TestCase
                 $this->encoder->encode($float);
                 self::fail('Non-finite float was encoded.');
             } catch (CborException) {
-                self::assertTrue(true);
+                self::addToAssertionCount(1);
             }
         }
 
@@ -289,14 +289,14 @@ final class CborTest extends TestCase
             $this->encoder->encode("\xff");
             self::fail('Invalid UTF-8 text was encoded.');
         } catch (CborException) {
-            self::assertTrue(true);
+            self::addToAssertionCount(1);
         }
 
         try {
             $this->encoder->encode(new CborTaggedValue(-1, 0));
             self::fail('Negative tag was encoded.');
         } catch (CborException) {
-            self::assertTrue(true);
+            self::addToAssertionCount(1);
         }
 
         $this->expectException(CborException::class);

@@ -133,7 +133,7 @@ final class PasswordAuthenticatorTest extends TestCase
             'password' => 'Secret123',
         ]);
 
-        self::assertNotNull($result);
+        self::assertInstanceOf(GenericUser::class, $result);
         $newHash = $result->getAuthPassword();
         self::assertNotNull($newHash);
         self::assertNotSame($oldHash, $newHash);

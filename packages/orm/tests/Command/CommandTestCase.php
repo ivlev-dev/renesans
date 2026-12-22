@@ -100,8 +100,6 @@ abstract class CommandTestCase extends TestCase
             fclose($stdout);
             fclose($stderr);
         }
-
-        return ['code' => 1, 'stdout' => '', 'stderr' => ''];
     }
 
     /**
@@ -119,7 +117,7 @@ abstract class CommandTestCase extends TestCase
             "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name",
         )->column();
 
-        return array_values(array_map(static fn (mixed $name): string => (string) $name, $names));
+        return array_map(static fn (mixed $name): string => (string) $name, $names);
     }
 
     protected function shutdown(Application $app): void

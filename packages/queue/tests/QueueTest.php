@@ -83,7 +83,8 @@ final class QueueTest extends QueueTestCase
         $clock = new FakeClock(1000);
         $driver = new InMemoryQueueDriver(new QueueOptions(), $clock);
         $registry = new HandlerRegistry();
-        $handler = static function (array $payload): void {};
+        $handler = static function (array $payload): void {
+        };
         $registry->register('callable.handler', $handler, 'Callable label');
         $queue = new Queue($driver, $registry, null, null, $clock);
 
@@ -102,22 +103,25 @@ final class QueueTest extends QueueTestCase
         $queue = new Queue(new InMemoryQueueDriver(), $registry);
 
         try {
-            $queue->push(static function (): void {});
+            $queue->push(static function (): void {
+            });
             self::fail('Expected InvalidJobException');
         } catch (InvalidJobException) {
-            self::assertTrue(true);
+            self::addToAssertionCount(1);
         }
 
-        $resolver = new class implements JobHandlerResolverInterface {
+        $resolver = new class () implements JobHandlerResolverInterface {
             public function resolve(string $jobClass): JobHandlerInterface|callable
             {
-                return static function (): void {};
+                return static function (): void {
+                };
             }
         };
         $customQueue = new Queue(new InMemoryQueueDriver(), $resolver);
 
         $this->expectException(InvalidJobException::class);
-        $customQueue->push(static function (): void {});
+        $customQueue->push(static function (): void {
+        });
     }
 
     #[Test]
@@ -138,7 +142,7 @@ final class QueueTest extends QueueTestCase
                 $case();
                 self::fail('Expected InvalidJobException');
             } catch (InvalidJobException) {
-                self::assertTrue(true);
+                self::addToAssertionCount(1);
             }
         }
 
@@ -237,7 +241,7 @@ final class QueueTest extends QueueTestCase
             $manager->connection();
             self::fail('Expected QueueException');
         } catch (QueueException) {
-            self::assertTrue(true);
+            self::addToAssertionCount(1);
         }
 
         $manager->register('memory', new InMemoryQueueDriver());
@@ -297,7 +301,7 @@ final class QueueTest extends QueueTestCase
                 $case();
                 self::fail('Expected QueueException');
             } catch (QueueException) {
-                self::assertTrue(true);
+                self::addToAssertionCount(1);
             }
         }
     }

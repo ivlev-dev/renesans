@@ -104,7 +104,7 @@ final class RedisApiTokenStoreTest extends RedisTestCase
         $store = new RedisApiTokenStore($client, $this->prefix, $clock);
         $manager = new ApiTokenManager($store, new ApiTokenOptions(), $clock);
 
-        $result = $this->runInCoroutine(function () use ($store, $manager, $client, &$now): array {
+        $result = $this->runInCoroutine(function () use ($store, $manager, $client, &$now) {
             $first = $manager->issue('u-1', 'Scoped', ['posts.read'], 1060, ['env' => 'ci']);
             $now = 1010;
             $manager->touch($first->token->id);
@@ -132,9 +132,10 @@ final class RedisApiTokenStoreTest extends RedisTestCase
             return [$first, $touched, $ttl, $revokedCount, $afterRevokeAll, $second, $u1Ids, $u2Ids, $expiredRevoked, $expiredFound, $u2AfterExpired];
         });
 
-        self::assertSame(1010, $result[1]?->lastUsedAt);
-        self::assertSame(['posts.read'], $result[1]?->permissions);
-        self::assertSame(['env' => 'ci'], $result[1]?->metadata);
+        self::assertInstanceOf(ApiToken::class, $result[1]);
+        self::assertSame(1010, $result[1]->lastUsedAt);
+        self::assertSame(['posts.read'], $result[1]->permissions);
+        self::assertSame(['env' => 'ci'], $result[1]->metadata);
         self::assertGreaterThan(0, $result[2]);
         self::assertLessThanOrEqual(50, $result[2]);
         self::assertSame(1, $result[3]);

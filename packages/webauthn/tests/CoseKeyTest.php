@@ -87,7 +87,7 @@ final class CoseKeyTest extends TestCase
                 CoseKey::fromArray($offCurve);
                 self::fail('Off-curve key was accepted on repeated validation.');
             } catch (CoseException) {
-                self::assertTrue(true);
+                self::addToAssertionCount(1);
             }
         }
     }
@@ -222,7 +222,7 @@ final class CoseKeyTest extends TestCase
                 CoseKey::fromCbor($cbor);
                 self::fail('Invalid CBOR key was accepted.');
             } catch (CoseException) {
-                self::assertTrue(true);
+                self::addToAssertionCount(1);
             }
         }
 
@@ -232,14 +232,14 @@ final class CoseKeyTest extends TestCase
             CoseKey::fromCbor($valid . "\x00");
             self::fail('Trailing bytes after COSE key were accepted.');
         } catch (CoseException) {
-            self::assertTrue(true);
+            self::addToAssertionCount(1);
         }
 
         try {
             CoseKey::fromCbor("\xa1\x01");
             self::fail('Truncated COSE key was accepted.');
         } catch (CoseException) {
-            self::assertTrue(true);
+            self::addToAssertionCount(1);
         }
 
         $this->expectException(CoseException::class);

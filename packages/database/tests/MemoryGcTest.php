@@ -32,7 +32,7 @@ final class MemoryGcTest extends DatabaseTestCase
     public function closingPoolReleasesIdleConnections(): void
     {
         $pool = new ConnectionPool($this->driver, $this->options, new PoolOptions(maxConnections: 2), $this->loop);
-        $this->runInCoroutine(static fn(): mixed => $pool->query('select 1')->scalar());
+        $this->runInCoroutine(static fn (): mixed => $pool->query('select 1')->scalar());
         $connection = $this->driver->connections[0];
         $this->driver->connections = [];
         $weak = \WeakReference::create($connection);
@@ -71,8 +71,8 @@ final class MemoryGcTest extends DatabaseTestCase
                 \Renesans\Coroutine\delay(0.05);
             };
         };
-        $first = async(static fn(): mixed => $pool->query('select 1')->scalar());
-        $second = async(static fn(): mixed => $pool->query('select 2')->scalar());
+        $first = async(static fn (): mixed => $pool->query('select 1')->scalar());
+        $second = async(static fn (): mixed => $pool->query('select 2')->scalar());
         $deadline = \hrtime(true) + 1_000_000_000;
 
         while ($pool->stats()['waiting'] === 0) {
@@ -89,7 +89,7 @@ final class MemoryGcTest extends DatabaseTestCase
             $this->awaitFuture($second);
             $this->fail('Expected ConnectionException');
         } catch (ConnectionException) {
-            $this->assertTrue(true);
+            $this->addToAssertionCount(1);
         }
 
         $this->assertSame(1, $this->awaitFuture($first));

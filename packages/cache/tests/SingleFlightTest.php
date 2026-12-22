@@ -7,6 +7,7 @@ namespace Renesans\Cache\Tests;
 require_once __DIR__ . '/TestCase.php';
 
 use PHPUnit\Framework\Attributes\Test;
+use Renesans\Cache\CacheItem;
 use Renesans\Cache\CacheItemPool;
 use Renesans\Cache\Store\MemoryStore;
 
@@ -41,6 +42,7 @@ final class SingleFlightTest extends TestCase
         self::assertSame(1, $calls);
 
         $item = $pool->getItem('key');
+        self::assertInstanceOf(CacheItem::class, $item);
         self::assertTrue($item->isHit());
         self::assertSame('computed', $item->get());
         self::assertNotNull($item->getExpiresAt());
@@ -59,8 +61,12 @@ final class SingleFlightTest extends TestCase
         $pool = new CacheItemPool(new MemoryStore());
 
         try {
-            $pool->getOrSet('key', static function (): never {
-                throw new \RuntimeException('boom');
+            $pool->getOrSet('key', static function (bool $fail = true): string {
+                if ($fail) {
+                    throw new \RuntimeException('boom');
+                }
+
+                return 'ok';
             });
             self::fail('Expected factory failure');
         } catch (\RuntimeException $error) {

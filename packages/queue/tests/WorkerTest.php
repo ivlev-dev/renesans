@@ -40,7 +40,7 @@ final class WorkerTest extends QueueTestCase
         $queue = new Queue($driver, $registry, $options, null, $clock);
         $queue->push('ok.job', ['x' => 1]);
 
-        $logger = new class extends AbstractLogger {
+        $logger = new class () extends AbstractLogger {
             /** @var list<array{level: mixed, message: string, context: array<string, mixed>}> */
             public array $records = [];
 
@@ -98,14 +98,14 @@ final class WorkerTest extends QueueTestCase
         $clock = new FakeClock(1000);
         $driver = new InMemoryQueueDriver(new QueueOptions(), $clock);
         $registry = new HandlerRegistry();
-        $handler = new class implements JobHandlerInterface {
+        $handler = new class () implements JobHandlerInterface {
             public bool $handled = false;
 
             public function handle(array $payload, QueueMessage $message): mixed
             {
                 $this->handled = true;
 
-                return async(static function () use ($payload): void {
+                return async(static function (): void {
                     delay(0.01);
                 });
             }
@@ -344,11 +344,12 @@ final class WorkerTest extends QueueTestCase
         $driver = new SpyQueueDriver($inner);
         $driver->ackError = new QueueDriverException('ack down');
         $registry = new HandlerRegistry();
-        $registry->register('ok.job', static function (): void {});
+        $registry->register('ok.job', static function (): void {
+        });
         $queue = new Queue($inner, $registry, null, null, $clock);
         $queue->push('ok.job');
 
-        $logger = new class extends AbstractLogger {
+        $logger = new class () extends AbstractLogger {
             /** @var list<string> */
             public array $messages = [];
 
@@ -403,7 +404,7 @@ final class WorkerTest extends QueueTestCase
         $queue = new Queue($inner, $registry, null, null, $clock);
         $queue->push('failing.job');
 
-        $logger = new class extends AbstractLogger {
+        $logger = new class () extends AbstractLogger {
             /** @var list<string> */
             public array $messages = [];
 

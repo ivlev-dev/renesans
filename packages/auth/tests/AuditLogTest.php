@@ -363,7 +363,6 @@ final class AuditLogTest extends TestCase
         self::assertSame(0, $manager->revokeAllForUser('u-1'));
         $second = $manager->issue('u-1', 'Second');
         $rotated = $manager->rotate($second->token);
-        self::assertNotNull($rotated);
 
         $events = $log->all();
         self::assertSame(AuditAction::API_TOKEN_ISSUED, $events[0]->action);

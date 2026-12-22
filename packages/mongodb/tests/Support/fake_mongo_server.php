@@ -61,7 +61,7 @@ function mongoReadExact($stream, int $length): ?string
     $data = '';
 
     while (strlen($data) < $length) {
-        $chunk = @fread($stream, $length - strlen($data));
+        $chunk = @fread($stream, max(1, $length - strlen($data)));
 
         if (!is_string($chunk) || $chunk === '') {
             return null;
@@ -114,6 +114,9 @@ function scramAttributes(string $message): array
     return $attributes;
 }
 
+/**
+ * @return array<string, mixed>
+ */
 function authFailure(): array
 {
     return [
@@ -127,7 +130,7 @@ function authFailure(): array
 $codec = new MessageCodec();
 $nextServerRequestId = 1;
 
-while (true) {
+for (;;) {
     $client = @stream_socket_accept($server, 10);
 
     if ($client === false) {

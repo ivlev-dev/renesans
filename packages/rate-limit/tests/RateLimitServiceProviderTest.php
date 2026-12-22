@@ -65,6 +65,11 @@ final class RateLimitServiceProviderTest extends TestCase
         return new Application($this->tempDirectory(), new Config($config), new Env());
     }
 
+    private function resolveService(Application $app, string $id): mixed
+    {
+        return \call_user_func([$app, 'get'], $id);
+    }
+
     /**
      * @param array<string, mixed> $config
      */
@@ -707,7 +712,7 @@ final class RateLimitServiceProviderTest extends TestCase
         $redisApp->boot();
 
         try {
-            $redisApp->get(RateLimitStoreInterface::class);
+            $this->resolveService($redisApp, RateLimitStoreInterface::class);
             self::fail('Expected InvalidRateLimitException for missing Redis client');
         } catch (InvalidRateLimitException $exception) {
             self::assertStringContainsString('Redis', $exception->getMessage());
@@ -726,7 +731,7 @@ final class RateLimitServiceProviderTest extends TestCase
         $rulesApp->boot();
 
         try {
-            $rulesApp->get(RateLimitMiddleware::class);
+            $this->resolveService($rulesApp, RateLimitMiddleware::class);
             self::fail('Expected InvalidRateLimitException for invalid rule');
         } catch (InvalidRateLimitException) {
             self::addToAssertionCount(1);

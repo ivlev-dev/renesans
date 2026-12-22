@@ -155,6 +155,9 @@ final class JarJarmFlowTest extends OAuthTestCase
         return $manager->issue($claims, algorithm: $alg);
     }
 
+    /**
+     * @param array<string, string> $params
+     */
     private function buildAuthorizeRequest(array $params): ServerRequest
     {
         return new ServerRequest('GET', 'https://auth.example.com/authorize?' . http_build_query($params));
@@ -287,10 +290,11 @@ final class JarJarmFlowTest extends OAuthTestCase
                 $body = (string) $response->getBody();
                 self::assertStringContainsString('action="https://client.example/callback"', $body);
                 self::assertSame(1, preg_match('/name="response" value="([^"]+)"/', $body, $matches));
-                $jwt = html_entity_decode($matches[1], ENT_QUOTES | ENT_HTML5, 'UTF-8');
+                $captured = $matches[1] ?? '';
+                self::assertNotSame('', $captured);
+                $jwt = html_entity_decode($captured, ENT_QUOTES | ENT_HTML5, 'UTF-8');
             }
 
-            self::assertIsString($jwt);
             $claims = $this->validateJarm($jwt);
             self::assertSame('https://auth.example.com', $claims['iss']);
             self::assertSame('web-app', $claims['aud']);
@@ -326,7 +330,9 @@ final class JarJarmFlowTest extends OAuthTestCase
             if (str_starts_with($mode, 'form_post')) {
                 self::assertSame(200, $response->getStatusCode());
                 self::assertSame(1, preg_match('/name="response" value="([^"]+)"/', (string) $response->getBody(), $matches));
-                $jwt = html_entity_decode($matches[1], ENT_QUOTES | ENT_HTML5, 'UTF-8');
+                $captured = $matches[1] ?? '';
+                self::assertNotSame('', $captured);
+                $jwt = html_entity_decode($captured, ENT_QUOTES | ENT_HTML5, 'UTF-8');
             } else {
                 self::assertSame(302, $response->getStatusCode());
                 $location = $response->getHeaderLine('Location');
@@ -341,7 +347,6 @@ final class JarJarmFlowTest extends OAuthTestCase
                 }
             }
 
-            self::assertIsString($jwt);
             $claims = $this->validateJarm($jwt);
             self::assertSame('access_denied', $claims['error']);
             self::assertSame('User denied the request', $claims['error_description']);

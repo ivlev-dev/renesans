@@ -31,7 +31,9 @@ abstract class AbstractDatabaseTestCase extends AuthStorageTestCase
         $this->tablePrefix = 'ast_' . bin2hex(random_bytes(4)) . '_';
         $this->schema = new AuthSchema($this->tablePrefix);
         $this->extraSchemas = [];
-        $this->runCoroutine(fn (): mixed => $this->schema->create($this->connection));
+        $this->runCoroutine(function (): void {
+            $this->schema->create($this->connection);
+        });
     }
 
     protected function tearDown(): void
@@ -39,11 +41,15 @@ abstract class AbstractDatabaseTestCase extends AuthStorageTestCase
         if (isset($this->connection) && !$this->connection->isClosed()) {
             try {
                 if (isset($this->schema)) {
-                    $this->runCoroutine(fn (): mixed => $this->schema->drop($this->connection));
+                    $this->runCoroutine(function (): void {
+                        $this->schema->drop($this->connection);
+                    });
                 }
 
                 foreach ($this->extraSchemas as $schema) {
-                    $this->runCoroutine(fn (): mixed => $schema->drop($this->connection));
+                    $this->runCoroutine(function () use ($schema): void {
+                        $schema->drop($this->connection);
+                    });
                 }
             } catch (\Throwable) {
             }
@@ -57,7 +63,9 @@ abstract class AbstractDatabaseTestCase extends AuthStorageTestCase
     {
         $prefix = 'ext_' . bin2hex(random_bytes(4)) . '_';
         $schema = new AuthSchema($prefix);
-        $this->runCoroutine(fn (): mixed => $schema->create($this->connection));
+        $this->runCoroutine(function () use ($schema): void {
+            $schema->create($this->connection);
+        });
         $this->extraSchemas[] = $schema;
 
         return $schema;

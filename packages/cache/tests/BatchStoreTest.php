@@ -27,7 +27,7 @@ final class BatchStoreTest extends TestCase
         $store->entries['expired'] = new CacheEntry('old', microtime(true) - 1);
         $pool = new CacheItemPool($store);
 
-        $items = $pool->getItems(['one', 'missing', 'expired']);
+        $items = [...$pool->getItems(['one', 'missing', 'expired'])];
 
         self::assertSame(['one', 'missing', 'expired'], array_keys($items));
         self::assertTrue($items['one']->isHit());
@@ -109,7 +109,7 @@ final class BatchStoreTest extends TestCase
         $store->entries['one'] = new CacheEntry('1', null);
         $pool = new CacheItemPool($store);
 
-        $items = $pool->getItems(['one', 'two']);
+        $items = [...$pool->getItems(['one', 'two'])];
         self::assertTrue($items['one']->isHit());
         self::assertSame('1', $items['one']->get());
         self::assertFalse($items['two']->isHit());
@@ -143,7 +143,8 @@ final class BatchStoreTest extends TestCase
 
         self::assertSame(['a' => 1, 'missing' => 'default', 'expired' => 'default', 'null' => null], $values);
         self::assertSame([['ns:a', 'ns:missing', 'ns:expired', 'ns:null']], $store->getManyCalls);
-        self::assertSame([['ns:expired']], $store->deleteManyCalls);
+        $deleteCallsAfterExpiry = $store->deleteManyCalls;
+        self::assertSame([['ns:expired']], $deleteCallsAfterExpiry);
         self::assertSame([], $store->getCalls);
         self::assertSame([], $store->deleteCalls);
 
@@ -155,11 +156,14 @@ final class BatchStoreTest extends TestCase
         self::assertSame(10, $store->setManyCalls[0]['ns:x']->value);
 
         self::assertFalse($cache->deleteMultiple(['x', 'missing', 'y']));
-        self::assertSame(['ns:x', 'ns:missing', 'ns:y'], $store->deleteManyCalls[array_key_last($store->deleteManyCalls)] ?? []);
+        $lastCall = $store->deleteManyCalls[count($store->deleteManyCalls) - 1] ?? null;
+        self::assertIsArray($lastCall);
+        self::assertSame(['ns:x', 'ns:missing', 'ns:y'], $lastCall);
         self::assertSame([], $store->deleteCalls);
 
         self::assertTrue($cache->setMultiple(['z' => 1], -1));
-        self::assertSame(['ns:z'], $store->deleteManyCalls[array_key_last($store->deleteManyCalls)] ?? []);
+        $lastCall = $store->deleteManyCalls[count($store->deleteManyCalls) - 1];
+        self::assertSame(['ns:z'], $lastCall);
     }
 
     #[Test]

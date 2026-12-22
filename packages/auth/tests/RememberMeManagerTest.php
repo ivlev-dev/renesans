@@ -143,8 +143,9 @@ final class RememberMeManagerTest extends TestCase
         self::assertNull($store->find($oldSelector));
         self::assertSame(1, $store->count());
         [$newSelector] = explode(':', $result->cookie->value);
-        self::assertNotNull($store->find($newSelector));
-        self::assertSame('u-1', $store->find($newSelector)?->getUserId());
+        $found = $store->find($newSelector);
+        self::assertNotNull($found);
+        self::assertSame('u-1', $found->getUserId());
     }
 
     #[Test]

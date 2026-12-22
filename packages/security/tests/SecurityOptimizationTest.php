@@ -27,7 +27,7 @@ final class SecurityOptimizationTest extends TestCase
 {
     private function handler(Response $response): RequestHandlerInterface
     {
-        return new class($response) implements RequestHandlerInterface {
+        return new class ($response) implements RequestHandlerInterface {
             public function __construct(private readonly ResponseInterface $response)
             {
             }
@@ -78,7 +78,7 @@ final class SecurityOptimizationTest extends TestCase
                 $policy->addDirectiveValue('script-src', $value);
                 self::fail('Expected exception for ' . $value);
             } catch (InvalidSecurityHeaderException) {
-                self::assertTrue(true);
+                self::addToAssertionCount(1);
             }
         }
     }
@@ -109,7 +109,7 @@ final class SecurityOptimizationTest extends TestCase
                 PermissionsPolicy::fromString($header);
                 self::fail('Expected exception for ' . $header);
             } catch (InvalidSecurityHeaderException) {
-                self::assertTrue(true);
+                self::addToAssertionCount(1);
             }
         }
     }
@@ -240,7 +240,7 @@ final class SecurityOptimizationTest extends TestCase
     {
         $policy = CspBuilder::strict();
         $middleware = new SecurityHeadersMiddleware(new SecurityHeadersOptions(csp: $policy));
-        $handler = new class() implements RequestHandlerInterface {
+        $handler = new class () implements RequestHandlerInterface {
             public ?string $captured = null;
 
             public function handle(ServerRequestInterface $request): ResponseInterface

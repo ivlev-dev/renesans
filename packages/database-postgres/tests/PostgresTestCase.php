@@ -81,7 +81,6 @@ abstract class PostgresTestCase extends TestCase
         } catch (ConnectionException $error) {
             self::$unavailableReason = 'PostgreSQL server is not available: ' . $error->getMessage();
             $this->markTestSkipped(self::$unavailableReason);
-            throw $error;
         }
 
         $this->connections[] = $connection;

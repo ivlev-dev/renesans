@@ -40,7 +40,7 @@ final class SimpleCacheTest extends TestCase
         foreach ($invalidKeys as $key) {
             foreach (['get', 'has', 'delete'] as $method) {
                 try {
-                    $cache->{$method}($key);
+                    (new \ReflectionMethod($cache, $method))->invoke($cache, $key);
                     self::fail(sprintf('Expected InvalidArgumentException for %s', $method));
                 } catch (InvalidArgumentException) {
                     self::addToAssertionCount(1);
@@ -48,7 +48,7 @@ final class SimpleCacheTest extends TestCase
             }
 
             try {
-                $cache->set($key, 'value');
+                (new \ReflectionMethod($cache, 'set'))->invoke($cache, $key, 'value');
                 self::fail('Expected InvalidArgumentException for set');
             } catch (InvalidArgumentException) {
                 self::addToAssertionCount(1);
@@ -166,14 +166,14 @@ final class SimpleCacheTest extends TestCase
 
         foreach (['10', 1.5, [], new \stdClass(), true] as $ttl) {
             try {
-                $cache->set('key', 'changed', $ttl);
+                (new \ReflectionMethod($cache, 'set'))->invoke($cache, 'key', 'changed', $ttl);
                 self::fail('Expected InvalidArgumentException for invalid TTL');
             } catch (InvalidArgumentException) {
                 self::addToAssertionCount(1);
             }
 
             try {
-                $cache->setMultiple(['key' => 'changed'], $ttl);
+                (new \ReflectionMethod($cache, 'setMultiple'))->invoke($cache, ['key' => 'changed'], $ttl);
                 self::fail('Expected InvalidArgumentException for invalid TTL in setMultiple');
             } catch (InvalidArgumentException) {
                 self::addToAssertionCount(1);
@@ -296,7 +296,7 @@ final class SimpleCacheTest extends TestCase
     #[Test]
     public function itTreatsExpiredEntryReturnedByStoreAsMissAndDeletesIt(): void
     {
-        $store = new class implements StoreInterface {
+        $store = new class () implements StoreInterface {
             private ?\Renesans\Cache\Store\CacheEntry $entry = null;
 
             public function get(string $key): ?\Renesans\Cache\Store\CacheEntry

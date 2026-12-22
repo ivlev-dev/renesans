@@ -12,11 +12,16 @@ use Renesans\OAuth2\Server\Middleware\ResourceServerMiddleware;
 use Renesans\OAuth2\Server\Model\AccessToken;
 use Renesans\OAuth2\Server\Model\ScopeSet;
 use Renesans\OAuth2\Server\ServerOptions;
+use Renesans\OAuth2\Server\Store\InMemoryAccessTokenStore;
 use Renesans\OAuth2\Server\Tests\Support\OAuthTestCase;
 use Renesans\OAuth2\Server\Tests\Support\RecordingHandler;
 
 final class BearerMiddlewareTest extends OAuthTestCase
 {
+    /**
+     * @param list<string> $scopes
+     * @return array{0: string, 1: ServerOptions, 2: InMemoryAccessTokenStore}
+     */
     private function issueToken(array $scopes = ['read'], string $userId = 'user-1'): array
     {
         $options = new ServerOptions(clock: $this->clock());

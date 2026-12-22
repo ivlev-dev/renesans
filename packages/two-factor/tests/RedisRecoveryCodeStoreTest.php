@@ -225,7 +225,6 @@ final class RedisRecoveryCodeStoreTest extends RedisTwoFactorTestCase
             }
 
             try {
-                /** @phpstan-ignore-next-line */
                 $store->store('user', ['']);
                 self::fail('Expected InvalidArgumentException');
             } catch (InvalidArgumentException) {

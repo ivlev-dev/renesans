@@ -19,7 +19,9 @@ final class ProtocolTest extends TestCase
         self::assertIsArray($unpacked);
         self::assertSame(\strlen($message), $unpacked['length']);
         $body = \substr($message, 4);
-        self::assertSame(Protocol::PROTOCOL_VERSION, \unpack('N', \substr($body, 0, 4))[1]);
+        $version = \unpack('Nvalue', \substr($body, 0, 4));
+        self::assertIsArray($version);
+        self::assertSame(Protocol::PROTOCOL_VERSION, $version['value']);
         $pairs = \substr($body, 4);
         self::assertStringContainsString("user\0alice\0", $pairs);
         self::assertStringContainsString("database\0app\0", $pairs);
@@ -42,7 +44,9 @@ final class ProtocolTest extends TestCase
     {
         $parse = Protocol::parse('SELECT $1');
         self::assertSame('P', $parse[0]);
-        self::assertSame(\strlen($parse) - 1, \unpack('N', \substr($parse, 1, 4))[1]);
+        $length = \unpack('Nvalue', \substr($parse, 1, 4));
+        self::assertIsArray($length);
+        self::assertSame(\strlen($parse) - 1, $length['value']);
         self::assertSame("\0SELECT \$1\0" . \pack('n', 0), \substr($parse, 5));
 
         $bind = Protocol::bind([null, 'abc', '']);

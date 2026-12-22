@@ -63,8 +63,8 @@ final class ConnectionPoolTest extends DatabaseTestCase
     {
         $pool = $this->createPool();
 
-        $first = $this->runInCoroutine(static fn(): mixed => $pool->query('select 1')->scalar());
-        $second = $this->runInCoroutine(static fn(): mixed => $pool->query('select 2')->scalar());
+        $first = $this->runInCoroutine(static fn (): mixed => $pool->query('select 1')->scalar());
+        $second = $this->runInCoroutine(static fn (): mixed => $pool->query('select 2')->scalar());
 
         self::assertSame(1, $first);
         self::assertSame(1, $second);
@@ -82,7 +82,7 @@ final class ConnectionPoolTest extends DatabaseTestCase
     {
         $pool = $this->createPool();
 
-        $result = $this->runInCoroutine(static fn(): \Renesans\Database\Result => $pool->execute('insert into t values (?)', [1]));
+        $result = $this->runInCoroutine(static fn (): \Renesans\Database\Result => $pool->execute('insert into t values (?)', [1]));
 
         self::assertSame(1, $result->affectedRows());
         self::assertSame('id-1', $pool->lastInsertId());
@@ -180,8 +180,8 @@ final class ConnectionPoolTest extends DatabaseTestCase
             };
         };
 
-        $first = async(static fn(): mixed => $pool->query('select 1')->scalar());
-        $second = async(static fn(): mixed => $pool->query('select 2')->scalar());
+        $first = async(static fn (): mixed => $pool->query('select 1')->scalar());
+        $second = async(static fn (): mixed => $pool->query('select 2')->scalar());
         $maxWaiting = 0;
 
         $results = $this->awaitFutureWithProbe(
@@ -215,14 +215,14 @@ final class ConnectionPoolTest extends DatabaseTestCase
             };
         };
 
-        $first = async(static fn(): mixed => $pool->query('select 1')->scalar());
-        $second = async(static fn(): mixed => $pool->query('select 2')->scalar());
+        $first = async(static fn (): mixed => $pool->query('select 1')->scalar());
+        $second = async(static fn (): mixed => $pool->query('select 2')->scalar());
 
         try {
             $this->awaitFuture($second);
             self::fail('Expected PoolTimeoutException');
         } catch (PoolTimeoutException) {
-            self::assertTrue(true);
+            self::addToAssertionCount(1);
         }
 
         $value = $this->awaitFuture($first);
@@ -414,12 +414,12 @@ final class ConnectionPoolTest extends DatabaseTestCase
 
         $results = $this->runInCoroutine(static function () use ($pool): array {
             $futures = [
-                async(static fn(): mixed => $pool->transaction(static function (ConnectionPool $p): mixed {
+                async(static fn (): mixed => $pool->transaction(static function (ConnectionPool $p): mixed {
                     delay(0.02);
 
                     return $p->query('select 1')->scalar();
                 })),
-                async(static fn(): mixed => $pool->transaction(static function (ConnectionPool $p): mixed {
+                async(static fn (): mixed => $pool->transaction(static function (ConnectionPool $p): mixed {
                     delay(0.02);
 
                     return $p->query('select 2')->scalar();
@@ -448,7 +448,7 @@ final class ConnectionPoolTest extends DatabaseTestCase
     public function itClosesIdleConnectionsAndRejectsFurtherOperations(): void
     {
         $pool = $this->createPool();
-        $this->runInCoroutine(static fn(): mixed => $pool->query('select 1'));
+        $this->runInCoroutine(static fn (): mixed => $pool->query('select 1'));
 
         $connection = $this->driver->connections[0];
         $pool->close();
@@ -462,10 +462,10 @@ final class ConnectionPoolTest extends DatabaseTestCase
         );
 
         try {
-            $this->runInCoroutine(static fn(): mixed => $pool->query('select 2'));
+            $this->runInCoroutine(static fn (): mixed => $pool->query('select 2'));
             self::fail('Expected ConnectionException');
         } catch (ConnectionException) {
-            self::assertTrue(true);
+            self::addToAssertionCount(1);
         }
     }
 
@@ -479,7 +479,7 @@ final class ConnectionPoolTest extends DatabaseTestCase
             };
         };
 
-        $future = async(static fn(): mixed => $pool->query('select 1')->scalar());
+        $future = async(static fn (): mixed => $pool->query('select 1')->scalar());
         $deadline = hrtime(true) + 1_000_000_000;
 
         while ($pool->stats()['active'] === 0) {
@@ -506,10 +506,10 @@ final class ConnectionPoolTest extends DatabaseTestCase
     public function itReplacesClosedConnectionOnAcquire(): void
     {
         $pool = $this->createPool();
-        $this->runInCoroutine(static fn(): mixed => $pool->query('select 1'));
+        $this->runInCoroutine(static fn (): mixed => $pool->query('select 1'));
         $this->driver->connections[0]->close();
 
-        $value = $this->runInCoroutine(static fn(): mixed => $pool->query('select 2')->scalar());
+        $value = $this->runInCoroutine(static fn (): mixed => $pool->query('select 2')->scalar());
 
         self::assertSame(2, $value);
         self::assertSame(2, $this->driver->connectCalls);
@@ -525,7 +525,7 @@ final class ConnectionPoolTest extends DatabaseTestCase
         };
 
         try {
-            $this->runInCoroutine(static fn(): mixed => $pool->query('select 1'));
+            $this->runInCoroutine(static fn (): mixed => $pool->query('select 1'));
             self::fail('Expected ConnectionException');
         } catch (ConnectionException $error) {
             self::assertSame('connection lost', $error->getMessage());
@@ -538,7 +538,7 @@ final class ConnectionPoolTest extends DatabaseTestCase
         self::assertTrue($this->driver->connections[0]->isClosed());
 
         $this->driver->onConnection = null;
-        $second = $this->runInCoroutine(static fn(): mixed => $pool->query('select 2')->scalar());
+        $second = $this->runInCoroutine(static fn (): mixed => $pool->query('select 2')->scalar());
         self::assertSame(2, $second);
         self::assertSame(2, $this->driver->connectCalls);
     }
@@ -580,7 +580,7 @@ final class ConnectionPoolTest extends DatabaseTestCase
         $this->driver->connectError = new \RuntimeException('refused');
 
         try {
-            $this->runInCoroutine(static fn(): mixed => $pool->query('select 1'));
+            $this->runInCoroutine(static fn (): mixed => $pool->query('select 1'));
             self::fail('Expected ConnectionException');
         } catch (ConnectionException $error) {
             self::assertStringContainsString('refused', $error->getMessage());
@@ -605,8 +605,8 @@ final class ConnectionPoolTest extends DatabaseTestCase
             };
         };
 
-        $first = async(static fn(): mixed => $pool->query('select 1')->scalar());
-        $second = async(static fn(): mixed => $pool->query('select 2')->scalar());
+        $first = async(static fn (): mixed => $pool->query('select 1')->scalar());
+        $second = async(static fn (): mixed => $pool->query('select 2')->scalar());
 
         $deadline = hrtime(true) + 1_000_000_000;
 
@@ -624,7 +624,7 @@ final class ConnectionPoolTest extends DatabaseTestCase
             $this->awaitFuture($second);
             self::fail('Expected ConnectionException');
         } catch (ConnectionException) {
-            self::assertTrue(true);
+            self::addToAssertionCount(1);
         }
 
         $this->awaitFuture($first);

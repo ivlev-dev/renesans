@@ -79,6 +79,9 @@ final class CacheServiceProviderTest extends TestCase
         return 'renesans:cache:provider:' . bin2hex(random_bytes(8)) . ':';
     }
 
+    /**
+     * @return array<string, mixed>
+     */
     private static function redisConnectionConfig(): array
     {
         return [

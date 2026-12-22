@@ -130,6 +130,9 @@ abstract class RedisTwoFactorTestCase extends TestCase
         return $client;
     }
 
+    /**
+     * @param Future<mixed> $future
+     */
     protected function awaitFuture(Future $future, float $timeout = 5.0): mixed
     {
         $deadline = hrtime(true) + (int) ($timeout * 1_000_000_000);

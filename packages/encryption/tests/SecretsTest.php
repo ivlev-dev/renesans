@@ -132,8 +132,10 @@ final class SecretsTest extends TestCase
             }
         };
         $cached = new CachedSecrets($inner);
-        self::assertSame('value', $cached->get('x'));
-        self::assertSame('value', $cached->get('x'));
+        $firstCached = $cached->get('x');
+        self::assertSame('value', $firstCached);
+        $secondCached = $cached->get('x');
+        self::assertSame($firstCached, $secondCached);
         self::assertTrue($cached->has('x'));
         self::assertSame(1, $calls);
         self::assertFalse($cached->has('y'));
@@ -185,7 +187,7 @@ final class SecretsTest extends TestCase
                 (new JsonFileSecrets($path))->get('a');
                 self::fail('Expected failure for ' . $name);
             } catch (SecretsException) {
-                self::assertTrue(true);
+                self::addToAssertionCount(1);
             }
         }
 

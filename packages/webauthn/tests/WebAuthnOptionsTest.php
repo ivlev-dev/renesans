@@ -124,7 +124,7 @@ final class WebAuthnOptionsTest extends TestCase
                 $call();
                 self::fail('Invalid options input was accepted.');
             } catch (InvalidArgumentException) {
-                self::assertTrue(true);
+                self::addToAssertionCount(1);
             }
         }
     }
@@ -141,7 +141,7 @@ final class WebAuthnOptionsTest extends TestCase
                 $call();
                 self::fail('Invalid enum value was accepted.');
             } catch (InvalidArgumentException) {
-                self::assertTrue(true);
+                self::addToAssertionCount(1);
             }
         }
     }

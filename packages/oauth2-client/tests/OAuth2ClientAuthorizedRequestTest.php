@@ -86,8 +86,10 @@ final class OAuth2ClientAuthorizedRequestTest extends OAuth2ClientTestCase
         self::assertSame('https://api.example.com/data', (string) $apiRequest->getUri());
         self::assertSame('Bearer fresh-access', $apiRequest->getHeaderLine('Authorization'));
 
-        self::assertSame('fresh-access', $store->get()?->accessToken);
-        self::assertSame('fresh-refresh', $store->get()?->refreshToken);
+        $stored = $store->get();
+        self::assertNotNull($stored);
+        self::assertSame('fresh-access', $stored->accessToken);
+        self::assertSame('fresh-refresh', $stored->refreshToken);
     }
 
     public function testTokenWithinLeewayIsRefreshed(): void

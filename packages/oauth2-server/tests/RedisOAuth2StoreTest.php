@@ -144,7 +144,7 @@ final class RedisOAuth2StoreTest extends RedisTestCase
             createdAt: 1000,
         );
 
-        $result = $this->runInCoroutine(function () use ($store, $client, $code, $clock, &$now): array {
+        $result = $this->runInCoroutine(function () use ($store, $client, $code, &$now): array {
             $missing = $store->find('missing');
             $emptyFind = $store->find('');
             $emptyConsume = $store->consume('');

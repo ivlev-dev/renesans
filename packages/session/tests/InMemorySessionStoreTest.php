@@ -63,10 +63,12 @@ final class InMemorySessionStoreTest extends TestCase
 
         $now = 1059;
         self::assertTrue($store->touch('id', 60, 1100));
-        self::assertSame(['user' => 1, 'lastActivityAt' => 1100], $store->read('id'));
+        $firstRead = $store->read('id');
+        self::assertSame(['user' => 1, 'lastActivityAt' => 1100], $firstRead);
 
         $now = 1118;
-        self::assertSame(['user' => 1, 'lastActivityAt' => 1100], $store->read('id'));
+        $secondRead = $store->read('id');
+        self::assertSame($firstRead, $secondRead);
 
         $now = 1119;
         self::assertNull($store->read('id'));

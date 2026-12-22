@@ -152,7 +152,7 @@ final class ContentSecurityPolicyTest extends TestCase
                 (new ContentSecurityPolicy())->directive($name, "'self'");
                 self::fail('Expected exception for directive ' . $name);
             } catch (InvalidSecurityHeaderException) {
-                self::assertTrue(true);
+                self::addToAssertionCount(1);
             }
         }
     }
@@ -176,7 +176,7 @@ final class ContentSecurityPolicyTest extends TestCase
                 (new ContentSecurityPolicy())->directive('script-src', [$value]);
                 self::fail('Expected exception for value ' . $value);
             } catch (InvalidSecurityHeaderException) {
-                self::assertTrue(true);
+                self::addToAssertionCount(1);
             }
         }
     }
@@ -195,7 +195,7 @@ final class ContentSecurityPolicyTest extends TestCase
                 ContentSecurityPolicy::fromString($header);
                 self::fail('Expected exception for header ' . $header);
             } catch (InvalidSecurityHeaderException) {
-                self::assertTrue(true);
+                self::addToAssertionCount(1);
             }
         }
 
@@ -221,7 +221,7 @@ final class ContentSecurityPolicyTest extends TestCase
         $first = ContentSecurityPolicy::fromString($header);
         $nonce = $first->addNonce('script-src');
 
-        self::assertNotNull($nonce);
+        self::assertNotSame('', $nonce);
         self::assertStringContainsString('nonce-', $first->toString());
 
         $second = ContentSecurityPolicy::fromString($header);
@@ -242,7 +242,6 @@ final class ContentSecurityPolicyTest extends TestCase
             null,
             ContentSecurityPolicy::class,
         );
-        self::assertIsCallable($cacheSize);
 
         $longHeader = "default-src 'self'; img-src " . str_repeat('a', 9000);
         $beforeLong = $cacheSize();
@@ -261,9 +260,7 @@ final class ContentSecurityPolicyTest extends TestCase
             null,
             ContentSecurityPolicy::class,
         );
-        self::assertIsCallable($stats);
         $result = $stats();
-        self::assertIsArray($result);
         self::assertLessThanOrEqual(4096, $result[0]);
         self::assertLessThanOrEqual(524288, $result[1]);
         self::assertGreaterThan(0, $result[0]);

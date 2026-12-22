@@ -43,7 +43,7 @@ final class OrmServiceProviderTest extends TestCase
         $provider = new OrmServiceProvider();
         $app->register($provider)->boot();
 
-        $this->runCoroutine(function () use ($app, $path): void {
+        $this->runCoroutine(function () use ($app): void {
             $pool = $app->get('database.default');
             self::assertInstanceOf(ConnectionPool::class, $pool);
             self::assertSame($pool, $app->get('sqlite'));

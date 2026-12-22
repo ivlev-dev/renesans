@@ -118,7 +118,7 @@ final class RespCodecTest extends RedisTestCase
             $decoder->append($byte);
 
             try {
-                while (true) {
+                for (;;) {
                     $values[] = $decoder->read();
                 }
             } catch (IncompleteFrameException) {

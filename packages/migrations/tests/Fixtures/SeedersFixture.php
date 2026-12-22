@@ -113,6 +113,7 @@ class MissingDependencySeeder extends Seeder
 {
     public function dependencies(): array
     {
+        /** @phpstan-ignore return.type (fixture intentionally returns a non-existent seeder class) */
         return ['No\\Such\\Seeder'];
     }
 

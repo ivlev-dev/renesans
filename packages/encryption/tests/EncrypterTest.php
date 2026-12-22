@@ -79,7 +79,7 @@ final class EncrypterTest extends TestCase
                 $encrypter->decrypt($value, 'ctx');
                 self::fail('Tampered payload must not decrypt');
             } catch (DecryptionException) {
-                self::assertTrue(true);
+                self::addToAssertionCount(1);
             }
         }
     }
@@ -122,7 +122,7 @@ final class EncrypterTest extends TestCase
                 EncryptedPayload::fromString($payload);
                 self::fail('Invalid payload must fail: ' . $payload);
             } catch (DecryptionException) {
-                self::assertTrue(true);
+                self::addToAssertionCount(1);
             }
         }
     }
@@ -175,7 +175,7 @@ final class EncrypterTest extends TestCase
                 }
                 self::fail('Invalid key must fail');
             } catch (InvalidKeyException) {
-                self::assertTrue(true);
+                self::addToAssertionCount(1);
             }
         }
 
@@ -217,7 +217,7 @@ final class EncrypterTest extends TestCase
                 EncryptedPayload::fromString($payload);
                 self::fail('Invalid payload must fail: ' . $payload);
             } catch (DecryptionException) {
-                self::assertTrue(true);
+                self::addToAssertionCount(1);
             }
         }
     }

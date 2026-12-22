@@ -42,7 +42,7 @@ final class EntityManagerRelationsTest extends TestCase
             $em->clear();
             $counting->reset();
             $loaded = $em->find(Post::class, $postId);
-            self::assertNotNull($loaded);
+            self::assertInstanceOf(Post::class, $loaded);
             self::assertSame(1, $counting->queryCount);
 
             $author = $loaded->getAuthor();
@@ -89,7 +89,7 @@ final class EntityManagerRelationsTest extends TestCase
 
             $counting->reset();
             $loaded = $em->find(User::class, $userId);
-            self::assertNotNull($loaded);
+            self::assertInstanceOf(User::class, $loaded);
             self::assertSame(1, $counting->queryCount);
 
             $posts = $loaded->getPosts();
@@ -104,11 +104,12 @@ final class EntityManagerRelationsTest extends TestCase
             self::assertSame(2, $posts->count());
             self::assertSame(2, $counting->queryCount);
             self::assertFalse($posts->isEmpty());
-            self::assertInstanceOf(Post::class, $posts->first());
-            self::assertSame($loaded, $posts->first()?->getAuthor());
+            $firstPost = $posts->first();
+            self::assertInstanceOf(Post::class, $firstPost);
+            self::assertSame($loaded, $firstPost->getAuthor());
             self::assertTrue($posts->contains($posts->first()));
-            self::assertSame(['First', 'Second'], $posts->map(static fn(Post $post): string => $post->getTitle()));
-            self::assertSame(['Second'], $posts->filter(static fn(Post $post): bool => $post->getTitle() === 'Second')->map(static fn(Post $post): string => $post->getTitle()));
+            self::assertSame(['First', 'Second'], $posts->map(static fn (Post $post): string => $post->getTitle()));
+            self::assertSame(['Second'], $posts->filter(static fn (Post $post): bool => $post->getTitle() === 'Second')->map(static fn (Post $post): string => $post->getTitle()));
             self::assertCount(2, $posts->toArray());
             self::assertCount(2, iterator_to_array($posts));
             self::assertTrue(isset($posts[0]));
@@ -124,9 +125,9 @@ final class EntityManagerRelationsTest extends TestCase
 
             $em->clear();
             $reloaded = $em->find(User::class, $userId);
-            self::assertNotNull($reloaded);
+            self::assertInstanceOf(User::class, $reloaded);
             self::assertSame(3, $reloaded->getPosts()->count());
-            self::assertSame(['First', 'Second', 'Third'], $reloaded->getPosts()->map(static fn(Post $post): string => $post->getTitle()));
+            self::assertSame(['First', 'Second', 'Third'], $reloaded->getPosts()->map(static fn (Post $post): string => $post->getTitle()));
 
             $removedPost = $reloaded->getPosts()->first();
             self::assertNotNull($removedPost);
@@ -154,14 +155,16 @@ final class EntityManagerRelationsTest extends TestCase
 
             $counting->reset();
             $loaded = $em->find(EagerPost::class, $postId);
-            self::assertNotNull($loaded);
+            self::assertInstanceOf(EagerPost::class, $loaded);
             $comments = $loaded->getComments();
             self::assertInstanceOf(PersistentCollection::class, $comments);
             self::assertTrue($comments->isInitialized());
             self::assertSame(1, $comments->count());
-            self::assertSame('One', $comments->first()?->getBody());
+            $firstComment = $comments->first();
+            self::assertInstanceOf(EagerComment::class, $firstComment);
+            self::assertSame('One', $firstComment->getBody());
             self::assertSame(2, $counting->queryCount);
-            self::assertSame($loaded, $comments->first()?->getPost());
+            self::assertSame($loaded, $firstComment->getPost());
         });
     }
 
@@ -189,7 +192,7 @@ final class EntityManagerRelationsTest extends TestCase
             $commentId = $comment->getId();
             $em->clear();
             $loaded = $em->find(Post::class, $postId);
-            self::assertNotNull($loaded);
+            self::assertInstanceOf(Post::class, $loaded);
             self::assertSame(1, $loaded->getComments()->count());
             $orphan = $loaded->getComments()->first();
             self::assertNotNull($orphan);
@@ -223,7 +226,7 @@ final class EntityManagerRelationsTest extends TestCase
             $em->clear();
 
             $loadedUser = $em->find(User::class, $userId);
-            self::assertNotNull($loadedUser);
+            self::assertInstanceOf(User::class, $loadedUser);
             $loadedProfile = $loadedUser->getProfile();
             self::assertInstanceOf(Profile::class, $loadedProfile);
             self::assertSame('Original bio', $loadedProfile->getBio());
@@ -231,7 +234,7 @@ final class EntityManagerRelationsTest extends TestCase
 
             $em->clear();
             $loadedProfile = $em->find(Profile::class, $profileId);
-            self::assertNotNull($loadedProfile);
+            self::assertInstanceOf(Profile::class, $loadedProfile);
             $loadedUser = $loadedProfile->getUser();
             self::assertInstanceOf(User::class, $loadedUser);
             self::assertSame($userId, $loadedUser->getId());
@@ -267,16 +270,16 @@ final class EntityManagerRelationsTest extends TestCase
 
             $em->clear();
             $loaded = $em->find(Post::class, $postId);
-            self::assertNotNull($loaded);
+            self::assertInstanceOf(Post::class, $loaded);
             $tags = $loaded->getTags();
             self::assertInstanceOf(PersistentCollection::class, $tags);
             self::assertFalse($tags->isInitialized());
             self::assertSame(2, $tags->count());
-            $labels = $tags->map(static fn(Tag $tag): string => $tag->getLabel());
+            $labels = $tags->map(static fn (Tag $tag): string => $tag->getLabel());
             sort($labels);
             self::assertSame(['orm', 'php'], $labels);
 
-            $toRemove = $tags->filter(static fn(Tag $tag): bool => $tag->getLabel() === 'php')->first();
+            $toRemove = $tags->filter(static fn (Tag $tag): bool => $tag->getLabel() === 'php')->first();
             self::assertInstanceOf(Tag::class, $toRemove);
             $tags->remove($toRemove);
             $em->flush();
@@ -284,12 +287,12 @@ final class EntityManagerRelationsTest extends TestCase
 
             $em->clear();
             $tag = $em->find(Tag::class, $ormId);
-            self::assertNotNull($tag);
+            self::assertInstanceOf(Tag::class, $tag);
             self::assertSame(1, $tag->getPosts()->count());
             self::assertSame($postId, $tag->getPosts()->first()?->getId());
 
             $tagPhp = $em->find(Tag::class, $phpId);
-            self::assertNotNull($tagPhp);
+            self::assertInstanceOf(Tag::class, $tagPhp);
             self::assertSame(0, $tagPhp->getPosts()->count());
         });
     }
@@ -311,7 +314,7 @@ final class EntityManagerRelationsTest extends TestCase
 
             $em->clear();
             $loadedUser = $em->find(User::class, $user->getId());
-            self::assertNotNull($loadedUser);
+            self::assertInstanceOf(User::class, $loadedUser);
             self::assertSame(1, $loadedUser->getTags()->count());
             $em->remove($loadedUser);
             $em->flush();
@@ -365,7 +368,7 @@ final class EntityManagerRelationsTest extends TestCase
             $em->clear();
 
             $loaded = $em->find(Post::class, $postId);
-            self::assertNotNull($loaded);
+            self::assertInstanceOf(Post::class, $loaded);
             $author = $loaded->getAuthor();
             self::assertInstanceOf(User::class, $author);
             $thrown = false;

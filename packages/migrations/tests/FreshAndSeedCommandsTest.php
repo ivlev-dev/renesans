@@ -301,6 +301,7 @@ final class FreshAndSeedCommandsTest extends TestCase
     }
 
     /**
+     * @param list<string> $argv
      * @param array<string, mixed> $config
      * @param array<string, mixed> $values
      * @return array{0: int, 1: string, 2: string}

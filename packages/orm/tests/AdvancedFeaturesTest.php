@@ -22,6 +22,7 @@ class AdvItem implements SoftDeletableInterface
     use SoftDeletableTrait;
 
     #[Column(type: 'int', primary: true, generated: true)]
+    /** @phpstan-ignore property.unusedType (ORM hydrates generated ids via reflection) */
     private ?int $id = null;
 
     #[Column(type: 'string', length: 100)]
@@ -35,6 +36,7 @@ class AdvItem implements SoftDeletableInterface
 
     #[Column(type: 'datetime', nullable: true)]
     #[SoftDelete]
+    /** @phpstan-ignore property.unusedType (soft-delete timestamp is hydrated via reflection) */
     private ?DateTimeImmutable $deletedAt = null;
 
     public function __construct(string $name = '', int $score = 0, bool $active = true)
@@ -82,6 +84,9 @@ class AdvItem implements SoftDeletableInterface
 
 final class AdvItemRepository extends ServiceEntityRepository
 {
+    /**
+     * @return list<object>
+     */
     public function highScores(int $min): array
     {
         return $this->findBy(['score' => ['>=' => $min]], ['score' => 'DESC']);
@@ -106,6 +111,8 @@ final class AdvancedFeaturesTest extends TestCase
                 'score' => ['>=' => 20, '<=' => 80],
             ], ['score' => 'DESC']);
             self::assertCount(8, $matched);
+            self::assertInstanceOf(AdvItem::class, $matched[0]);
+            self::assertInstanceOf(AdvItem::class, $matched[7]);
             self::assertSame(80, $matched[0]->getScore());
             self::assertSame(24, $matched[7]->getScore());
 
@@ -116,7 +123,11 @@ final class AdvancedFeaturesTest extends TestCase
                 ],
             ], ['score' => 'ASC']);
             self::assertSame(['item-1', 'item-24', 'item-25'], array_map(
-                static fn (AdvItem $item): string => $item->getName(),
+                static function (object $item): string {
+                    self::assertInstanceOf(AdvItem::class, $item);
+
+                    return $item->getName();
+                },
                 $grouped,
             ));
 
@@ -142,7 +153,11 @@ final class AdvancedFeaturesTest extends TestCase
             $repo = $em->getRepository(AdvItem::class);
             self::assertInstanceOf(AdvItemRepository::class, $repo);
             self::assertSame(['item-25', 'item-24'], array_map(
-                static fn (AdvItem $item): string => $item->getName(),
+                static function (object $item): string {
+                    self::assertInstanceOf(AdvItem::class, $item);
+
+                    return $item->getName();
+                },
                 $repo->highScores(96),
             ));
             self::assertSame(12, $repo->count(['active' => true]));
@@ -202,6 +217,7 @@ final class AdvancedFeaturesTest extends TestCase
 
             $deletedItem = $em->findBy(AdvItem::class, ['name' => 'soft'], null, null, null, ['withDeleted' => true]);
             self::assertCount(1, $deletedItem);
+            self::assertInstanceOf(AdvItem::class, $deletedItem[0]);
             self::assertTrue($deletedItem[0]->isDeleted());
             $em->restore($deletedItem[0]);
             $em->flush();

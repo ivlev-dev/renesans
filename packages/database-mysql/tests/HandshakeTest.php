@@ -82,9 +82,12 @@ final class HandshakeTest extends TestCase
             $response['capabilities'] & Protocol::CLIENT_CONNECT_WITH_DB,
         );
 
-        $capabilitiesValue = unpack('V', substr($payload, 0, 4))[1];
-        self::assertSame($response['capabilities'], $capabilitiesValue);
-        self::assertSame(0x01000000, unpack('V', substr($payload, 4, 4))[1]);
+        $capabilitiesValue = unpack('Vvalue', substr($payload, 0, 4));
+        self::assertIsArray($capabilitiesValue);
+        self::assertSame($response['capabilities'], $capabilitiesValue['value']);
+        $flags = unpack('Vvalue', substr($payload, 4, 4));
+        self::assertIsArray($flags);
+        self::assertSame(0x01000000, $flags['value']);
         self::assertSame(Protocol::CHARSET_UTF8MB4, ord($payload[8]));
         self::assertSame(str_repeat("\x00", 23), substr($payload, 9, 23));
 
@@ -121,9 +124,13 @@ final class HandshakeTest extends TestCase
         $payload = $sslRequest['payload'];
 
         self::assertSame(32, \strlen($payload));
-        self::assertSame($sslRequest['capabilities'], \unpack('V', \substr($payload, 0, 4))[1]);
+        $capabilitiesValue = \unpack('Vvalue', \substr($payload, 0, 4));
+        self::assertIsArray($capabilitiesValue);
+        self::assertSame($sslRequest['capabilities'], $capabilitiesValue['value']);
         self::assertNotSame(0, $sslRequest['capabilities'] & Protocol::CLIENT_SSL);
-        self::assertSame(0x01000000, \unpack('V', \substr($payload, 4, 4))[1]);
+        $flags = \unpack('Vvalue', \substr($payload, 4, 4));
+        self::assertIsArray($flags);
+        self::assertSame(0x01000000, $flags['value']);
         self::assertSame(45, \ord($payload[8]));
         self::assertSame(\str_repeat("\x00", 23), \substr($payload, 9, 23));
 

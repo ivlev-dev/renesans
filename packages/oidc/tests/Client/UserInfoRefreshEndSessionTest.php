@@ -26,6 +26,10 @@ use Renesans\Oidc\Tests\Support\OidcTestCase;
 
 final class UserInfoRefreshEndSessionTest extends OidcTestCase
 {
+    /**
+     * @param array<string, mixed> $optionOverrides
+     * @param array<string, mixed>|null $metadataOverrides
+     */
     private function clientWithRoutes(FakeHttpClient $http, array $optionOverrides = [], ?array $metadataOverrides = null): OidcClient
     {
         $metadata = $this->providerMetadata($metadataOverrides ?? []);
@@ -413,14 +417,13 @@ final class UserInfoRefreshEndSessionTest extends OidcTestCase
         self::assertSame(1, $http->requestCount());
 
         $client->getDiscovery();
-        self::assertSame(1, $http->requestCount());
+        self::assertCount(1, $http->requests());
 
         $refreshed = $client->refreshDiscovery();
         self::assertSame(['openid', 'profile'], $refreshed->scopesSupported);
         self::assertSame(2, $http->requestCount());
         self::assertSame($this->oidcOptions()->issuer, $client->getOptions()->issuer);
         self::assertNull($client->oauth2Client());
-        self::assertNotNull($client->getStateStore());
         $client->clearJwksCache();
         self::assertInstanceOf(\Renesans\Oidc\Client\InMemoryOidcAuthorizationStateStore::class, $client->getStateStore());
     }
@@ -502,6 +505,6 @@ final class UserInfoRefreshEndSessionTest extends OidcTestCase
             }
         }
 
-        self::assertTrue(true);
+        self::addToAssertionCount(1);
     }
 }

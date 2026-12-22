@@ -55,7 +55,6 @@ final class EventManagerTest extends TestCase
         $this->runCoroutine(function (): void {
             $events = new EventManager();
             $log = [];
-            $emRef = null;
 
             foreach ([
                 EventManager::PRE_FLUSH,
@@ -69,13 +68,12 @@ final class EventManagerTest extends TestCase
                 EventManager::POST_LOAD,
                 EventManager::ON_CLEAR,
             ] as $event) {
-                $events->addEventListener($event, static function (object $entity) use (&$log, $event, &$emRef): void {
+                $events->addEventListener($event, static function (object $entity) use (&$log, $event): void {
                     $log[] = $event;
                 });
             }
 
             $em = $this->createManager([User::class, Profile::class], null, $events);
-            $emRef = $em;
 
             $user = new User('Alice', 30);
             $em->persist($user);
@@ -94,7 +92,7 @@ final class EventManagerTest extends TestCase
 
             $log = [];
             $loaded = $em->find(User::class, $user->getId());
-            self::assertNotNull($loaded);
+            self::assertInstanceOf(User::class, $loaded);
             self::assertSame([EventManager::POST_LOAD], $log);
 
             $log = [];

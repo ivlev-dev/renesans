@@ -114,7 +114,7 @@ final class ForwardedHeaderTest extends TestCase
                 ForwardedHeader::parse($header);
                 self::fail('Expected exception for ' . $header);
             } catch (ForwardedHeaderException) {
-                self::assertTrue(true);
+                self::addToAssertionCount(1);
             }
         }
     }
@@ -142,7 +142,7 @@ final class ForwardedHeaderTest extends TestCase
                 new ForwardedElement(...$args);
                 self::fail('Expected exception');
             } catch (ForwardedHeaderException) {
-                self::assertTrue(true);
+                self::addToAssertionCount(1);
             }
         }
     }

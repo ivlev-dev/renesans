@@ -6,6 +6,7 @@ namespace Renesans\Auth\Rbac\Tests;
 
 use InvalidArgumentException;
 use PHPUnit\Framework\Attributes\Test;
+use ReflectionMethod;
 use Renesans\Auth\Audit\AuditAction;
 use Renesans\Auth\Audit\AuditOutcome;
 use Renesans\Auth\Audit\InMemoryAuditLog;
@@ -84,33 +85,33 @@ final class RbacDatabaseRegistryTest extends RbacDatabaseTestCase
             $editor = $registry->getRole('editor');
             self::assertSame('editor', $editor['name'] ?? null);
             self::assertNull($editor['description'] ?? null);
-            self::assertSame(['user'], $editor['parents'] ?? null);
-            self::assertSame(['posts.update', 'reports.*'], $editor['permissions'] ?? null);
-            self::assertSame(1001, $editor['created_at'] ?? null);
-            self::assertSame(1001, $editor['updated_at'] ?? null);
+            self::assertSame(['user'], $editor['parents']);
+            self::assertSame(['posts.update', 'reports.*'], $editor['permissions']);
+            self::assertSame(1001, $editor['created_at']);
+            self::assertSame(1001, $editor['updated_at']);
 
             $admin = $registry->getRole('admin');
             self::assertSame('Admin', $admin['description'] ?? null);
-            self::assertSame(['editor'], $admin['parents'] ?? null);
-            self::assertSame(['users.manage'], $admin['permissions'] ?? null);
-            self::assertSame(1002, $admin['created_at'] ?? null);
-            self::assertSame(1003, $admin['updated_at'] ?? null);
+            self::assertSame(['editor'], $admin['parents']);
+            self::assertSame(['users.manage'], $admin['permissions']);
+            self::assertSame(1002, $admin['created_at']);
+            self::assertSame(1003, $admin['updated_at']);
 
             $permission = $registry->getPermission('users.manage');
             self::assertSame('users.manage', $permission['name'] ?? null);
             self::assertSame('Manage users', $permission['description'] ?? null);
-            self::assertSame([], $permission['implies'] ?? null);
-            self::assertSame(['admin'], $permission['roles'] ?? null);
-            self::assertSame(1002, $permission['created_at'] ?? null);
+            self::assertSame([], $permission['implies']);
+            self::assertSame(['admin'], $permission['roles']);
+            self::assertSame(1002, $permission['created_at']);
 
             $now = 1010;
             $registry->updateRole('editor', 'Updated editor', ['user'], ['posts.update']);
             $editor = $registry->getRole('editor');
             self::assertSame('Updated editor', $editor['description'] ?? null);
-            self::assertSame(['user'], $editor['parents'] ?? null);
-            self::assertSame(['posts.update'], $editor['permissions'] ?? null);
-            self::assertSame(1001, $editor['created_at'] ?? null);
-            self::assertSame(1010, $editor['updated_at'] ?? null);
+            self::assertSame(['user'], $editor['parents']);
+            self::assertSame(['posts.update'], $editor['permissions']);
+            self::assertSame(1001, $editor['created_at']);
+            self::assertSame(1010, $editor['updated_at']);
 
             $now = 1011;
             $registry->setRoleParents('admin', ['editor', 'user']);
@@ -157,8 +158,9 @@ final class RbacDatabaseRegistryTest extends RbacDatabaseTestCase
             $registry->setPermissionImplications('super.manage', ['posts.update']);
             self::assertSame(['posts.update'], $registry->implicationsOf('super.manage'));
             $super = $registry->getPermission('super.manage');
-            self::assertSame(['posts.update'], $super['implies'] ?? null);
-            self::assertSame([], $super['roles'] ?? null);
+            self::assertNotNull($super);
+            self::assertSame(['posts.update'], $super['implies']);
+            self::assertSame([], $super['roles']);
 
             $registry->assignRole('u-1', 'admin');
             $registry->assignRole('u-1', 'editor');
@@ -333,8 +335,8 @@ final class RbacDatabaseRegistryTest extends RbacDatabaseTestCase
                 static fn () => $registry->addRole('   '),
                 static fn () => $registry->addRole("bad\0role"),
                 static fn () => $registry->addRole(str_repeat('a', 192)),
-                static fn () => $registry->addRole('d', ['x' => 'y']),
-                static fn () => $registry->addRole('d', [123]),
+                static fn () => (new ReflectionMethod($registry, 'addRole'))->invoke($registry, 'd', ['x' => 'y']),
+                static fn () => (new ReflectionMethod($registry, 'addRole'))->invoke($registry, 'd', [123]),
                 static fn () => $registry->createRole('r', "bad\0description"),
                 static fn () => $registry->updateRole('a', "bad\0description"),
                 static fn () => $registry->setRoleParents('a', ['c']),

@@ -266,7 +266,7 @@ final class ProviderOptionsAndHandlersTest extends OidcTestCase
         self::assertSame(['S256', 'plain'], $json['code_challenge_methods_supported']);
         self::assertContains('sub', $json['claims_supported']);
         self::assertSame($json, $handler->metadata());
-        self::assertSame($json, $options instanceof OidcProviderOptions ? (new OidcProvider($options))->metadata() : []);
+        self::assertSame($json, (new OidcProvider($options))->metadata());
 
         $metadata = ProviderMetadata::fromArray($json, 'https://op.example.com');
         self::assertSame('https://op.example.com', $metadata->issuer);

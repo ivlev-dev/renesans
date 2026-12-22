@@ -37,7 +37,8 @@ final class OAuth2ClientAdvancedFlowsTest extends OAuth2ClientTestCase
 
     private function ecKey(): EcKey
     {
-        if (self::$ecPem === null) {
+        $pem = self::$ecPem;
+        if ($pem === null) {
             $resource = openssl_pkey_new([
                 'private_key_type' => OPENSSL_KEYTYPE_EC,
                 'curve_name' => 'prime256v1',
@@ -48,12 +49,13 @@ final class OAuth2ClientAdvancedFlowsTest extends OAuth2ClientTestCase
             self::$ecPem = $pem;
         }
 
-        return new EcKey(self::$ecPem);
+        return new EcKey($pem);
     }
 
     private function rsaKey(): RsaKey
     {
-        if (self::$rsaPem === null) {
+        $pem = self::$rsaPem;
+        if ($pem === null) {
             $resource = openssl_pkey_new([
                 'private_key_bits' => 2048,
                 'private_key_type' => OPENSSL_KEYTYPE_RSA,
@@ -64,9 +66,12 @@ final class OAuth2ClientAdvancedFlowsTest extends OAuth2ClientTestCase
             self::$rsaPem = $pem;
         }
 
-        return new RsaKey(self::$rsaPem, 'rsa-1', Algorithm::RS256);
+        return new RsaKey($pem, 'rsa-1', Algorithm::RS256);
     }
 
+    /**
+     * @param array<string, mixed> $overrides
+     */
     private function advancedOptions(array $overrides = []): OAuth2ClientOptions
     {
         $defaults = [

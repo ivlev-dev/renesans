@@ -36,14 +36,18 @@ final class QueryAndReferenceIntegrationTest extends MongoIntegrationTestCase
             $this->manager->clear();
 
             $bob = $this->manager->findOneBy(User::class, ['name' => 'Bob']);
-            self::assertNotNull($bob);
+            self::assertInstanceOf(User::class, $bob);
             self::assertSame('Bob', $bob->name);
 
             self::assertNull($this->manager->findOneBy(User::class, ['name' => 'Missing']));
 
             $older = $this->manager->findBy(User::class, ['age' => ['$gt' => 22]], sort: ['age' => -1]);
             self::assertSame(['Dave', 'Carol', 'Bob'], array_map(
-                static fn(User $user): string => $user->name,
+                static function (object $user): string {
+                    self::assertInstanceOf(User::class, $user);
+
+                    return $user->name;
+                },
                 $older,
             ));
 
@@ -55,7 +59,11 @@ final class QueryAndReferenceIntegrationTest extends MongoIntegrationTestCase
                 sort: ['age' => -1],
             );
             self::assertSame(['Carol', 'Bob'], array_map(
-                static fn(User $user): string => $user->name,
+                static function (object $user): string {
+                    self::assertInstanceOf(User::class, $user);
+
+                    return $user->name;
+                },
                 $page,
             ));
 
@@ -65,7 +73,11 @@ final class QueryAndReferenceIntegrationTest extends MongoIntegrationTestCase
                 sort: ['name' => 1],
             );
             self::assertSame(['Bob', 'Carol'], array_map(
-                static fn(User $user): string => $user->name,
+                static function (object $user): string {
+                    self::assertInstanceOf(User::class, $user);
+
+                    return $user->name;
+                },
                 $range,
             ));
 
@@ -75,7 +87,11 @@ final class QueryAndReferenceIntegrationTest extends MongoIntegrationTestCase
                 sort: ['age' => 1],
             );
             self::assertSame(['Alice', 'Dave'], array_map(
-                static fn(User $user): string => $user->name,
+                static function (object $user): string {
+                    self::assertInstanceOf(User::class, $user);
+
+                    return $user->name;
+                },
                 $or,
             ));
 
@@ -86,11 +102,19 @@ final class QueryAndReferenceIntegrationTest extends MongoIntegrationTestCase
             self::assertCount(4, $repository->findAll());
             self::assertSame($bob, $repository->find($bob->id));
             self::assertSame(['Alice', 'Bob', 'Carol', 'Dave'], array_map(
-                static fn(User $user): string => $user->name,
+                static function (object $user): string {
+                    self::assertInstanceOf(User::class, $user);
+
+                    return $user->name;
+                },
                 $repository->findBy([], sort: ['name' => 1]),
             ));
             self::assertSame(['Alice'], array_map(
-                static fn(User $user): string => $user->name,
+                static function (object $user): string {
+                    self::assertInstanceOf(User::class, $user);
+
+                    return $user->name;
+                },
                 $repository->findBy(['age' => 20]),
             ));
 
@@ -143,7 +167,7 @@ final class QueryAndReferenceIntegrationTest extends MongoIntegrationTestCase
             $this->manager->clear();
 
             $loaded = $this->manager->find(User::class, $user->id);
-            self::assertNotNull($loaded);
+            self::assertInstanceOf(User::class, $loaded);
             self::assertInstanceOf(Profile::class, $loaded->profile);
             self::assertSame($profile->id, $loaded->profile->id);
             self::assertSame('Engineer', $loaded->profile->bio);
@@ -181,7 +205,7 @@ final class QueryAndReferenceIntegrationTest extends MongoIntegrationTestCase
             ]);
 
             $ghost = $this->manager->find(User::class, 'ghost-1');
-            self::assertNotNull($ghost);
+            self::assertInstanceOf(User::class, $ghost);
             self::assertSame('Ghost', $ghost->name);
             self::assertNull($ghost->profile);
             self::assertSame([], $ghost->posts);
@@ -207,7 +231,7 @@ final class QueryAndReferenceIntegrationTest extends MongoIntegrationTestCase
             $this->manager->clear();
 
             $loaded = $this->manager->find(EmbeddedDoc::class, $id);
-            self::assertNotNull($loaded);
+            self::assertInstanceOf(EmbeddedDoc::class, $loaded);
             self::assertSame($document->data, $loaded->data);
             self::assertSame($document->metadata, $loaded->metadata);
             self::assertInstanceOf(DateTimeImmutable::class, $loaded->seenAt);
@@ -233,7 +257,7 @@ final class QueryAndReferenceIntegrationTest extends MongoIntegrationTestCase
             $this->manager->clear();
 
             $loaded = $this->manager->find(ChildDocument::class, $id);
-            self::assertNotNull($loaded);
+            self::assertInstanceOf(ChildDocument::class, $loaded);
             self::assertSame($id, $loaded->getId());
             self::assertSame('base value', $loaded->getBaseField());
             self::assertSame('child value', $loaded->childField);

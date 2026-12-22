@@ -29,8 +29,6 @@ final class AuthManagerTest extends TestCase
 {
     use AuthTestSupport;
 
-    private int $now = 1000;
-
     private InMemoryUserProvider $provider;
 
     private SessionGuard $sessionGuard;

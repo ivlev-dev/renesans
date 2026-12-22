@@ -68,9 +68,10 @@ final class XmlOrmServiceProviderTest extends TestCase
         $this->runCoroutine(function () use ($app): void {
             $metadataFactory = $app->get(MetadataFactory::class);
             self::assertInstanceOf(MetadataFactory::class, $metadataFactory);
-            self::assertInstanceOf(XmlMappingLoader::class, $metadataFactory->getXmlLoader());
-            self::assertTrue($metadataFactory->getXmlLoader()?->has(XmlUser::class) ?? false);
-            self::assertSame($app->get(XmlMappingLoader::class), $metadataFactory->getXmlLoader());
+            $xmlLoader = $metadataFactory->getXmlLoader();
+            self::assertInstanceOf(XmlMappingLoader::class, $xmlLoader);
+            self::assertTrue($xmlLoader->has(XmlUser::class));
+            self::assertSame($app->get(XmlMappingLoader::class), $xmlLoader);
 
             $entityManager = $app->get(EntityManager::class);
             self::assertInstanceOf(EntityManager::class, $entityManager);

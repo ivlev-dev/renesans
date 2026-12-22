@@ -241,7 +241,6 @@ final class RecoveryCodeTest extends TestCase
         }
 
         try {
-            /** @phpstan-ignore-next-line */
             $store->store('user', ['']);
             self::fail('Expected InvalidArgumentException');
         } catch (InvalidArgumentException) {

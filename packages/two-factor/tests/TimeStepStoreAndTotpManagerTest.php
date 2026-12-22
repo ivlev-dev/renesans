@@ -232,8 +232,8 @@ final class TimeStepStoreAndTotpManagerTest extends TestCase
 
         $parts = parse_url($uri);
         self::assertIsArray($parts);
-        self::assertSame('otpauth', $parts['scheme']);
-        self::assertSame('totp', $parts['host']);
+        self::assertSame('otpauth', $parts['scheme'] ?? null);
+        self::assertSame('totp', $parts['host'] ?? null);
 
         parse_str($parts['query'] ?? '', $query);
         self::assertSame(Base32::encode($secret), $query['secret']);

@@ -625,7 +625,7 @@ final class IdTokenValidationTest extends OidcTestCase
         $key = $this->rsaKey();
 
         $http = new FakeHttpClient();
-        $http->route(function (RequestInterface $request): ResponseInterface {
+        $http->route(function (RequestInterface $request) use ($key): ResponseInterface {
             if (str_ends_with((string) $request->getUri(), '/token')) {
                 return $this->jsonResponse('{broken', 200);
             }
@@ -680,7 +680,5 @@ final class IdTokenValidationTest extends OidcTestCase
                 self::addToAssertionCount(1);
             }
         }
-
-        self::assertNotNull($key);
     }
 }

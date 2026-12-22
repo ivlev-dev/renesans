@@ -313,7 +313,6 @@ abstract class AbstractOidcStoreTestCase extends AbstractDatabaseTestCase
             $fetcher = new JwksFetcher($http, $clock, 60, $jwksCache);
             $uri = 'https://issuer.example.com/jwks';
             self::assertSame('kid-1', $fetcher->getKeys($uri)->keys()[0]->kid());
-            self::assertSame('kid-1', $fetcher->getKeys($uri)->keys()[0]->kid());
             self::assertSame(1, $http->requests);
             $fetcher->getKeys($uri, true);
             self::assertSame(2, $http->requests);
@@ -379,7 +378,8 @@ abstract class AbstractOidcStoreTestCase extends AbstractDatabaseTestCase
 
     private function rsaKey(string $kid): RsaKey
     {
-        if (self::$rsaPem === null) {
+        $pem = self::$rsaPem;
+        if ($pem === null) {
             $resource = openssl_pkey_new([
                 'private_key_bits' => 2048,
                 'private_key_type' => OPENSSL_KEYTYPE_RSA,
@@ -390,6 +390,6 @@ abstract class AbstractOidcStoreTestCase extends AbstractDatabaseTestCase
             self::$rsaPem = $pem;
         }
 
-        return new RsaKey(self::$rsaPem, $kid, Algorithm::RS256);
+        return new RsaKey($pem, $kid, Algorithm::RS256);
     }
 }

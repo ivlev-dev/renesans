@@ -155,12 +155,11 @@ final class ConnectionIntegrationTest extends RedisTestCase
     public function multiExecutesQueuedCommandsAndReturnsErrorsInResults(): void
     {
         $key = $this->key('multi');
-        $list = $this->key('multi:list');
 
-        $results = $this->runInCoroutine(function () use ($key, $list): array {
+        $results = $this->runInCoroutine(function () use ($key): array {
             $connection = $this->trackConnection(RedisConnection::connect($this->redisOptions(), $this->loop));
 
-            return $connection->multi(static function ($transaction) use ($key, $list): void {
+            return $connection->multi(static function ($transaction) use ($key): void {
                 $transaction->queue('SET', $key, '1');
                 $transaction->queue('INCR', $key);
                 $transaction->queue('LPUSH', $key, 'oops');

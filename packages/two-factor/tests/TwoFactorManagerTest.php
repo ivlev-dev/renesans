@@ -300,7 +300,8 @@ final class TwoFactorManagerTest extends TestCase
     #[Test]
     public function regenerateRecoveryCodesReplacesOldCodes(): void
     {
-        self::assertNull($this->manager->regenerateRecoveryCodes('user-1'));
+        $initialRegeneration = $this->manager->regenerateRecoveryCodes('user-1');
+        self::assertNull($initialRegeneration);
 
         $result = $this->enrollAndConfirm();
         $oldCode = $result->recoveryCodes[0];

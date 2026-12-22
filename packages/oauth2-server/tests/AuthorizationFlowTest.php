@@ -515,8 +515,11 @@ final class AuthorizationFlowTest extends OAuthTestCase
         self::assertSame('consent', $seen->prompt);
         self::assertSame('openid profile', $seen->scopes->toString());
 
+        $query = [];
         parse_str((string) parse_url($response->getHeaderLine('Location'), PHP_URL_QUERY), $query);
-        $stored = $codes->find(TokenGenerator::hash((string) $query['code']));
+        $code = $query['code'] ?? null;
+        self::assertIsString($code);
+        $stored = $codes->find(TokenGenerator::hash($code));
         self::assertNotNull($stored);
         self::assertSame('user-42', $stored->userId);
         self::assertSame('profile', $stored->scopes->toString());

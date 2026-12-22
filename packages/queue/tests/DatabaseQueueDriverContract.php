@@ -134,21 +134,21 @@ abstract class DatabaseQueueDriverContract extends AbstractDatabaseQueueTestCase
                 $driver->ack($first->message);
                 self::fail('Expected QueueDriverException');
             } catch (QueueDriverException) {
-                self::assertTrue(true);
+                self::addToAssertionCount(1);
             }
 
             try {
                 $driver->release($first->message, 0, 1015);
                 self::fail('Expected QueueDriverException');
             } catch (QueueDriverException) {
-                self::assertTrue(true);
+                self::addToAssertionCount(1);
             }
 
             try {
                 $driver->fail($first->message, 1015, \RuntimeException::class, 'stale');
                 self::fail('Expected QueueDriverException');
             } catch (QueueDriverException) {
-                self::assertTrue(true);
+                self::addToAssertionCount(1);
             }
 
             self::assertSame(1, $driver->size('default'));
@@ -208,7 +208,7 @@ abstract class DatabaseQueueDriverContract extends AbstractDatabaseQueueTestCase
                 $driver->fail($wrongToken, 1020, \RuntimeException::class, 'wrong');
                 self::fail('Expected QueueDriverException');
             } catch (QueueDriverException) {
-                self::assertTrue(true);
+                self::addToAssertionCount(1);
             }
 
             $driver->fail($reserved->message, 1020, \RuntimeException::class, 'boom');
@@ -443,7 +443,7 @@ abstract class DatabaseQueueDriverContract extends AbstractDatabaseQueueTestCase
                     $case();
                     self::fail('Expected InvalidArgumentException');
                 } catch (InvalidArgumentException) {
-                    self::assertTrue(true);
+                    self::addToAssertionCount(1);
                 }
             }
 

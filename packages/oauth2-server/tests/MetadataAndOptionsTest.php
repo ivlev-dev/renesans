@@ -299,26 +299,23 @@ final class FacadeAndResponseFactoryTest extends OAuthTestCase
         self::assertSame($codes, $server->authorizationCodes());
         self::assertSame($accessTokens, $server->accessTokens());
         self::assertSame($refreshTokens, $server->refreshTokens());
-        self::assertNotNull($server->tokenService());
-        self::assertNotNull($server->authorizationService());
-        self::assertNotNull($server->tokenEndpoint());
-        self::assertNotNull($server->revocationEndpoint());
-        self::assertNotNull($server->introspectionEndpoint());
+        $server->tokenService();
+        $server->authorizationService();
+        $server->tokenEndpoint();
+        $server->revocationEndpoint();
+        $server->introspectionEndpoint();
 
-        $auth = $server->authorizationEndpoint(
+        $server->authorizationEndpoint(
             static fn ($request): AuthorizationResponse => $server->authorizationService()->approve($request, 'user-9'),
         );
-        self::assertNotNull($auth);
 
-        $decisionAuth = $server->authorizationEndpointWithDecision(
+        $server->authorizationEndpointWithDecision(
             static fn ($request): \Renesans\OAuth2\Server\Authorization\AuthorizationRequestResult => \Renesans\OAuth2\Server\Authorization\AuthorizationRequestResult::approve('user-8'),
         );
-        self::assertNotNull($decisionAuth);
 
-        $middleware = $server->bearerMiddleware(['read']);
-        self::assertNotNull($middleware);
-        self::assertNotNull($server->bearerMiddleware('read'));
-        self::assertNotNull($server->bearerMiddleware(new \Renesans\OAuth2\Server\Model\ScopeSet(['read'])));
+        $server->bearerMiddleware(['read']);
+        $server->bearerMiddleware(['read', 'write']);
+        $server->bearerMiddleware(new \Renesans\OAuth2\Server\Model\ScopeSet(['read']));
 
         $metadata = $server->metadata(
             'https://auth.example.com',

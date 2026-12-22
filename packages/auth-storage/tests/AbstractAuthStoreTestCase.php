@@ -401,10 +401,7 @@ abstract class AbstractAuthStoreTestCase extends AbstractDatabaseTestCase
             $store->deleteForUser('user-1');
             self::assertNull($store->find('consume-2'));
             self::assertFalse($store->consume('consume-1', hash('sha256', 'v1'), 1001)->isReuse());
-            self::assertSame(
-                0,
-                $store->consume('consume-1', hash('sha256', 'v1'), 1001)->isReuse() ? 1 : 0,
-            );
+            self::assertFalse($store->consume('consume-1', hash('sha256', 'v1'), 1001)->isReuse());
 
             $store->save(new RememberToken('expired-consume', 'user-2', hash('sha256', 'v'), 900));
             self::assertFalse($store->consume('expired-consume', hash('sha256', 'v'), 1000)->isConsumed());

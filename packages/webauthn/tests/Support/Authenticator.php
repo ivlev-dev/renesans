@@ -48,11 +48,12 @@ final class Authenticator
     public static function sign(TestKey $key, string $data): string
     {
         if ($key->alg === -8) {
-            if (!is_string($key->privateKey)) {
+            $secret = $key->privateKey;
+            if (!is_string($secret) || $secret === '') {
                 throw new RuntimeException('Ed25519 test key must contain a secret key string.');
             }
 
-            return sodium_crypto_sign_detached($data, $key->privateKey);
+            return sodium_crypto_sign_detached($data, $secret);
         }
 
         if (!$key->privateKey instanceof OpenSSLAsymmetricKey) {
@@ -104,7 +105,7 @@ final class Authenticator
         }
 
         return hash('sha256', $rpId, true)
-            . chr($flags)
+            . chr($flags & 0xFF)
             . pack('N', $signCount)
             . $aaguid
             . pack('n', strlen($credentialId))
@@ -124,11 +125,14 @@ final class Authenticator
         }
 
         return hash('sha256', $rpId, true)
-            . chr($flags)
+            . chr($flags & 0xFF)
             . pack('N', $signCount)
             . ($extensionsCbor ?? '');
     }
 
+    /**
+     * @param array<string, mixed> $extra
+     */
     public static function clientData(
         string $type,
         string $challenge,
@@ -190,20 +194,25 @@ final class Authenticator
             default => self::ecKey(-7, 'prime256v1', 1, 32),
         };
 
-        if (!$leaf->privateKey instanceof OpenSSLAsymmetricKey) {
+        $privateKey = $leaf->privateKey;
+        if (!$privateKey instanceof OpenSSLAsymmetricKey) {
             throw new RuntimeException('Attestation leaf private key must be an OpenSSL key.');
         }
 
-        $csr = openssl_csr_new(['commonName' => 'WebAuthn Test Attestation'], $leaf->privateKey, ['digest_alg' => 'sha256']);
-        $certificate = $csr === false ? false : openssl_csr_sign($csr, null, $leaf->privateKey, 1, ['digest_alg' => 'sha256']);
+        $csr = openssl_csr_new(['commonName' => 'WebAuthn Test Attestation'], $privateKey, ['digest_alg' => 'sha256']);
+        if (!$csr instanceof \OpenSSLCertificateSigningRequest) {
+            throw new RuntimeException('Unable to create test attestation certificate request.');
+        }
+        $certificate = openssl_csr_sign($csr, null, $privateKey, 1, ['digest_alg' => 'sha256']);
         $pem = '';
 
         if (!$certificate instanceof OpenSSLCertificate || !openssl_x509_export($certificate, $pem)) {
             throw new RuntimeException('Unable to create test attestation certificate.');
         }
 
-        $der = self::pemBodyToDer($pem);
-        $signature = self::opensslSign($leaf->privateKey, $authData . hash('sha256', $clientDataJson, true), $leafAlg);
+        $leafPem = $pem;
+        $der = self::pemBodyToDer($leafPem);
+        $signature = self::opensslSign($privateKey, $authData . hash('sha256', $clientDataJson, true), $leafAlg);
 
         return [
             'attestationObject' => self::attestationObject('packed', [
@@ -211,11 +220,15 @@ final class Authenticator
                 'sig' => new CborByteString($signature),
                 'x5c' => [new CborByteString($der)],
             ], $authData),
-            'leafPem' => $pem,
-            'privateKey' => $leaf->privateKey,
+            'leafPem' => $leafPem,
+            'privateKey' => $privateKey,
         ];
     }
 
+    /**
+     * @param list<string> $transports
+     * @return array{clientDataJSON: string, attestationObject: string, transports: list<string>}
+     */
     public static function registrationResponse(
         string $credentialId,
         string $clientDataJson,
@@ -229,6 +242,9 @@ final class Authenticator
         ];
     }
 
+    /**
+     * @return array{clientDataJSON: string, authenticatorData: string, signature: string, credentialId: string, userHandle: string|null}
+     */
     public static function authenticationResponse(
         string $credentialId,
         string $clientDataJson,

@@ -18,6 +18,7 @@ use Renesans\Bindings\Migrations\Command\MigrateCommand;
 use Renesans\Bindings\Migrations\Command\MigrateDiffCommand;
 use Renesans\Bindings\Migrations\Command\MigrateRollbackCommand;
 use Renesans\Bindings\Migrations\Command\MigrateStatusCommand;
+use Renesans\Migrations\AbstractMigration;
 use Renesans\Migrations\MigrationLoader;
 use Renesans\Migrations\MigrationRepository;
 use Renesans\Bindings\Migrations\MigrationServiceProvider;
@@ -176,7 +177,9 @@ final class MigrationCommandsTest extends TestCase
 
         $loaded = (new MigrationLoader([$defaultDir]))->load();
         self::assertCount(1, $loaded);
-        self::assertSame([], array_values($loaded)[0]->upSql());
+        $generated = array_values($loaded)[0];
+        self::assertInstanceOf(AbstractMigration::class, $generated);
+        self::assertSame([], $generated->upSql());
 
         [$code, $stdout] = $this->runConsoleWithConfig($base, null, ['bin', 'make:migration', 'CreateUsers']);
         self::assertSame(0, $code);
@@ -243,6 +246,7 @@ final class MigrationCommandsTest extends TestCase
         $loaded = (new MigrationLoader([$migrations]))->load();
         self::assertCount(1, $loaded);
         $migration = array_values($loaded)[0];
+        self::assertInstanceOf(AbstractMigration::class, $migration);
         self::assertCount(4, $migration->upSql());
         self::assertCount(4, $migration->downSql());
 
@@ -307,6 +311,7 @@ final class MigrationCommandsTest extends TestCase
     }
 
     /**
+     * @param list<string> $argv
      * @param array<string, mixed> $extraConfig
      * @param array<string, mixed> $extraValues
      * @return array{0: int, 1: string, 2: string}
@@ -328,6 +333,7 @@ final class MigrationCommandsTest extends TestCase
     }
 
     /**
+     * @param list<string> $argv
      * @param array<string, mixed>|null $config
      * @param array<string, mixed> $extraValues
      * @return array{0: int, 1: string, 2: string}

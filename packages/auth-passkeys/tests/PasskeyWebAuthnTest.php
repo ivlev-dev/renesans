@@ -351,7 +351,7 @@ final class PasskeyWebAuthnTest extends TestCase
             AuditOutcome::FAILURE,
             $this->audit->find(new AuditQuery(action: AuditAction::WEBAUTHN_REGISTRATION_FAILED))[0]->outcome ?? null,
         );
-        self::assertNotNull($badOptions->challenge);
+        self::assertNotSame('', $badOptions->challenge);
 
         $authOptions = $this->service->beginAuthentication('u-1');
         $authResponse = $this->authenticationResponse($authOptions->challenge, 'cred-audit', $key, 6, 'u-1');

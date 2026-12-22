@@ -20,6 +20,7 @@ use Renesans\Orm\Collection\Collection;
 class User
 {
     #[Column(type: 'int', primary: true, generated: true)]
+    /** @phpstan-ignore property.unusedType (ORM hydrates generated ids/relations via reflection) */
     private ?int $id = null;
 
     #[Column(type: 'string', length: 100)]
@@ -34,6 +35,9 @@ class User
     #[Column(type: 'bool')]
     private bool $active = true;
 
+    /**
+     * @var array<string, mixed>|null
+     */
     #[Column(type: 'json', nullable: true)]
     private ?array $meta = null;
 
@@ -44,6 +48,7 @@ class User
     private Collection $posts;
 
     #[OneToOne(targetEntity: Profile::class, mappedBy: 'user')]
+    /** @phpstan-ignore property.unusedType (ORM hydrates generated ids/relations via reflection) */
     private ?Profile $profile = null;
 
     #[ManyToMany(targetEntity: Tag::class, inversedBy: 'users', cascade: ['persist'])]
@@ -102,11 +107,17 @@ class User
         $this->active = $active;
     }
 
+    /**
+     * @return array<string, mixed>|null
+     */
     public function getMeta(): ?array
     {
         return $this->meta;
     }
 
+    /**
+     * @param array<string, mixed>|null $meta
+     */
     public function setMeta(?array $meta): void
     {
         $this->meta = $meta;
@@ -148,6 +159,7 @@ class User
 class Post
 {
     #[Column(type: 'int', primary: true, generated: true)]
+    /** @phpstan-ignore property.unusedType (ORM hydrates generated ids/relations via reflection) */
     private ?int $id = null;
 
     #[Column(type: 'string', length: 200)]
@@ -250,6 +262,7 @@ class Post
 class Comment
 {
     #[Column(type: 'int', primary: true, generated: true)]
+    /** @phpstan-ignore property.unusedType (ORM hydrates generated ids/relations via reflection) */
     private ?int $id = null;
 
     #[Column(type: 'string', length: 255)]
@@ -288,6 +301,7 @@ class Comment
 class Profile
 {
     #[Column(type: 'int', primary: true, generated: true)]
+    /** @phpstan-ignore property.unusedType (ORM hydrates generated ids/relations via reflection) */
     private ?int $id = null;
 
     #[Column(type: 'string', length: 255)]
@@ -326,6 +340,7 @@ class Profile
 class Tag
 {
     #[Column(type: 'int', primary: true, generated: true)]
+    /** @phpstan-ignore property.unusedType (ORM hydrates generated ids/relations via reflection) */
     private ?int $id = null;
 
     #[Column(type: 'string', length: 50)]
@@ -448,6 +463,7 @@ class CompositeKey
 final class FinalEntity
 {
     #[Column(type: 'int', primary: true, generated: true)]
+    /** @phpstan-ignore property.unusedType (ORM hydrates generated ids/relations via reflection) */
     private ?int $id = null;
 
     #[Column(type: 'string')]
@@ -473,6 +489,7 @@ final class FinalEntity
 class EagerPost
 {
     #[Column(type: 'int', primary: true, generated: true)]
+    /** @phpstan-ignore property.unusedType (ORM hydrates generated ids/relations via reflection) */
     private ?int $id = null;
 
     #[Column(type: 'string')]
@@ -507,12 +524,14 @@ class EagerPost
 class EagerComment
 {
     #[Column(type: 'int', primary: true, generated: true)]
+    /** @phpstan-ignore property.unusedType (ORM hydrates generated ids/relations via reflection) */
     private ?int $id = null;
 
     #[Column(type: 'string')]
     private string $body = '';
 
     #[ManyToOne(targetEntity: EagerPost::class, inversedBy: 'comments', nullable: true)]
+    /** @phpstan-ignore property.unusedType (ORM hydrates generated ids/relations via reflection) */
     private ?EagerPost $post = null;
 
     public function __construct(string $body = '')
@@ -556,6 +575,7 @@ class ParentMapped
 class ChildEntity extends ParentMapped
 {
     #[Column(type: 'int', primary: true, generated: true)]
+    /** @phpstan-ignore property.unusedType (ORM hydrates generated ids/relations via reflection) */
     private ?int $id = null;
 
     #[Column(type: 'string')]
@@ -581,6 +601,7 @@ class ChildEntity extends ParentMapped
 class DriverCheckEntity
 {
     #[Column(type: 'int', primary: true, generated: true)]
+    /** @phpstan-ignore property.unusedType (ORM hydrates generated ids/relations via reflection) */
     private ?int $id = null;
 
     #[Column(type: 'string', length: 80)]
@@ -610,6 +631,7 @@ class DriverCheckEntity
 class NotAnEntity
 {
     #[Column(type: 'int', primary: true)]
+    /** @phpstan-ignore property.onlyWritten (metadata fixture field read via ORM reflection) */
     private int $id = 1;
 }
 
@@ -617,6 +639,7 @@ class NotAnEntity
 class NoIdEntity
 {
     #[Column(type: 'string')]
+    /** @phpstan-ignore property.onlyWritten (metadata fixture field read via ORM reflection) */
     private string $name = '';
 }
 
@@ -624,9 +647,11 @@ class NoIdEntity
 class DuplicateColumnEntity
 {
     #[Column(type: 'int', primary: true, name: 'same')]
+    /** @phpstan-ignore property.onlyWritten (metadata fixture field read via ORM reflection) */
     private int $id = 0;
 
     #[Column(type: 'string', name: 'same')]
+    /** @phpstan-ignore property.onlyWritten (metadata fixture field read via ORM reflection) */
     private string $name = '';
 }
 
@@ -634,9 +659,11 @@ class DuplicateColumnEntity
 class MissingTargetEntity
 {
     #[Column(type: 'int', primary: true)]
+    /** @phpstan-ignore property.onlyWritten (metadata fixture field read via ORM reflection) */
     private int $id = 0;
 
     #[ManyToOne(targetEntity: 'No\\Such\\Class')]
+    /** @phpstan-ignore property.onlyWritten (metadata fixture field read via ORM reflection) */
     private mixed $target = null;
 }
 
@@ -644,9 +671,11 @@ class MissingTargetEntity
 class BadFetchEntity
 {
     #[Column(type: 'int', primary: true)]
+    /** @phpstan-ignore property.onlyWritten (metadata fixture field read via ORM reflection) */
     private int $id = 0;
 
     #[ManyToOne(targetEntity: User::class, fetch: 'sometimes')]
+    /** @phpstan-ignore property.onlyWritten, property.unusedType (ORM metadata fixture hydrated via reflection) */
     private ?User $user = null;
 }
 
@@ -654,9 +683,11 @@ class BadFetchEntity
 class BadMappedByEntity
 {
     #[Column(type: 'int', primary: true)]
+    /** @phpstan-ignore property.onlyWritten (metadata fixture field read via ORM reflection) */
     private int $id = 0;
 
     #[OneToMany(targetEntity: Comment::class, mappedBy: 'missingProperty')]
+    /** @phpstan-ignore property.onlyWritten (metadata fixture field read via ORM reflection) */
     private Collection $comments;
 
     public function __construct()
@@ -669,9 +700,11 @@ class BadMappedByEntity
 class WrongMappedByTargetEntity
 {
     #[Column(type: 'int', primary: true)]
+    /** @phpstan-ignore property.onlyWritten (metadata fixture field read via ORM reflection) */
     private int $id = 0;
 
     #[OneToMany(targetEntity: User::class, mappedBy: 'name')]
+    /** @phpstan-ignore property.onlyWritten (metadata fixture field read via ORM reflection) */
     private Collection $users;
 
     public function __construct()
@@ -684,14 +717,17 @@ class WrongMappedByTargetEntity
 class TwoVersionEntity
 {
     #[Column(type: 'int', primary: true)]
+    /** @phpstan-ignore property.onlyWritten (metadata fixture field read via ORM reflection) */
     private int $id = 0;
 
     #[Column(type: 'int')]
     #[Version]
+    /** @phpstan-ignore property.onlyWritten (metadata fixture field read via ORM reflection) */
     private int $versionA = 0;
 
     #[Column(type: 'int')]
     #[Version]
+    /** @phpstan-ignore property.onlyWritten (metadata fixture field read via ORM reflection) */
     private int $versionB = 0;
 }
 
@@ -699,9 +735,11 @@ class TwoVersionEntity
 class GeneratedCompositeEntity
 {
     #[Column(type: 'int', primary: true, generated: true)]
+    /** @phpstan-ignore property.onlyWritten, property.unusedType (ORM metadata fixture hydrated via reflection) */
     private ?int $id = null;
 
     #[Column(type: 'int', primary: true)]
+    /** @phpstan-ignore property.onlyWritten (metadata fixture field read via ORM reflection) */
     private int $code = 0;
 }
 
@@ -783,6 +821,7 @@ final class Address
 class Contact
 {
     #[Column(type: 'int', primary: true, generated: true)]
+    /** @phpstan-ignore property.unusedType (ORM hydrates generated ids/relations via reflection) */
     private ?int $id = null;
 
     #[Column(type: 'string', length: 100)]

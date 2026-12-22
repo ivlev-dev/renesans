@@ -9,6 +9,7 @@ use Renesans\Orm\Collection\Collection;
 
 class XmlUser
 {
+    /** @phpstan-ignore property.unusedType (ORM hydrates generated ids/relations via reflection) */
     private ?int $id = null;
 
     private string $name = '';
@@ -17,6 +18,7 @@ class XmlUser
 
     private int $version = 0;
 
+    /** @phpstan-ignore property.unusedType (ORM hydrates generated ids/relations via reflection) */
     private ?XmlProfile $profile = null;
 
     private Collection $posts;
@@ -89,6 +91,7 @@ class XmlUser
 
 class XmlProfile
 {
+    /** @phpstan-ignore property.unusedType (ORM hydrates generated ids/relations via reflection) */
     private ?int $id = null;
 
     private string $bio = '';
@@ -128,6 +131,7 @@ class XmlProfile
 
 class XmlPost
 {
+    /** @phpstan-ignore property.unusedType (ORM hydrates generated ids/relations via reflection) */
     private ?int $id = null;
 
     private string $title = '';
@@ -212,6 +216,7 @@ class XmlPost
 
 class XmlComment
 {
+    /** @phpstan-ignore property.unusedType (ORM hydrates generated ids/relations via reflection) */
     private ?int $id = null;
 
     private string $body = '';
@@ -251,6 +256,7 @@ class XmlComment
 
 class XmlTag
 {
+    /** @phpstan-ignore property.unusedType (ORM hydrates generated ids/relations via reflection) */
     private ?int $id = null;
 
     private string $label = '';

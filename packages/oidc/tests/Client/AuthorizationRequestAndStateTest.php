@@ -16,6 +16,9 @@ use Renesans\Oidc\Tests\Support\OidcTestCase;
 
 final class AuthorizationRequestAndStateTest extends OidcTestCase
 {
+    /**
+     * @param array<string, mixed>|null $optionOverrides
+     */
     private function client(FakeHttpClient $http, ?array $optionOverrides = []): OidcClient
     {
         $options = $this->oidcOptions($optionOverrides ?? []);

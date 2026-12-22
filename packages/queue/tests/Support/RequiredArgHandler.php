@@ -13,6 +13,11 @@ final class RequiredArgHandler implements JobHandlerInterface
     {
     }
 
+    public function required(): string
+    {
+        return $this->required;
+    }
+
     public function handle(array $payload, QueueMessage $message): mixed
     {
         return null;

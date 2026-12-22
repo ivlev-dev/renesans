@@ -45,9 +45,7 @@ abstract class TestCase extends BaseTestCase
             try {
                 if (!$connection->isClosed()) {
                     CoroutineRunner::run(function () use ($connection): void {
-                        if (!$connection->isClosed()) {
-                            $connection->close();
-                        }
+                        $connection->close();
                     }, $this->loop);
                 }
             } catch (\Throwable) {
@@ -158,6 +156,10 @@ abstract class TestCase extends BaseTestCase
         return $value === false || $value === '' ? $default : $value;
     }
 
+    /**
+     * @param list<string> $upSql
+     * @param list<string> $downSql
+     */
     protected function writeMigration(
         string $directory,
         string $version,

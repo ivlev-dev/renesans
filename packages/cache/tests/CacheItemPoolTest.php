@@ -28,7 +28,7 @@ final class CacheItemPoolTest extends TestCase
         foreach ($invalidKeys as $key) {
             foreach (['getItem', 'hasItem', 'deleteItem'] as $method) {
                 try {
-                    $pool->{$method}($key);
+                    (new \ReflectionMethod($pool, $method))->invoke($pool, $key);
                     self::fail(sprintf('Expected InvalidArgumentException for %s with invalid key', $method));
                 } catch (InvalidArgumentException) {
                     self::addToAssertionCount(1);
@@ -70,6 +70,7 @@ final class CacheItemPoolTest extends TestCase
         self::assertTrue($pool->hasItem('key'));
 
         $hit = $pool->getItem('key');
+        self::assertInstanceOf(CacheItem::class, $hit);
         self::assertTrue($hit->isHit());
         self::assertSame('value', $hit->get());
         self::assertSame('value', $hit->getRawValue());
@@ -179,6 +180,7 @@ final class CacheItemPoolTest extends TestCase
         $future->set('value')->expiresAfter(60);
         self::assertTrue($pool->save($future));
         $hit = $pool->getItem('future');
+        self::assertInstanceOf(CacheItem::class, $hit);
         self::assertTrue($hit->isHit());
         self::assertNotNull($hit->getExpiresAt());
         self::assertGreaterThan(microtime(true), $hit->getExpiresAt());
@@ -189,6 +191,7 @@ final class CacheItemPoolTest extends TestCase
         self::assertTrue($pool->getItem('interval')->isHit());
 
         $cleared = $pool->getItem('interval');
+        self::assertInstanceOf(CacheItem::class, $cleared);
         $cleared->expiresAt(null);
         self::assertTrue($pool->save($cleared));
         self::assertNull($cleared->getExpiresAt());
@@ -197,7 +200,7 @@ final class CacheItemPoolTest extends TestCase
     #[Test]
     public function itDeletesExpiredEntryOnReadWhenStoreReturnsIt(): void
     {
-        $store = new class implements \Renesans\Cache\Store\StoreInterface {
+        $store = new class () implements \Renesans\Cache\Store\StoreInterface {
             private ?\Renesans\Cache\Store\CacheEntry $entry = null;
 
             public function get(string $key): ?\Renesans\Cache\Store\CacheEntry
@@ -305,21 +308,21 @@ final class CacheItemPoolTest extends TestCase
 
         foreach (['save', 'saveDeferred'] as $method) {
             try {
-                $pool->{$method}($foreign);
+                (new \ReflectionMethod($pool, $method))->invoke($pool, $foreign);
                 self::fail(sprintf('Expected InvalidArgumentException for foreign item in %s', $method));
             } catch (InvalidArgumentException) {
                 self::addToAssertionCount(1);
             }
 
             try {
-                $pool->{$method}(new \stdClass());
+                (new \ReflectionMethod($pool, $method))->invoke($pool, new \stdClass());
                 self::fail(sprintf('Expected InvalidArgumentException for non-item in %s', $method));
             } catch (InvalidArgumentException) {
                 self::addToAssertionCount(1);
             }
 
             try {
-                $pool->{$method}(new CacheItem('invalid key'));
+                (new \ReflectionMethod($pool, $method))->invoke($pool, new CacheItem('invalid key'));
                 self::fail(sprintf('Expected InvalidArgumentException for invalid item key in %s', $method));
             } catch (InvalidArgumentException) {
                 self::addToAssertionCount(1);

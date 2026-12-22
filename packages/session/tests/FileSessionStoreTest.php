@@ -166,10 +166,12 @@ final class FileSessionStoreTest extends TestCase
             substr($before, 0, SessionCodec::ENVELOPE_HEADER_LENGTH),
             substr($after, 0, SessionCodec::ENVELOPE_HEADER_LENGTH),
         );
-        self::assertSame(['user' => 42, 'lastActivityAt' => 1100], $store->read($id));
+        $beforeTouchRead = $store->read($id);
+        self::assertSame(['user' => 42, 'lastActivityAt' => 1100], $beforeTouchRead);
 
         $now = 1159;
-        self::assertSame(['user' => 42, 'lastActivityAt' => 1100], $store->read($id));
+        $afterTouchRead = $store->read($id);
+        self::assertSame($beforeTouchRead, $afterTouchRead);
 
         $now = 1160;
         self::assertNull($store->read($id));

@@ -229,7 +229,7 @@ XML;
 
         foreach ($cases as $xml) {
             $factory = new MetadataFactory(null, new XmlMappingLoader([$this->xmlFile($xml)]));
-            $class = str_contains($xml, 'Does\\Not\\Exist') || str_contains($xml, 'Does\Not\Exist') ? 'Does\Not\Exist' : XmlUser::class;
+            $class = str_contains($xml, 'Does\\Not\\Exist') ? 'Does\Not\Exist' : XmlUser::class;
             $thrown = false;
 
             try {

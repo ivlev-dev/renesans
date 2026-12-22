@@ -246,10 +246,4 @@ final class EmailVerificationManagerTest extends TestCase
         self::assertNotSame('', $unknownResult->plainToken);
     }
 
-    private function clock(mixed &$now): \Closure
-    {
-        return static function () use (&$now): int {
-            return (int) $now;
-        };
-    }
 }

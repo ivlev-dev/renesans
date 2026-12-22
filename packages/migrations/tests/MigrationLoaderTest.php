@@ -7,6 +7,7 @@ namespace Renesans\Migrations\Tests;
 require_once __DIR__ . '/TestCase.php';
 
 use PHPUnit\Framework\Attributes\Test;
+use Renesans\Migrations\AbstractMigration;
 use Renesans\Migrations\Exception\MigrationException;
 use Renesans\Migrations\MigrationLoader;
 use Renesans\Migrations\Tests\Fixtures\ClassStringMigration;
@@ -31,7 +32,9 @@ final class MigrationLoaderTest extends TestCase
             array_keys($migrations),
         );
         self::assertInstanceOf(ClassStringMigration::class, $migrations['20240101000003_class']);
-        self::assertSame('First', $migrations['20240101000001_first']->getDescription());
+        $first = $migrations['20240101000001_first'];
+        self::assertInstanceOf(AbstractMigration::class, $first);
+        self::assertSame('First', $first->getDescription());
     }
 
     #[Test]
@@ -99,7 +102,7 @@ final class MigrationLoaderTest extends TestCase
     #[Test]
     public function itRejectsFailingSqlWhenExecuted(): void
     {
-        $migration = new class extends \Renesans\Migrations\AbstractMigration {
+        $migration = new class () extends \Renesans\Migrations\AbstractMigration {
             public function upSql(): array
             {
                 return [''];

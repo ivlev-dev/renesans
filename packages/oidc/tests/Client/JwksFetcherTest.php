@@ -43,7 +43,7 @@ final class JwksFetcherTest extends OidcTestCase
 
         $this->now += 59;
         $fetcher->getKeys('https://op.example.com/jwks');
-        self::assertSame(1, $http->requestCount());
+        self::assertCount(1, $http->requests());
 
         $this->now += 1;
         $fetcher->getKeys('https://op.example.com/jwks');

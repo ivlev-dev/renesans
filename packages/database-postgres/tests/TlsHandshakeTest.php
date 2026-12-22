@@ -105,14 +105,14 @@ final class TlsHandshakeTest extends TestCase
     {
         $pair = \stream_socket_pair(\STREAM_PF_UNIX, \STREAM_SOCK_STREAM, \STREAM_IPPROTO_IP);
 
-        if (!\is_array($pair)) {
+        if ($pair === false) {
             self::fail('Unable to create socket pair');
         }
 
         \stream_set_blocking($pair[0], false);
         \stream_set_blocking($pair[1], false);
 
-        return $pair;
+        return [$pair[0], $pair[1]];
     }
 
     private function drain(mixed $stream): string

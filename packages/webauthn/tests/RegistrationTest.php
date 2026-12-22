@@ -117,7 +117,7 @@ final class RegistrationTest extends TestCase
                 $call();
                 self::fail('Invalid registration input was accepted.');
             } catch (\InvalidArgumentException) {
-                self::assertTrue(true);
+                self::addToAssertionCount(1);
             }
         }
     }
@@ -341,7 +341,7 @@ final class RegistrationTest extends TestCase
             $this->manager->finishRegistration($malformed);
             self::fail('Malformed clientDataJSON was accepted.');
         } catch (InvalidClientDataException) {
-            self::assertTrue(true);
+            self::addToAssertionCount(1);
         }
 
         $options = $this->manager->beginRegistration('user-1', 'alice', 'Alice');
@@ -461,7 +461,7 @@ final class RegistrationTest extends TestCase
     public function unsupportedFormatsAlgorithmsAndMalformedAttestationsAreRejected(): void
     {
         $key = Authenticator::key(-7);
-        $build = function (string $challenge, string $authData, string $attestationObject) use ($key): RegistrationResponse {
+        $build = function (string $challenge, string $authData, string $attestationObject): RegistrationResponse {
             $clientData = Authenticator::clientData('webauthn.create', $challenge);
 
             return RegistrationResponse::fromArray(
@@ -514,7 +514,7 @@ final class RegistrationTest extends TestCase
                 $this->manager->finishRegistration($freshResponse);
                 self::fail('Unsupported attestation was accepted: ' . $label);
             } catch (UnsupportedAttestationException) {
-                self::assertTrue(true);
+                self::addToAssertionCount(1);
             }
         }
 
@@ -562,7 +562,7 @@ final class RegistrationTest extends TestCase
             $this->manager->finishRegistration($badResponse);
             self::fail('Wrong rpIdHash was accepted.');
         } catch (InvalidAuthenticatorDataException) {
-            self::assertTrue(true);
+            self::addToAssertionCount(1);
         }
 
         $validAuthData = Authenticator::authDataRegistration($key, 'example.com', 'cred-1');
@@ -593,7 +593,7 @@ final class RegistrationTest extends TestCase
             $this->manager->finishRegistration($badResponse);
             self::fail('Wrong origin was accepted.');
         } catch (InvalidClientDataException) {
-            self::assertTrue(true);
+            self::addToAssertionCount(1);
         }
 
         $goodClientData = Authenticator::clientData('webauthn.create', $options->challenge);
@@ -630,7 +630,7 @@ final class RegistrationTest extends TestCase
                 RegistrationResponse::fromJson($badJson);
                 self::fail('Malformed registration JSON was accepted.');
             } catch (RegistrationException) {
-                self::assertTrue(true);
+                self::addToAssertionCount(1);
             }
         }
 
@@ -638,7 +638,7 @@ final class RegistrationTest extends TestCase
             new RegistrationResponse('x', 'y', ['']);
             self::fail('Empty transport was accepted.');
         } catch (\InvalidArgumentException) {
-            self::assertTrue(true);
+            self::addToAssertionCount(1);
         }
 
         $this->expectException(RegistrationException::class);

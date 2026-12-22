@@ -213,7 +213,7 @@ final class QueueServiceProviderTest extends QueueTestCase
                 $app->get(QueueManager::class);
                 self::fail('Expected QueueException for invalid queue configuration');
             } catch (QueueException) {
-                self::assertTrue(true);
+                self::addToAssertionCount(1);
             } finally {
                 if (!$app->isShutdown()) {
                     try {

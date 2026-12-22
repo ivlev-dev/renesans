@@ -8,6 +8,7 @@ require_once __DIR__ . '/TestCase.php';
 require_once __DIR__ . '/Fixtures/RecordingConnection.php';
 
 use PHPUnit\Framework\Attributes\Test;
+use Renesans\Orm\Collection\PersistentCollection;
 use Renesans\Orm\EntityManager;
 use Renesans\Orm\SchemaTool;
 use Renesans\Orm\Tests\Fixtures\Comment;
@@ -35,16 +36,19 @@ final class BatchingTest extends TestCase
             $users = $em->findBy(User::class, [], ['id' => 'ASC']);
             self::assertCount(5, $users);
             self::assertCount(2, $connection->queried);
+            self::assertInstanceOf(User::class, $users[0]);
 
             $posts = $users[0]->getPosts();
             self::assertSame(2, $posts->count());
             self::assertCount(3, $connection->queried);
 
             foreach ($users as $index => $user) {
+                self::assertInstanceOf(User::class, $user);
                 $userPosts = $user->getPosts();
+                self::assertInstanceOf(PersistentCollection::class, $userPosts);
                 self::assertTrue($userPosts->isInitialized());
                 self::assertSame(2, $userPosts->count());
-                $titles = $userPosts->map(static fn(Post $post): string => $post->getTitle());
+                $titles = $userPosts->map(static fn (Post $post): string => $post->getTitle());
                 sort($titles);
                 $expected = ['U' . ($index + 1) . 'P1', 'U' . ($index + 1) . 'P2'];
                 sort($expected);
@@ -73,14 +77,17 @@ final class BatchingTest extends TestCase
             $users = $em->findBy(User::class, [], ['id' => 'ASC']);
             self::assertCount(5, $users);
             self::assertCount(2, $connection->queried);
+            self::assertInstanceOf(User::class, $users[0]);
 
             self::assertSame(1, $users[0]->getTags()->count());
             self::assertCount(3, $connection->queried);
 
             foreach ($users as $index => $user) {
+                self::assertInstanceOf(User::class, $user);
                 $tags = $user->getTags();
+                self::assertInstanceOf(PersistentCollection::class, $tags);
                 self::assertTrue($tags->isInitialized());
-                $labels = $tags->map(static fn(Tag $tag): string => $tag->getLabel());
+                $labels = $tags->map(static fn (Tag $tag): string => $tag->getLabel());
                 self::assertSame(['tag' . ($index + 1)], $labels);
             }
 
@@ -109,6 +116,7 @@ final class BatchingTest extends TestCase
             $posts = $em->findBy(Post::class, [], ['id' => 'ASC']);
             self::assertCount(10, $posts);
             self::assertCount(1, $connection->queried);
+            self::assertInstanceOf(Post::class, $posts[0]);
 
             $firstAuthor = $posts[0]->getAuthor();
             self::assertNotNull($firstAuthor);
@@ -117,9 +125,12 @@ final class BatchingTest extends TestCase
             self::assertCount(2, $connection->queried);
 
             foreach ($posts as $post) {
+                self::assertInstanceOf(Post::class, $post);
                 $author = $post->getAuthor();
                 self::assertNotNull($author);
-                self::assertSame($expectedAuthors[$post->getId()], $author->getName());
+                $postId = $post->getId();
+                self::assertNotNull($postId);
+                self::assertSame($expectedAuthors[$postId], $author->getName());
             }
 
             self::assertCount(2, $connection->queried);
@@ -149,9 +160,11 @@ final class BatchingTest extends TestCase
             self::assertCount(2, $connection->queried);
 
             foreach ($posts as $index => $post) {
+                self::assertInstanceOf(EagerPost::class, $post);
                 $comments = $post->getComments();
+                self::assertInstanceOf(PersistentCollection::class, $comments);
                 self::assertTrue($comments->isInitialized());
-                $bodies = $comments->map(static fn(EagerComment $comment): string => $comment->getBody());
+                $bodies = $comments->map(static fn (EagerComment $comment): string => $comment->getBody());
                 sort($bodies);
                 $expected = ['Comment ' . ($index + 1) . 'A', 'Comment ' . ($index + 1) . 'B'];
                 sort($expected);

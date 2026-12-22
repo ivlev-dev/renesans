@@ -38,13 +38,13 @@ final class HandlerRegistryTest extends QueueTestCase
         self::assertSame(['order.created', 'order.noop'], $registry->names());
         self::assertSame('order.created', $registry->nameFor($closure));
         self::assertSame('order.noop', $registry->nameFor($handler));
-        self::assertNull($registry->nameFor(static function (): void {}));
+        self::assertNull($registry->nameFor(static function (): void {
+        }));
 
         $resolved = $registry->resolve('order.created');
 
         self::assertSame($closure, $resolved);
         self::assertSame($handler, $registry->resolve('order.noop'));
-        self::assertIsCallable($resolved);
     }
 
     #[Test]
@@ -105,21 +105,21 @@ final class HandlerRegistryTest extends QueueTestCase
             $serializer->decode('{not-json');
             self::fail('Expected InvalidQueueMessageException');
         } catch (InvalidQueueMessageException) {
-            self::assertTrue(true);
+            self::addToAssertionCount(1);
         }
 
         try {
             $serializer->decode('"scalar"');
             self::fail('Expected InvalidQueueMessageException');
         } catch (InvalidQueueMessageException) {
-            self::assertTrue(true);
+            self::addToAssertionCount(1);
         }
 
         try {
             $serializer->decodePayload('123');
             self::fail('Expected InvalidQueueMessageException');
         } catch (InvalidQueueMessageException) {
-            self::assertTrue(true);
+            self::addToAssertionCount(1);
         }
 
         $this->expectException(InvalidJobException::class);

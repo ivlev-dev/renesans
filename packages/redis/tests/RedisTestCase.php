@@ -177,6 +177,9 @@ abstract class RedisTestCase extends TestCase
         return $this->trackClient(new RedisClient($options ?? $this->redisOptions(), $poolOptions, $this->loop));
     }
 
+    /**
+     * @param Future<mixed> $future
+     */
     protected function awaitFuture(Future $future, float $timeout = 5.0): mixed
     {
         $deadline = hrtime(true) + (int) ($timeout * 1_000_000_000);

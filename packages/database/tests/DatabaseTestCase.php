@@ -30,6 +30,9 @@ abstract class DatabaseTestCase extends TestCase
         Loop::reset();
     }
 
+    /**
+     * @param Future<mixed> $future
+     */
     protected function awaitFuture(Future $future, float $timeout = 5.0): mixed
     {
         $deadline = hrtime(true) + (int) ($timeout * 1_000_000_000);
@@ -48,6 +51,9 @@ abstract class DatabaseTestCase extends TestCase
         return $future->await();
     }
 
+    /**
+     * @param Future<mixed> $future
+     */
     protected function awaitFutureWithProbe(Future $future, callable $probe, float $timeout = 5.0): mixed
     {
         $deadline = hrtime(true) + (int) ($timeout * 1_000_000_000);

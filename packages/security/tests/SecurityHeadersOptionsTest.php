@@ -6,6 +6,11 @@ namespace Renesans\Security\Tests;
 
 use PHPUnit\Framework\TestCase;
 use Renesans\Security\ContentSecurityPolicy;
+use Renesans\Security\CrossOriginOpenerPolicy;
+use Renesans\Security\CrossOriginResourcePolicy;
+use Renesans\Security\FrameOption;
+use Renesans\Security\ReferrerPolicy;
+use Renesans\Security\XssProtection;
 use Renesans\Security\CspBuilder;
 use Renesans\Security\InvalidSecurityHeaderException;
 use Renesans\Security\PermissionsPolicy;
@@ -24,12 +29,17 @@ final class SecurityHeadersOptionsTest extends TestCase
         self::assertFalse($options->hstsPreload);
         self::assertFalse($options->hstsAlways);
         self::assertTrue($options->xContentTypeOptions);
+        self::assertInstanceOf(FrameOption::class, $options->frameOptions);
         self::assertSame('DENY', $options->frameOptions->value);
+        self::assertInstanceOf(ReferrerPolicy::class, $options->referrerPolicy);
         self::assertSame('strict-origin-when-cross-origin', $options->referrerPolicy->value);
         self::assertNull($options->permissionsPolicy);
+        self::assertInstanceOf(CrossOriginOpenerPolicy::class, $options->crossOriginOpenerPolicy);
         self::assertSame('same-origin', $options->crossOriginOpenerPolicy->value);
         self::assertNull($options->crossOriginEmbedderPolicy);
+        self::assertInstanceOf(CrossOriginResourcePolicy::class, $options->crossOriginResourcePolicy);
         self::assertSame('same-origin', $options->crossOriginResourcePolicy->value);
+        self::assertInstanceOf(XssProtection::class, $options->xssProtection);
         self::assertSame('0', $options->xssProtection->value);
         self::assertTrue($options->removeServerHeader);
         self::assertTrue($options->removePoweredBy);
@@ -90,7 +100,7 @@ final class SecurityHeadersOptionsTest extends TestCase
                 $factory();
                 self::fail('Expected exception for case ' . $index);
             } catch (InvalidSecurityHeaderException) {
-                self::assertTrue(true);
+                self::addToAssertionCount(1);
             }
         }
     }

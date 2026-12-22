@@ -32,11 +32,11 @@ abstract class RedisQueueTestCase extends QueueTestCase
                 $client = new RedisClient($this->redisOptions(), new RedisPoolOptions(maxConnections: 1), $this->loop);
 
                 try {
-                    $this->runCoroutine(static function () use ($client): void {
+                    $this->runCoroutine(function () use ($client): void {
                         $keys = $client->command('KEYS', $this->keyPrefix . '*');
 
                         if (is_array($keys) && $keys !== []) {
-                            $values = array_values(array_map(static fn(mixed $key): string => (string) $key, $keys));
+                            $values = array_values(array_map(static fn (mixed $key): string => (string) $key, $keys));
                             $client->del(...$values);
                         }
                     });

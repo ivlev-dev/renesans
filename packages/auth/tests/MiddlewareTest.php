@@ -52,16 +52,6 @@ final class MiddlewareTest extends TestCase
         );
     }
 
-    private function requestWithUser(AuthManager $manager): ServerRequest
-    {
-        $request = new ServerRequest('GET', 'https://example.com/');
-        $session = new Session('sess');
-        $session->set('auth.user_id', 'u-1');
-        $request = $request->withAttribute(Session::class, $session);
-
-        return $request;
-    }
-
     #[Test]
     public function authMiddlewareCreatesJarAndContextAndAppliesCookies(): void
     {

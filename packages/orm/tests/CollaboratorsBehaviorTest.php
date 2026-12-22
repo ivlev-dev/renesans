@@ -44,7 +44,7 @@ final class CollaboratorsBehaviorTest extends TestCase
 
             $em->clear();
             $loaded = $em->find(User::class, $id);
-            self::assertNotNull($loaded);
+            self::assertInstanceOf(User::class, $loaded);
             $uow = $em->getUnitOfWork();
 
             $uow->computeChangeSets();
@@ -118,7 +118,7 @@ final class CollaboratorsBehaviorTest extends TestCase
 
             $em->clear();
             $loaded = $em->find(User::class, $userId);
-            self::assertNotNull($loaded);
+            self::assertInstanceOf(User::class, $loaded);
             self::assertSame('Bob', $loaded->getName());
 
             $posts = $loaded->getPosts();
@@ -163,8 +163,8 @@ final class CollaboratorsBehaviorTest extends TestCase
             $em->clear();
             $loadedUser = $em->find(User::class, $userId);
             $loadedPost = $em->find(Post::class, $postId);
-            self::assertNotNull($loadedUser);
-            self::assertNotNull($loadedPost);
+            self::assertInstanceOf(User::class, $loadedUser);
+            self::assertInstanceOf(Post::class, $loadedPost);
 
             $loadedUser->getTags()->clear();
             $loadedPost->getComments()->remove($loadedPost->getComments()->first());
@@ -172,7 +172,7 @@ final class CollaboratorsBehaviorTest extends TestCase
 
             $em->clear();
             $reloaded = $em->find(User::class, $userId);
-            self::assertNotNull($reloaded);
+            self::assertInstanceOf(User::class, $reloaded);
             self::assertCount(0, $reloaded->getTags());
             self::assertSame(0, $em->count(Comment::class));
         });
@@ -196,8 +196,8 @@ final class CollaboratorsBehaviorTest extends TestCase
             $em2->clear();
             $first = $em1->find(Post::class, $id);
             $stale = $em2->find(Post::class, $id);
-            self::assertNotNull($first);
-            self::assertNotNull($stale);
+            self::assertInstanceOf(Post::class, $first);
+            self::assertInstanceOf(Post::class, $stale);
 
             $first->setTitle('Updated');
             $em1->flush();

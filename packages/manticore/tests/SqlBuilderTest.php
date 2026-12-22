@@ -85,7 +85,8 @@ final class SqlBuilderTest extends TestCase
                 ['title text'],
                 ['morphology; DROP TABLE x'],
             ),
-            static fn (): string => SqlBuilder::createTable(
+            static fn (): mixed => (new \ReflectionMethod(SqlBuilder::class, 'createTable'))->invoke(
+                null,
                 'valid',
                 ['title text'],
                 ['option' => new \stdClass()],

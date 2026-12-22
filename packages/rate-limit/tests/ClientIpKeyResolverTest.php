@@ -87,7 +87,7 @@ final class ClientIpKeyResolverTest extends TestCase
             new RateLimitRule('login', 1, 60),
             new ClientIpKeyResolver(['10.0.0.1']),
         );
-        $handler = new class implements RequestHandlerInterface {
+        $handler = new class () implements RequestHandlerInterface {
             public function handle(ServerRequestInterface $request): ResponseInterface
             {
                 return new Response(200);
@@ -194,7 +194,7 @@ final class ClientIpKeyResolverTest extends TestCase
                 new ClientIpKeyResolver($proxies);
                 self::fail('Expected InvalidRateLimitException');
             } catch (InvalidRateLimitException) {
-                self::assertTrue(true);
+                self::addToAssertionCount(1);
             }
         }
     }

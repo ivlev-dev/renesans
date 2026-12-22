@@ -165,10 +165,7 @@ final class MigrationServiceProviderTest extends TestCase
         self::assertContains('migrate:seed', $commandNames);
 
         $runner = $app->get(SeederRunner::class);
-
-        if ($runner instanceof SeederRunner) {
-            $runner->run();
-        }
+        $runner->run();
 
         self::assertSame(['beta', 'alpha', 'gamma', 'child', 'gamma-end'], SeederTrace::$events);
         SeederTrace::reset();

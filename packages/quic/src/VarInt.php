@@ -36,10 +36,29 @@ final class VarInt
 
     public static function decode(string $data, int &$offset = 0): int
     {
-        $result = self::decodeAt($data, $offset);
-        $offset = $result['next'];
+        $length = \strlen($data);
 
-        return $result['value'];
+        if ($offset < 0 || $offset >= $length) {
+            throw new QuicException('Truncated QUIC varint');
+        }
+
+        $first = \ord($data[$offset]);
+        $width = 1 << ($first >> 6);
+        $next = $offset + $width;
+
+        if ($next > $length) {
+            throw new QuicException('Truncated QUIC varint');
+        }
+
+        $value = $first & 0x3F;
+
+        for ($index = $offset + 1; $index < $next; $index++) {
+            $value = ($value << 8) | \ord($data[$index]);
+        }
+
+        $offset = $next;
+
+        return $value;
     }
 
     /**
@@ -54,20 +73,19 @@ final class VarInt
         }
 
         $first = \ord($data[$offset]);
-        $prefix = $first >> 6;
-        $width = 1 << $prefix;
+        $next = $offset + (1 << ($first >> 6));
 
-        if ($offset + $width > $length) {
+        if ($next > $length) {
             throw new QuicException('Truncated QUIC varint');
         }
 
         $value = $first & 0x3F;
 
-        for ($index = 1; $index < $width; $index++) {
-            $value = ($value << 8) | \ord($data[$offset + $index]);
+        for ($index = $offset + 1; $index < $next; $index++) {
+            $value = ($value << 8) | \ord($data[$index]);
         }
 
-        return ['value' => $value, 'next' => $offset + $width];
+        return ['value' => $value, 'next' => $next];
     }
 
     /**

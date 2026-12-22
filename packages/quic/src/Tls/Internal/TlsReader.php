@@ -13,13 +13,16 @@ final class TlsReader
 {
     private int $offset = 0;
 
+    private readonly int $length;
+
     public function __construct(private readonly string $data)
     {
+        $this->length = \strlen($data);
     }
 
     public function remaining(): int
     {
-        return \strlen($this->data) - $this->offset;
+        return $this->length - $this->offset;
     }
 
     public function offset(): int
@@ -29,7 +32,7 @@ final class TlsReader
 
     public function read(int $length): string
     {
-        if ($length < 0 || $this->offset + $length > \strlen($this->data)) {
+        if ($length < 0 || $this->offset + $length > $this->length) {
             throw new QuicException('Truncated TLS structure');
         }
 
@@ -41,30 +44,52 @@ final class TlsReader
 
     public function readUint8(): int
     {
-        return \ord($this->read(1));
+        if ($this->offset >= $this->length) {
+            throw new QuicException('Truncated TLS structure');
+        }
+
+        return \ord($this->data[$this->offset++]);
     }
 
     public function readUint16(): int
     {
-        /** @var array{1: int} $unpacked */
-        $unpacked = \unpack('n', $this->read(2)) ?: [1 => 0];
+        if ($this->offset + 2 > $this->length) {
+            throw new QuicException('Truncated TLS structure');
+        }
 
-        return $unpacked[1];
+        $value = (\ord($this->data[$this->offset]) << 8) | \ord($this->data[$this->offset + 1]);
+        $this->offset += 2;
+
+        return $value;
     }
 
     public function readUint24(): int
     {
-        $bytes = $this->read(3);
+        if ($this->offset + 3 > $this->length) {
+            throw new QuicException('Truncated TLS structure');
+        }
 
-        return (\ord($bytes[0]) << 16) | (\ord($bytes[1]) << 8) | \ord($bytes[2]);
+        $value = (\ord($this->data[$this->offset]) << 16)
+            | (\ord($this->data[$this->offset + 1]) << 8)
+            | \ord($this->data[$this->offset + 2]);
+        $this->offset += 3;
+
+        return $value;
     }
 
     public function readUint32(): int
     {
-        /** @var array{1: int} $unpacked */
-        $unpacked = \unpack('N', $this->read(4)) ?: [1 => 0];
+        if ($this->offset + 4 > $this->length) {
+            throw new QuicException('Truncated TLS structure');
+        }
 
-        return $unpacked[1];
+        $value = (\ord($this->data[$this->offset]) << 24)
+            | (\ord($this->data[$this->offset + 1]) << 16)
+            | (\ord($this->data[$this->offset + 2]) << 8)
+            | \ord($this->data[$this->offset + 3]);
+        $this->offset += 4;
+
+        return $value;
     }
 
     public function readVector8(): string

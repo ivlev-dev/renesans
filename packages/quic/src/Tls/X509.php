@@ -8,8 +8,17 @@ use Renesans\Quic\QuicException;
 
 final class X509
 {
+    private const int CACHE_LIMIT = 16;
+
+    /** @var array<string, string> */
+    private static array $derCache = [];
+
     public static function derFromPem(string $pem): string
     {
+        if (isset(self::$derCache[$pem])) {
+            return self::$derCache[$pem];
+        }
+
         if (\preg_match('/-----BEGIN CERTIFICATE-----\s*(.+?)\s*-----END CERTIFICATE-----/s', $pem, $matches) !== 1) {
             throw new QuicException('Invalid PEM certificate');
         }
@@ -25,6 +34,12 @@ final class X509
         if ($der === false || $der === '') {
             throw new QuicException('Invalid PEM certificate');
         }
+
+        if (\count(self::$derCache) >= self::CACHE_LIMIT) {
+            self::$derCache = [];
+        }
+
+        self::$derCache[$pem] = $der;
 
         return $der;
     }

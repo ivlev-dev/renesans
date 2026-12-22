@@ -24,6 +24,16 @@ final class Hkdf
             throw new InvalidArgumentException('HKDF output length is out of range');
         }
 
+        if ($length === 0) {
+            return '';
+        }
+
+        if ($length <= self::HASH_LENGTH) {
+            $block = \hash_hmac('sha256', $info . "\x01", $prk, true);
+
+            return $length === self::HASH_LENGTH ? $block : \substr($block, 0, $length);
+        }
+
         $output = '';
         $block = '';
         $counter = 1;

@@ -22,29 +22,25 @@ final class Http3FrameParser
         $length = \strlen($this->buffer);
 
         while (true) {
-            $typeInfo = self::tryReadVarInt($this->buffer, $offset, $length);
+            $next = 0;
+            $type = self::readVarInt($this->buffer, $offset, $length, $next);
 
-            if ($typeInfo === null) {
+            if ($type === null) {
                 break;
             }
 
-            $lengthInfo = self::tryReadVarInt($this->buffer, $typeInfo['next'], $length);
+            $payloadStart = $next;
+            $lengthValue = self::readVarInt($this->buffer, $next, $length, $payloadStart);
 
-            if ($lengthInfo === null) {
-                break;
-            }
-
-            $payloadStart = $lengthInfo['next'];
-
-            if ($payloadStart + $lengthInfo['value'] > $length) {
+            if ($lengthValue === null || $payloadStart + $lengthValue > $length) {
                 break;
             }
 
             $frames[] = new Http3Frame(
-                $typeInfo['value'],
-                \substr($this->buffer, $payloadStart, $lengthInfo['value']),
+                $type,
+                \substr($this->buffer, $payloadStart, $lengthValue),
             );
-            $offset = $payloadStart + $lengthInfo['value'];
+            $offset = $payloadStart + $lengthValue;
         }
 
         if ($offset > 0) {
@@ -59,10 +55,7 @@ final class Http3FrameParser
         return \strlen($this->buffer);
     }
 
-    /**
-     * @return array{value: int, next: int}|null
-     */
-    private static function tryReadVarInt(string $buffer, int $offset, int $length): ?array
+    private static function readVarInt(string $buffer, int $offset, int $length, int &$next): ?int
     {
         if ($offset >= $length) {
             return null;
@@ -70,17 +63,18 @@ final class Http3FrameParser
 
         $first = \ord($buffer[$offset]);
         $width = 1 << ($first >> 6);
+        $next = $offset + $width;
 
-        if ($offset + $width > $length) {
+        if ($next > $length) {
             return null;
         }
 
         $value = $first & 0x3F;
 
-        for ($index = 1; $index < $width; $index++) {
-            $value = ($value << 8) | \ord($buffer[$offset + $index]);
+        for ($index = $offset + 1; $index < $next; $index++) {
+            $value = ($value << 8) | \ord($buffer[$index]);
         }
 
-        return ['value' => $value, 'next' => $offset + $width];
+        return $value;
     }
 }

@@ -141,7 +141,7 @@ final class PacketCodec
         }
 
         $firstByte = 0xC0 | ($type->value << 4) | ($packetNumberLength - 1);
-        $prefix = \pack('C', $firstByte) . \pack('N', $version)
+        $prefix = \pack('CN', $firstByte, $version)
             . \pack('C', $destinationConnectionId->length()) . $destinationConnectionId->bytes
             . \pack('C', $sourceConnectionId->length()) . $sourceConnectionId->bytes;
 

@@ -244,14 +244,15 @@ final class FrameCodec
     private static function decodePadding(string $payload, int &$offset): PaddingFrame
     {
         $length = \strlen($payload);
-        $count = 1;
 
-        while ($offset < $length && $payload[$offset] === "\0") {
-            $count++;
-            $offset++;
+        if ($offset >= $length || $payload[$offset] !== "\0") {
+            return new PaddingFrame(1);
         }
 
-        return new PaddingFrame($count);
+        $skip = \strspn($payload, "\0", $offset);
+        $offset += $skip;
+
+        return new PaddingFrame(1 + $skip);
     }
 
     private static function decodeAck(string $payload, int &$offset, bool $ecn): AckFrame

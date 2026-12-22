@@ -16,10 +16,12 @@ final class Tls13KeySchedule
 {
     public const int HASH_LENGTH = 32;
     private const string HASH_ALGORITHM = 'sha256';
+    private const string EMPTY_HASH = "\xe3\xb0\xc4\x42\x98\xfc\x1c\x14\x9a\xfb\xf4\xc8\x99\x6f\xb9\x24\x27\xae\x41\xe4\x64\x9b\x93\x4c\xa4\x95\x99\x1b\x78\x52\xb8\x55";
+    private const string ZEROS = "\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0";
 
     public static function emptyHash(): string
     {
-        return \hash(self::HASH_ALGORITHM, '', true);
+        return self::EMPTY_HASH;
     }
 
     public static function transcriptHash(string ...$handshakeMessages): string
@@ -29,10 +31,7 @@ final class Tls13KeySchedule
 
     public static function earlySecret(?string $psk = null): string
     {
-        $ikm = $psk ?? \str_repeat("\0", self::HASH_LENGTH);
-        $zeros = \str_repeat("\0", self::HASH_LENGTH);
-
-        return Hkdf::extract($zeros, $ikm);
+        return Hkdf::extract(self::ZEROS, $psk ?? self::ZEROS);
     }
 
     public static function deriveSecret(string $secret, string $label, string $transcriptHash): string
@@ -65,7 +64,7 @@ final class Tls13KeySchedule
     {
         $derived = self::deriveSecret($handshakeSecret, 'derived', self::emptyHash());
 
-        return Hkdf::extract($derived, \str_repeat("\0", self::HASH_LENGTH));
+        return Hkdf::extract($derived, self::ZEROS);
     }
 
     public static function clientApplicationTrafficSecret(string $masterSecret, string $transcriptHash): string

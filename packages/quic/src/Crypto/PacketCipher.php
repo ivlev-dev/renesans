@@ -41,20 +41,11 @@ final class PacketCipher
         $sample = \substr($bytes, $header->packetNumberOffset + 4, self::SAMPLE_LENGTH);
         $mask = self::headerMaskUnchecked($sample, $keys->hpKey);
         $isLong = (\ord($bytes[0]) & 0x80) !== 0;
-        $firstByte = \ord($bytes[0]) ^ (\ord($mask[0]) & ($isLong ? 0x0F : 0x1F));
-        $bytes[0] = \pack('C', $firstByte);
-
-        if ($header->packetNumberLength === 4) {
-            $maskedNumber = \substr($bytes, $header->packetNumberOffset, 4)
-                ^ \substr($mask, 1, 4);
-            $bytes = \substr_replace($bytes, $maskedNumber, $header->packetNumberOffset, 4);
-
-            return $bytes;
-        }
+        $bytes[0] = \chr(\ord($bytes[0]) ^ (\ord($mask[0]) & ($isLong ? 0x0F : 0x1F)));
 
         for ($index = 0; $index < $header->packetNumberLength; $index++) {
             $position = $header->packetNumberOffset + $index;
-            $bytes[$position] = \pack('C', \ord($bytes[$position]) ^ \ord($mask[1 + $index]));
+            $bytes[$position] = \chr(\ord($bytes[$position]) ^ \ord($mask[1 + $index]));
         }
 
         return $bytes;
@@ -162,13 +153,13 @@ final class PacketCipher
 
             for ($index = 0; $index < $packetNumberLength; $index++) {
                 $byte = \ord($protectedPacket[$packetNumberOffset + $index]) ^ \ord($mask[1 + $index]);
-                $packetNumberBytes .= \pack('C', $byte);
+                $packetNumberBytes .= \chr($byte);
                 $packetNumber = ($packetNumber << 8) | $byte;
             }
         }
 
         $header = \substr($protectedPacket, 0, $packetNumberOffset) . $packetNumberBytes;
-        $header[0] = \pack('C', $unprotectedFirst);
+        $header[0] = \chr($unprotectedFirst);
         $ciphertext = \substr($protectedPacket, $payloadOffset, $packetEnd - $payloadOffset);
         $nonce = self::nonceUnchecked($keys->iv, $packetNumber);
         $plaintext = self::decrypt($ciphertext, $keys->key, $nonce, $header);
@@ -237,11 +228,15 @@ final class PacketCipher
             throw new InvalidArgumentException('Header protection key must be 16 bytes');
         }
 
-        return self::headerMaskUnchecked($sample, $hpKey);
+        return \substr(self::headerMaskUnchecked($sample, $hpKey), 0, 5);
     }
 
     private static function nonceUnchecked(string $iv, int $packetNumber): string
     {
+        if ($packetNumber <= 0xFFFF_FFFF) {
+            return $iv ^ ("\0\0\0\0\0\0\0\0" . \pack('N', $packetNumber));
+        }
+
         return $iv ^ ("\0\0\0\0" . \substr(\pack('J', $packetNumber), 4, 8));
     }
 
@@ -254,11 +249,11 @@ final class PacketCipher
             \OPENSSL_RAW_DATA | \OPENSSL_NO_PADDING,
         );
 
-        if ($encrypted === false || \strlen($encrypted) < 5) {
+        if ($encrypted === false || \strlen($encrypted) < self::SAMPLE_LENGTH) {
             throw new QuicException('Failed to calculate header protection mask');
         }
 
-        return \substr($encrypted, 0, 5);
+        return $encrypted;
     }
 
     private static function encrypt(string $plaintext, string $key, string $nonce, string $associatedData): string

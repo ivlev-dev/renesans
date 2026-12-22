@@ -59,88 +59,81 @@ final class TransportParameters
 
     public function encode(): string
     {
-        $parameters = [];
-        $add = static function (int $id, string $value) use (&$parameters): void {
-            $parameters[] = [$id, $value];
+        $bytes = '';
+        $append = static function (int $id, string $value) use (&$bytes): void {
+            $bytes .= \pack('C', $id) . \pack('C', \strlen($value)) . $value;
         };
 
         if ($this->originalDestinationConnectionId !== null) {
-            $add(self::ORIGINAL_DESTINATION_CONNECTION_ID, $this->originalDestinationConnectionId->bytes);
+            $append(self::ORIGINAL_DESTINATION_CONNECTION_ID, $this->originalDestinationConnectionId->bytes);
         }
 
         if ($this->maxIdleTimeout > 0) {
-            $add(self::MAX_IDLE_TIMEOUT, VarInt::encode($this->maxIdleTimeout));
+            $append(self::MAX_IDLE_TIMEOUT, VarInt::encode($this->maxIdleTimeout));
         }
 
         if ($this->statelessResetToken !== null) {
-            $add(self::STATELESS_RESET_TOKEN, $this->statelessResetToken);
+            $append(self::STATELESS_RESET_TOKEN, $this->statelessResetToken);
         }
 
         if ($this->maxUdpPayloadSize !== 65527) {
-            $add(self::MAX_UDP_PAYLOAD_SIZE, VarInt::encode($this->maxUdpPayloadSize));
+            $append(self::MAX_UDP_PAYLOAD_SIZE, VarInt::encode($this->maxUdpPayloadSize));
         }
 
         if ($this->initialMaxData > 0) {
-            $add(self::INITIAL_MAX_DATA, VarInt::encode($this->initialMaxData));
+            $append(self::INITIAL_MAX_DATA, VarInt::encode($this->initialMaxData));
         }
 
         if ($this->initialMaxStreamDataBidiLocal > 0) {
-            $add(self::INITIAL_MAX_STREAM_DATA_BIDI_LOCAL, VarInt::encode($this->initialMaxStreamDataBidiLocal));
+            $append(self::INITIAL_MAX_STREAM_DATA_BIDI_LOCAL, VarInt::encode($this->initialMaxStreamDataBidiLocal));
         }
 
         if ($this->initialMaxStreamDataBidiRemote > 0) {
-            $add(self::INITIAL_MAX_STREAM_DATA_BIDI_REMOTE, VarInt::encode($this->initialMaxStreamDataBidiRemote));
+            $append(self::INITIAL_MAX_STREAM_DATA_BIDI_REMOTE, VarInt::encode($this->initialMaxStreamDataBidiRemote));
         }
 
         if ($this->initialMaxStreamDataUni > 0) {
-            $add(self::INITIAL_MAX_STREAM_DATA_UNI, VarInt::encode($this->initialMaxStreamDataUni));
+            $append(self::INITIAL_MAX_STREAM_DATA_UNI, VarInt::encode($this->initialMaxStreamDataUni));
         }
 
         if ($this->initialMaxStreamsBidi > 0) {
-            $add(self::INITIAL_MAX_STREAMS_BIDI, VarInt::encode($this->initialMaxStreamsBidi));
+            $append(self::INITIAL_MAX_STREAMS_BIDI, VarInt::encode($this->initialMaxStreamsBidi));
         }
 
         if ($this->initialMaxStreamsUni > 0) {
-            $add(self::INITIAL_MAX_STREAMS_UNI, VarInt::encode($this->initialMaxStreamsUni));
+            $append(self::INITIAL_MAX_STREAMS_UNI, VarInt::encode($this->initialMaxStreamsUni));
         }
 
         if ($this->ackDelayExponent !== 3) {
-            $add(self::ACK_DELAY_EXPONENT, VarInt::encode($this->ackDelayExponent));
+            $append(self::ACK_DELAY_EXPONENT, VarInt::encode($this->ackDelayExponent));
         }
 
         if ($this->maxAckDelay !== 25) {
-            $add(self::MAX_ACK_DELAY, VarInt::encode($this->maxAckDelay));
+            $append(self::MAX_ACK_DELAY, VarInt::encode($this->maxAckDelay));
         }
 
         if ($this->disableActiveMigration) {
-            $add(self::DISABLE_ACTIVE_MIGRATION, '');
+            $append(self::DISABLE_ACTIVE_MIGRATION, '');
         }
 
         if ($this->activeConnectionIdLimit !== 2) {
-            $add(self::ACTIVE_CONNECTION_ID_LIMIT, VarInt::encode($this->activeConnectionIdLimit));
+            $append(self::ACTIVE_CONNECTION_ID_LIMIT, VarInt::encode($this->activeConnectionIdLimit));
         }
 
         if ($this->initialSourceConnectionId !== null) {
-            $add(self::INITIAL_SOURCE_CONNECTION_ID, $this->initialSourceConnectionId->bytes);
+            $append(self::INITIAL_SOURCE_CONNECTION_ID, $this->initialSourceConnectionId->bytes);
         }
 
         if ($this->retrySourceConnectionId !== null) {
-            $add(self::RETRY_SOURCE_CONNECTION_ID, $this->retrySourceConnectionId->bytes);
+            $append(self::RETRY_SOURCE_CONNECTION_ID, $this->retrySourceConnectionId->bytes);
         }
 
         if ($this->resetStreamAt) {
-            $add(self::RESET_STREAM_AT, '');
+            $append(self::RESET_STREAM_AT, '');
         }
 
         if ($this->maxDatagramFrameSize !== null) {
-            $add(self::MAX_DATAGRAM_FRAME_SIZE, VarInt::encode($this->maxDatagramFrameSize));
-        }
-
-        \usort($parameters, static fn (array $a, array $b): int => $a[0] <=> $b[0]);
-        $bytes = '';
-
-        foreach ($parameters as [$id, $value]) {
-            $bytes .= VarInt::encode($id) . VarInt::encode(\strlen($value)) . $value;
+            $append(self::MAX_DATAGRAM_FRAME_SIZE, VarInt::encode($this->maxDatagramFrameSize));
         }
 
         return $bytes;

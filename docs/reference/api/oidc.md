@@ -4,7 +4,17 @@
 
 [← API Reference](index.md)
 
-Namespace: `Renesans\Oidc\Client`, `Renesans\Oidc\Exception`, `Renesans\Oidc\Provider`, `Renesans\Oidc\Support`. Публичных типов: 47.
+Namespace: `Renesans\Oidc\Client`, `Renesans\Oidc\Exception`, `Renesans\Oidc\Provider`, `Renesans\Oidc\Support`. Публичных типов: 49.
+
+## `Renesans\Oidc\Client\AddressFilteringHttpClientInterface`
+
+**interface** · namespace `Renesans\Oidc\Client`
+
+Contract for PSR-18 clients that can enforce connection-time IP address filtering (DNS rebinding / SSRF protection) for OIDC endpoints. Implementations must return a client (possibly a new instance) that refuses to connect to any resolved IP address for which the supplied filter returns false, while preserving non-redirecting behavior. OIDC requires this interface together with NonRedirectingHttpClientInterface; marker-only clients are rejected unless allowUnsafeRedirectingClient is explicitly set.
+
+**Methods**
+
+- `public function withAddressFilter(Closure $addressFilter): Psr\Http\Client\ClientInterface`
 
 ## `Renesans\Oidc\Client\DiscoveryCacheInterface`
 
@@ -38,7 +48,7 @@ Namespace: `Renesans\Oidc\Client`, `Renesans\Oidc\Exception`, `Renesans\Oidc\Pro
 
 **final class** · namespace `Renesans\Oidc\Client`
 
-- Реализует: `Renesans\Oidc\Client\DiscoveryCacheInterface`
+- Реализует: `Renesans\Oidc\Client\DiscoveryCacheInterface`, `Renesans\Oidc\Client\PolicyAwareDiscoveryCacheInterface`
 
 **Methods**
 
@@ -47,6 +57,7 @@ Namespace: `Renesans\Oidc\Client`, `Renesans\Oidc\Exception`, `Renesans\Oidc\Pro
 - `public function count(?int $now = null): int`
 - `public function delete(string $issuer): void`
 - `public function get(string $issuer, ?int $now = null): ?Renesans\Oidc\Client\ProviderMetadata`
+- `public function getForPolicy(string $issuer, array $allowedEndpointHosts, bool $allowInsecureHttp, ?int $now = null): ?Renesans\Oidc\Client\ProviderMetadata`
 - `public function set(string $issuer, Renesans\Oidc\Client\ProviderMetadata $metadata, ?int $expiresAt = null): void`
 
 ## `Renesans\Oidc\Client\InMemoryJwksCache`
@@ -112,7 +123,7 @@ Namespace: `Renesans\Oidc\Client`, `Renesans\Oidc\Exception`, `Renesans\Oidc\Pro
 
 **interface** · namespace `Renesans\Oidc\Client`
 
-Marker for PSR-18 clients that never follow redirects internally. Implementations must return 3xx responses to the caller unchanged and must not re-send the request (including Authorization headers, client secrets or authorization codes) to a Location target. OIDC rejects every 3xx response from discovery, token, JWKS and UserInfo endpoints.
+Marker for PSR-18 clients that never follow redirects internally. Implementations must return 3xx responses to the caller unchanged and must not re-send the request (including Authorization headers, client secrets or authorization codes) to a Location target. OIDC rejects every 3xx response from discovery, token, JWKS and UserInfo endpoints. This marker alone is not sufficient for custom OIDC HTTP clients: they must also implement AddressFilteringHttpClientInterface so the endpoint address policy is applied to every resolved IP. Otherwise OIDC rejects the client unless allowUnsafeRedirectingClient is explicitly enabled for development.
 
 _Публичных членов, объявленных в этом типе, нет._
 
@@ -312,6 +323,18 @@ _Публичных членов, объявленных в этом типе, �
 
 _Публичных членов, объявленных в этом типе, нет._
 
+## `Renesans\Oidc\Client\PolicyAwareDiscoveryCacheInterface`
+
+**interface** · namespace `Renesans\Oidc\Client`
+
+Optional policy-aware extension of DiscoveryCacheInterface. Cached metadata is revalidated against the caller's current endpoint policy (allowedEndpointHosts / allowInsecureHttp) instead of trusting policy fields stored in the cache entry. DiscoveryClient uses this interface when the cache implements it, so a poisoned cache record with an expanded allowlist cannot bypass the current client options.
+
+- Расширяет интерфейсы: `Renesans\Oidc\Client\DiscoveryCacheInterface`
+
+**Methods**
+
+- `public function getForPolicy(string $issuer, array $allowedEndpointHosts, bool $allowInsecureHttp, ?int $now = null): ?Renesans\Oidc\Client\ProviderMetadata`
+
 ## `Renesans\Oidc\Client\ProviderMetadata`
 
 **readonly class** · namespace `Renesans\Oidc\Client`
@@ -360,7 +383,7 @@ _Публичных членов, объявленных в этом типе, �
 
 **final class** · namespace `Renesans\Oidc\Client`
 
-- Реализует: `Renesans\Oidc\Client\DiscoveryCacheInterface`
+- Реализует: `Renesans\Oidc\Client\DiscoveryCacheInterface`, `Renesans\Oidc\Client\PolicyAwareDiscoveryCacheInterface`
 
 **Methods**
 
@@ -368,6 +391,7 @@ _Публичных членов, объявленных в этом типе, �
 - `public function clear(): void`
 - `public function delete(string $issuer): void`
 - `public function get(string $issuer, ?int $now = null): ?Renesans\Oidc\Client\ProviderMetadata`
+- `public function getForPolicy(string $issuer, array $allowedEndpointHosts, bool $allowInsecureHttp, ?int $now = null): ?Renesans\Oidc\Client\ProviderMetadata` — Returns metadata only when its issuer matches the key and every endpoint satisfies the caller's current policy. Policy fields stored in the cache entry are ignored, so a poisoned entry with an expanded allowlist or allowInsecureHttp=true is rejected (and deleted) by default.
 - `public function set(string $issuer, Renesans\Oidc\Client\ProviderMetadata $metadata, ?int $expiresAt = null): void`
 
 ## `Renesans\Oidc\Client\RedisJwksCache`

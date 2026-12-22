@@ -26,10 +26,11 @@ Namespace: `Renesans\Config`, `Renesans\Config\Exception`. Публичных т
 
 **final class** · namespace `Renesans\Config`
 
-Compiles the effective configuration into a non-executable JSON data file that can be loaded without parsing every config/\*.php file again. The cache is never included/required as PHP: it is read with file\_get\_contents(), decoded as JSON and the payload is unserialized with allowed\_classes=false. Files not owned by the current user or accessible by group/others (must be 0600) are rejected.
+Compiles the effective configuration into a non-executable JSON data file that can be loaded without parsing every config/\*.php file again. The cache is never included/required as PHP: it is read with file\_get\_contents(), decoded as JSON and the payload is unserialized with allowed\_classes=false. Files not owned by the current user or accessible by group/others (must be 0600) are rejected. Owner verification requires ext-posix (posix\_geteuid). On platforms without it the cache is disabled fail-closed (write/load throw ConfigException, isFresh() is false, loadIfFresh() is null) unless the caller explicitly enables the weaker getmyuid() fallback via allowInsecureMissingPosixFallback(true).
 
 **Methods**
 
+- `public static function allowInsecureMissingPosixFallback(bool $allow = true): void` — Explicit, unsafe development opt-in for platforms without ext-posix. When enabled, owner verification falls back to getmyuid() together with POSIX mode bits from lstat(), which is weaker than posix\_geteuid() (and on non-POSIX filesystems mode bits may be synthesized). Keep disabled in production; install ext-posix or disable the config cache instead.
 - `public static function clear(string $cachePath): bool` — Removes the cache file. Returns true when a file was actually deleted.
 - `public static function collectSources(string $configDirectory, ?string $envFile = null): array`
 - `public static function compile(string $configDirectory, ?Renesans\Config\Env $env, string $cachePath, ?string $envFile = null): array` — Compiles the configuration directory and writes the cache file.

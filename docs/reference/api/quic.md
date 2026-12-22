@@ -35,6 +35,7 @@ Simple byte-token-bucket pacer for QUIC 1-RTT sending.
 
 - `public function __construct(float $capacity = 12000.0, float $gain = 1.25, ?float $now = null)`
 - `public function canSend(float $now, int $bytes, float $rate): bool`
+- `public function canSendBurst(int $bytes): bool`
 - `public function delay(float $now, int $bytes, float $rate): float`
 - `public function onAck(int $acknowledgedBytes): void`
 - `public function onPacketSent(int $bytes): void`

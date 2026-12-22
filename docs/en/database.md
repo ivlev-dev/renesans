@@ -63,8 +63,8 @@ $pool->close();
 | Driver | Name | Connection | Notes |
 |---|---|---|---|
 | SQLite | `sqlite` | file path or `:memory:` | worker process via `ext-sqlite3`/`proc_open`; WAL by default for files; `busy_timeout`, `foreign_keys`, `synchronous` |
-| PostgreSQL | `pgsql` | TCP or Unix socket | own wire protocol v3; Simple/Extended Query; LRU prepared statements cache (`statement_cache_size`); `sslmode` (`disable`/`allow`/`prefer`/`require`/`verify-ca`/`verify-full`), optional mTLS (`sslcert`/`sslkey`/`sslpassword`) |
-| MySQL | `mysql` | TCP or Unix socket | handshake v10; `mysql_native_password` and `caching_sha2_password` (full auth needs OpenSSL); `charset`; prepared statements cache; TLS modes like PostgreSQL |
+| PostgreSQL | `pgsql` | TCP or Unix socket | own wire protocol v3; Simple/Extended Query; LRU prepared statements cache (`statement_cache_size`); `sslmode` (`disable`/`allow`/`prefer`/`require`/`verify-ca`/`verify-full`; default `verify-full` for remote hosts and `disable` for loopback/Unix; explicit `disable`/`allowInsecure=true` dev opt-out), optional mTLS (`sslcert`/`sslkey`/`sslpassword`) |
+| MySQL | `mysql` | TCP or Unix socket | handshake v10; `mysql_native_password` and `caching_sha2_password` (full auth needs OpenSSL); `charset`; prepared statements cache; same TLS defaults/modes as PostgreSQL |
 
 Driver-specific options and limits are covered in the Russian guide
 [Drivers: SQLite, PostgreSQL, MySQL](../guides/database-drivers.md). In short: no PDO, no COPY/MySQL
@@ -189,8 +189,14 @@ Attributes: `#[Entity]`, `#[Column]`, relations `#[OneToOne]`, `#[ManyToOne]`, `
 `#[ManyToMany]`, `#[Version]`, plus `EntityManager` (identity map, UnitOfWork, lazy proxies,
 events), `QueryBuilder` and `SchemaTool`. `OrmServiceProvider` wires pools, `EntityManager`,
 `MetadataFactory`, `EventManager`, `SchemaTool` from `database.connections` and `orm.classes`;
-`MigrationServiceProvider` adds migration commands. Queue/auth SQL schemas: `QueueSchema` and
-`AuthSchema` (SQLite/PostgreSQL/MySQL DDL).
+`Renesans\Bindings\Migrations\MigrationServiceProvider` (from `renesans/application-bindings`)
+adds migration commands. All providers/commands live in `Renesans\Bindings\<Domain>`; domain
+packages contain classes only. Queue/auth SQL schemas: `QueueSchema` and `AuthSchema`
+(SQLite/PostgreSQL/MySQL DDL). `AuthSchema` core lives in `renesans/auth-storage`; SQL stores are
+split into `renesans/auth-storage-auth`, `-oauth2-server`, `-oauth2-client`, `-oidc`, `-webauthn`,
+`-two-factor`, `-rate-limit` with BC aliases for old `Renesans\AuthStorage\Database*` names
+(the schema includes `auth_remember_token_consumed`; re-run it for existing databases). Remote
+MongoDB/Redis also default to verified TLS; Qdrant/Manticore/S3 require HTTPS by default.
 
 ## Limitations
 

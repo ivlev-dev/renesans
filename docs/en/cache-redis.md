@@ -57,8 +57,11 @@ Loop::run();
 ```
 
 `RedisOptions` fields: `host`, `port`, `password`, `username`, `database`, `connectTimeout`,
-`commandTimeout`, `clientName`, `maxResponseBytes` (default 64 MiB); `RedisOptions::fromArray()`
-accepts snake_case keys. `RedisPoolOptions`: `maxConnections`, `minConnections` (validated, no
+`commandTimeout`, `clientName`, `maxResponseBytes` (default 64 MiB), plus TLS options `tls`,
+`tlsCaFile`, `tlsCert`, `tlsKey`, `tlsPassphrase`, `tlsPeerName`, `tlsVerifyPeer` (default `true`),
+`tlsVerifyPeerName` (default `true`), `tlsMinVersion` (`'1.2'`/`'1.3'`);
+`RedisOptions::fromArray()`/`fromDsn()` accept snake_case/TLS keys and reject conflicting values
+without leaking secrets. `RedisPoolOptions`: `maxConnections`, `minConnections` (validated, no
 prewarm), `maxIdle`, `idleTimeout`, `acquireTimeout`.
 
 Helpers: strings/counters (`get`, `set`, `setex`, `del`, `exists`, `expire`, `ttl`, `incr`, `decr`),
@@ -121,7 +124,7 @@ $redisCache = new SimpleCache($redisStore);
 
 ```php
 use Renesans\Application\Application;
-use Renesans\Cache\CacheServiceProvider;
+use Renesans\Bindings\Cache\CacheServiceProvider;
 use Renesans\Cache\SimpleCache;
 use Renesans\Config\Config;
 use Renesans\Config\Env;
@@ -146,16 +149,25 @@ $app->boot();
 $cache = $app->get(SimpleCache::class);
 ```
 
-`CacheServiceProvider` registers `StoreInterface`, `CacheItemPoolInterface`, `CacheInterface`,
-`CacheItemPool`, `SimpleCache` and `cache.store.<name>`. `cache.default` must be a key in
-`cache.stores`; `cache.prefix` is the default prefix (`namespace` for file, `prefix` for Redis).
-Redis connection can be a config array, a `redis.connections.<name>` entry, a registered
-`RedisClient`, or the root `redis` section; clients created by the provider are closed on
-`Application::shutdown()`.
+`Renesans\Bindings\Cache\CacheServiceProvider` registers `StoreInterface`,
+`CacheItemPoolInterface`, `CacheInterface`, `CacheItemPool`, `SimpleCache` and
+`cache.store.<name>`. `cache.default` must be a key in `cache.stores`; `cache.prefix` is the
+default prefix (`namespace` for file, `prefix` for Redis). Redis connection can be a config array,
+a `redis.connections.<name>` entry, a registered `RedisClient`, or the root `redis` section;
+clients created by the provider are closed on `Application::shutdown()`. Redis is optional
+(`suggest`) in domain packages that expose Redis adapters.
+
+Related file caches: `ConfigCache` writes atomically `0700`/`0600` and invalidates on `.env`/config
+changes; `ReflectionCache` reads with `allowed_classes=false`, never executes cache files as PHP
+and enforces `0700`/`0600`; OpenAPI compiled cache is JSON (`openapi-<sha1>.json`) without PHP code
+execution. `FileStore`/`RedisStore` allow objects only via an explicit `allowedClasses` allowlist.
 
 ## Limitations
 
-- No Redis Cluster/Sentinel/TLS options in `RedisOptions`; single-node TCP only.
+- No Redis Cluster/Sentinel routing or live certificate rotation; single-node TCP/Unix only.
+  TLS 1.2+/1.3 is supported (`RedisOptions` `tls*`, `rediss://`/`redis://`) and enabled by default
+  for remote hosts with certificate/hostname verification; loopback stays plaintext by default
+  (`tls: false` is an explicit dev opt-out). ACL/AUTH (`username`/`password`, `auth`) is supported.
 - No automatic reconnect/retry; pool returns/removes connections on errors.
 - `minConnections` is validated but not prewarmed; no idle health checks.
 - File cache has no background GC and is node-local; `FileStore::clear()` only removes its own

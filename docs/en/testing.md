@@ -17,10 +17,14 @@ docker compose exec -T php ./vendor/bin/phpunit -c skeleton/phpunit.xml
 ```
 
 Redis/Postgres/MySQL/Mongo/Qdrant/Manticore integration tests use services from
-`docker-compose.yml` (variables `REDIS_HOST`, `REDIS_PORT`, `REDIS_DB`, etc.) and are skipped when
-the corresponding service is unreachable. Protocol/TLS tests often use local fake sockets/pairs and
-run without services. Every test boots a fresh `EventLoop`/container state; call `Loop::reset()`
-between coroutine scenarios.
+`docker-compose.yml` (variables `REDIS_HOST`, `REDIS_PORT`, `REDIS_DB`, etc.) and
+`Renesans\Testing\ServiceAvailability`: unreachable services are skipped by default with a clear
+diagnostic; `RENESANS_TEST_SKIP_SERVICES=1|all|<list>` forces skip; in CI
+`RENESANS_TEST_REQUIRE_SERVICES=1`, `RENESANS_REQUIRE_EXTENSIONS=1`, `CI=true` make missing
+services/extensions fail. Protocol/TLS tests often use local fake sockets/pairs and run without
+services. Every test boots a fresh `EventLoop`/container state; call `Loop::reset()` between
+coroutine scenarios. `PasswordAlgorithm::isAvailable()` probes Argon2i and skips its tests when the
+PHP build lacks it (default remains Argon2id).
 
 ## Static analysis and style
 
@@ -32,14 +36,21 @@ make cs
 make cs-fix
 ```
 
-PHPStan level 8, strict types, no baseline; analyzed paths: `src`, `packages` (package tests
-excluded), `skeleton/src`, root `tests`, `benchmarks/src`. Style is checked with PHP-CS-Fixer
-(`@PSR12` config `.php-cs-fixer.dist.php`); CI runs dry-run on clean directories (`skeleton/src`,
-`benchmarks/src`) and new code should follow PSR-12. All code must use `declare(strict_types=1)`.
+PHPStan level 8, strict types, no baseline; analyzed paths: `src`, `packages` (currently
+`packages/*/tests` excluded — documented debt of ~1485 errors in ~400 files in `phpstan.neon`,
+to be enabled after test cleanup), `skeleton/src`, root `tests`, `benchmarks/src`. Style is checked
+with PHP-CS-Fixer (`@PSR12` config `.php-cs-fixer.dist.php`); CI runs a whole-project
+`php-cs-fixer fix --dry-run --diff`, not only skeleton/benchmarks. All code must use
+`declare(strict_types=1)`.
 
-CI (`.github/workflows/ci.yml`) additionally runs `composer validate --strict` for root, skeleton,
-all packages and benchmarks, `composer audit --locked`, `php -l`, PHPUnit with PCOV coverage, PHPStan
-and CS checks, plus quick benchmark threshold checks (`check-thresholds.php --quick`).
+CI (`.github/workflows/ci.yml`) runs `composer validate --strict` for root, skeleton, all packages
+and benchmarks, `scripts/check-package-dependencies.php` (`deps:check`, empty layer baseline),
+`composer audit --locked`, `php -l`, PHPUnit with PCOV coverage + `scripts/check-coverage.php
+--min-total=20 --min-critical=10` (critical packages: http, quic, jwt, auth, security), skeleton
+tests, PHPStan level 8, API-reference drift check (`generate-api-reference.php` must leave
+`docs/reference/api` unchanged), whole-project PHP-CS-Fixer dry-run, MkDocs `build --strict`, and
+quick benchmark threshold checks (`run-http-client.php --h2c --quick` plus
+`check-thresholds.php --quick`).
 
 ## Testing HTTP handlers without sockets
 
@@ -77,7 +88,10 @@ scenarios), `CoroutineRunner::run()` for DB, `InMemory*` stores (`InMemoryUserPr
 ## Package `renesans/testing`
 
 Dev package ([README](../../packages/testing/README.md)) with in-process client and fakes — no real
-sockets/servers/network:
+sockets/servers/network. The base package has **no PHPUnit runtime dependency**; PHPUnit assertions
+helpers (`ResponseAssertions`, `MailerTester`, `FakeMailer`, `FakeHttpClient`) live in
+[`renesans/testing-phpunit`](../../packages/testing-phpunit/README.md) under
+`Renesans\Testing\PhpUnit\*` (old `Renesans\Testing\*` names are BC aliases when installed):
 
 - `TestClient`/`HttpTestClient` (`fromHandler`, `fromRouter`, `fromApplication`) and `TestResponse`
   — `get/post/put/patch/delete/json/postJson`, cookie jar, `withServerParam`,
@@ -85,16 +99,19 @@ sockets/servers/network:
 - `AuthTestKit`, `SessionTestHelper`, `UserFactory`, `TestUser` — ready auth stack
   (`SessionGuard`, `PasswordAuthenticator`, `RememberMeManager`, `Gate`, `AuthManager`) on in-memory
   stores;
-- `MailerTester`/`FakeMailer` — wrapper around `Mailer` + `MemoryTransport` with assertions
-  `assertSentTo`/`assertSentCount`, link extraction `extractLinks()`/`link()`, token extraction
-  `extractTokens()`/`token()`;
-- `FakeHttpClient` — PSR-18 client with routes `on()`, queue `queue()`, request log
-  `requests()`/`assertSent()` for OAuth2/OIDC, S3, webhooks, outbound requests;
+- `MailerTester`/`FakeMailer` (from `testing-phpunit`) — wrapper around `Mailer` + `MemoryTransport`
+  with assertions `assertSentTo`/`assertSentCount`, link extraction `extractLinks()`/`link()`, token
+  extraction `extractTokens()`/`token()`;
+- `FakeHttpClient` (from `testing-phpunit`) — PSR-18 client with routes `on()`, queue `queue()`,
+  request log `requests()`/`assertSent()` for OAuth2/OIDC, S3, webhooks, outbound requests;
 - `TestClock` — controllable time (`set`/`advance`/`rewind`, `toClosure()`) for sessions, JWT, 2FA,
   rate limit, remember-me;
 - `JwtTestHelper` — `JwtManager` with `HmacKey` and `TestClock`: `token()`, `expiredToken()`,
   `decode()`;
-- `ResponseAssertions` — PHPUnit assertions for status, headers and JSON body.
+- `ResponseAssertions` (from `testing-phpunit`) — PHPUnit assertions for status, headers and JSON
+  body;
+- `ServiceAvailability` — shared readiness/skip contract (`RENESANS_TEST_REQUIRE_SERVICES`,
+  `RENESANS_TEST_SKIP_SERVICES`).
 
 ```php
 <?php
@@ -119,7 +136,10 @@ $response->json('status');  // 'ok'
 
 `TestClient` does not follow redirects and does not parse multipart automatically (use
 `RequestBuilder::withMultipart()`/`withFile()`); `MailerTester` searches `Message::$textBody`/
-`$htmlBody`. `skeleton` tests use the real middleware pipeline from `config/http.php` and container
+`$htmlBody`. Install the base package as
+`composer require --dev renesans/testing:^0.1.0` and PHPUnit helpers separately as
+`composer require --dev renesans/testing-phpunit:^0.1.0` (PHPUnit 12/13). `skeleton` tests use the
+real middleware pipeline from `config/http.php` and container
 (`RequestId → SecurityHeaders → Session → RateLimit → Auth → Csrf → Router`) and temporary SQLite
 DB/session dirs.
 
@@ -161,9 +181,15 @@ Validate `docs/mkdocs.yml` YAML and relative links separately before committing 
 ## Limitations
 
 - No browser/E2E tests in this repo; visual/UI testing is not applicable (API-only).
-- External service integration tests are skipped when services are down; CI runs them with Docker
-  services. Run `make test` locally with `make up` to cover drivers/stores.
+- External service integration tests are skipped locally when services are down (use
+  `RENESANS_TEST_REQUIRE_SERVICES=1` to fail instead); CI runs them with Docker services. Run
+  `make test` locally with `make up` to cover drivers/stores.
+- `packages/*/tests` are currently excluded from PHPStan (documented debt); CI runs PHPStan on the
+  remaining paths only.
 - Benchmark thresholds depend on machine/environment; local runs are informational, CI compares
-  quick reports against `benchmarks/thresholds.json`.
+  quick reports against `benchmarks/thresholds.json` (`quick_min_ops_per_sec` for `latest.json`/
+  `servers-latest.json`, JIT parity with `opcache.jit=tracing`/`128M`); `run-packages.php --only=`
+  writes partial reports without overwriting `packages-latest.json`, `run-micro.php --self-test`
+  checks even/odd median, QUIC quick uses 3 rounds vs 5 full, OpenSwoole may be skipped.
 
 See also: [Russian testing guide](../guides/testing.md), [Skeleton](../../skeleton/README.md).

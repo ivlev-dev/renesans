@@ -7,7 +7,8 @@
 - **Architecture:** **API-only** — no template engine
 - **Production runtime:** only the built-in [`renesans/runtime`](packages/runtime/README.md) — no
   PHP-FPM/RoadRunner adapters
-- **Versioning:** Semantic Versioning; current package line `0.1.0` ([CHANGELOG.md](CHANGELOG.md))
+- **Versioning:** Semantic Versioning; current package line `0.1.0`, unreleased changes in
+  `[Unreleased]` ([CHANGELOG.md](CHANGELOG.md)); **71 packages**
 
 Russian documentation: [README.md](README.md) · [docs/index.md](docs/index.md).
 
@@ -15,21 +16,41 @@ Russian documentation: [README.md](README.md) · [docs/index.md](docs/index.md).
 
 - **Event loop & coroutines** — native PHP 8.6 Polling API (`Io\Poll\*`), Fiber coroutines
   (`async`/`await`, `Channel`, `Mutex`, `Semaphore`, `TaskGroup`, cancellation).
-- **HTTP/1.1 & HTTP/2** — own TCP/TLS transport, keep-alive, pipelining, chunked/streaming bodies,
-  PSR-15 middleware, `Router`, static files with precompressed sidecars, gzip/deflate/zstd/brotli,
-  response cache, TLS/ALPN, h2c, server push; PSR-18 HTTP client; WebSocket RFC 6455.
+- **HTTP/1.1, HTTP/2 & QUIC** — own TCP/TLS transport, keep-alive, pipelining, chunked/streaming
+  bodies, PSR-15 middleware, `Router`, static files with precompressed sidecars,
+  gzip/deflate/zstd/brotli, response cache, TLS/ALPN, h2c, server push; shared HTTP/2 connection
+  layer (`Renesans\Http2\Connection\*`); PSR-18 HTTP client with `addressFilter` IP pinning;
+  WebSocket RFC 6455; QUIC v1 / TLS 1.3 / HTTP/3 / WebTransport-h3 / WebTransport over HTTP/2
+  with hardened defaults (Retry, per-IP rate limit, connection limits, frame-level enforcement,
+  3× anti-amplification, SAN-only validation, HTTPS-only revocation fetcher, 0-RTT replay-cache
+  contract for multi-worker).
 - **Data** — connection pool, own PostgreSQL/MySQL/SQLite wire drivers (no PDO), MongoDB/ODM,
   RESP3 Redis client, PSR-6/PSR-16 cache, DataMapper ORM, migrations, queues
   (`InMemory`/`Redis`/`Database`) with workers/dead-letter, cron scheduler with distributed locks,
-  local and S3/MinIO storage with SigV4 and signed URLs.
+  local and S3/MinIO storage with SigV4 and signed URLs. Remote DB/Redis/MongoDB connections use
+  verified TLS by default (loopback remains plaintext; explicit dev opt-out); Qdrant/Manticore/S3
+  require HTTPS by default. `ConfigCache`/`ReflectionCache`/OpenAPI caches use `0700`/`0600`,
+  `allowed_classes=false`/JSON, no PHP execution for reflection/OpenAPI, and `.env` freshness.
 - **Auth & security** — Argon2id passwords, sessions/cookies/CSRF, session/JWT/API guards,
-  Gate/policies, remember-me, password reset/email verification, OAuth2 server/client (PAR, device
-  grant, DPoP, JAR/JARM), OIDC RP/provider, WebAuthn/passkeys, TOTP/HOTP 2FA, rate limiting,
-  Redis/SQL auth stores, security headers/CSP and trusted proxies.
-- **Platform** — Application/DI/Config/Console/Logger, events dispatcher, mailer
-  (MIME/SMTP/TLS/DKIM), translation/pluralization, feature flags, XChaCha20-Poly1305 encryption and
-  secrets, OpenAPI 3.1 generation, health/readiness/Prometheus/OTel-compatible tracing/access log,
-  WebDAV Class 2, dev supervisor with inotify, multi-worker production runtime.
+  Gate/policies, remember-me (atomic consume + tombstone reuse detection), password reset/email
+  verification (anti-enumeration dummy work), OAuth2 server/client (PAR, device grant, DPoP,
+  JAR/JARM), OIDC RP/provider (HTTPS-only issuer/endpoints, `allowedEndpointHosts`), WebAuthn/
+  passkeys (`renesans/auth-passkeys`, `Renesans\Auth\Passkeys\*`), TOTP/HOTP 2FA (secrets
+  encrypted at rest via callbacks/AAD, fail-closed without `APP_KEY`), rate limiting
+  (`Renesans\RateLimit\ClientIpRateLimitKeyResolver`), auth audit (`renesans/auth-audit`),
+  SQL adapters split into `renesans/auth-storage-*` (BC aliases for old FQCN), security
+  headers/CSP and trusted proxies. CORS rejects wildcard origins + credentials; WebSocket Hub is
+  fail-closed (`allowAnonymous: false`); webhooks bind `webhookId` to the HMAC signature, require
+  replay store/safe PSR-18 client (`SafeWebhookHttpClientInterface`/`HttpClient` with pinning,
+  redirects rejected), and JWT validation pins `alg`/`typ`.
+- **Platform** — Application/DI/Config/Console/Logger, `renesans/application-bindings` (all
+  ServiceProviders `Renesans\Bindings\<Domain>`, `ConsoleKernel`, commands), events dispatcher,
+  mailer (MIME/SMTP/TLS/DKIM), translation/pluralization, feature flags, XChaCha20-Poly1305
+  encryption and secrets, OpenAPI 3.1 generation (Swagger UI pinned `5.36.0` + SRI), health/
+  readiness/Prometheus/OTel-compatible tracing/access log, WebDAV Class 2, dev supervisor with
+  inotify, multi-worker production runtime (`WorkerInterface`, `Renesans\Application\Runtime\*`
+  adapters). Dependency layer baseline is empty: `application-bindings` is the only integration
+  package depending on `application`/`console`, and Redis is optional (`suggest`) in 13 packages.
 
 ## Requirements
 
@@ -45,6 +66,7 @@ make up
 make composer ARGS="install"
 
 cp skeleton/.env.example skeleton/.env
+# set APP_KEY (>=32 chars) in skeleton/.env for 2FA secret encryption (fail-closed without it)
 docker compose exec -T php php skeleton/bin/console migrate
 docker compose exec -T php php skeleton/bin/console serve
 ```
@@ -63,6 +85,9 @@ reset, 2FA (TOTP), passkeys (WebAuthn), API tokens, sessions, CSRF, rate limitin
 `Server`/`X-Powered-By`) and health endpoints `/health`, `/health/live`, `/health/ready`.
 
 ## Documentation
+
+English guides maintain partial parity with the canonical Russian docs (key auth/cache/console/
+queue/installation/production pages are updated). Full set: [docs/index.md](docs/index.md).
 
 - English guides: [docs/en/index.md](docs/en/index.md)
   - [Quickstart](docs/en/quickstart.md)
@@ -90,19 +115,45 @@ make test-skeleton
 make analyse
 make lint
 make cs
-php scripts/generate-api-reference.php
+make docs-api
+php scripts/check-package-dependencies.php
 ```
+
+`renesans/testing` no longer requires PHPUnit at runtime; PHPUnit helpers live in
+`renesans/testing-phpunit` (`Renesans\Testing\PhpUnit\*`, BC aliases preserved). Integration
+tests use `Renesans\Testing\ServiceAvailability` with `RENESANS_TEST_REQUIRE_SERVICES=1`
+(CI), `RENESANS_TEST_SKIP_SERVICES`, `RENESANS_REQUIRE_EXTENSIONS=1`, `CI=true`. CI runs
+`composer validate --strict`, `deps:check`, `composer audit --locked`, `php -l`, PHPUnit + PCOV
+and `scripts/check-coverage.php --min-total=20 --min-critical=10` (critical packages: http, quic,
+jwt, auth, security), skeleton tests, PHPStan level 8 (currently excludes `packages/*/tests` —
+documented debt of ~1485 errors in ~400 files), API drift check, PHP-CS-Fixer whole-project
+dry-run, MkDocs `build --strict`, and `thresholds-check`. Benchmarks: `run-packages.php
+--only=...` writes partial `packages-<only>-latest.json` without overwriting the full report;
+`run-micro.php --self-test` checks even/odd median; QUIC quick uses 3 rounds vs 5 full;
+`quick_min_ops_per_sec` exists for `latest.json`/`servers-latest.json`; OpenSwoole may be skipped;
+JIT parity uses `opcache.jit=tracing` + 128M buffer.
 
 See [docs/en/testing.md](docs/en/testing.md) and CI workflow `.github/workflows/ci.yml`.
 
 ## Important defaults
 
-- **JWT:** validation requires `exp` by default (`requireExpiration: true`); tokens without `exp`
-  are rejected unless explicitly relaxed with `requireExpiration: false`.
-- **OAuth2 PKCE:** public clients must use PKCE; only `S256` is allowed by default, `plain` requires
-  explicit `allowPlainPkce: true`.
+- **JWT:** validation requires `exp` by default (`requireExpiration: true`); `alg` and `typ` are
+  pinned by `JwtOptions` (`typ: null` disables the `typ` check explicitly); `none`/algorithm
+  mismatch are rejected.
+- **OAuth2 PKCE:** public clients must use PKCE; only `S256` is allowed by default, `plain`
+  requires explicit `allowPlainPkce: true`.
+- **OIDC:** HTTPS-only issuer/endpoints; `http://` only for loopback with explicit
+  `allowInsecureHttp: true` (dev); endpoint hosts must match the issuer host or be listed in
+  `allowedEndpointHosts`.
 - **Skeleton:** `SecurityHeadersMiddleware` is enabled and `/health`, `/health/live`,
-  `/health/ready` are wired; production defaults to `MAIL_MAILER=smtp` (never `log` for production).
+  `/health/ready` are wired; `APP_KEY` (>=32 chars) is required for 2FA encryption; production
+  defaults to `MAIL_MAILER=smtp` (never `log` for production).
+- **Namespaces/BC:** ServiceProviders, `ConsoleKernel`, commands and `about`/`route:list`/`make:*`
+  moved to `renesans/application-bindings` (`Renesans\Bindings\...`); Runtime adapters are
+  `Renesans\Application\Runtime\*`; old auth SQL stores work as BC aliases when the matching
+  `auth-storage-*` adapter is installed; old `Passkey*` names are BC aliases for
+  `Renesans\Auth\Passkeys\*`. After upgrading existing SQL databases, re-run the `AuthSchema`
+  migration (adds `auth_remember_token_consumed`).
 - **Version:** current line `0.1.0`, MIT license.
 
 ## License

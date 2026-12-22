@@ -2,8 +2,13 @@
 
 Renesans provides a complete API auth stack: password hashing, session/cookie/CSRF protection,
 JWT, API tokens, Gate/policies, 2FA (TOTP/HOTP), WebAuthn/passkeys, OAuth2 server/client, OIDC,
-rate limiting, security headers/CSP and trusted proxy/IP resolution. Production tokens/state can be
-stored in Redis or SQL via `renesans/auth-storage`.
+rate limiting, security headers/CSP and trusted proxy/IP resolution. SQL adapters are split into
+`renesans/auth-storage-auth`, `-oauth2-server`, `-oauth2-client`, `-oidc`, `-webauthn`,
+`-two-factor`, `-rate-limit` (core `renesans/auth-storage` keeps `AuthSchema`/`TableNames`/`Dialect`/
+`AbstractDatabaseStore`; old `Renesans\AuthStorage\Database*` FQCN remain BC aliases when the
+adapter is installed). Audit events live in `renesans/auth-audit` (`Renesans\Auth\Audit`), passkeys
+integration in `renesans/auth-passkeys` (`Renesans\Auth\Passkeys\*`, BC aliases for
+`Renesans\Auth\Passkey*`).
 
 ## Passwords
 
@@ -22,6 +27,13 @@ $result = $policy->validate('Str0ng!Passw0rd');
 
 `PasswordHasher` supports Argon2id and legacy Argon2i/bcrypt (`PasswordHasherOptions`), `verifyDummy()`
 against timing attacks, and `PasswordPolicy::bcryptCompatible()` limits to 72 bytes.
+`PasswordAlgorithm::isAvailable()` probes the PHP build (Argon2i tests are skipped when unavailable;
+Argon2id remains the default).
+
+Password reset and email verification are anti-enumeration: for an unknown user ID
+`PasswordResetManager::request()` / `EmailVerificationManager::request()` perform the same dummy
+token store work and return the same result shape (audited as failure). Tokens are one-time
+SHA-256 hashes; `consume` is atomic.
 
 ## AuthManager, guards and middleware
 
@@ -65,9 +77,13 @@ insufficient role/ability is `403`.
 leeway and revocation (`InMemoryJwtRevocation`; custom `JwtRevocationInterface` for shared stores).
 **`exp` is mandatory by default** (`JwtOptions::$requireExpiration = true`): a signed token without
 `exp` is rejected with `InvalidClaimException`. The check can only be relaxed explicitly via
-`requireExpiration: false` in `JwtOptions`/`JwtValidationOptions`. `JwtGuard::issueToken()` with
-`ttl = 0`/`null` creates a token without `exp`, which default validation rejects — prefer short
-positive TTLs. `JwtGuard` is stateless: `login()`/`logout()` throw `AuthenticationException`.
+`requireExpiration: false` in `JwtOptions`/`JwtValidationOptions`. **`alg` and `typ` are pinned**:
+unknown `alg`, `none`, or mismatch with `JwtOptions::$algorithm` are rejected
+(`UnsupportedAlgorithmException`); when `JwtOptions::$typ` is configured (default `JWT`), the header
+`typ` is required and compared case-insensitively (`typ: null` disables this check explicitly).
+`JwtGuard::issueToken()` with `ttl = 0`/`null` creates a token without `exp`, which default
+validation rejects — prefer short positive TTLs. `JwtGuard` is stateless: `login()`/`logout()`
+throw `AuthenticationException`.
 
 ### Sessions, cookies, CSRF
 
@@ -89,9 +105,19 @@ are revoked, not physically deleted.
 
 ### 2FA, passkeys, OAuth2/OIDC
 
-- `TwoFactorLoginService` and `PasskeyLoginService` integrate TOTP/HOTP 2FA and WebAuthn/passkeys
-  with `AuthManager` (challenge TTL/attempt limits, session rotation, clone detection via
-  `signCount`). Distributed stores: Redis/SQL (`renesans/auth-storage`).
+- `TwoFactorLoginService` and `Renesans\Auth\Passkeys\PasskeyLoginService` (package
+  `renesans/auth-passkeys`) integrate TOTP/HOTP 2FA and WebAuthn/passkeys with `AuthManager`
+  (challenge TTL/attempt limits, session rotation, clone detection via `signCount`). Distributed
+  stores: Redis/SQL (`auth-storage-two-factor`, `auth-storage-webauthn`). Active and pending TOTP
+  secrets are encrypted at rest in `DatabaseTwoFactorStore`/`RedisTwoFactorStore` via
+  `encrypt`/`decrypt` callbacks with AAD = `userId` + field; without callbacks secret operations
+  fail closed (`TwoFactorException`) and legacy base64/plaintext secrets are not read (re-enroll).
+  The skeleton wires callbacks to `Encrypter` from `APP_KEY` (>=32 chars; 2FA fails closed without
+  the key).
+- Remember-me tokens are consumed atomically; consumed selectors are recorded as tombstones
+  (`auth_remember_token_consumed` in SQL, consumed key in Redis/in-memory) and replaying one
+  revokes all remember tokens of that user (`deleteForUser`). Existing databases must re-run the
+  `AuthSchema` migration to create the tombstone table.
 - OAuth2 server: `authorization_code` with **mandatory PKCE for public clients**, **`S256` allowed
   by default; `plain` is rejected unless `allowPlainPkce: true`**; refresh token rotation with reuse
   detection; client credentials; revocation/introspection; optional JWT access tokens; discovery.
@@ -99,13 +125,18 @@ are revoked, not physically deleted.
   device grant, DPoP/JAR/JARM helpers.
 - OIDC: relying party (discovery, code + PKCE/state/nonce, ID token JWKS validation, UserInfo,
   refresh, end session) and provider (`OidcProvider`, discovery, JWKS, UserInfo, ID token).
+  **HTTPS-only:** `issuer` and all endpoints must use `https://` (no userinfo/fragment);
+  `http://` is allowed only for loopback hosts and only with explicit `allowInsecureHttp: true`
+  (dev). Endpoint hosts must match the issuer host or be listed in `allowedEndpointHosts`
+  (`OidcOptions`, `ProviderMetadata`, `OidcProviderOptions`, `DiscoveryClient`).
 
 ### Rate limiting
 
 `RateLimitMiddleware` with `FixedWindow`, `SlidingWindow`, `TokenBucket`; stores
 `InMemoryRateLimitStore`, `RedisRateLimitStore` (atomic Lua), `DatabaseRateLimitStore`
-(`auth-storage`); returns `429` with `Retry-After` and `RateLimit-*` headers. Key resolvers include
-`ClientIpRateLimitKeyResolver` (with trusted proxies), `UserOrIpKeyResolver`, `CallableKeyResolver`.
+(`renesans/auth-storage-rate-limit`); returns `429` with `Retry-After` and `RateLimit-*` headers.
+Key resolvers include `Renesans\RateLimit\ClientIpRateLimitKeyResolver` (with trusted proxies;
+`renesans/security` no longer depends on rate-limit), `UserOrIpKeyResolver`, `CallableKeyResolver`.
 
 ## Security headers and trusted proxies
 
@@ -139,6 +170,37 @@ uses security headers on all API responses. Production checklist: `APP_ENV=produ
 `APP_DEBUG=false`, secure cookies, Argon2id, short JWT TTL, Redis/SQL stores for multi-worker,
 CSRF on unsafe methods, HTTPS with HSTS on the edge, explicit trusted proxies.
 
+## Additional hardening
+
+- **CORS:** `CorsOptions(allowedOrigins: ['*'], allowCredentials: true)` throws
+  `InvalidArgumentException` (fail-fast); wildcard is only valid without credentials, and with
+  `allowCredentials: true` a concrete origin is returned.
+- **WebSocket:** `HubOptions::allowAnonymous` defaults to `false`; `join()` without an authorizer
+  is rejected (fail-closed). `Origin` is validated before `101`.
+- **Webhooks:** `WebhookSigner` signs `"{webhookId}.{timestamp}.{raw_body}"` with HMAC-SHA256
+  (`X-Webhook-Signature: v1=<hex>`, `hash_equals`); legacy signatures without ID require
+  `allowLegacySignatures: true`. `WebhookConsumerVerifier` supports `WebhookReplayStoreInterface`
+  (use a shared backend for multi-worker). Delivery rejects redirects/`3xx`, wraps `HttpClient`
+  with disabled redirects and `addressFilter` IP pinning, and rejects arbitrary PSR-18 clients
+  unless they implement `SafeWebhookHttpClientInterface` or `allowUnsafeRedirectingClient: true`
+  is explicitly enabled (development only). `SafeWebhookUrlPolicy` remains fail-closed for
+  private/loopback/metadata addresses.
+- **TLS/storage:** PostgreSQL/MySQL default to `verify-full` for remote hosts and `disable` for
+  loopback/Unix sockets (`sslmode=disable`/`allowInsecure=true` are explicit dev opt-outs);
+  Redis/MongoDB enable verified TLS for remote hosts by default (`tls: false` dev opt-out);
+  Qdrant/Manticore/S3 require HTTPS by default (`allowInsecureHttp: true` explicit dev opt-in).
+- **Logs/caches:** `LineFormatter` escapes CR/LF and control characters; `ConfigCache`,
+  `ReflectionCache` and the OpenAPI cache use `0700`/`0600` (no unsafe `unserialize`/PHP execution
+  for reflection/OpenAPI).
+- **Swagger UI:** pinned to `swagger-ui-dist@5.36.0` with SRI (`integrity` +
+  `crossorigin="anonymous"`).
+- **QUIC:** see [Russian QUIC guide](../guides/quic.md); `QuicServer` defaults to `requireRetry=true`,
+  per-IP rate limit (100 pps/burst 200), `maxConnections=1024`, `maxConnectionsPerPeer=8`, callbacks
+  after validation; server connections start `addressValidated=false` with 3× anti-amplification,
+  frame-level enforcement, HTTP/3 callbacks after ready; revocation/AIA fetcher is HTTPS-only/public
+  IP by default with SAN-only hostname validation; use `ServerTicketStore::forMultiWorker()`/
+  `requireSharedReplayCache: true` for multi-worker 0-RTT.
+
 ## Limitations
 
 - There is no HTML login UI or template engine (API-only); skeleton is a JSON reference API.
@@ -150,6 +212,11 @@ CSRF on unsafe methods, HTTPS with HSTS on the edge, explicit trusted proxies.
 - `SecurityHeadersMiddleware` does not terminate TLS, redirect HTTP→HTTPS or sanitize inputs.
 - Fuzz/conformance tests cover parsers (cookie, URI, CBOR/COSE, base64url, Forwarded, CSP,
   Permissions-Policy, OAuth2 forms/PKCE/JWT/JWKS), but they are not a substitute for a security audit.
+- Remember-me reuse detection requires the `auth_remember_token_consumed` table (re-run
+  `AuthSchema`/migrations); TOTP secrets encrypted without callbacks cannot be decrypted — provide
+  stable `APP_KEY`-derived callbacks in production.
+- QUIC 0-RTT replay cache defaults to in-memory (single worker); multi-worker deployments must use
+  `ServerTicketStore::forMultiWorker()`/`requireSharedReplayCache: true` with a shared backend.
 
 See also: [Russian auth guide](../guides/auth.md), [2FA/WebAuthn](../guides/two-factor-webauthn.md),
 [OAuth2/OIDC](../guides/oauth2-oidc.md), [Security headers/CSP](../guides/security.md),

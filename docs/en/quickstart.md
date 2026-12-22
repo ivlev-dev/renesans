@@ -23,6 +23,7 @@ health endpoints.
 
 ```bash
 cp skeleton/.env.example skeleton/.env
+# set APP_KEY (>=32 chars) for 2FA secret encryption (fail-closed without it)
 docker compose exec -T php php skeleton/bin/console migrate
 docker compose exec -T php php skeleton/bin/console serve
 ```

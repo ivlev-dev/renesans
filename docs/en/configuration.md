@@ -66,8 +66,8 @@ read by bundled providers and `HttpKernel`:
 | `app` | `env` (`production`/`development`/`testing`), `debug`, `name`, `url`, `providers` (service provider classes) |
 | `http` | `address`, `handler`, `middleware`, `options` (`HttpServerOptions` fields), `server_options` (`ServerOptions`/TLS), `shutdown_timeout` |
 | `logging` | `channel`, `level`, `format`, `handlers` (see [Logger](../../packages/logger/README.md)) |
-| `database` / `orm` | connections and entity classes for `OrmServiceProvider`/`MigrationServiceProvider` |
-| `cache` | default store and `stores` (`memory`, `file`, `redis`) for `CacheServiceProvider` |
+| `database` / `orm` | connections and entity classes for `Bindings\Orm\OrmServiceProvider` / `Bindings\Migrations\MigrationServiceProvider` (`renesans/application-bindings`) |
+| `cache` | default store and `stores` (`memory`, `file`, `redis`) for `Bindings\Cache\CacheServiceProvider` |
 | `session`, `auth`, `mail`, `queue`, `scheduler` | package-specific configuration consumed by their providers and `skeleton` |
 
 ```php
@@ -87,7 +87,19 @@ $app->shutdown();
 `Application::boot()` is idempotent: it calls `register()` then `boot()` for every provider.
 `shutdown()` runs shutdown callbacks in reverse order and disposes container services (connection
 pools, Redis clients, log handlers, etc.). Providers are added via `app.providers` or
-`$app->register(new MyServiceProvider())`.
+`$app->register(new MyServiceProvider())`. Bundled providers live in `renesans/application-bindings`
+(namespace `Renesans\Bindings\<Domain>`); domain packages do not depend on `application`/`console`.
+
+## Config caching
+
+`ConfigCache` (`renesans/config`) compiles `config/*.php` into a generated PHP cache file
+(`storage/cache/config.php` by default) atomically with directory permissions `0700` and file
+permissions `0600`, and invalidates the cache when any `config/*.php` **or `.env`/`.env.local`**
+changes (hashes are stored in the cache envelope; the payload is decoded with
+`allowed_classes=false`, and closures/resources/objects are rejected at compile time). The
+skeleton bootstrap uses `ConfigCache::loadIfFresh()`. Commands `config:cache`/`config:clear` are
+provided by the skeleton; `APP_KEY` is read from the environment and intentionally never stored in
+the config cache.
 
 ## Environment variables in skeleton
 
@@ -99,6 +111,7 @@ Full template: [`skeleton/.env.example`](../../skeleton/.env.example).
 | `APP_ENV` | `production` | Environment (`production` enables `Secure` cookies) |
 | `APP_DEBUG` | `false` | Debug flag |
 | `APP_URL` | `http://localhost:8080` | Base URL for emails/WebAuthn origin |
+| `APP_KEY` | unset (2FA fails closed) | TOTP secret encryption secret for at-rest storage (`DatabaseTwoFactorStore`, >=32 chars); read from env, not cached; generate with `php -r "echo bin2hex(random_bytes(32)), PHP_EOL;"` |
 | `HTTP_ADDRESS` | `127.0.0.1:8080` | HTTP listen address |
 | `DB_CONNECTION` | `sqlite` | Connection name from `config/database.php` |
 | `DB_DATABASE` | `storage/database.sqlite` | SQLite file path |
@@ -118,10 +131,15 @@ Full template: [`skeleton/.env.example`](../../skeleton/.env.example).
 ## Secrets and limitations
 
 - Never commit `.env` or secret files; keep secrets in environment variables or encrypted secret
-  stores (`Renesans\Encryption\EnvSecrets`/`JsonFileSecrets`).
+  stores (`Renesans\Encryption\EnvSecrets`/`JsonFileSecrets`). Set `APP_KEY` (>=32 chars) for 2FA
+  secret encryption; without it 2FA storage fails closed.
 - `Config`/`Env` are loaded once at boot; changing env variables at runtime does not reload them.
-- There is no config caching layer; config files are plain PHP and are executed on boot.
+- `ConfigCache` is optional: it compiles the effective configuration into one generated PHP file
+  with `0700`/`0600` permissions and `.env`/config freshness checks; the skeleton bootstrap loads
+  it via `ConfigCache::loadIfFresh()`. `Application` itself does not enable it automatically.
 - `.env` loading does not override already-defined process environment variables.
+- `ext-pcntl` is optional for `application`/`console`/`event-loop`; without it `HttpKernel::run()`
+  runs without signal handlers and `onSignal()` throws `EventLoopException`.
 - For multi-worker deployments, session/auth/rate-limit/cache state must live in shared Redis/SQL
   stores rather than local files or memory (see [Production](production.md)).
 

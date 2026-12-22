@@ -13,12 +13,16 @@ an OpenAPI 3.1 generator, observability, a dev supervisor and a production proce
 - **Architecture:** **API-only** — there is no template engine.
 - **Runtime:** only the built-in [`renesans/runtime`](../../packages/runtime/README.md) is supported
   for production deployment; PHP-FPM/RoadRunner adapters are intentionally not provided.
-- **Versioning:** [Semantic Versioning](https://semver.org/); current package line is `0.1.0`
-  (see [CHANGELOG.md](../../CHANGELOG.md)). Package manifests omit `version`; versions are resolved
-  by Composer.
-- **Requirements:** PHP 8.6 CLI NTS with `pcntl`, `posix`, `openssl`, `sodium`, `sqlite3`, `inotify`
-  and other extensions listed in [`docker/php/Dockerfile`](../../docker/php/Dockerfile); Docker and
-  Docker Compose v2 for the bundled development environment.
+- **Versioning:** [Semantic Versioning](https://semver.org/); current package line is `0.1.0`,
+  unreleased changes are in `[Unreleased]` (see [CHANGELOG.md](../../CHANGELOG.md)). Package
+  manifests omit `version`; versions are resolved by Composer. There are **71 packages** including
+  `renesans/application-bindings`, `auth-audit`, `auth-passkeys`, `auth-storage-*` adapters and
+  `testing-phpunit`.
+- **Requirements:** PHP 8.6 CLI NTS with `openssl`, `sodium`, `sqlite3`, `inotify` and other
+  extensions listed in [`docker/php/Dockerfile`](../../docker/php/Dockerfile); Docker and Docker
+  Compose v2 for the bundled development environment. `pcntl` is optional (`suggest`) for
+  `application`/`console`/`event-loop` (signal handlers/`onSignal()` need it; `Runtime`,
+  `queue:work`, `schedule:work` require it for graceful signals).
 
 ## English guides
 
@@ -37,7 +41,9 @@ an OpenAPI 3.1 generator, observability, a dev supervisor and a production proce
 
 ## More documentation
 
-The full documentation set is currently in Russian:
+English pages maintain **partial parity** with the canonical Russian documentation (the key
+auth/cache/console/queue/installation/production guides are updated; new package tables, API
+reference and detailed architecture live in the Russian set):
 
 - [Russian documentation index](../index.md)
 - [Packages reference (namespace and purpose)](../reference/packages.md)

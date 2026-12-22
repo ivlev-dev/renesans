@@ -193,7 +193,11 @@ Health endpoints are `GET /health`, `GET /health/live`, `GET /health/ready` (and
 - No PHP-FPM/RoadRunner/OpenSwoole adapters for production; use the built-in server/runtime.
 - `ResponseCacheMiddleware` is in-memory per process by default; use `RedisResponseCacheStore` for
   shared multi-worker cache.
-- HTTP/2 is implemented for TCP/TLS and h2c; server push support depends on clients.
+- HTTP/2 is implemented for TCP/TLS and h2c; server push support depends on clients. The shared
+  connection layer lives in `Renesans\Http2\Connection\*` (used by server, client and
+  WebTransport over HTTP/2); `HttpServer::onWebTransport()` hands h2 connections to an external
+  WebTransport handler. CORS rejects `allowedOrigins: ['*']` with `allowCredentials: true`
+  (`InvalidArgumentException`); with credentials a concrete origin is returned.
 - `StaticFileHandler` serves files from a fixed root and rejects traversal; it does not generate
   directory listings.
 - `setErrorHandler()` is the application-level boundary; in `HttpKernel` use middleware

@@ -1,10 +1,12 @@
 # Queues and scheduler
 
 Packages: [`renesans/queue`](../../packages/queue/README.md) and
-[`renesans/scheduler`](../../packages/scheduler/README.md). Both ship optional service providers,
-console commands and graceful shutdown for background processes. Providers are lazy: not registering
-them in `app.providers` and not requesting their services leaves the application unaffected.
-Workers and scheduler stores must run inside coroutines/EventLoop.
+[`renesans/scheduler`](../../packages/scheduler/README.md); service providers, console commands
+and `ConsoleKernel` live in [`renesans/application-bindings`](../../packages/application-bindings/README.md)
+(`Renesans\Bindings\<Domain>`). Providers are lazy: not registering them in `app.providers` and
+not requesting their services leaves the application unaffected. Workers and scheduler stores must
+run inside coroutines/EventLoop. `ext-pcntl` is optional (`suggest`): without it `queue:work`/
+`schedule:work` do not intercept signals (install it for graceful daemons).
 
 ## Queue configuration
 
@@ -52,13 +54,13 @@ Register providers in `config/app.php`:
 
 ```php
 'providers' => [
-    \Renesans\Logger\LoggerServiceProvider::class,
-    \Renesans\Orm\OrmServiceProvider::class,
-    \Renesans\Queue\QueueServiceProvider::class,
+    \Renesans\Bindings\Logger\LoggerServiceProvider::class,
+    \Renesans\Bindings\Orm\OrmServiceProvider::class,
+    \Renesans\Bindings\Queue\QueueServiceProvider::class,
 ],
 ```
 
-`QueueServiceProvider` registers `HandlerRegistry`, `JobHandlerResolverInterface`, `WorkerOptions`,
+`Renesans\Bindings\Queue\QueueServiceProvider` registers `HandlerRegistry`, `JobHandlerResolverInterface`, `WorkerOptions`,
 `QueueManager`, `Queue`, `Worker`, and adds console commands `queue:work`, `queue:failed`,
 `queue:retry`, `queue:flush`. Register handlers in `HandlerRegistry` from the container:
 
@@ -96,9 +98,10 @@ php bin/console queue:flush
 removes failed jobs. Exit code `0` on success/graceful stop, `1` on configuration/option/driver
 error.
 
-`queue:work` installs `SIGTERM`/`SIGINT` handlers via `pcntl_signal`/`pcntl_async_signals(true)` and
-calls `Worker::requestStop()`: the current job is completed (ack/release/fail), no new job is
-reserved, and the worker exits with code `0`. Run it as a systemd/supervisor daemon with
+`queue:work` installs `SIGTERM`/`SIGINT` handlers via `pcntl_signal`/`pcntl_async_signals(true)`
+when `ext-pcntl` is available and calls `Worker::requestStop()`: the current job is completed
+(ack/release/fail), no new job is reserved, and the worker exits with code `0`. Without `pcntl`
+the worker runs without signal interception. Run it as a systemd/supervisor daemon with
 `Restart=always`, `KillSignal=SIGTERM`, `TimeoutStopSec=30`, and optional `--max-jobs/--max-time/
 --max-memory` to recycle processes.
 
@@ -137,13 +140,13 @@ return [
 ];
 ```
 
-Register `\Renesans\Scheduler\SchedulerServiceProvider::class` in `app.providers`. `tasks` may be an
+Register `\Renesans\Bindings\Scheduler\SchedulerServiceProvider::class` in `app.providers`. `tasks` may be an
 array or a `Closure`/callable returning an array (receives `Application`). Tasks can also be added
 programmatically via `$app->get(Scheduler::class)->add(...)`.
 
 `Scheduler` supports 5-field cron expressions (`CronExpression`), timezones/DST, `runDue()` with
 atomic `claimRun()` and `withoutOverlapping` locks. `RedisSchedulerStore` uses Lua to claim a minute
-and `SET NX EX` for locks. `SchedulerServiceProvider` registers the scheduler and commands
+and `SET NX EX` for locks. `Renesans\Bindings\Scheduler\SchedulerServiceProvider` registers the scheduler and commands
 `schedule:run`, `schedule:list`, `schedule:work`.
 
 ```bash
@@ -175,8 +178,9 @@ For monitoring failed jobs use `QueueManager::failedJobs($queue, $limit, $connec
 - Queue payloads are JSON; closures/resources/objects are not supported (register handlers by id).
 - No automatic retry on SMTP/HTTP errors unless the handler throws/returns failure as queue contract
   requires; no exactly-once delivery guarantee.
-- `schedule:work`/`queue:work` require `pcntl` and must run in the container/CLI with event loop;
-  systemd/supervisor should restart them on exit.
+- `schedule:work`/`queue:work` need `ext-pcntl` for graceful `SIGTERM`/`SIGINT` handling (optional
+  `suggest`; absent — signals are not intercepted) and must run in the container/CLI with event
+  loop; systemd/supervisor should restart them on exit.
 - Dead-letter jobs stay in storage until `queue:flush`/`purgeFailed`; monitor their growth.
 
 See also: [Russian queue/scheduler guide](../guides/queue-scheduler.md),

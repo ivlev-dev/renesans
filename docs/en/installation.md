@@ -8,8 +8,9 @@ built-in [`renesans/runtime`](../../packages/runtime/README.md) (no PHP-FPM/Road
 
 - Docker and Docker Compose v2 (`docker compose`) — recommended for development and tests;
 - `make`;
-- a local PHP 8.6 CLI NTS only if you run outside Docker (with `pcntl`, `posix`, `openssl`,
-  `sodium`, `sqlite3`, `inotify`, `mbstring` and Composer 2).
+- a local PHP 8.6 CLI NTS only if you run outside Docker (with `openssl`, `sodium`, `sqlite3`,
+  `inotify`, `mbstring` and Composer 2; `pcntl` is required for `Runtime`/`queue:work`/
+  `schedule:work` graceful signals and optional for the core).
 
 ## Docker setup
 
@@ -39,6 +40,12 @@ make docs-api                  # regenerate docs/reference/api
 make down                      # stop containers (volumes are kept)
 ```
 
+The package graph has **71 packages**. Service providers, `ConsoleKernel` and application commands
+live in `renesans/application-bindings` (`Renesans\Bindings\*`); the layer baseline in
+`scripts/check-package-dependencies.php` is empty and `renesans/redis` is optional (`suggest`) in
+13 packages. `ext-pcntl` is installed in the Docker image for graceful shutdown/signals, but it is
+not a hard requirement of `application`/`console`/`event-loop`.
+
 Each `packages/*` directory is registered in the root `composer.json` as a path repository, so
 packages are available under their names without publishing:
 
@@ -54,6 +61,7 @@ make composer ARGS="require renesans/coroutine"
 cd skeleton
 composer install
 cp .env.example .env
+# set APP_KEY (>=32 chars) for 2FA secret encryption; without it 2FA fails closed
 php bin/console migrate
 php bin/console list
 php bin/console serve
@@ -67,8 +75,9 @@ curl -i -H 'X-Request-Id: demo-1' http://127.0.0.1:8080/health
 
 ## Package versions
 
-All packages are on the `0.1.0` line (see [`CHANGELOG.md`](../../CHANGELOG.md)); package manifests do
-not duplicate `version` and rely on Semantic Versioning via Composer path/version resolution.
+All 71 packages are on the `0.1.0` line; unreleased changes are tracked in `[Unreleased]`
+([`CHANGELOG.md`](../../CHANGELOG.md)). Package manifests do not duplicate `version` and rely on
+Semantic Versioning via Composer path/version resolution.
 
 ## Local PHP 8.6 (without Docker)
 
@@ -80,8 +89,10 @@ php vendor/bin/phpunit packages/http/tests
 php vendor/bin/phpstan analyse --memory-limit=1G packages/http
 ```
 
-Note: Redis/Postgres/MySQL/Mongo/Qdrant/Manticore integration tests expect the corresponding
-services; they are skipped when services are unreachable.
+Note: Redis/Postgres/MySQL/Mongo/Qdrant/Manticore integration tests use
+`Renesans\Testing\ServiceAvailability` and expect the corresponding services; they are skipped
+when unreachable unless `RENESANS_TEST_REQUIRE_SERVICES=1` (CI) is set. Other service switches:
+`RENESANS_TEST_SKIP_SERVICES=1|all|<list>`, `RENESANS_REQUIRE_EXTENSIONS=1`, `CI=true`.
 
 ## Next steps
 

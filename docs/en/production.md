@@ -29,8 +29,13 @@ connections via `SO_REUSEPORT` (works for HTTP, WebSocket, TCP). Workers receive
 `RENESANS_WORKER_ID` and `RENESANS_WORKER_GENERATION`.
 
 `RuntimeOptions`: `workers`, `gracefulTimeout`, `maxRestarts`, `restartBackoff`,
-`maxRestartBackoff`, `memoryLimitMb`, `memoryCheckInterval`, `startupTimeout`. A worker can be a
-factory returning `HttpServerWorker`/`TcpServerWorker` or a command/argv.
+`maxRestartBackoff`, `memoryLimitMb`, `memoryCheckInterval`, `startupTimeout`. A worker factory
+must return `Renesans\Runtime\WorkerInterface`; adapters
+`Renesans\Application\Runtime\HttpServerWorker`/`TcpServerWorker` live in
+`renesans/application` (`renesans/runtime` has no HTTP/TCP dependency). If a factory returns a
+server, pass a callable `$workerAdapter` as the 4th `Runtime` constructor argument; alternatively
+pass a command/argv. `Runtime` requires `pcntl`/`posix`; `Application`/`HttpKernel` work without
+`ext-pcntl` (no signal handlers).
 
 | Signal | Action |
 |---|---|
@@ -100,6 +105,13 @@ Prometheus scraping and OTLP/HTTP export (`POST <endpoint>/v1/traces`) in stagin
   queues or an app-level handler. Never use `LogTransport` in production (it can log email tokens
   when `includeBody` is enabled; body is off by default). Skeleton defaults to `MAIL_MAILER=smtp` in
   production and `memory` otherwise.
+- Remote stores use verified TLS by default: PostgreSQL/MySQL `verify-full` for remote hosts
+  (`disable` only for loopback/Unix; explicit `sslmode=disable`/`allowInsecure=true` is a dev
+  opt-out), Redis/MongoDB TLS enabled for remote hosts (`tls: false` dev opt-out). Qdrant/
+  Manticore/S3 require HTTPS by default (`allowInsecureHttp: true` is explicit dev opt-in).
+- Caches/secrets: `ConfigCache`/`ReflectionCache`/OpenAPI cache use `0700`/`0600` (Reflection never
+  executes cache as PHP; ConfigCache invalidates on `.env` changes); `LineFormatter` escapes
+  CR/LF/control characters. `APP_KEY` (>=32 chars) is required for 2FA TOTP secret encryption.
 - Files: `LocalFilesystem` (atomic writes, symlink/root protection, signed URLs via `UrlSigner`) and
   `S3Filesystem` (S3/MinIO, SigV4, presigned GET up to 7 days, `UploadManager` limits/types/name
   sanitization). Issue `temporaryUrl()` for private buckets.
@@ -118,18 +130,34 @@ Prometheus scraping and OTLP/HTTP export (`POST <endpoint>/v1/traces`) in stagin
 - Passwords Argon2id (defaults; don't lower cost in production); 2FA/passkeys for sensitive
   accounts; API tokens hashed at rest and revocable.
 - JWT: asymmetric algorithms/`KeySet` where possible, short TTL; **`exp` is mandatory by default**
-  in validation (`requireExpiration: true`), do not disable it; configure revocation if needed.
+  in validation (`requireExpiration: true`), **`alg`/`typ` are pinned by `JwtOptions`**, do not
+  disable checks; configure revocation if needed.
 - OAuth2: confidential clients for server-side apps; PKCE mandatory for public clients, **`S256` is
   the default and `plain` is rejected unless `allowPlainPkce: true`**; rotate refresh tokens with
-  reuse detection; use Redis/SQL stores in production.
-- Rate limiting on login/API via `RedisRateLimitStore` or `DatabaseRateLimitStore`; configure
-  `trustedProxies` explicitly for rate limit, access log and security headers.
+  reuse detection; use Redis/SQL stores in production (`auth-storage-*` adapters). OIDC requires
+  HTTPS for issuer/endpoints and `allowedEndpointHosts` for non-issuer hosts.
+- 2FA/passkeys: `APP_KEY` >=32 chars for TOTP secret encryption at rest (fail-closed without it;
+  re-run `AuthSchema` migration for `auth_remember_token_consumed`, old base64 secrets require
+  re-enrollment); WebSocket Hub stays fail-closed (`allowAnonymous: false`); CORS never combines
+  wildcard origins with credentials; webhooks use `webhookId`-bound signatures, replay store,
+  `SafeWebhookUrlPolicy` + IP pinning and a safe non-redirecting PSR-18 client.
+- QUIC: `QuicServer` defaults (Retry, rate-limit, connection limits), SAN-only certificate
+  validation with HTTPS-only revocation fetcher; multi-worker 0-RTT requires
+  `ServerTicketStore::forMultiWorker()`/`requireSharedReplayCache: true` (in-memory only for a
+  single worker).
+- Rate limiting on login/API via `RedisRateLimitStore` or `DatabaseRateLimitStore`
+  (`renesans/auth-storage-rate-limit`); configure `trustedProxies` explicitly for rate limit,
+  access log and security headers; `ClientIpRateLimitKeyResolver` lives in `Renesans\RateLimit`.
 - `SecurityHeadersMiddleware` with strict CSP/nonce, HSTS for HTTPS (not HTTP unless intentional),
   `TrustedProxies`/`ClientIpResolver`; CSRF protection on all state-changing requests.
 - TLS terminated at proxy/edge with HSTS; `reloadTlsCertificates()`/`SIGUSR1` for in-place reload.
 - Secrets from env/secret store, not repository; logs redact tokens/passwords (`Logger` masks known
   secret keys); monitor `/health/ready`, Prometheus metrics, traces and error logs.
-- CI: tests, static analysis, style, benchmark thresholds (`check-thresholds.php --quick`).
+- CI: tests with coverage gate (`scripts/check-coverage.php --min-total=20 --min-critical=10`),
+  PHPStan level 8, whole-project PHP-CS-Fixer, API-drift check, MkDocs strict and benchmark
+  thresholds (`check-thresholds.php --quick`; HTTP client quick run uses `--h2c`).
+- 2FA secrets: `APP_KEY` >=32 chars; existing databases re-run `AuthSchema` migration
+  (`auth_remember_token_consumed`); `SwaggerUiHandler` pinned `swagger-ui-dist@5.36.0` with SRI.
 
 ## Limitations
 

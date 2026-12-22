@@ -1,8 +1,10 @@
 # Console and CLI
 
 The console package (`renesans/console`) provides Artisan-like commands, arguments/options, ANSI
-output, tables, progress bars, interactive input and `ConsoleKernel`. The skeleton entry point is
-`skeleton/bin/console`.
+output, tables, progress bars and interactive input. `ConsoleKernel` and application commands moved
+to `renesans/application-bindings` (`Renesans\Bindings\Console\ConsoleKernel`; namespace
+`Renesans\Bindings\Console\Command` and domain commands such as `Renesans\Bindings\Migrations\Command`).
+The skeleton entry point is `skeleton/bin/console`.
 
 ## Define a command
 
@@ -58,8 +60,8 @@ ANSI formatting, tables, progress bars and interactive prompts (`Output`, `Input
 
 ```php
 use Renesans\Application\Application;
+use Renesans\Bindings\Console\ConsoleKernel;
 use Renesans\Config\Config;
-use Renesans\Console\ConsoleKernel;
 
 $app = new Application(__DIR__, new Config([
     'console' => ['commands' => [GreetCommand::class]],
@@ -68,8 +70,10 @@ $app = new Application(__DIR__, new Config([
 exit((new ConsoleKernel($app))->run());
 ```
 
-Commands are resolved from the DI container (autowiring); package providers (migrations, ORM,
-queue, scheduler, dev-server) append their commands to `console.commands`. Built-in commands:
+Commands are resolved from the DI container (autowiring); providers and commands live in
+`renesans/application-bindings` (`Renesans\Bindings\<Domain>`) and append their commands to
+`console.commands`. `ext-pcntl` is optional for the console; `queue:work`/`schedule:work` intercept
+`SIGTERM`/`SIGINT` only when it is available. Built-in commands:
 `list`, `help`. Global options: `--help`, `--quiet`, `--verbose`, `--no-interaction`, `--ansi`,
 `--no-ansi`. Exit codes: `0` success, `2` unknown command or invalid input, `1` exception from a
 command.

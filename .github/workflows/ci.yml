@@ -23,7 +23,7 @@ jobs:
     timeout-minutes: 10
     steps:
       - name: Получить репозиторий
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Проверить composer.json всех манифестов
         run: |
@@ -59,7 +59,7 @@ jobs:
     timeout-minutes: 40
     steps:
       - name: Получить репозиторий
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Определить UID и GID
         run: |
@@ -67,10 +67,10 @@ jobs:
           echo "LOCAL_GID=$(id -g)" >> "$GITHUB_ENV"
 
       - name: Настроить Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@v4
 
       - name: Собрать образ PHP
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: .
           file: docker/php/Dockerfile
@@ -130,7 +130,7 @@ jobs:
 
       - name: Кешировать зависимости composer
         id: composer-cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: vendor
           key: composer-vendor-${{ runner.os }}-${{ hashFiles('composer.lock', 'composer.json') }}
@@ -159,7 +159,7 @@ jobs:
 
       - name: Загрузить отчёт о покрытии
         if: success()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: coverage-xml
           path: coverage.xml
@@ -177,7 +177,7 @@ jobs:
     timeout-minutes: 25
     steps:
       - name: Получить репозиторий
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Определить UID и GID
         run: |
@@ -185,10 +185,10 @@ jobs:
           echo "LOCAL_GID=$(id -g)" >> "$GITHUB_ENV"
 
       - name: Настроить Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@v4
 
       - name: Собрать образ PHP
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: .
           file: docker/php/Dockerfile
@@ -203,7 +203,7 @@ jobs:
 
       - name: Кешировать зависимости composer
         id: composer-cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: vendor
           key: composer-vendor-${{ runner.os }}-${{ hashFiles('composer.lock', 'composer.json') }}
@@ -244,10 +244,10 @@ jobs:
     timeout-minutes: 10
     steps:
       - name: Получить репозиторий
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Настроить Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: '3.12'
           cache: pip
@@ -265,7 +265,7 @@ jobs:
     timeout-minutes: 90
     steps:
       - name: Получить репозиторий
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Определить UID и GID
         run: |
@@ -273,10 +273,10 @@ jobs:
           echo "LOCAL_GID=$(id -g)" >> "$GITHUB_ENV"
 
       - name: Настроить Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@v4
 
       - name: Собрать образ PHP
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: .
           file: docker/php/Dockerfile
@@ -363,7 +363,7 @@ jobs:
 
       - name: Сохранить отчёты бенчмарков
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: benchmark-reports
           path: benchmarks/results/

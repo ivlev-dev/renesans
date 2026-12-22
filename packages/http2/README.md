@@ -1,8 +1,8 @@
 # renesans/http2
 
-Низкоуровневый кодек HTTP/2 для Renesans: фреймы, инкрементальный парсер потока фреймов, HPACK (кодирование/декодирование заголовков, Huffman, целочисленное кодирование, статическая таблица), служебные кадры управления и валидация серверных заголовков запроса. Без внешних зависимостей и без собственной логики потоков/соединения — только проводной протокол.
+HTTP/2-кодек и общий переиспользуемый connection-слой для Renesans: фреймы, инкрементальный парсер потока фреймов, HPACK (кодирование/декодирование заголовков, Huffman, целочисленное кодирование, статическая таблица), служебные кадры управления, валидация заголовков, а также общие state machine-компоненты для HTTP/2-сервера, HTTP/2-клиента и WebTransport over HTTP/2. Без внешних зависимостей (только PHP 8.6) и без I/O — транспорт/PSR-диспетчеризация остаются в `renesans/http`, `renesans/http-client` и `renesans/quic`.
 
-Пространство имён: `Renesans\Http2`.
+Пространство имён: `Renesans\Http2` (кодек) и `Renesans\Http2\Connection` (общий connection-слой).
 
 ## Установка
 
@@ -122,6 +122,35 @@ $parser->push(string $chunk): list<Frame>
 
 Все `decode*` при нарушении формата/типа/области применения бросают `ProtocolException`.
 
+## Общий connection-слой
+
+Пространство имён `Renesans\Http2\Connection` содержит переиспользуемый движок состояния HTTP/2-соединения, на который переведены `renesans/http`, `renesans/http-client` и `renesans/quic` (WebTransport over HTTP/2 draft-16). Транспорт, PSR-диспетчеризация, PSR-18 и WebTransport capsules/session events остаются в соответствующих стек-пакетах.
+
+- [`Role`](src/Connection/Role.php) — ролевая политика `Server`, `Client`, `WebTransportServer`, `WebTransportClient`: parity локальных/удалённых stream ID, ожидание preface, допустимость Server Push и extended CONNECT.
+- [`ConnectionError`](src/Connection/ConnectionError.php) — ошибка соединения/потока с `ErrorCode`, `streamId` и признаком `streamError`; наследует `Http2Exception`. [`FrameValidator::mapException()`](src/Connection/FrameValidator.php) единообразно отображает исключения на `PROTOCOL_ERROR`, `FRAME_SIZE_ERROR`, `COMPRESSION_ERROR`, `FLOW_CONTROL_ERROR` и т.п.
+- [`SettingsState`](src/Connection/SettingsState.php) — стандартные и raw/extension SETTINGS, частичные локальные обновления, валидация значений, ACK-упорядоченные снимки локальных настроек (`ackedLocalSetting()`, `ackedLocalExtraSettings()`), применение входящих SETTINGS с сохранением неуказанных значений и корректными кодами ошибок (`FRAME_SIZE_ERROR` для ACK с payload/некратной длины, `FLOW_CONTROL_ERROR` для `INITIAL_WINDOW_SIZE > 2^31-1`, `PROTOCOL_ERROR` для недопустимых значений). [`SettingsUpdate`](src/Connection/SettingsUpdate.php) и [`LocalSettingsSnapshot`](src/Connection/LocalSettingsSnapshot.php) — результаты применения и ACK-снимки.
+- [`Stream`](src/Connection/Stream.php) и [`StreamState`](src/Connection/StreamState.php) — общие поля потока (id, `localInitiated`, окна `sendWindow`/`receiveWindow`, pending credit, headers/end-stream флаги, reset) и переходы `Idle` → `Open` → `HalfClosedLocal`/`HalfClosedRemote` → `Closed` с helpers `markHeadersSent/Received`, `markLocalEnd`, `markRemoteEnd`, `markReset`.
+- [`StreamRegistry`](src/Connection/StreamRegistry.php) — таблица активных потоков с роль-зависимыми проверками parity/idle/previously-opened, выделением локальных ID, учётом `lastPeerStreamId`/`lastLocalStreamId` и подсчётом активных локальных/удалённых потоков.
+- [`FlowControl`](src/Connection/FlowControl.php), [`FlowControlConfig`](src/Connection/FlowControlConfig.php) — send/receive окна соединения и потоков, `WINDOW_UPDATE` credit accounting с настраиваемыми threshold/low-watermark, backpressure-удержанием, overflow-проверками, применением `INITIAL_WINDOW_SIZE` delta ко всем потокам и реестром withheld-credit (`withholdStreamCredit`/`releaseStreamCredit`/`clearStreamCredit`).
+- [`HeaderBlockAssembler`](src/Connection/HeaderBlockAssembler.php), [`HeaderBlock`](src/Connection/HeaderBlock.php), [`HeaderBlockType`](src/Connection/HeaderBlockType.php) — сборка `HEADERS`/`PUSH_PROMISE` + `CONTINUATION`, снятие padding/priority, лимиты размера блока и числа CONTINUATION, `reset()`.
+- [`HeaderValidator`](src/Connection/HeaderValidator.php) — проверка имён/значений полей, запрещённых connection-specific заголовков, `TE`, валидация списков request/response/trailers и extended CONNECT, размер header list; [`HpackBlockScanner`](src/Connection/HpackBlockScanner.php) — лёгкий pre-scan HPACK-блока до декодирования для ограничения amplification и раннего отсечения обрезанных представлений.
+- [`FrameValidator`](src/Connection/FrameValidator.php) — общие проверки/декодирование `PING`, `RST_STREAM`, `GOAWAY`, `WINDOW_UPDATE`, `DATA` padding, `PRIORITY`/HEADERS priority; [`PriorityStore`](src/Connection/PriorityStore.php) — ограниченное (по умолчанию 256 записей) хранилище приоритетов.
+- [`ConnectionCore`](src/Connection/ConnectionCore.php) — агрегат `Role` + `SettingsState` + `StreamRegistry` + `FlowControl` + `HeaderBlockAssembler` + `PriorityStore` для проводных connection-классов.
+
+Пример:
+
+```php
+use Renesans\Http2\Connection\ConnectionCore;
+use Renesans\Http2\Connection\Role;
+use Renesans\Http2\Settings;
+
+$core = new ConnectionCore(Role::Client, new Settings(enablePush: false));
+$stream = new \Renesans\Http2\Connection\Stream(1, true, $core->flow->peerInitialWindowSize());
+$core->streams->add($stream);
+$core->streams->markLocalStreamId(1);
+$frame = $core->settings->initialLocalFrame();
+```
+
 ## HPACK
 
 Пространство имён `Renesans\Http2\Hpack`. Кодирование и декодирование заголовков представлены в виде списка пар `array{0: string, 1: string}` (порядок сохраняется, имена не нормализуются).
@@ -147,7 +176,7 @@ $parser->push(string $chunk): list<Frame>
 
 [`RequestHeaderValidator::validate(array $headers): RequestHead`](src/Server/RequestHeaderValidator.php) принимает декодированный список пар `[name, value]` (как из `HpackDecoder`) и проверяет правила HTTP/2 для запроса:
 
-- каждая запись — `[string, string]`; имя не пустое, значение без NUL/CR/LF;
+- каждая запись — `[string, string]`; имя не пустое, значение проверяется строго по RFC 9113 через общий `Connection\HeaderValidator` (без NUL/CR/LF/управляющих символов и ведущих/завершающих SP/HT);
 - псевдозаголовки `:method`, `:scheme`, `:authority`, `:path` допустимы только до обычных заголовков, не дублируются, неизвестные псевдозаголовки запрещены;
 - `:method` — непустой валидный token; `:scheme` — только `http` или `https`; `:path` — непустой, без пробелов/управляющих символов и `#`, начинается с `/`, либо ровно `*` для `OPTIONS`;
 - обычные имена только в нижнем регистре и состоят из допустимых token-символов;
@@ -169,19 +198,22 @@ $parser->push(string $chunk): list<Frame>
 
 ## Особенности и ограничения
 
-- Пакет не реализует state machine соединения, flow control, мультиплексирование или таймауты: это строительные блоки для серверов/клиентов (используются в `renesans/http` и `renesans/http-client`).
-- `FrameParser` не собирает `CONTINUATION` в `HEADERS` и не проверяет порядок потоков — склейка блоков заголовков и проверка протокола лежат на вызывающем коде.
+- `FrameParser` — низкоуровневый парсер кадров; сборку `HEADERS`/`PUSH_PROMISE` + `CONTINUATION`, проверку порядка фреймов и stream state выполняет общий слой `Renesans\Http2\Connection` (или вызывающий код).
+- Транспорт, таймауты, PSR-диспетчеризация, PSR-18 и WebTransport capsules/session events не входят в пакет: это I/O- и role-specific части стеков.
 - HPACK-кодек поддерживает только целочисленное кодирование и Huffman из стандартной таблицы RFC 7541, без внешних таблиц.
 - Все операции CPU-bound и синхронные, без I/O; потокобезопасность не обеспечивается.
 
 ## Интеграция
 
-- [`renesans/http`](../http/README.md) — серверный HTTP/2 (TLS/ALPN `h2`, h2c prior knowledge и `Upgrade: h2c`, Server Push): `FrameParser`, `HpackEncoder`/`HpackDecoder`, `Settings`, `RequestHeaderValidator`, `ConnectionPreface`, control frames, `Frame::pushPromise()`.
-- [`renesans/http-client`](../http-client/README.md) — HTTP/2-клиент (HTTPS/ALPN `h2`, h2c prior knowledge и `Upgrade: h2c`, приём Server Push): те же кодек и HPACK.
-- Кодек самодостаточен и не требует других пакетов монорепозитория.
+- [`renesans/http`](../http/README.md) — серверный HTTP/2 (TLS/ALPN `h2`, h2c prior knowledge и `Upgrade: h2c`, Server Push): использует `ConnectionCore`/`SettingsState`/`FlowControl`/`StreamRegistry`/`HeaderBlockAssembler`/`FrameValidator`/`HpackBlockScanner` и PSR-15 диспетчеризацию.
+- [`renesans/http-client`](../http-client/README.md) — HTTP/2-клиент (HTTPS/ALPN `h2`, h2c prior knowledge и `Upgrade: h2c`, приём Server Push): использует тот же `ConnectionCore` и общий слой, плюс PSR-18/transport.
+- [`renesans/quic`](../quic/README.md) — WebTransport over HTTP/2 (draft-16): использует `ConnectionCore`/extension SETTINGS/ACK snapshots/withheld credit/header validation, плюс WebTransport session/adapter.
+- Пакет самодостаточен (только PHP 8.6) и не требует других пакетов монорепозитория.
 
 ## Тесты
 
 ```bash
 docker compose exec -T php ./vendor/bin/phpunit packages/http2/tests
 ```
+
+Тесты общего connection-слоя находятся в `packages/http2/tests/Connection/` (`SettingsStateTest`, `StreamFlowControlTest`, `HeaderBlockAssemblerTest`, `FrameValidationTest`); интеграционные conformance-сценарии для всех трёх стеков — в тестах `renesans/http` (`Http2*`), `renesans/http-client` (`Http2*`, `H2cUpgrade*`) и `renesans/quic` (`WebTransportHttp2*`, `ParserFuzzTest`).

@@ -4,12 +4,11 @@ declare(strict_types=1);
 
 namespace Renesans\Http2\Server;
 
+use Renesans\Http2\Connection\HeaderValidator;
 use Renesans\Http2\Exception\HeaderException;
 
 final class RequestHeaderValidator
 {
-    private const string TOKEN_CHARS = "!#$%&'*+-.^_`|~0123456789abcdefghijklmnopqrstuvwxyz";
-
     private const string METHOD_CHARS = "!#$%&'*+-.^_`|~0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ";
 
     private const string HOST_CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_~!$&'()*+,;=.%-";
@@ -17,14 +16,6 @@ final class RequestHeaderValidator
     private const string PATH_FORBIDDEN = "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0A\x0B\x0C\x0D\x0E\x0F\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1A\x1B\x1C\x1D\x1E\x1F\x20\x7F#";
 
     private const string AUTHORITY_FORBIDDEN = "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0A\x0B\x0C\x0D\x0E\x0F\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1A\x1B\x1C\x1D\x1E\x1F\x20\x7F/@";
-
-    private const array FORBIDDEN_HEADERS = [
-        'connection' => true,
-        'keep-alive' => true,
-        'proxy-connection' => true,
-        'transfer-encoding' => true,
-        'upgrade' => true,
-    ];
 
     /**
      * @param list<array<int, mixed>> $headers
@@ -52,7 +43,7 @@ final class RequestHeaderValidator
                 throw new HeaderException('Empty header name');
             }
 
-            if (\strpbrk($value, "\0\r\n") !== false) {
+            if (!HeaderValidator::isValidValue($value)) {
                 throw new HeaderException('Invalid header value');
             }
 
@@ -89,15 +80,15 @@ final class RequestHeaderValidator
 
             $seenRegular = true;
 
-            if (\strspn($name, self::TOKEN_CHARS) !== \strlen($name)) {
+            if (!HeaderValidator::isValidName($name)) {
                 throw new HeaderException('Invalid header name: ' . $name);
             }
 
-            if (isset(self::FORBIDDEN_HEADERS[$name])) {
+            if (HeaderValidator::isForbiddenConnectionHeader($name)) {
                 throw new HeaderException('Connection-specific header is forbidden: ' . $name);
             }
 
-            if ($name === 'te' && \strtolower(\trim($value)) !== 'trailers') {
+            if ($name === 'te' && !HeaderValidator::isValidTeValue($value)) {
                 throw new HeaderException('TE header may only contain trailers');
             }
 

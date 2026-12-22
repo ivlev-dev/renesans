@@ -7,7 +7,7 @@ namespace Renesans\Session;
 use InvalidArgumentException;
 use Renesans\Redis\RedisClient;
 
-final class RedisSessionStore implements SessionStoreInterface, SessionStoreTouchInterface
+final class RedisSessionStore implements SessionStoreInterface, SessionStoreTouchInterface, SessionStoreClockInterface
 {
     private const int SCAN_COUNT = 200;
 
@@ -92,7 +92,26 @@ final class RedisSessionStore implements SessionStoreInterface, SessionStoreTouc
             throw new InvalidArgumentException('Session TTL must be positive');
         }
 
-        $expiresAt = $this->now() + $ttlSeconds;
+        $this->writeWithTime($id, $data, $ttlSeconds, $this->now());
+    }
+
+    public function writeAt(string $id, array $data, int $ttlSeconds, int $now): void
+    {
+        self::assertValidId($id);
+
+        if ($ttlSeconds <= 0) {
+            throw new InvalidArgumentException('Session TTL must be positive');
+        }
+
+        $this->writeWithTime($id, $data, $ttlSeconds, $now);
+    }
+
+    /**
+     * @param array<string, mixed> $data
+     */
+    private function writeWithTime(string $id, array $data, int $ttlSeconds, int $now): void
+    {
+        $expiresAt = $now + $ttlSeconds;
 
         try {
             $payload = SessionCodec::encodeEnvelope($data, $expiresAt);
@@ -106,13 +125,23 @@ final class RedisSessionStore implements SessionStoreInterface, SessionStoreTouc
 
     public function touch(string $id, int $ttlSeconds, ?int $lastActivityAt = null): bool
     {
+        return $this->touchWithTime($id, $ttlSeconds, $lastActivityAt, null);
+    }
+
+    public function touchAt(string $id, int $ttlSeconds, ?int $lastActivityAt, int $now): bool
+    {
+        return $this->touchWithTime($id, $ttlSeconds, $lastActivityAt, $now);
+    }
+
+    private function touchWithTime(string $id, int $ttlSeconds, ?int $lastActivityAt, ?int $now): bool
+    {
         self::assertValidId($id);
 
         if ($ttlSeconds <= 0) {
             throw new InvalidArgumentException('Session TTL must be positive');
         }
 
-        $now = $this->now();
+        $now ??= $this->now();
         $expiresAt = $now + $ttlSeconds;
         $activity = $lastActivityAt ?? $now;
         $header = SessionCodec::buildEnvelopeHeader($expiresAt, true, $activity);

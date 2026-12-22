@@ -92,6 +92,34 @@ final class InMemorySessionStoreTest extends TestCase
     }
 
     #[Test]
+    public function itWritesAndTouchesAtExplicitTimestampWithoutUsingClock(): void
+    {
+        $now = 1000;
+        $clockCalls = 0;
+        $clock = static function () use (&$now, &$clockCalls): int {
+            $clockCalls++;
+
+            return (int) $now;
+        };
+        $store = new InMemorySessionStore($clock);
+
+        $store->writeAt('id', ['user' => 1, 'lastActivityAt' => 1000], 100, 1000);
+        self::assertSame(0, $clockCalls);
+
+        self::assertTrue($store->touchAt('id', 60, null, 1050));
+        self::assertSame(0, $clockCalls);
+        self::assertFalse($store->touchAt('missing', 60, null, 1050));
+        self::assertSame(0, $clockCalls);
+
+        $now = 1070;
+        self::assertSame(['user' => 1, 'lastActivityAt' => 1050], $store->read('id'));
+        self::assertSame(1, $clockCalls);
+
+        $now = 1110;
+        self::assertNull($store->read('id'));
+    }
+
+    #[Test]
     public function itClearsAllSessions(): void
     {
         $store = new InMemorySessionStore($this->clock($now));

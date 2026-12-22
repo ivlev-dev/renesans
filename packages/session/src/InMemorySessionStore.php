@@ -6,7 +6,7 @@ namespace Renesans\Session;
 
 use InvalidArgumentException;
 
-final class InMemorySessionStore implements SessionStoreInterface, SessionStoreTouchInterface
+final class InMemorySessionStore implements SessionStoreInterface, SessionStoreTouchInterface, SessionStoreClockInterface
 {
     /**
      * @var array<string, array{data: array<string, mixed>, expiresAt: int, updatedAt: int}>
@@ -50,16 +50,40 @@ final class InMemorySessionStore implements SessionStoreInterface, SessionStoreT
             throw new InvalidArgumentException('Session TTL must be positive');
         }
 
-        $now = $this->now();
+        $this->persist($id, $data, $ttlSeconds, $this->now());
+    }
 
-        $this->sessions[$id] = [
-            'data' => $data,
-            'expiresAt' => $now + $ttlSeconds,
-            'updatedAt' => $now,
-        ];
+    public function writeAt(string $id, array $data, int $ttlSeconds, int $now): void
+    {
+        if ($id === '') {
+            throw new InvalidArgumentException('Session ID must not be empty');
+        }
+
+        if ($ttlSeconds <= 0) {
+            throw new InvalidArgumentException('Session TTL must be positive');
+        }
+
+        $this->persist($id, $data, $ttlSeconds, $now);
     }
 
     public function touch(string $id, int $ttlSeconds, ?int $lastActivityAt = null): bool
+    {
+        if ($id === '') {
+            throw new InvalidArgumentException('Session ID must not be empty');
+        }
+
+        if ($ttlSeconds <= 0) {
+            throw new InvalidArgumentException('Session TTL must be positive');
+        }
+
+        if (!isset($this->sessions[$id])) {
+            return false;
+        }
+
+        return $this->touchAt($id, $ttlSeconds, $lastActivityAt, $this->now());
+    }
+
+    public function touchAt(string $id, int $ttlSeconds, ?int $lastActivityAt, int $now): bool
     {
         if ($id === '') {
             throw new InvalidArgumentException('Session ID must not be empty');
@@ -74,8 +98,6 @@ final class InMemorySessionStore implements SessionStoreInterface, SessionStoreT
         if ($entry === null) {
             return false;
         }
-
-        $now = $this->now();
 
         if ($entry['expiresAt'] <= $now) {
             unset($this->sessions[$id]);
@@ -93,6 +115,18 @@ final class InMemorySessionStore implements SessionStoreInterface, SessionStoreT
         $this->sessions[$id] = $entry;
 
         return true;
+    }
+
+    /**
+     * @param array<string, mixed> $data
+     */
+    private function persist(string $id, array $data, int $ttlSeconds, int $now): void
+    {
+        $this->sessions[$id] = [
+            'data' => $data,
+            'expiresAt' => $now + $ttlSeconds,
+            'updatedAt' => $now,
+        ];
     }
 
     public function destroy(string $id): void

@@ -6,7 +6,7 @@ namespace Renesans\Session;
 
 use InvalidArgumentException;
 
-final class FileSessionStore implements SessionStoreInterface, SessionStoreTouchInterface
+final class FileSessionStore implements SessionStoreInterface, SessionStoreTouchInterface, SessionStoreClockInterface
 {
     private const string ID_CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-';
 
@@ -75,9 +75,28 @@ final class FileSessionStore implements SessionStoreInterface, SessionStoreTouch
             throw new InvalidArgumentException('Session TTL must be positive');
         }
 
+        $this->writeWithTime($id, $data, $ttlSeconds, $this->now());
+    }
+
+    public function writeAt(string $id, array $data, int $ttlSeconds, int $now): void
+    {
+        self::assertValidId($id);
+
+        if ($ttlSeconds <= 0) {
+            throw new InvalidArgumentException('Session TTL must be positive');
+        }
+
+        $this->writeWithTime($id, $data, $ttlSeconds, $now);
+    }
+
+    /**
+     * @param array<string, mixed> $data
+     */
+    private function writeWithTime(string $id, array $data, int $ttlSeconds, int $now): void
+    {
         $this->ensureDirectory();
         $path = $this->pathForId($id);
-        $expiresAt = $this->now() + $ttlSeconds;
+        $expiresAt = $now + $ttlSeconds;
 
         try {
             $contents = SessionCodec::encodeEnvelope($data, $expiresAt);
@@ -144,6 +163,16 @@ final class FileSessionStore implements SessionStoreInterface, SessionStoreTouch
 
     public function touch(string $id, int $ttlSeconds, ?int $lastActivityAt = null): bool
     {
+        return $this->touchWithTime($id, $ttlSeconds, $lastActivityAt, null);
+    }
+
+    public function touchAt(string $id, int $ttlSeconds, ?int $lastActivityAt, int $now): bool
+    {
+        return $this->touchWithTime($id, $ttlSeconds, $lastActivityAt, $now);
+    }
+
+    private function touchWithTime(string $id, int $ttlSeconds, ?int $lastActivityAt, ?int $now): bool
+    {
         self::assertValidId($id);
 
         if ($ttlSeconds <= 0) {
@@ -171,7 +200,7 @@ final class FileSessionStore implements SessionStoreInterface, SessionStoreTouch
                 return false;
             }
 
-            $now = $this->now();
+            $now ??= $this->now();
             $newHeader = SessionCodec::updateEnvelopeHeader(
                 $header,
                 $now + $ttlSeconds,

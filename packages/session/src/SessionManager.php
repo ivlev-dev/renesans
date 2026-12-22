@@ -39,6 +39,11 @@ final class SessionManager
     public function start(ServerRequestInterface $request): Session
     {
         $now = $this->now();
+
+        if ($request->getCookieParams() === [] && $request->getHeader('Cookie') === []) {
+            return $this->createSession($now);
+        }
+
         $cookies = $this->cookieParser->fromRequest($request);
         $raw = $cookies[$this->options->cookieName] ?? null;
 
@@ -134,7 +139,9 @@ final class SessionManager
         $session->touchActivity($now);
 
         if (!$payloadChanged && $this->store instanceof SessionStoreTouchInterface) {
-            $touched = $this->store->touch($session->id(), $ttl, $now);
+            $touched = $this->store instanceof SessionStoreClockInterface
+                ? $this->store->touchAt($session->id(), $ttl, $now, $now)
+                : $this->store->touch($session->id(), $ttl, $now);
 
             if ($touched) {
                 $session->markPersisted($now);
@@ -150,7 +157,13 @@ final class SessionManager
         }
 
         if ($payloadChanged || !$this->store instanceof SessionStoreTouchInterface) {
-            $this->store->write($session->id(), $session->toStorage(), $ttl);
+            $payload = $session->toStorage();
+
+            if ($this->store instanceof SessionStoreClockInterface) {
+                $this->store->writeAt($session->id(), $payload, $ttl, $now);
+            } else {
+                $this->store->write($session->id(), $payload, $ttl);
+            }
         }
 
         $session->markPersisted($now);

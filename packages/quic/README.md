@@ -191,6 +191,13 @@ composer require renesans/quic
     (`original_destination_connection_id`, `initial_source_connection_id`,
     `retry_source_connection_id`), `RESET_STREAM_AT` (0x24, transport param 0x1d
     `reset_stream_at`), миграция 4-tuple (`QuicServer` по destination CID, PATH_CHALLENGE).
+- **Внутренняя декомпозиция (internal, не публичный API):** `QuicConnection` оставляет
+  публичный фасад и делегирует подсистемы классам `Internal\Connection*` (send scheduler и
+  приоритеты, ACK state, loss recovery/PTO/RTT, stream state/flow-control/reassembly,
+  packet protection, retry tokens, path/CID state, TLS/crypto state, 0-RTT accounting,
+  буфер application-фреймов до аутентификации, event listeners). `Http3Connection` аналогично
+  делегирует `Http3\Internal\*` (нормализация заголовков/приоритеты, deferred writes,
+  QPACK controller, push manager, чтение varint). Публичные методы и поведение не изменились.
 - `QuicServer`/`QuicClient` — UDP-обёртки над `renesans/server::UdpSocket` и `QuicConnection`:
   сервер маршрутизирует соединения по peer-адресу, применяет безопасные дефолты
   (`requireRetry: true`, per-IP rate-limit, `maxConnections`/`maxConnectionsPerPeer`,

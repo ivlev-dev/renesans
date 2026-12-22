@@ -1071,6 +1071,121 @@ final class WebTransportHttp2HardeningTest extends TestCase
     }
 
     #[Test]
+    public function pendingIncomingStreamOverflowRejectsEmptyUniStreamBeforeSuccessResponse(): void
+    {
+        $pendingIncomingProperty = new ReflectionProperty(Http2WebTransportSession::class, 'pendingIncomingStreams');
+        $transport = new TestByteTransport();
+        $connection = new Http2Connection($transport, true, new Settings(maxConcurrentStreams: 1024));
+        $adapter = new Http2WebTransportAdapter($connection);
+        $serverSession = null;
+        $adapter->onConnectRequest(
+            static function (int $streamId, array $headers) use ($adapter, &$serverSession): void {
+                $serverSession = $adapter->acceptSession($streamId, ['x-accepted' => 'yes'], 200, 1_048_576, 100, 100);
+            },
+        );
+        $transport->inbound .= ConnectionPreface::BYTES . FrameCodec::encode((new Settings())->toFrame());
+        $connection->pump();
+        $transport->outbound = '';
+        $encoder = new HpackEncoder();
+
+        $transport->inbound .= FrameCodec::encode(Frame::headers(
+            1,
+            $encoder->encode(Http2WebTransportSession::connectHeaders('example.test', '/wt')),
+            Flags::END_HEADERS,
+        ));
+        $adapter->pump();
+        self::assertInstanceOf(Http2WebTransportSession::class, $serverSession);
+        self::assertTrue($serverSession->isEstablished());
+        $transport->outbound = '';
+
+        $childHeaders = static function () use ($encoder): string {
+            return $encoder->encode([
+                ...Http2WebTransportSession::connectHeaders('example.test', '/wt'),
+                [Http2WebTransportAdapter::HEADER_SESSION_ID, '1'],
+                [Http2WebTransportAdapter::HEADER_STREAM_TYPE, 'uni'],
+            ]);
+        };
+
+        for ($i = 0; $i < Http2WebTransportSession::MAX_PENDING_INCOMING_STREAMS; $i++) {
+            $streamId = 3 + 2 * $i;
+            $transport->inbound .= FrameCodec::encode(Frame::headers(
+                $streamId,
+                $childHeaders(),
+                Flags::END_HEADERS,
+            ));
+        }
+
+        $adapter->pump();
+        self::assertFalse($connection->isFailed());
+        self::assertCount(
+            Http2WebTransportSession::MAX_PENDING_INCOMING_STREAMS,
+            $pendingIncomingProperty->getValue($serverSession),
+        );
+        $transport->outbound = '';
+
+        $overflowId = 3 + 2 * Http2WebTransportSession::MAX_PENDING_INCOMING_STREAMS;
+        $transport->inbound .= FrameCodec::encode(Frame::headers(
+            $overflowId,
+            $childHeaders(),
+            Flags::END_HEADERS | Flags::END_STREAM,
+        ));
+        $adapter->pump();
+
+        self::assertFalse($connection->isFailed());
+        $reset = $this->findFrame($transport->outbound, FrameType::RST_STREAM, $overflowId);
+        self::assertNotNull($reset);
+        self::assertSame(ErrorCode::REFUSED_STREAM->value, \unpack('N', $reset->payload)[1]);
+        self::assertNull($this->findFrame($transport->outbound, FrameType::HEADERS, $overflowId));
+        self::assertNull($serverSession->receivedStream($overflowId));
+        self::assertCount(
+            Http2WebTransportSession::MAX_PENDING_INCOMING_STREAMS,
+            $pendingIncomingProperty->getValue($serverSession),
+        );
+
+        // An empty unidirectional stream with END_STREAM is accepted normally.
+        $normalTransport = new TestByteTransport();
+        $normalConnection = new Http2Connection($normalTransport, true, new Settings(maxConcurrentStreams: 1024));
+        $normalAdapter = new Http2WebTransportAdapter($normalConnection);
+        $normalSession = null;
+        $normalAdapter->onConnectRequest(
+            static function (int $streamId, array $headers) use ($normalAdapter, &$normalSession): void {
+                $normalSession = $normalAdapter->acceptSession($streamId, [], 200, 1_048_576, 100, 100);
+            },
+        );
+        $normalTransport->inbound .= ConnectionPreface::BYTES . FrameCodec::encode((new Settings())->toFrame());
+        $normalConnection->pump();
+        $normalTransport->outbound = '';
+        $normalEncoder = new HpackEncoder();
+        $normalTransport->inbound .= FrameCodec::encode(Frame::headers(
+            1,
+            $normalEncoder->encode(Http2WebTransportSession::connectHeaders('example.test', '/wt')),
+            Flags::END_HEADERS,
+        ));
+        $normalAdapter->pump();
+        self::assertInstanceOf(Http2WebTransportSession::class, $normalSession);
+        $normalTransport->outbound = '';
+        $normalTransport->inbound .= FrameCodec::encode(Frame::headers(
+            3,
+            $normalEncoder->encode([
+                ...Http2WebTransportSession::connectHeaders('example.test', '/wt'),
+                [Http2WebTransportAdapter::HEADER_SESSION_ID, '1'],
+                [Http2WebTransportAdapter::HEADER_STREAM_TYPE, 'uni'],
+            ]),
+            Flags::END_HEADERS | Flags::END_STREAM,
+        ));
+        $normalAdapter->pump();
+
+        self::assertFalse($normalConnection->isFailed());
+        self::assertNull($this->findFrame($normalTransport->outbound, FrameType::RST_STREAM, 3));
+        $response = $this->findFrame($normalTransport->outbound, FrameType::HEADERS, 3);
+        self::assertNotNull($response);
+        self::assertTrue($response->hasFlag(Flags::END_STREAM));
+        $normalStream = $normalSession->receivedStream(3);
+        self::assertNotNull($normalStream);
+        self::assertTrue($normalStream->isRemoteFinished());
+    }
+
+    #[Test]
     public function informationalResponsesDoNotCompleteOrRejectSessionOrChildStreams(): void
     {
         $transport = new TestByteTransport();

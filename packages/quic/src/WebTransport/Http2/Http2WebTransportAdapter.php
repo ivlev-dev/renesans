@@ -366,6 +366,12 @@ final class Http2WebTransportAdapter implements StreamTransport, DatagramTranspo
                 return;
             }
 
+            if ($status === 101) {
+                $this->failChildStream($streamId, $session, ErrorCode::PROTOCOL_ERROR);
+
+                return;
+            }
+
             if ($status !== null && $status >= 100 && $status < 200) {
                 return;
             }
@@ -427,6 +433,15 @@ final class Http2WebTransportAdapter implements StreamTransport, DatagramTranspo
             }
 
             $bidirectional = ($map[self::HEADER_STREAM_TYPE] ?? 'bidi') !== 'uni';
+
+            try {
+                $session->assertCanAcceptRemoteStream($streamId);
+            } catch (Http3Exception) {
+                $this->resetRemoteStream($streamId, ErrorCode::REFUSED_STREAM);
+
+                return;
+            }
+
             $this->streamSessions[$streamId] = $sessionId;
 
             try {

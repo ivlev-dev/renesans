@@ -544,6 +544,12 @@ final class Http2WebTransportSession
             }
         }
 
+        if ($status === 101) {
+            $this->markRejected();
+
+            return;
+        }
+
         if ($status >= 100 && $status < 200) {
             return;
         }
@@ -713,12 +719,13 @@ final class Http2WebTransportSession
         return $this->streams[$streamId] ?? null;
     }
 
-    public function acceptRemoteStream(
-        int $streamId,
-        bool $bidirectional,
-        string $data = '',
-        bool $fin = false,
-    ): Http2WebTransportStream {
+    /**
+     * Checks whether a remote WebTransport stream can be accepted without
+     * mutating the session. Used by adapters to reject streams before sending
+     * a successful HTTP/2 response.
+     */
+    public function assertCanAcceptRemoteStream(int $streamId): void
+    {
         if ($this->closed) {
             throw new Http3Exception('WebTransport session is closed');
         }
@@ -733,6 +740,15 @@ final class Http2WebTransportSession
         ) {
             throw new Http3Exception('WebTransport pending incoming stream limit reached');
         }
+    }
+
+    public function acceptRemoteStream(
+        int $streamId,
+        bool $bidirectional,
+        string $data = '',
+        bool $fin = false,
+    ): Http2WebTransportStream {
+        $this->assertCanAcceptRemoteStream($streamId);
 
         $stream = new Http2WebTransportStream(
             $this,

@@ -45,6 +45,32 @@ final class WebTransportHttp2Test extends TestCase
     }
 
     #[Test]
+    public function directResponseHeadersReject101AndKeepOtherInformationalResponsesPending(): void
+    {
+        $informational = new Http2WebTransportSession(new InMemoryStreamTransport(), 1, false);
+        $informational->handleResponseHeaders([[':status', '100']]);
+        self::assertFalse($informational->isClosed());
+        self::assertFalse($informational->isEstablished());
+        $informational->handleResponseHeaders([[':status', '103'], ['link', '</style.css>; rel=preload']]);
+        self::assertFalse($informational->isClosed());
+        self::assertFalse($informational->isEstablished());
+        $informational->handleResponseHeaders([[':status', '200']]);
+        self::assertTrue($informational->isEstablished());
+        self::assertFalse($informational->isClosed());
+
+        $rejectedAfterInformational = new Http2WebTransportSession(new InMemoryStreamTransport(), 1, false);
+        $rejectedAfterInformational->handleResponseHeaders([[':status', '103']]);
+        $rejectedAfterInformational->handleResponseHeaders([[':status', '403']]);
+        self::assertTrue($rejectedAfterInformational->isClosed());
+        self::assertFalse($rejectedAfterInformational->isEstablished());
+
+        $switchingProtocols = new Http2WebTransportSession(new InMemoryStreamTransport(), 1, false);
+        $switchingProtocols->handleResponseHeaders([[':status', '101']]);
+        self::assertTrue($switchingProtocols->isClosed());
+        self::assertFalse($switchingProtocols->isEstablished());
+    }
+
+    #[Test]
     public function roundTripsStreamsDatagramsCapsulesAndSessionLifecycleOverInMemoryHttp2Transport(): void
     {
         $clientTransport = new InMemoryStreamTransport(1);

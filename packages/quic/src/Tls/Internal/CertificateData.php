@@ -8,8 +8,13 @@ use OpenSSLAsymmetricKey;
 use OpenSSLCertificate;
 use Renesans\Quic\QuicException;
 
-final readonly class CertificateData
+final class CertificateData
 {
+    private const int CACHE_LIMIT = 64;
+
+    /** @var array<string, self> */
+    private static array $cache = [];
+
     public const string EXT_SUBJECT_ALT_NAME = '551d11';
     public const string EXT_BASIC_CONSTRAINTS = '551d13';
     public const string EXT_KEY_USAGE = '551d0f';
@@ -26,25 +31,56 @@ final readonly class CertificateData
     public const string OID_OCSP_ACCESS_METHOD = '2b06010505073001';
     public const string OID_CA_ISSUERS_ACCESS_METHOD = '2b06010505073002';
 
+    private ?OpenSSLAsymmetricKey $publicKeyCache = null;
+
     /**
      * @param array<string, mixed> $parsed
      * @param array<string, string> $extensions
      */
     public function __construct(
-        public OpenSSLCertificate $cert,
-        public array $parsed,
-        public string $pem,
-        public string $id,
-        public string $der,
-        public array $extensions,
-        public string $subjectDer,
-        public string $issuerDer,
-        public string $publicKeyBits,
-        public string $spkiDer,
+        public readonly OpenSSLCertificate $cert,
+        public readonly array $parsed,
+        public readonly string $pem,
+        public readonly string $id,
+        public readonly string $der,
+        public readonly array $extensions,
+        public readonly string $subjectDer,
+        public readonly string $issuerDer,
+        public readonly string $publicKeyBits,
+        public readonly string $spkiDer,
     ) {
     }
 
     public static function fromPem(string $pem): self
+    {
+        $der = self::derFromPem($pem);
+
+        if (isset(self::$cache[$der])) {
+            return self::$cache[$der];
+        }
+
+        return self::parsePem($pem, $der);
+    }
+
+    public static function fromDer(string $der): self
+    {
+        if ($der === '') {
+            throw new QuicException('Empty DER certificate');
+        }
+
+        if (isset(self::$cache[$der])) {
+            return self::$cache[$der];
+        }
+
+        return self::parsePem(
+            "-----BEGIN CERTIFICATE-----\n"
+            . \chunk_split(\base64_encode($der), 64, "\n")
+            . "-----END CERTIFICATE-----\n",
+            $der,
+        );
+    }
+
+    private static function parsePem(string $pem, string $der): self
     {
         $cert = @\openssl_x509_read($pem);
 
@@ -61,26 +97,28 @@ final readonly class CertificateData
         $exportedPem = '';
         \openssl_x509_export($cert, $exportedPem);
 
-        return self::build($cert, $parsed, $exportedPem);
+        $certificate = self::build($cert, $parsed, $exportedPem, $der);
+        self::remember($der, $certificate);
+
+        return $certificate;
     }
 
-    public static function fromDer(string $der): self
+    private static function remember(string $der, self $certificate): void
     {
-        if ($der === '') {
-            throw new QuicException('Empty DER certificate');
+        $oldestKey = \array_key_first(self::$cache);
+
+        if ($oldestKey !== null && \count(self::$cache) >= self::CACHE_LIMIT) {
+            unset(self::$cache[$oldestKey]);
         }
 
-        return self::fromPem("-----BEGIN CERTIFICATE-----\n"
-            . \chunk_split(\base64_encode($der), 64, "\n")
-            . "-----END CERTIFICATE-----\n");
+        self::$cache[$der] = $certificate;
     }
 
     /**
      * @param array<string, mixed> $parsed
      */
-    private static function build(OpenSSLCertificate $cert, array $parsed, string $pem): self
+    private static function build(OpenSSLCertificate $cert, array $parsed, string $pem, string $der): self
     {
-        $der = self::derFromPem($pem);
         $offset = 0;
         $root = Der::read($der, $offset);
 
@@ -216,13 +254,17 @@ final readonly class CertificateData
 
     public function publicKey(): OpenSSLAsymmetricKey
     {
+        if ($this->publicKeyCache !== null) {
+            return $this->publicKeyCache;
+        }
+
         $key = @\openssl_pkey_get_public($this->pem);
 
         if ($key === false) {
             throw new QuicException('Unable to extract public key from certificate');
         }
 
-        return $key;
+        return $this->publicKeyCache = $key;
     }
 
     /**

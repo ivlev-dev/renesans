@@ -32,6 +32,9 @@ final class CertificateValidator
     /** @var list<CertificateData> */
     private array $trusted = [];
 
+    /** @var array<string, true> */
+    private array $trustedIds = [];
+
     /** @var list<CertificateRevocationList> */
     private array $crls = [];
 
@@ -76,7 +79,9 @@ final class CertificateValidator
 
         foreach ($trustedCertificatesPem as $pem) {
             foreach (self::splitPem($pem) as $certificatePem) {
-                $this->trusted[] = CertificateData::fromPem($certificatePem);
+                $certificate = CertificateData::fromPem($certificatePem);
+                $this->trusted[] = $certificate;
+                $this->trustedIds[$certificate->id] = true;
             }
         }
 
@@ -195,7 +200,13 @@ final class CertificateValidator
         $this->resetFetchCache();
 
         try {
-            $this->validateLeafAndChain($leaf, \array_slice($certificate->entries, 1), $now ?? \time(), $purpose, $ocspResponseDer);
+            $this->validateLeafAndChain(
+                $leaf,
+                \count($certificate->entries) > 1 ? \array_slice($certificate->entries, 1) : [],
+                $now ?? \time(),
+                $purpose,
+                $ocspResponseDer,
+            );
         } finally {
             $this->resetFetchCache();
         }
@@ -215,7 +226,13 @@ final class CertificateValidator
         $this->resetFetchCache();
 
         try {
-            $this->validateLeafAndChain($leaf, \array_slice($certificate->entries, 1), $now ?? \time(), $purpose, $ocspResponseDer);
+            $this->validateLeafAndChain(
+                $leaf,
+                \count($certificate->entries) > 1 ? \array_slice($certificate->entries, 1) : [],
+                $now ?? \time(),
+                $purpose,
+                $ocspResponseDer,
+            );
         } finally {
             $this->resetFetchCache();
         }
@@ -252,21 +269,21 @@ final class CertificateValidator
             $seen[$id] = true;
             self::assertValidTime($current, $timestamp);
 
-            if (self::isTrusted($current, $this->trusted)) {
+            if ($this->isTrusted($current)) {
                 $this->validateChainConstraints($chain, $timestamp, $ocspResponseDer);
 
                 return;
             }
 
-            $issuer = self::findVerifiedIssuer($current, [...$untrusted, ...$this->trusted]);
+            $issuer = self::findVerifiedIssuer($current, $untrusted, $this->trusted);
 
             if ($issuer === null) {
                 $fetchedIssuers = $this->fetchAiaIssuers($current);
 
                 if ($fetchedIssuers !== []) {
-                    $knownIds = [];
+                    $knownIds = $this->trustedIds;
 
-                    foreach ([...$untrusted, ...$this->trusted] as $candidate) {
+                    foreach ($untrusted as $candidate) {
                         $knownIds[$candidate->id] = true;
                     }
 
@@ -277,7 +294,7 @@ final class CertificateValidator
                         }
                     }
 
-                    $issuer = self::findVerifiedIssuer($current, [...$untrusted, ...$this->trusted]);
+                    $issuer = self::findVerifiedIssuer($current, $untrusted, $this->trusted);
                 }
             }
 
@@ -295,7 +312,7 @@ final class CertificateValidator
 
             $chain[] = $issuer;
 
-            if (self::isTrusted($issuer, $this->trusted)) {
+            if ($this->isTrusted($issuer)) {
                 self::assertValidTime($issuer, $timestamp);
                 $this->validateChainConstraints($chain, $timestamp, $ocspResponseDer);
 
@@ -396,6 +413,11 @@ final class CertificateValidator
         $staticCrlCount = \count($crls);
         $urls = [];
         $canFetch = $this->revocationFetcher !== null || $this->revocationCache !== null;
+
+        if ($staticCrlCount === 0 && !$canFetch && ($ocspResponseDer === null || $ocspResponseDer === '')) {
+            return;
+        }
+
         /** @var list<array{key: string, value: string, ttl: int}> $pendingCrlCaches */
         $pendingCrlCaches = [];
 
@@ -1301,24 +1323,15 @@ final class CertificateValidator
         }
     }
 
-    /**
-     * @param list<CertificateData> $trusted
-     */
-    private static function isTrusted(CertificateData $entry, array $trusted): bool
+    private function isTrusted(CertificateData $entry): bool
     {
-        foreach ($trusted as $candidate) {
-            if ($candidate->id === $entry->id) {
-                return true;
-            }
-        }
-
-        return false;
+        return isset($this->trustedIds[$entry->id]);
     }
 
     /**
-     * @param list<CertificateData> $candidates
+     * @param list<CertificateData> ...$candidateLists
      */
-    private static function findVerifiedIssuer(CertificateData $certificate, array $candidates): ?CertificateData
+    private static function findVerifiedIssuer(CertificateData $certificate, array ...$candidateLists): ?CertificateData
     {
         $issuerName = $certificate->parsed['issuer'] ?? null;
 
@@ -1326,25 +1339,27 @@ final class CertificateValidator
             return null;
         }
 
-        foreach ($candidates as $candidate) {
-            if ($candidate->id === $certificate->id) {
-                continue;
-            }
+        foreach ($candidateLists as $candidates) {
+            foreach ($candidates as $candidate) {
+                if ($candidate->id === $certificate->id) {
+                    continue;
+                }
 
-            $subject = $candidate->parsed['subject'] ?? null;
+                $subject = $candidate->parsed['subject'] ?? null;
 
-            if (!\is_array($subject) || $subject != $issuerName) {
-                continue;
-            }
+                if (!\is_array($subject) || $subject != $issuerName) {
+                    continue;
+                }
 
-            try {
-                $publicKey = $candidate->publicKey();
-            } catch (QuicException) {
-                continue;
-            }
+                try {
+                    $publicKey = $candidate->publicKey();
+                } catch (QuicException) {
+                    continue;
+                }
 
-            if (@\openssl_x509_verify($certificate->cert, $publicKey) === 1) {
-                return $candidate;
+                if (@\openssl_x509_verify($certificate->cert, $publicKey) === 1) {
+                    return $candidate;
+                }
             }
         }
 

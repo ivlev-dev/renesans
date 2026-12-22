@@ -273,11 +273,13 @@ final class RulesTest extends TestCase
         }
 
         try {
-            new Confirmed();
-            new Same('field');
-            new Different('field');
-            new RequiredIf('field');
-            self::addToAssertionCount(1);
+            $constraints = [
+                new Confirmed(),
+                new Same('field'),
+                new Different('field'),
+                new RequiredIf('field'),
+            ];
+            self::assertCount(4, $constraints);
         } catch (InvalidArgumentException) {
             self::fail('Valid constraints must not throw');
         }

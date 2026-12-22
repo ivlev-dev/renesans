@@ -8,6 +8,10 @@ use InvalidArgumentException;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 use Renesans\OAuth2\Server\Authorization\AuthorizationResponse;
+use Renesans\OAuth2\Server\Authorization\AuthorizationService;
+use Renesans\OAuth2\Server\Endpoint\IntrospectionEndpoint;
+use Renesans\OAuth2\Server\Endpoint\RevocationEndpoint;
+use Renesans\OAuth2\Server\Endpoint\TokenEndpoint;
 use Renesans\OAuth2\Server\Exception\AccessDeniedException;
 use Renesans\OAuth2\Server\Exception\InvalidClientException;
 use Renesans\OAuth2\Server\Exception\InvalidGrantException;
@@ -24,6 +28,7 @@ use Renesans\OAuth2\Server\Support\ResponseFactory;
 use Renesans\OAuth2\Server\Support\ServerMetadata;
 use Renesans\OAuth2\Server\Support\UriHelper;
 use Renesans\OAuth2\Server\Tests\Support\OAuthTestCase;
+use Renesans\OAuth2\Server\Token\TokenService;
 
 final class MetadataAndOptionsTest extends TestCase
 {
@@ -299,11 +304,11 @@ final class FacadeAndResponseFactoryTest extends OAuthTestCase
         self::assertSame($codes, $server->authorizationCodes());
         self::assertSame($accessTokens, $server->accessTokens());
         self::assertSame($refreshTokens, $server->refreshTokens());
-        $server->tokenService();
-        $server->authorizationService();
-        $server->tokenEndpoint();
-        $server->revocationEndpoint();
-        $server->introspectionEndpoint();
+        self::assertInstanceOf(TokenService::class, $server->tokenService());
+        self::assertInstanceOf(AuthorizationService::class, $server->authorizationService());
+        self::assertInstanceOf(TokenEndpoint::class, $server->tokenEndpoint());
+        self::assertInstanceOf(RevocationEndpoint::class, $server->revocationEndpoint());
+        self::assertInstanceOf(IntrospectionEndpoint::class, $server->introspectionEndpoint());
 
         $server->authorizationEndpoint(
             static fn ($request): AuthorizationResponse => $server->authorizationService()->approve($request, 'user-9'),

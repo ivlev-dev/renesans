@@ -36,7 +36,6 @@ class AdvItem implements SoftDeletableInterface
 
     #[Column(type: 'datetime', nullable: true)]
     #[SoftDelete]
-    /** @phpstan-ignore property.unusedType (soft-delete timestamp is hydrated via reflection) */
     private ?DateTimeImmutable $deletedAt = null;
 
     public function __construct(string $name = '', int $score = 0, bool $active = true)

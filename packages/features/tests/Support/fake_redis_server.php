@@ -42,7 +42,7 @@ $expiries = [];
 /**
  * @return string
  */
-function fakeBulk(?string $value): string
+function featuresFakeBulk(?string $value): string
 {
     if ($value === null) {
         return "$-1\r\n";
@@ -54,12 +54,12 @@ function fakeBulk(?string $value): string
 /**
  * @param list<string> $values
  */
-function fakeBulkArray(array $values): string
+function featuresFakeBulkArray(array $values): string
 {
     $out = '*' . count($values) . "\r\n";
 
     foreach ($values as $value) {
-        $out .= fakeBulk($value);
+        $out .= featuresFakeBulk($value);
     }
 
     return $out;
@@ -69,7 +69,7 @@ function fakeBulkArray(array $values): string
  * @param array<string, string> $store
  * @param array<string, float> $expiries
  */
-function fakeGet(array &$store, array &$expiries, string $key): ?string
+function featuresFakeGet(array &$store, array &$expiries, string $key): ?string
 {
     if (isset($expiries[$key]) && $expiries[$key] <= microtime(true)) {
         unset($store[$key], $expiries[$key]);
@@ -82,7 +82,7 @@ function fakeGet(array &$store, array &$expiries, string $key): ?string
  * @param string $buffer
  * @return list<string>|null
  */
-function fakeParseCommand(string &$buffer): ?array
+function featuresFakeParseCommand(string &$buffer): ?array
 {
     if ($buffer === '' || $buffer[0] !== '*') {
         return null;
@@ -134,7 +134,7 @@ function fakeParseCommand(string &$buffer): ?array
  * @param string $pattern
  * @param string $value
  */
-function fakeMatchPattern(string $pattern, string $value): bool
+function featuresFakeMatchPattern(string $pattern, string $value): bool
 {
     return fnmatch($pattern, $value);
 }
@@ -144,7 +144,7 @@ function fakeMatchPattern(string $pattern, string $value): bool
  * @param array<string, string> $store
  * @param array<string, float> $expiries
  */
-function fakeDispatch(array $args, array &$store, array &$expiries): string
+function featuresFakeDispatch(array $args, array &$store, array &$expiries): string
 {
     $command = strtoupper($args[0]);
     $name = $args[1] ?? '';
@@ -183,12 +183,12 @@ function fakeDispatch(array $args, array &$store, array &$expiries): string
 
             return "+OK\r\n";
         case 'GET':
-            return fakeBulk(fakeGet($store, $expiries, $name));
+            return featuresFakeBulk(featuresFakeGet($store, $expiries, $name));
         case 'DEL':
             $removed = 0;
 
             for ($index = 1; $index < count($args); $index++) {
-                fakeGet($store, $expiries, $args[$index]);
+                featuresFakeGet($store, $expiries, $args[$index]);
 
                 if (array_key_exists($args[$index], $store)) {
                     unset($store[$args[$index]], $expiries[$args[$index]]);
@@ -198,7 +198,7 @@ function fakeDispatch(array $args, array &$store, array &$expiries): string
 
             return ':' . $removed . "\r\n";
         case 'TTL':
-            fakeGet($store, $expiries, $name);
+            featuresFakeGet($store, $expiries, $name);
 
             if (!array_key_exists($name, $store)) {
                 return ":-2\r\n";
@@ -230,18 +230,18 @@ function fakeDispatch(array $args, array &$store, array &$expiries): string
             $matched = [];
 
             foreach (array_keys($store) as $key) {
-                fakeGet($store, $expiries, $key);
+                featuresFakeGet($store, $expiries, $key);
 
-                if (array_key_exists($key, $store) && fakeMatchPattern($pattern, $key)) {
+                if (array_key_exists($key, $store) && featuresFakeMatchPattern($pattern, $key)) {
                     $matched[] = $key;
                 }
             }
 
             if ($command === 'KEYS') {
-                return fakeBulkArray($matched);
+                return featuresFakeBulkArray($matched);
             }
 
-            return "*2\r\n" . fakeBulk('0') . fakeBulkArray($matched);
+            return "*2\r\n" . featuresFakeBulk('0') . featuresFakeBulkArray($matched);
         default:
             return "-ERR unknown command '" . $args[0] . "'\r\n";
     }
@@ -289,13 +289,13 @@ for (;;) {
         $buffers[$id] = ($buffers[$id] ?? '') . $chunk;
 
         while (true) {
-            $command = fakeParseCommand($buffers[$id]);
+            $command = featuresFakeParseCommand($buffers[$id]);
 
             if ($command === null) {
                 break;
             }
 
-            $reply = fakeDispatch($command, $store, $expiries);
+            $reply = featuresFakeDispatch($command, $store, $expiries);
             @fwrite($stream, $reply);
         }
     }

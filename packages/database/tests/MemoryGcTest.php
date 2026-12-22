@@ -51,11 +51,13 @@ final class MemoryGcTest extends DatabaseTestCase
     {
         \gc_collect_cycles();
         $pool = new ConnectionPool($this->driver, $this->options, new PoolOptions(maxConnections: 2, maxIdle: 2), $this->loop);
-        $this->runInCoroutine(static function () use ($pool): void {
+        $lastScalar = null;
+        $this->runInCoroutine(static function () use ($pool, &$lastScalar): void {
             for ($i = 0; $i < 3_000; $i++) {
-                $pool->query('select 1')->scalar();
+                $lastScalar = $pool->query('select 1')->scalar();
             }
         });
+        self::assertSame(1, $lastScalar);
         $this->assertSame(1, $this->driver->connectCalls);
         $this->assertSame(1, $pool->stats()['idle']);
         $pool->close();

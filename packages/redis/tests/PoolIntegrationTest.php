@@ -50,7 +50,7 @@ final class PoolIntegrationTest extends RedisTestCase
         }
 
         try {
-            $pool->stats();
+            self::assertFalse($pool->stats()['closed']);
             $pool->close();
             $pool->acquire();
             self::fail('Expected CoroutineRequiredException after close');

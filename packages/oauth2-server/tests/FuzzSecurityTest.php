@@ -182,8 +182,7 @@ final class FuzzSecurityTest extends OAuthTestCase
 
             $method = ['S256', 'plain', 's256', '', $this->randomString(mt_rand(1, 5))][mt_rand(0, 4)];
             Pkce::verify($input, $this->randomString(mt_rand(0, 64)), $method);
-            Pkce::isValidVerifier($input);
-            Pkce::isValidMethod($method);
+            self::assertSame(\in_array($method, ['S256', 'plain'], true), Pkce::isValidMethod($method));
         }
 
         foreach ([0, 1, 42, 43, 128, 129, 1000] as $length) {

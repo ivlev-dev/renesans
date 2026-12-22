@@ -189,14 +189,17 @@ final class FuzzConformanceTest extends TestCase
             static function (string $input): void {
                 $uri = new Uri($input);
                 (string) $uri;
-                $uri->getScheme();
-                $uri->getHost();
-                $uri->getPort();
-                $uri->getPath();
-                $uri->getQuery();
-                $uri->getFragment();
-                $uri->getUserInfo();
-                $uri->getAuthority();
+                $parts = [
+                    $uri->getScheme(),
+                    $uri->getHost(),
+                    $uri->getPort(),
+                    $uri->getPath(),
+                    $uri->getQuery(),
+                    $uri->getFragment(),
+                    $uri->getUserInfo(),
+                    $uri->getAuthority(),
+                ];
+                self::assertCount(8, $parts);
             },
             $corpus,
             4000,

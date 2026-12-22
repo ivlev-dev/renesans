@@ -30,6 +30,8 @@ final class TableNames
 
     public const string REMEMBER_TOKENS = 'auth_remember_tokens';
 
+    public const string REMEMBER_TOKEN_CONSUMED = 'auth_remember_token_consumed';
+
     public const string API_TOKENS = 'auth_api_tokens';
 
     public const string PASSWORD_RESET_TOKENS = 'auth_password_reset_tokens';
@@ -63,6 +65,7 @@ final class TableNames
         self::TWO_FACTOR_TIME_STEPS,
         self::TWO_FACTOR_TIME_STEP_STATE,
         self::REMEMBER_TOKENS,
+        self::REMEMBER_TOKEN_CONSUMED,
         self::API_TOKENS,
         self::PASSWORD_RESET_TOKENS,
         self::EMAIL_VERIFICATION_TOKENS,
@@ -126,4 +129,3 @@ final class TableNames
         return $tables;
     }
 }
-

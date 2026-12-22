@@ -45,16 +45,17 @@ final class FileCacheTest extends TestCase
         $metadata = $cache->class(ChildFixture::class);
 
         self::assertDirectoryExists($this->dir);
-        $files = glob($this->dir . '/renesans_reflection_*.php');
+        $files = glob($this->dir . '/renesans_reflection_*.cache');
         self::assertIsArray($files);
         self::assertCount(1, $files);
 
         $content = file_get_contents($files[0]);
         self::assertIsString($content);
-        self::assertStringStartsWith('<?php return [', $content);
+        self::assertStringNotContainsString('<?php', $content);
 
-        $payload = include $files[0];
+        $payload = unserialize($content, ['allowed_classes' => false]);
         self::assertIsArray($payload);
+        self::assertSame(2, $payload['version']);
         self::assertSame(ChildFixture::class, $payload['metadata']['name']);
         self::assertSame(realpath(__DIR__ . '/Fixtures/Classes.php'), $payload['fileName']);
         self::assertIsInt($payload['fileMtime']);
@@ -91,7 +92,7 @@ final class FileCacheTest extends TestCase
         $cache->class(ChildFixture::class);
         $cache->method(ChildFixture::class, 'interfaceMethod');
 
-        $ownFiles = glob($this->dir . '/renesans_reflection_*.php');
+        $ownFiles = glob($this->dir . '/renesans_reflection_*.cache');
         self::assertIsArray($ownFiles);
         $ownFiles = array_values(array_filter(
             $ownFiles,
@@ -131,12 +132,14 @@ final class FileCacheTest extends TestCase
         $metadata = $cache->class($fqcn);
         self::assertSame($fqcn, $metadata->name);
 
-        $files = glob($this->dir . '/renesans_reflection_*.php');
+        $files = glob($this->dir . '/renesans_reflection_*.cache');
         self::assertIsArray($files);
         self::assertCount(1, $files);
         $cacheFile = $files[0];
 
-        $payload = include $cacheFile;
+        $raw = file_get_contents($cacheFile);
+        self::assertIsString($raw);
+        $payload = unserialize($raw, ['allowed_classes' => false]);
         self::assertIsArray($payload);
         $storedMtime = $payload['fileMtime'];
         self::assertIsInt($storedMtime);
@@ -152,7 +155,9 @@ final class FileCacheTest extends TestCase
 
         $rewritten = file_get_contents($cacheFile);
         self::assertIsString($rewritten);
-        self::assertStringContainsString("'fileMtime' => " . $newMtime, $rewritten);
+        $rewrittenPayload = unserialize($rewritten, ['allowed_classes' => false]);
+        self::assertIsArray($rewrittenPayload);
+        self::assertSame($newMtime, $rewrittenPayload['fileMtime']);
     }
 
     #[Test]
@@ -161,7 +166,7 @@ final class FileCacheTest extends TestCase
         $cache = new ReflectionCache($this->dir);
         $metadata = $cache->class(ChildFixture::class);
 
-        $files = glob($this->dir . '/renesans_reflection_*.php');
+        $files = glob($this->dir . '/renesans_reflection_*.cache');
         self::assertIsArray($files);
         self::assertCount(1, $files);
         file_put_contents($files[0], '<?php return "corrupted";');
@@ -173,7 +178,42 @@ final class FileCacheTest extends TestCase
 
         $content = file_get_contents($files[0]);
         self::assertIsString($content);
-        self::assertStringStartsWith('<?php return [', $content);
+        $payload = unserialize($content, ['allowed_classes' => false]);
+        self::assertIsArray($payload);
+        self::assertSame(2, $payload['version']);
+    }
+
+    #[Test]
+    public function itWritesPrivatePermissionsAndIgnoresUntrustedSerializedObjects(): void
+    {
+        $cache = new ReflectionCache($this->dir);
+        $cache->class(ChildFixture::class);
+
+        self::assertSame(0700, fileperms($this->dir) & 0777);
+        $files = glob($this->dir . '/renesans_reflection_*.cache');
+        self::assertIsArray($files);
+        self::assertCount(1, $files);
+        self::assertSame(0600, fileperms($files[0]) & 0777);
+
+        $payload = unserialize((string) file_get_contents($files[0]), ['allowed_classes' => false]);
+        self::assertIsArray($payload);
+        $payload['extra'] = new \Renesans\Reflection\Tests\Fixtures\InjectionProbe();
+        \Renesans\Reflection\Tests\Fixtures\InjectionProbe::$wakeups = 0;
+        \Renesans\Reflection\Tests\Fixtures\InjectionProbe::$destructs = 0;
+        file_put_contents($files[0], serialize($payload));
+        gc_collect_cycles();
+        \Renesans\Reflection\Tests\Fixtures\InjectionProbe::$wakeups = 0;
+        \Renesans\Reflection\Tests\Fixtures\InjectionProbe::$destructs = 0;
+
+        $reloaded = new ReflectionCache($this->dir);
+        $rebuilt = $reloaded->class(ChildFixture::class);
+
+        self::assertSame(0, \Renesans\Reflection\Tests\Fixtures\InjectionProbe::$wakeups);
+        self::assertSame(0, \Renesans\Reflection\Tests\Fixtures\InjectionProbe::$destructs);
+        self::assertSame(ChildFixture::class, $rebuilt->name);
+        $rewritten = unserialize((string) file_get_contents($files[0]), ['allowed_classes' => false]);
+        self::assertIsArray($rewritten);
+        self::assertArrayNotHasKey('extra', $rewritten);
     }
 
     #[Test]

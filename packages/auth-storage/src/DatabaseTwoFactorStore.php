@@ -9,25 +9,53 @@ use InvalidArgumentException;
 use Renesans\Database\ConnectionInterface;
 use Renesans\TwoFactor\TwoFactorException;
 use Renesans\TwoFactor\TwoFactorStoreInterface;
+use Throwable;
 
 final class DatabaseTwoFactorStore extends AbstractDatabaseStore implements TwoFactorStoreInterface
 {
     /**
+     * @var (Closure(string, string): string)|null
+     */
+    private readonly ?Closure $encrypt;
+
+    /**
+     * @var (Closure(string, string): string)|null
+     */
+    private readonly ?Closure $decrypt;
+
+    /**
      * @param (Closure(): int)|null $clock
+     * @param (callable(string, string): string)|null $encrypt Encrypts (plaintext, AAD) -> ciphertext.
+     * @param (callable(string, string): string)|null $decrypt Decrypts (ciphertext, AAD) -> plaintext.
+     *
+     * Both callbacks are required to store or read TOTP secrets. Pass callbacks backed by
+     * Renesans\Encryption\Encrypter (or another AEAD implementation) with a key stored outside
+     * the database. Without callbacks secret operations fail closed instead of storing plaintext.
      */
     public function __construct(
         ConnectionInterface $connection,
         string $tablePrefix = '',
         ?Closure $clock = null,
+        ?callable $encrypt = null,
+        ?callable $decrypt = null,
     ) {
         parent::__construct($connection, $tablePrefix, $clock);
+
+        if (($encrypt === null) !== ($decrypt === null)) {
+            throw new InvalidArgumentException(
+                'DatabaseTwoFactorStore requires both encrypt and decrypt callbacks or neither.',
+            );
+        }
+
+        $this->encrypt = $encrypt === null ? null : Closure::fromCallable($encrypt);
+        $this->decrypt = $decrypt === null ? null : Closure::fromCallable($decrypt);
     }
 
     public function storeSecret(string $userId, string $secretBytes): void
     {
         self::assertUserId($userId);
         self::assertSecret($secretBytes);
-        $this->writeRow($userId, ['secret' => base64_encode($secretBytes)]);
+        $this->writeRow($userId, ['secret' => $this->sealSecret($secretBytes, $userId, 'secret')]);
     }
 
     public function getSecret(string $userId): ?string
@@ -39,14 +67,14 @@ final class DatabaseTwoFactorStore extends AbstractDatabaseStore implements TwoF
             return null;
         }
 
-        return self::decodeSecret($row['secret']);
+        return $this->openSecret($row['secret'], $userId, 'secret');
     }
 
     public function storePendingSecret(string $userId, string $secretBytes): void
     {
         self::assertUserId($userId);
         self::assertSecret($secretBytes);
-        $this->writeRow($userId, ['pending_secret' => base64_encode($secretBytes)]);
+        $this->writeRow($userId, ['pending_secret' => $this->sealSecret($secretBytes, $userId, 'pending_secret')]);
     }
 
     public function getPendingSecret(string $userId): ?string
@@ -58,7 +86,7 @@ final class DatabaseTwoFactorStore extends AbstractDatabaseStore implements TwoF
             return null;
         }
 
-        return self::decodeSecret($row['pending_secret']);
+        return $this->openSecret($row['pending_secret'], $userId, 'pending_secret');
     }
 
     public function clearPendingSecret(string $userId): void
@@ -244,19 +272,59 @@ final class DatabaseTwoFactorStore extends AbstractDatabaseStore implements TwoF
         );
     }
 
-    private static function decodeSecret(mixed $encoded): string
+    private function sealSecret(string $secretBytes, string $userId, string $field): string
     {
-        if (!is_string($encoded)) {
+        if ($this->encrypt === null) {
+            throw new TwoFactorException(
+                'Two-factor secret encryption is not configured; pass encrypt and decrypt callbacks backed by an application key.',
+            );
+        }
+
+        try {
+            $payload = ($this->encrypt)($secretBytes, self::secretAad($userId, $field));
+        } catch (Throwable $error) {
+            throw new TwoFactorException('Failed to encrypt two-factor secret.', 0, $error);
+        }
+
+        if ($payload === '' || str_contains($payload, "\0")) {
+            throw new TwoFactorException('Two-factor secret encryption returned an invalid payload.');
+        }
+
+        return $payload;
+    }
+
+    private function openSecret(mixed $stored, string $userId, string $field): string
+    {
+        if (!is_string($stored) || $stored === '') {
             throw new TwoFactorException('Stored two-factor secret is corrupted.');
         }
 
-        $decoded = base64_decode($encoded, true);
+        if ($this->decrypt === null) {
+            throw new TwoFactorException(
+                'Two-factor secret decryption is not configured; pass encrypt and decrypt callbacks backed by the application key.',
+            );
+        }
 
-        if ($decoded === false || $decoded === '') {
+        try {
+            $plaintext = ($this->decrypt)($stored, self::secretAad($userId, $field));
+        } catch (Throwable $error) {
+            throw new TwoFactorException(
+                'Stored two-factor secret cannot be decrypted; it is corrupted or was encrypted with another key. Legacy base64 secrets must be re-enrolled.',
+                0,
+                $error,
+            );
+        }
+
+        if ($plaintext === '') {
             throw new TwoFactorException('Stored two-factor secret is corrupted.');
         }
 
-        return $decoded;
+        return $plaintext;
+    }
+
+    private static function secretAad(string $userId, string $field): string
+    {
+        return 'renesans:two-factor:' . $field . ':v1:' . $userId;
     }
 
     /**

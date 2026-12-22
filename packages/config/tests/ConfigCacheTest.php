@@ -161,6 +161,73 @@ final class ConfigCacheTest extends TestCase
     }
 
     #[Test]
+    public function itWritesPrivatePermissionsForCacheDirectoryAndFile(): void
+    {
+        $directory = $this->createDirectory();
+        $cachePath = $directory . '/storage/cache/config.php';
+
+        ConfigCache::store(new Config(['app' => ['name' => 'renesans']]), $cachePath);
+
+        self::assertSame(0600, fileperms($cachePath) & 0777);
+        self::assertSame(0700, fileperms(dirname($cachePath)) & 0777);
+    }
+
+    #[Test]
+    public function itRejectsObjectsInsteadOfSerializingThem(): void
+    {
+        $directory = $this->createDirectory();
+        $cachePath = $directory . '/storage/cache/config.php';
+
+        try {
+            ConfigCache::store(new Config([
+                'app' => ['time' => new \DateTimeImmutable('2026-01-01')],
+            ]), $cachePath);
+            self::fail('Expected ConfigException');
+        } catch (ConfigException $error) {
+            self::assertStringContainsString('app.time', $error->getMessage());
+            self::assertStringContainsString('object', $error->getMessage());
+            self::assertFileDoesNotExist($cachePath);
+        }
+    }
+
+    #[Test]
+    public function itRejectsObjectPayloadsWhenLoadingCache(): void
+    {
+        $directory = $this->createDirectory();
+        $cachePath = $directory . '/config.php';
+        $payload = base64_encode(serialize(['app' => ['time' => new \DateTimeImmutable('2026-01-01')]]));
+        file_put_contents(
+            $cachePath,
+            "<?php\nreturn ['format' => 1, 'sources' => [], 'payload' => " . var_export($payload, true) . "];\n",
+        );
+
+        $this->expectException(ConfigException::class);
+        $this->expectExceptionMessage('disallowed object');
+        ConfigCache::load($cachePath);
+    }
+
+    #[Test]
+    public function itInvalidatesCacheWhenEnvFileChanges(): void
+    {
+        $directory = $this->createDirectory();
+        $configDirectory = $directory . '/config';
+        self::assertTrue(mkdir($configDirectory, 0777, true));
+        file_put_contents($configDirectory . '/app.php', "<?php\nreturn ['name' => \$env?->get('APP_NAME', 'default')];\n");
+        $envFile = $directory . '/.env';
+        file_put_contents($envFile, "APP_NAME=first\n");
+        $cachePath = $directory . '/storage/cache/config.php';
+
+        ConfigCache::compile($configDirectory, new Env(['APP_NAME' => 'first']), $cachePath);
+        self::assertTrue(ConfigCache::isFresh($cachePath, $configDirectory));
+        self::assertNotNull(ConfigCache::loadIfFresh($cachePath, $configDirectory));
+
+        file_put_contents($envFile, "APP_NAME=second\n");
+
+        self::assertFalse(ConfigCache::isFresh($cachePath, $configDirectory));
+        self::assertNull(ConfigCache::loadIfFresh($cachePath, $configDirectory));
+    }
+
+    #[Test]
     public function itThrowsForMissingCache(): void
     {
         $path = sys_get_temp_dir() . '/renesans-missing-cache-' . bin2hex(random_bytes(8)) . '.php';

@@ -439,7 +439,7 @@ final class LocalFilesystem implements FilesystemInterface
             }
         }
 
-        usort($items, static fn(FileMetadata $left, FileMetadata $right): int => strcmp($left->path, $right->path));
+        usort($items, static fn (FileMetadata $left, FileMetadata $right): int => strcmp($left->path, $right->path));
 
         return $items;
     }

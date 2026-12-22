@@ -118,7 +118,7 @@ final class ValueCodecTest extends TestCase
 
             self::assertInstanceOf(\stdClass::class, $defaultValue);
 
-            $files = glob($dir . '/renesans_reflection_*.php');
+            $files = glob($dir . '/renesans_reflection_*.cache');
             self::assertIsArray($files);
             self::assertCount(1, $files);
 

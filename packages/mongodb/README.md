@@ -62,7 +62,7 @@ Loop::run();
 
 - [`MongoClient`](src/MongoClient.php) — `command(string $database, array $command): array`, `selectDatabase()`, `database()`, `selectCollection()`, `getOptions()`, `isConnected()`, `close()`. Команды получают `$db` автоматически; ошибки ответа (`ok != 1`, `writeErrors`, `writeConcernError`) превращаются в `CommandException`. Поддерживается пул свободных соединений и ленивое подключение.
 - [`MongoClientOptions`](src/MongoClientOptions.php) — `host` (`127.0.0.1`), `port` (`27017`), `username`/`password` (`''`), `authSource` (`admin`), `defaultDatabase` (`test`), `connectTimeout` (`5.0`), `requestTimeout` (`30.0`), `appName` (`renesans-mongodb`), а также TLS-параметры:
-  - `tls` (`false`) — включить TLS (TLS 1.2/1.3, SNI, проверка цепочки и имени хоста по умолчанию);
+  - `tls` (`true` для удалённых хостов, `false` для `localhost`/`127.0.0.0/8`/`::1`) — TLS 1.2/1.3, SNI, проверка цепочки и имени хоста. Для loopback plaintext остаётся по умолчанию; для удалённого хоста TLS включается автоматически. Явное `tls: false`/`tls=false` — документированный dev opt-in;
   - `tlsCaFile` (`null`) — CA-сертификат (PEM) для self-signed/корпоративного/Atlas CA;
   - `tlsCertificateKeyFile` (`null`) — клиентский сертификат+ключ (combined PEM) для mTLS;
   - `tlsCertificateKeyFilePassword` (`null`) — пароль ключа (требует `tlsCertificateKeyFile`);
@@ -71,7 +71,7 @@ Loop::run();
   - `tlsDisableOcspEndpointCheck` (`false`) — принимается для совместимости с MongoDB connection string (PHP stream-транспорт не делает OCSP endpoint check);
   - `serverSelectionTimeout` (`30.0`) — таймаут выбора сервера/установления соединения (ограничивает сверху `connectTimeout` при подключении).
 
-  Таймауты должны быть положительными конечными числами. `MongoClientOptions::fromUri(string)` (алиас `fromDsn()`) разбирает `mongodb://[user:pass@]host[:port][/database][?options]` с percent-decoding и опциями `tls`/`ssl`, `tlsCAFile`, `tlsCertificateKeyFile`, `tlsCertificateKeyFilePassword`, `tlsAllowInvalidCertificates`, `tlsInsecure`, `tlsDisableOCSPEndpointCheck`, `authSource`, `authMechanism=SCRAM-SHA-256`, `serverSelectionTimeoutMS`, `connectTimeoutMS`, `socketTimeoutMS`/`requestTimeoutMS`, `appName`. Если задан TLS-файл/опция без `tls`/`ssl`, TLS включается автоматически; явное `tls=false` с TLS-опциями отклоняется. Пароль и пароль ключа скрыты в `__debugInfo` (`[redacted]`).
+  Таймауты должны быть положительными конечными числами. `MongoClientOptions::fromUri(string)` (алиас `fromDsn()`) разбирает `mongodb://[user:pass@]host[:port][/database][?options]` с percent-decoding и опциями `tls`/`ssl`, `tlsCAFile`, `tlsCertificateKeyFile`, `tlsCertificateKeyFilePassword`, `tlsAllowInvalidCertificates`, `tlsInsecure`, `tlsDisableOCSPEndpointCheck`, `authSource`, `authMechanism=SCRAM-SHA-256`, `serverSelectionTimeoutMS`, `connectTimeoutMS`, `socketTimeoutMS`/`requestTimeoutMS`, `appName`. Если `tls`/`ssl` не задан, TLS включается для удалённого хоста (и при наличии TLS-опций) и выключается для loopback; явное `tls=false` с TLS-опциями отклоняется. Пароль и пароль ключа скрыты в `__debugInfo` (`[redacted]`).
 
 ```php
 $options = MongoClientOptions::fromUri(

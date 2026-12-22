@@ -11,19 +11,68 @@ final class InMemoryRememberTokenStore implements RememberTokenStoreInterface
      */
     private array $tokens = [];
 
+    /**
+     * @var array<string, array{userId: string, expiresAt: int}>
+     */
+    private array $consumed = [];
+
     public function find(string $selector): ?RememberToken
     {
         return $this->tokens[$selector] ?? null;
     }
 
+    public function consume(string $selector, string $validatorHash, int $now): RememberTokenConsumeResult
+    {
+        if ($selector === '' || str_contains($selector, "\0") || $validatorHash === '') {
+            return RememberTokenConsumeResult::rejected();
+        }
+
+        $token = $this->tokens[$selector] ?? null;
+
+        if ($token === null) {
+            $consumed = $this->consumed[$selector] ?? null;
+
+            if ($consumed !== null) {
+                if ($consumed['expiresAt'] <= $now) {
+                    unset($this->consumed[$selector]);
+
+                    return RememberTokenConsumeResult::rejected();
+                }
+
+                return RememberTokenConsumeResult::reused($consumed['userId']);
+            }
+
+            return RememberTokenConsumeResult::rejected();
+        }
+
+        if ($token->isExpired($now)) {
+            unset($this->tokens[$selector]);
+
+            return RememberTokenConsumeResult::rejected();
+        }
+
+        if (!hash_equals($token->getValidatorHash(), $validatorHash)) {
+            return RememberTokenConsumeResult::rejected();
+        }
+
+        unset($this->tokens[$selector]);
+        $this->consumed[$selector] = [
+            'userId' => $token->getUserId(),
+            'expiresAt' => $token->getExpiresAt(),
+        ];
+
+        return RememberTokenConsumeResult::consumed($token);
+    }
+
     public function save(RememberToken $token): void
     {
+        unset($this->consumed[$token->getSelector()]);
         $this->tokens[$token->getSelector()] = $token;
     }
 
     public function delete(string $selector): void
     {
-        unset($this->tokens[$selector]);
+        unset($this->tokens[$selector], $this->consumed[$selector]);
     }
 
     public function deleteForUser(string $userId): void
@@ -31,6 +80,12 @@ final class InMemoryRememberTokenStore implements RememberTokenStoreInterface
         foreach ($this->tokens as $selector => $token) {
             if ($token->getUserId() === $userId) {
                 unset($this->tokens[$selector]);
+            }
+        }
+
+        foreach ($this->consumed as $selector => $entry) {
+            if ($entry['userId'] === $userId) {
+                unset($this->consumed[$selector]);
             }
         }
     }
@@ -43,6 +98,12 @@ final class InMemoryRememberTokenStore implements RememberTokenStoreInterface
             if ($token->isExpired($now)) {
                 unset($this->tokens[$selector]);
                 $removed++;
+            }
+        }
+
+        foreach ($this->consumed as $selector => $entry) {
+            if ($entry['expiresAt'] <= $now) {
+                unset($this->consumed[$selector]);
             }
         }
 

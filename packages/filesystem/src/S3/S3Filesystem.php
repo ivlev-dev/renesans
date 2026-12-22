@@ -72,6 +72,20 @@ final class S3Filesystem implements FilesystemInterface
             throw new InvalidConfigurationException('S3 endpoint scheme must be http or https');
         }
 
+        if (isset($parts['user']) || isset($parts['pass'])) {
+            throw new InvalidConfigurationException('S3 endpoint must not contain credentials');
+        }
+
+        if (isset($parts['query']) || isset($parts['fragment'])) {
+            throw new InvalidConfigurationException('S3 endpoint must not contain a query string or fragment');
+        }
+
+        if ($scheme === 'http' && !$options->allowInsecureHttp && $options->useSsl) {
+            throw new InvalidConfigurationException(
+                'S3 endpoint must use HTTPS; set allowInsecureHttp=true explicitly for localhost/development',
+            );
+        }
+
         $port = isset($parts['port']) ? (int) $parts['port'] : null;
 
         $defaultPort = $scheme === 'https' ? 443 : 80;
@@ -95,7 +109,7 @@ final class S3Filesystem implements FilesystemInterface
             $options->region,
             $options->sessionToken,
         );
-        $this->clock = $clock !== null ? Closure::fromCallable($clock) : static fn(): int => time();
+        $this->clock = $clock !== null ? Closure::fromCallable($clock) : static fn (): int => time();
     }
 
     public function read(string $path): StreamInterface

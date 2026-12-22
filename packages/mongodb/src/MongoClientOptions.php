@@ -12,6 +12,8 @@ final class MongoClientOptions
 
     public readonly bool $tlsDisableOcspEndpointCheck;
 
+    public readonly bool $tls;
+
     public function __construct(
         public readonly string $host = '127.0.0.1',
         public readonly int $port = 27017,
@@ -22,7 +24,7 @@ final class MongoClientOptions
         public readonly float $connectTimeout = 5.0,
         public readonly float $requestTimeout = 30.0,
         public readonly string $appName = 'renesans-mongodb',
-        public readonly bool $tls = false,
+        ?bool $tls = null,
         public readonly ?string $tlsCaFile = null,
         public readonly ?string $tlsCertificateKeyFile = null,
         public readonly ?string $tlsCertificateKeyFilePassword = null,
@@ -83,6 +85,8 @@ final class MongoClientOptions
             || $tlsAllowInvalidCertificates
             || $tlsInsecure
             || $ocspDisabled;
+
+        $this->tls = $tls ?? ($hasTlsOptions || !self::isLoopbackHost($this->host));
 
         if (!$this->tls && $hasTlsOptions) {
             throw new InvalidArgumentException('MongoDB TLS options require tls to be enabled');
@@ -156,15 +160,15 @@ final class MongoClientOptions
         $query = self::parseQuery((string) ($parts['query'] ?? ''));
         $tls = \array_key_exists('tls', $query) ? self::parseBool($query['tls'], 'tls') : null;
 
-        if ($tls === null) {
-            $tls = self::hasAnyKey($query, [
-                'tls_ca_file',
-                'tls_certificate_key_file',
-                'tls_certificate_key_file_password',
-                'tls_allow_invalid_certificates',
-                'tls_insecure',
-                'tls_disable_ocsp_endpoint_check',
-            ]);
+        if ($tls === null && self::hasAnyKey($query, [
+            'tls_ca_file',
+            'tls_certificate_key_file',
+            'tls_certificate_key_file_password',
+            'tls_allow_invalid_certificates',
+            'tls_insecure',
+            'tls_disable_ocsp_endpoint_check',
+        ])) {
+            $tls = true;
         }
 
         if (\array_key_exists('auth_mechanism', $query)) {
@@ -318,6 +322,31 @@ final class MongoClientOptions
         }
 
         return $milliseconds / 1000.0;
+    }
+
+    private static function isLoopbackHost(string $host): bool
+    {
+        $normalized = \strtolower(\trim($host));
+
+        if ($normalized === '') {
+            return false;
+        }
+
+        if ($normalized === 'localhost' || \str_ends_with($normalized, '.localhost')) {
+            return true;
+        }
+
+        $unbracketed = \trim($normalized, '[]');
+
+        if ($unbracketed === '::1' || $unbracketed === '::ffff:127.0.0.1') {
+            return true;
+        }
+
+        if (\filter_var($unbracketed, \FILTER_VALIDATE_IP, \FILTER_FLAG_IPV4) !== false) {
+            return \str_starts_with($unbracketed, '127.');
+        }
+
+        return false;
     }
 
     private static function parseBool(string $value, string $key): bool

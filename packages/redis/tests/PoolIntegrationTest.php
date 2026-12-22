@@ -40,7 +40,7 @@ final class PoolIntegrationTest extends RedisTestCase
         }
 
         try {
-            $pool->withConnection(static fn(): mixed => null);
+            $pool->withConnection(static fn (): mixed => null);
             self::fail('Expected CoroutineRequiredException for withConnection');
         } catch (CoroutineRequiredException) {
             self::addToAssertionCount(1);
@@ -93,15 +93,15 @@ final class PoolIntegrationTest extends RedisTestCase
     public function waitsForFreeConnectionWhenLimitReached(): void
     {
         $pool = $this->createPool(new RedisPoolOptions(maxConnections: 1));
-        $held = $this->runInCoroutine(fn(): RedisConnection => $pool->acquire());
+        $held = $this->runInCoroutine(fn (): RedisConnection => $pool->acquire());
 
         self::assertSame(
             ['created' => 1, 'idle' => 0, 'active' => 1, 'waiting' => 0, 'closed' => false],
             $pool->stats(),
         );
 
-        $waiter = async(fn(): RedisConnection => $pool->acquire());
-        $this->pumpUntil(static fn(): bool => $pool->stats()['waiting'] === 1);
+        $waiter = async(fn (): RedisConnection => $pool->acquire());
+        $this->pumpUntil(static fn (): bool => $pool->stats()['waiting'] === 1);
 
         $this->runInCoroutine(function () use ($pool, $held): void {
             $connection = $held;
@@ -129,9 +129,9 @@ final class PoolIntegrationTest extends RedisTestCase
     public function throwsPoolTimeoutExceptionWhenNoConnectionBecomesFree(): void
     {
         $pool = $this->createPool(new RedisPoolOptions(maxConnections: 1, acquireTimeout: 0.2));
-        $held = $this->runInCoroutine(fn(): RedisConnection => $pool->acquire());
+        $held = $this->runInCoroutine(fn (): RedisConnection => $pool->acquire());
         $startedAt = hrtime(true);
-        $waiter = async(fn(): RedisConnection => $pool->acquire());
+        $waiter = async(fn (): RedisConnection => $pool->acquire());
 
         try {
             $this->awaitFuture($waiter, 2.0);
@@ -160,16 +160,16 @@ final class PoolIntegrationTest extends RedisTestCase
         $key = $this->key('with');
 
         $value = $this->runInCoroutine(
-            static fn(): mixed => $pool->withConnection(
-                static fn(\Renesans\Redis\RedisConnection $connection): mixed => $connection->command('SET', $key, 'v'),
+            static fn (): mixed => $pool->withConnection(
+                static fn (\Renesans\Redis\RedisConnection $connection): mixed => $connection->command('SET', $key, 'v'),
             ),
         );
         self::assertSame('OK', $value);
 
         try {
             $this->runInCoroutine(
-                static fn(): mixed => $pool->withConnection(
-                    static fn(\Renesans\Redis\RedisConnection $connection): mixed => $connection->command('NOSUCHCOMMAND_XYZ'),
+                static fn (): mixed => $pool->withConnection(
+                    static fn (\Renesans\Redis\RedisConnection $connection): mixed => $connection->command('NOSUCHCOMMAND_XYZ'),
                 ),
             );
             self::fail('Expected CommandException');
@@ -182,7 +182,7 @@ final class PoolIntegrationTest extends RedisTestCase
 
         $this->runInCoroutine(static function () use ($pool, $key): void {
             $value = $pool->withConnection(
-                static fn(\Renesans\Redis\RedisConnection $connection): mixed => $connection->command('GET', $key),
+                static fn (\Renesans\Redis\RedisConnection $connection): mixed => $connection->command('GET', $key),
             );
             self::assertSame('v', $value);
         });
@@ -195,8 +195,8 @@ final class PoolIntegrationTest extends RedisTestCase
 
         try {
             $this->runInCoroutine(
-                static fn(): mixed => $pool->withConnection(
-                    static fn(\Renesans\Redis\RedisConnection $connection): mixed => $connection->command(
+                static fn (): mixed => $pool->withConnection(
+                    static fn (\Renesans\Redis\RedisConnection $connection): mixed => $connection->command(
                         'BLPOP',
                         'renesans:redis:test:missing:list',
                         5,
@@ -214,8 +214,8 @@ final class PoolIntegrationTest extends RedisTestCase
         );
 
         $result = $this->runInCoroutine(
-            static fn(): mixed => $pool->withConnection(
-                static fn(\Renesans\Redis\RedisConnection $connection): mixed => $connection->command('PING'),
+            static fn (): mixed => $pool->withConnection(
+                static fn (\Renesans\Redis\RedisConnection $connection): mixed => $connection->command('PING'),
             ),
         );
         self::assertSame('PONG', $result);
@@ -298,7 +298,7 @@ final class PoolIntegrationTest extends RedisTestCase
         );
 
         try {
-            $this->runInCoroutine(static fn(): mixed => $pool->acquire());
+            $this->runInCoroutine(static fn (): mixed => $pool->acquire());
             self::fail('Expected ConnectionException after pool close');
         } catch (ConnectionException) {
             self::addToAssertionCount(1);
@@ -309,9 +309,9 @@ final class PoolIntegrationTest extends RedisTestCase
     public function closeFailsWaitingCoroutinesAndClosesActiveOnRelease(): void
     {
         $pool = $this->createPool(new RedisPoolOptions(maxConnections: 1));
-        $held = $this->runInCoroutine(fn(): \Renesans\Redis\RedisConnection => $pool->acquire());
-        $waiter = async(fn(): \Renesans\Redis\RedisConnection => $pool->acquire());
-        $this->pumpUntil(static fn(): bool => $pool->stats()['waiting'] === 1);
+        $held = $this->runInCoroutine(fn (): \Renesans\Redis\RedisConnection => $pool->acquire());
+        $waiter = async(fn (): \Renesans\Redis\RedisConnection => $pool->acquire());
+        $this->pumpUntil(static fn (): bool => $pool->stats()['waiting'] === 1);
 
         $pool->close();
 

@@ -251,13 +251,13 @@ final class ConnectionIntegrationTest extends RedisTestCase
         $options = $this->redisOptions(['command_timeout' => 0.3]);
 
         $connection = $this->runInCoroutine(
-            fn(): RedisConnection => $this->trackConnection(RedisConnection::connect($options, $this->loop)),
+            fn (): RedisConnection => $this->trackConnection(RedisConnection::connect($options, $this->loop)),
         );
 
         $startedAt = hrtime(true);
 
         try {
-            $this->runInCoroutine(fn(): mixed => $connection->command('BLPOP', $this->key('never'), 5));
+            $this->runInCoroutine(fn (): mixed => $connection->command('BLPOP', $this->key('never'), 5));
             self::fail('Expected TimeoutException');
         } catch (TimeoutException $error) {
             self::assertStringContainsString('timed out', strtolower($error->getMessage()));

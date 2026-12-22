@@ -163,6 +163,15 @@ final class AuthSchema
             ],
             'indexes' => ['user_id', 'expires_at'],
         ],
+        TableNames::REMEMBER_TOKEN_CONSUMED => [
+            'primary' => ['selector'],
+            'columns' => [
+                'selector' => ['type' => 'string:255'],
+                'user_id' => ['type' => 'string:255'],
+                'expires_at' => ['type' => 'bigint'],
+            ],
+            'indexes' => ['user_id', 'expires_at'],
+        ],
         TableNames::API_TOKENS => [
             'primary' => ['id'],
             'columns' => [

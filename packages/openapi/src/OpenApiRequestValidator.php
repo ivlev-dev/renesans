@@ -1173,17 +1173,30 @@ final class OpenApiRequestValidator
         if ($cacheDirectory !== null && $cacheDirectory !== '') {
             $cacheFile = rtrim($cacheDirectory, "/\\")
                 . DIRECTORY_SEPARATOR
-                . 'openapi-' . sha1($sourcePath) . '.php';
-            $sourceMtime = filemtime($sourcePath);
-            $cacheMtime = is_file($cacheFile) ? filemtime($cacheFile) : false;
+                . 'openapi-' . sha1($sourcePath) . '.json';
+            $sourceMtime = @filemtime($sourcePath);
+            $cacheMtime = is_file($cacheFile) ? @filemtime($cacheFile) : false;
 
-            if ($cacheMtime !== false && $sourceMtime !== false && $cacheMtime >= $sourceMtime) {
-                /** @var mixed $cached */
-                $cached = @include $cacheFile;
+            if (
+                $cacheMtime !== false
+                && $sourceMtime !== false
+                && $cacheMtime >= $sourceMtime
+                && self::isTrustedCacheFile($cacheFile)
+            ) {
+                $cachedRaw = @file_get_contents($cacheFile);
 
-                if (is_array($cached)) {
-                    /** @var array<string, mixed> $cached */
-                    return $cached;
+                if (is_string($cachedRaw)) {
+                    try {
+                        /** @var mixed $cached */
+                        $cached = json_decode($cachedRaw, true, 512, JSON_THROW_ON_ERROR);
+                    } catch (JsonException) {
+                        $cached = null;
+                    }
+
+                    if (is_array($cached)) {
+                        /** @var array<string, mixed> $cached */
+                        return $cached;
+                    }
                 }
             }
         }
@@ -1214,15 +1227,51 @@ final class OpenApiRequestValidator
             $directory = dirname($cacheFile);
 
             if (!is_dir($directory)) {
-                @mkdir($directory, 0777, true);
+                @mkdir($directory, 0700, true);
             }
 
+            @chmod($directory, 0700);
+
             if (is_dir($directory) && is_writable($directory)) {
-                $export = "<?php\n\ndeclare(strict_types=1);\n\nreturn " . var_export($decoded, true) . ";\n";
-                @file_put_contents($cacheFile, $export, LOCK_EX);
+                $temporary = $cacheFile . '.' . bin2hex(random_bytes(6)) . '.tmp';
+
+                try {
+                    if (@file_put_contents($temporary, $contents, LOCK_EX) !== false) {
+                        @chmod($temporary, 0600);
+
+                        if (@rename($temporary, $cacheFile)) {
+                            @chmod($cacheFile, 0600);
+                        } else {
+                            @unlink($temporary);
+                        }
+                    }
+                } finally {
+                    if (is_file($temporary)) {
+                        @unlink($temporary);
+                    }
+                }
             }
         }
 
         return $decoded;
+    }
+
+    private static function isTrustedCacheFile(string $path): bool
+    {
+        if (!is_file($path)) {
+            return false;
+        }
+
+        if (function_exists('posix_geteuid')) {
+            $owner = @fileowner($path);
+
+            if ($owner === false || $owner !== posix_geteuid()) {
+                return false;
+            }
+        }
+
+        $perms = @fileperms($path);
+
+        return $perms === false || ($perms & 0022) === 0;
     }
 }

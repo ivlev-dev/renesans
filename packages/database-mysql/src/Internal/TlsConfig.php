@@ -43,28 +43,29 @@ final class TlsConfig
 
     public static function fromOptions(ConnectionOptions $options, string $defaultPeerName): self
     {
-        $rawMode = $options->getOption('sslmode', self::MODE_DISABLE);
+        $allowInsecure = self::parseAllowInsecure($options);
+        $rawMode = $options->getOption('sslmode');
+        $explicitMode = $rawMode !== null && !(\is_string($rawMode) && \trim($rawMode) === '');
+        $effectiveHost = $options->host !== '' ? $options->host : $defaultPeerName;
 
-        if ($rawMode === null) {
-            $rawMode = self::MODE_DISABLE;
-        }
+        if (!$explicitMode) {
+            $mode = ($allowInsecure || self::isLoopbackHost($effectiveHost))
+                ? self::MODE_DISABLE
+                : self::MODE_VERIFY_FULL;
+        } else {
+            if (!\is_string($rawMode)) {
+                throw new ConnectionException('Invalid MySQL sslmode option: expected a string');
+            }
 
-        if (!\is_string($rawMode)) {
-            throw new ConnectionException('Invalid MySQL sslmode option: expected a string');
-        }
+            $mode = \strtolower(\trim($rawMode));
 
-        $mode = \strtolower(\trim($rawMode));
-
-        if ($mode === '') {
-            $mode = self::MODE_DISABLE;
-        }
-
-        if (!\in_array($mode, self::MODES, true)) {
-            throw new ConnectionException(\sprintf(
-                "Unsupported MySQL SSL mode '%s'; supported modes: %s",
-                $mode,
-                \implode(', ', self::MODES),
-            ));
+            if (!\in_array($mode, self::MODES, true)) {
+                throw new ConnectionException(\sprintf(
+                    "Unsupported MySQL SSL mode '%s'; supported modes: %s",
+                    $mode,
+                    \implode(', ', self::MODES),
+                ));
+            }
         }
 
         $peerName = self::parsePeerName($options, $defaultPeerName);
@@ -142,6 +143,74 @@ final class TlsConfig
     public function cryptoMethod(): int
     {
         return \STREAM_CRYPTO_METHOD_TLSv1_2_CLIENT | \STREAM_CRYPTO_METHOD_TLSv1_3_CLIENT;
+    }
+
+    private static function parseAllowInsecure(ConnectionOptions $options): bool
+    {
+        $parsed = null;
+
+        foreach (['allow_insecure', 'allowInsecure'] as $key) {
+            $value = $options->getOption($key);
+
+            if ($value === null) {
+                continue;
+            }
+
+            if (\is_bool($value)) {
+                $candidate = $value;
+            } elseif ($value === 0 || $value === 1) {
+                $candidate = $value === 1;
+            } elseif (\is_string($value)) {
+                $normalized = \strtolower(\trim($value));
+
+                if (\in_array($normalized, ['1', 'true', 'yes', 'on'], true)) {
+                    $candidate = true;
+                } elseif (\in_array($normalized, ['0', 'false', 'no', 'off'], true)) {
+                    $candidate = false;
+                } else {
+                    throw new ConnectionException('MySQL allowInsecure option must be a boolean');
+                }
+            } else {
+                throw new ConnectionException('MySQL allowInsecure option must be a boolean');
+            }
+
+            if ($parsed !== null && $parsed !== $candidate) {
+                throw new ConnectionException('Conflicting MySQL allow_insecure and allowInsecure options');
+            }
+
+            $parsed = $candidate;
+        }
+
+        return $parsed ?? false;
+    }
+
+    private static function isLoopbackHost(string $host): bool
+    {
+        $normalized = \strtolower(\trim($host));
+
+        if ($normalized === '') {
+            return false;
+        }
+
+        if (\str_starts_with($normalized, '/') || \str_starts_with($normalized, 'unix://')) {
+            return true;
+        }
+
+        if ($normalized === 'localhost' || \str_ends_with($normalized, '.localhost')) {
+            return true;
+        }
+
+        $unbracketed = \trim($normalized, '[]');
+
+        if ($unbracketed === '::1' || $unbracketed === '::ffff:127.0.0.1') {
+            return true;
+        }
+
+        if (\filter_var($unbracketed, \FILTER_VALIDATE_IP, \FILTER_FLAG_IPV4) !== false) {
+            return \str_starts_with($unbracketed, '127.');
+        }
+
+        return false;
     }
 
     private static function parsePeerName(ConnectionOptions $options, string $defaultPeerName): string

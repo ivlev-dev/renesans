@@ -301,7 +301,7 @@ final class PostgresConnection implements ConnectionInterface
                         case 10:
                             $mechanisms = \array_values(\array_filter(
                                 \explode("\0", $auth['data']),
-                                static fn(string $mechanism): bool => $mechanism !== '',
+                                static fn (string $mechanism): bool => $mechanism !== '',
                             ));
 
                             if (!\in_array('SCRAM-SHA-256', $mechanisms, true)) {

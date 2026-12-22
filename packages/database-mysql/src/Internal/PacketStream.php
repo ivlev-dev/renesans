@@ -336,7 +336,7 @@ final class PacketStream
         }
 
         $loop = $coroutine->getLoop();
-        $state = new class {
+        $state = new class () {
             public bool $active = true;
             public ?StreamWatcher $watcher = null;
             public ?Timer $timer = null;

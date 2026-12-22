@@ -26,9 +26,10 @@ final class ManticoreClient
     private readonly array $jsonHeaders;
 
     public function __construct(
-        string $baseUrl = 'http://manticore:9308',
+        string $baseUrl = 'https://manticore:9308',
         ?HttpClient $http = null,
         ?HttpClientOptions $options = null,
+        bool $allowInsecureHttp = false,
     ) {
         $normalized = rtrim(trim($baseUrl), '/');
         $parts = parse_url($normalized);
@@ -37,6 +38,20 @@ final class ManticoreClient
 
         if (($scheme !== 'http' && $scheme !== 'https') || $host === '') {
             throw new \InvalidArgumentException('Invalid Manticore base URL: ' . $baseUrl);
+        }
+
+        if (isset($parts['user']) || isset($parts['pass'])) {
+            throw new \InvalidArgumentException('Manticore base URL must not contain credentials');
+        }
+
+        if (isset($parts['query']) || isset($parts['fragment'])) {
+            throw new \InvalidArgumentException('Manticore base URL must not contain a query string or fragment');
+        }
+
+        if ($scheme === 'http' && !$allowInsecureHttp) {
+            throw new \InvalidArgumentException(
+                'Manticore base URL must use HTTPS; set allowInsecureHttp=true explicitly for localhost/development',
+            );
         }
 
         $this->baseUrl = $normalized;

@@ -88,7 +88,7 @@ abstract class RedisTestCase extends TestCase
                         $keys = $client->command('KEYS', $this->keyPrefix . '*');
 
                         if (is_array($keys) && $keys !== []) {
-                            $client->del(...array_values(array_map(static fn(mixed $key): string => (string) $key, $keys)));
+                            $client->del(...array_values(array_map(static fn (mixed $key): string => (string) $key, $keys)));
                         }
                     } finally {
                         $client->close();
@@ -136,6 +136,7 @@ abstract class RedisTestCase extends TestCase
             'password' => getenv('REDIS_PASSWORD') ?: '',
             'database' => (int) (getenv('REDIS_DB') ?: 15),
             'client_name' => 'renesans-redis-test',
+            'tls' => false,
         ];
 
         foreach ($overrides as $key => $value) {

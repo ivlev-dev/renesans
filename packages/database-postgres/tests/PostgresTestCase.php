@@ -12,6 +12,7 @@ use Renesans\Database\Postgres\PostgresDriver;
 use Renesans\EventLoop\EventLoop;
 use Renesans\EventLoop\Loop;
 use Time\Duration;
+
 use function Renesans\Coroutine\async;
 
 abstract class PostgresTestCase extends TestCase
@@ -63,6 +64,7 @@ abstract class PostgresTestCase extends TestCase
                     'connect_timeout' => 2.0,
                     'request_timeout' => 3.0,
                     'application_name' => 'renesans-postgres-tests',
+                    'sslmode' => 'disable',
                 ],
                 $overrides,
             ),

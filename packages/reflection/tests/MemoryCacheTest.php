@@ -62,7 +62,7 @@ final class MemoryCacheTest extends TestCase
             self::assertTrue($cache->hasClass(FixtureSuit::class));
             self::assertGreaterThan(0, $cache->getMemoryCount());
 
-            $files = glob($dir . '/renesans_reflection_*.php');
+            $files = glob($dir . '/renesans_reflection_*.cache');
             self::assertIsArray($files);
             self::assertCount(2, $files);
 

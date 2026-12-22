@@ -319,6 +319,7 @@ final class ManticoreClientTest extends ManticoreTestCase
             'http://127.0.0.1:1',
             null,
             new HttpClientOptions(connectTimeout: 1.0, requestTimeout: 1.0),
+            true,
         );
 
         $started = hrtime(true);
@@ -345,8 +346,8 @@ final class ManticoreClientTest extends ManticoreTestCase
         ServiceAvailability::requireManticore($this);
         $options = new HttpClientOptions(connectTimeout: 2.0, requestTimeout: 3.0);
         $http = new HttpClient($options);
-        $first = new ManticoreClient($this->baseUrl() . '///', $http);
-        $second = new ManticoreClient('  ' . $this->baseUrl() . '/  ', $http, $options);
+        $first = new ManticoreClient($this->baseUrl() . '///', $http, null, true);
+        $second = new ManticoreClient('  ' . $this->baseUrl() . '/  ', $http, $options, true);
 
         try {
             $first->close();

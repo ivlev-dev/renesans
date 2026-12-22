@@ -86,6 +86,7 @@ final class AuthStorageMigration extends AbstractMigration
 | `two_factor_time_steps` | Зарезервированные TOTP/HOTP шаги | PK `(time_key, step)`; индекс `expires_at` |
 | `two_factor_time_step_state` | Последний использованный шаг по ключу | PK `time_key` |
 | `auth_remember_tokens` | Remember-me токены | PK `selector`; индексы `user_id`, `expires_at` |
+| `auth_remember_token_consumed` | Tombstone использованных remember-me selector для reuse detection | PK `selector`; индексы `user_id`, `expires_at` |
 | `auth_api_tokens` | API-токены | PK `id`; индексы `user_id`, `token_hash`, `expires_at` |
 | `auth_password_reset_tokens` | Токены сброса пароля | PK `token_hash`; индексы `user_id`, `expires_at` |
 | `auth_email_verification_tokens` | Токены подтверждения email | PK `token_hash`; индексы `user_id`, `expires_at` |
@@ -168,7 +169,7 @@ if ($refresh !== null && $refresh->isRevoked()) {
 
 ### Two-factor
 
-- `DatabaseTwoFactorStore` — `TwoFactorStoreInterface`: секрет, pending-секрет, pending recovery codes, `enable`/`disable`/`isEnabled`, `delete`. `enable` без сохранённого секрета бросает `TwoFactorException`.
+- `DatabaseTwoFactorStore` — `TwoFactorStoreInterface`: секрет, pending-секрет, pending recovery codes, `enable`/`disable`/`isEnabled`, `delete`. Активный и pending-секреты шифруются at rest через переданные в конструктор callbacks `encrypt(string $plaintext, string $aad): string` / `decrypt(string $ciphertext, string $aad): string` (например, методы `Renesans\Encryption\Encrypter`); AAD привязан к `userId` и полю (`secret`/`pending_secret`), ключ должен храниться вне БД. Без callbacks операции с секретами fail-closed (`TwoFactorException`), plaintext/base64 не записывается. Старые base64-строки не читаются автоматически — пользователей нужно перевести на новый секрет/re-enrollment. `enable` без сохранённого секрета бросает `TwoFactorException`.
 - `DatabaseRecoveryCodeStore` — `RecoveryCodeStoreInterface` + `has()`. Конструктор: `(ConnectionInterface $connection, RecoveryCodeManager $manager, string $tablePrefix = '', ?Closure $clock = null)`. `consume` проверяет код через `RecoveryCodeManager` и атомарно обновляет/удаляет список (CAS по исходному значению с повтором при конфликте). `regenerate` генерирует и сохраняет новый набор.
 - `DatabaseTimeStepStore` — `TimeStepStoreInterface` + `lastUsed(string)`, `clear()`. `reserve($key, $step, $expiresAt)` атомарно проверяет монотонность шага и отсутствие активной резервации, возвращает `false` для повтора/просроченного шага; `cleanup($now)` удаляет истёкшие резервации и возвращает их количество.
 
@@ -204,7 +205,7 @@ $result = $limiter->attempt('api', maxAttempts: 10, decaySeconds: 60, algorithm:
 
 ### Auth
 
-- `DatabaseRememberTokenStore` — `RememberTokenStoreInterface` + `count()`: `find` удаляет истёкшие/повреждённые записи и возвращает `null`, `deleteForUser` очищает все селекторы пользователя, `gc($now)` удаляет истёкшие и повреждённые токены и возвращает число удалённых.
+- `DatabaseRememberTokenStore` — `RememberTokenStoreInterface` + `count()`: `find` удаляет истёкшие/повреждённые записи и возвращает `null`; `consume` в транзакции проверяет срок и `validator_hash`, условно удаляет токен (`DELETE ... WHERE selector = ? AND validator_hash = ?`) и пишет tombstone в `auth_remember_token_consumed`, повторное предъявление selector возвращает `reused($userId)`; `deleteForUser` очищает токены и tombstones пользователя; `gc($now)` удаляет истёкшие/повреждённые токены и истёкшие tombstones.
 - `DatabaseApiTokenStore` — `ApiTokenStoreInterface` + `count()`: `findBySelector`/`findById`, `listForUser`, `revoke` (идемпотентно, уже отозванный токен возвращается без изменения `revokedAt`), `revokeAllForUser`, `touchLastUsed`, `gc`. `save` не сохраняет уже истёкший токен; `find`/`list` считают истёкшие отсутствующими.
 - `DatabasePasswordResetStore` — `PasswordResetStoreInterface` + `count()`: `save` заменяет все токены пользователя, `findByTokenHash` не удаляет истёкшие (проверка на стороне менеджера), `consume` атомарно удаляет токен и возвращает его только если он не истёк.
 - `DatabaseEmailVerificationStore` — `EmailVerificationStoreInterface` + `count()`, семантика аналогична password reset.

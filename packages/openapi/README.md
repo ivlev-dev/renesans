@@ -145,7 +145,7 @@ $router->get('/openapi.json', new OpenApiHandler($generator));
 $router->get('/docs', new SwaggerUiHandler('/openapi.json', 'API Documentation'));
 ```
 
-`OpenApiHandler` принимает `Document`, `OpenApi` (включая `OpenApiBuilder`) или `OpenApiGenerator`, отвечает `200` с `Content-Type: application/json; charset=utf-8`, поддерживает `GET`/`HEAD`, на остальные методы возвращает `405` с `Allow: GET, HEAD`. `SwaggerUiHandler` отдаёт HTML с CDN Swagger UI, экранирует заголовок и URL спецификации, также поддерживает `GET`/`HEAD`.
+`OpenApiHandler` принимает `Document`, `OpenApi` (включая `OpenApiBuilder`) или `OpenApiGenerator`, отвечает `200` с `Content-Type: application/json; charset=utf-8`, поддерживает `GET`/`HEAD`, на остальные методы возвращает `405` с `Allow: GET, HEAD`. `SwaggerUiHandler` отдаёт HTML с CDN Swagger UI, зафиксированным на точной версии `swagger-ui-dist@5.36.0` с SRI (`integrity` + `crossorigin="anonymous"`), экранирует заголовок и URL спецификации, также поддерживает `GET`/`HEAD`.
 
 `OpenApiBuilder`/`OpenApi` можно использовать без генератора:
 
@@ -341,7 +341,7 @@ if (!$result->isValid()) {
 - чтение тела запроса не ломает поток: для seekable-потока позиция восстанавливается, для не-seekable тело пересоздаётся и возвращается в `$result->request`;
 - `validateResponse($request, $response)` проверяет статус (точный код, `2XX`-диапазон, `default`) и JSON-схему ответа; не-JSON (`text/event-stream`, `application/octet-stream`, изображения) и non-seekable streaming-ответы пропускаются без чтения;
 - если маршрут/метод отсутствует в документе, результат имеет `matched=false` и `isValid()=true` (middleware пропускает запрос дальше);
-- для JSON-файла можно указать `compiledCacheDirectory`: распарсенный документ кешируется в PHP-файл и переиспользуется, пока исходник не изменился.
+- для JSON-файла можно указать `compiledCacheDirectory`: документ кешируется в JSON-файл `openapi-<sha1>.json` (каталог `0700`, файл `0600`, без исполнения PHP-кода) и переиспользуется, пока исходник не изменился.
 
 ### OpenApiValidationMiddleware
 

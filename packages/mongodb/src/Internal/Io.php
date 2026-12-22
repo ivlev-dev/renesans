@@ -9,6 +9,7 @@ use Renesans\Coroutine\Coroutine;
 use Renesans\Coroutine\Exception\OperationCancelledException;
 use Renesans\EventLoop\Loop;
 use Renesans\MongoDb\Exception\ConnectionException;
+
 use function Renesans\Coroutine\awaitReadable;
 use function Renesans\Coroutine\awaitWritable;
 

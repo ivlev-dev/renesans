@@ -444,6 +444,12 @@ final class FilesystemServiceProvider implements ServiceProviderInterface
                 '',
                 sprintf("filesystem.disks.%s.default_acl", $name),
             ),
+            allowInsecureHttp: self::boolOption(
+                $diskConfig,
+                'allow_insecure_http',
+                false,
+                sprintf("filesystem.disks.%s.allow_insecure_http", $name),
+            ),
         );
 
         $client = self::resolveHttpClient($app, $diskConfig, $name);

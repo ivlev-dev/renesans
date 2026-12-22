@@ -12,6 +12,7 @@ use Renesans\Database\Exception\ForeignKeyConstraintViolationException;
 use Renesans\Database\Exception\QueryException;
 use Renesans\Database\Exception\UniqueConstraintViolationException;
 use Time\Duration;
+
 use function Renesans\Coroutine\async;
 
 require_once __DIR__ . '/MysqlIntegrationTestCase.php';
@@ -288,8 +289,8 @@ final class MysqlConnectionIntegrationTest extends MysqlIntegrationTestCase
     #[Test]
     public function runsTwoConnectionsConcurrentlyInCoroutines(): void
     {
-        $connectionA = $this->runInCoroutine(fn(): ConnectionInterface => $this->connect());
-        $connectionB = $this->runInCoroutine(fn(): ConnectionInterface => $this->connect());
+        $connectionA = $this->runInCoroutine(fn (): ConnectionInterface => $this->connect());
+        $connectionB = $this->runInCoroutine(fn (): ConnectionInterface => $this->connect());
 
         $future = Future::all([
             'a' => async(static function () use ($connectionA): array {

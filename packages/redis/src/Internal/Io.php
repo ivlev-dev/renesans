@@ -26,7 +26,7 @@ final class Io
 
         $coroutine = Coroutine::requireCurrent();
         $loop = $coroutine->getLoop();
-        $state = new class {
+        $state = new class () {
             public bool $active = true;
             public ?Timer $timer = null;
             public ?StreamWatcher $watcher = null;

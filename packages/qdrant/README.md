@@ -21,7 +21,7 @@ use Renesans\Http\Client\HttpClientOptions;
 use Renesans\Qdrant\QdrantClient;
 
 $client = new QdrantClient(
-    baseUrl: 'http://qdrant:6333',
+    baseUrl: 'https://qdrant:6333',
     apiKey: null,
     options: new HttpClientOptions(connectTimeout: 3.0, requestTimeout: 10.0),
 );
@@ -52,14 +52,15 @@ $client->close();
 
 ```php
 new QdrantClient(
-    string $baseUrl = 'http://qdrant:6333',
+    string $baseUrl = 'https://qdrant:6333',
     ?string $apiKey = null,
     ?HttpClient $http = null,
     ?HttpClientOptions $options = null,
+    bool $allowInsecureHttp = false,
 )
 ```
 
-- `baseUrl` — адрес Qdrant, завершающие `/` отбрасываются.
+- `baseUrl` — адрес Qdrant, завершающие `/` отбрасываются. Допускаются только `https://` по умолчанию; `http://` отклоняется, если не передан явный `allowInsecureHttp: true` (для localhost/разработки). URL обязан содержать хост, не может содержать credentials, query или fragment; неподдерживаемые схемы отклоняются `InvalidArgumentException`.
 - `apiKey` — если не пустой, отправляется заголовок `api-key`.
 - Можно передать готовый `HttpClient`; в этом случае `close()` не закрывает его. Если клиент создан внутри, `close()` закрывает HTTP-клиент.
 - `$options` используются только при создании собственного `HttpClient`.
@@ -91,7 +92,7 @@ HTTP-запросы работают в корутине; вне корутин�
 
 ## Тесты
 
-Юнит-тесты не требуют Qdrant; `QdrantClientTest` использует сервис `qdrant` (переменная `QDRANT_URL`, по умолчанию `http://qdrant:6333`).
+Юнит-тесты не требуют Qdrant; `QdrantClientTest` использует сервис `qdrant` (переменная `QDRANT_URL`, по умолчанию `http://qdrant:6333`; в интеграционном тесте явно передан `allowInsecureHttp: true` для локального plaintext-сервиса).
 
 ```bash
 docker compose exec -T php ./vendor/bin/phpunit packages/qdrant/tests

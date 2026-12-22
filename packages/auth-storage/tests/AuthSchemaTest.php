@@ -20,7 +20,7 @@ final class AuthSchemaTest extends TestCase
         self::assertSame('renesans_auth_oauth2_clients', $schema->table(TableNames::CLIENTS));
         self::assertSame('oauth2_clients', (new AuthSchema())->table(TableNames::CLIENTS));
         self::assertCount(count(TableNames::ALL), $schema->tables());
-        self::assertCount(20, TableNames::ALL);
+        self::assertCount(21, TableNames::ALL);
 
         foreach (['bad-prefix', '1prefix', 'prefix with space', 'x' . str_repeat('a', 16), 'bad`quote'] as $invalid) {
             try {

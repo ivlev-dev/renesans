@@ -15,7 +15,7 @@ final class MysqlDriver implements DriverInterface
     public function connect(ConnectionOptions $options, ?EventLoop $loop = null): ConnectionInterface
     {
         return CoroutineRunner::run(
-            static fn(): ConnectionInterface => MysqlConnection::connect($options, $loop),
+            static fn (): ConnectionInterface => MysqlConnection::connect($options, $loop),
             $loop,
         );
     }

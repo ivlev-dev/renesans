@@ -11,15 +11,15 @@ use ReflectionMethod;
 use ReflectionProperty;
 use Renesans\Reflection\Exception\ClassNotFoundException;
 use Renesans\Reflection\Exception\MemberNotFoundException;
-use Renesans\Reflection\Internal\Exporter;
 use Renesans\Reflection\Internal\MetadataBuilder;
 use Throwable;
 
 final class ReflectionCache
 {
-    private const CACHE_VERSION = 1;
+    private const CACHE_VERSION = 2;
     private const FILE_PREFIX = 'renesans_reflection_';
-    private const FILE_SUFFIX = '.php';
+    private const FILE_SUFFIX = '.cache';
+    private const LEGACY_FILE_SUFFIX = '.php';
 
     /** @var array<string, ClassMetadata> */
     private array $classes = [];
@@ -42,11 +42,13 @@ final class ReflectionCache
      * Creates a metadata cache.
      *
      * When $cacheDir is null only the in-memory cache is used. When a directory is given,
-     * class metadata is additionally persisted as PHP array files and reused across instances
-     * and processes. The directory is created lazily on first write. File-system failures
-     * (unwritable directory, failed atomic rename, corrupted cache file) never break metadata
-     * resolution: the cache silently degrades to in-memory storage, and corrupted entries are
-     * rebuilt from reflection. Writes are atomic (temporary file followed by rename).
+     * class metadata is additionally persisted as serialized data files (never executed as PHP)
+     * and reused across instances and processes. The directory is created lazily with 0700
+     * permissions and cache files are written with 0600 permissions; cache files owned by another
+     * user or writable by group/others are ignored. File-system failures (unwritable directory,
+     * failed atomic rename, corrupted cache file) never break metadata resolution: the cache
+     * silently degrades to in-memory storage, and corrupted entries are rebuilt from reflection.
+     * Writes are atomic (temporary file followed by rename).
      *
      * @param array<array-key, mixed> $allowedClasses classes allowed for serialized object values
      */
@@ -238,7 +240,8 @@ final class ReflectionCache
             return;
         }
 
-        $pattern = '/^' . preg_quote(self::FILE_PREFIX, '/') . '[0-9a-f]{64}(?:\.[0-9a-f]{16})?(?:' . preg_quote(self::FILE_SUFFIX, '/') . '|\.tmp)$/';
+        $pattern = '/^' . preg_quote(self::FILE_PREFIX, '/') . '[0-9a-f]{64}(?:\.[0-9a-f]{16})?(?:'
+            . preg_quote(self::FILE_SUFFIX, '/') . '|' . preg_quote(self::LEGACY_FILE_SUFFIX, '/') . '|\.tmp)$/';
 
         foreach ($files as $file) {
             if (!is_file($file)) {
@@ -327,19 +330,19 @@ final class ReflectionCache
 
     private function loadFromFile(string $path, string $key): ?ClassMetadata
     {
-        if (!is_file($path)) {
+        if (!$this->isTrustedCacheFile($path)) {
             return null;
         }
 
-        try {
-            $payload = (static function (string $file): mixed {
-                return include $file;
-            })($path);
-        } catch (Throwable) {
+        $raw = @file_get_contents($path);
+
+        if ($raw === false) {
             return null;
         }
 
-        if (!is_array($payload)) {
+        $payload = @unserialize($raw, ['allowed_classes' => false]);
+
+        if (!is_array($payload) || self::containsObject($payload)) {
             return null;
         }
 
@@ -393,10 +396,12 @@ final class ReflectionCache
         }
 
         if (!is_dir($dir)) {
-            if (!@mkdir($dir, 0775, true) && !is_dir($dir)) {
+            if (!@mkdir($dir, 0700, true) && !is_dir($dir)) {
                 return;
             }
         }
+
+        @chmod($dir, 0700);
 
         $fileMtime = null;
         $fileSize = null;
@@ -422,7 +427,7 @@ final class ReflectionCache
         ];
 
         try {
-            $code = '<?php return ' . Exporter::export($payload) . ";\n";
+            $code = serialize($payload);
             $token = bin2hex(random_bytes(8));
         } catch (Throwable) {
             return;
@@ -435,10 +440,57 @@ final class ReflectionCache
             return;
         }
 
-        @chmod($tempPath, 0644);
+        @chmod($tempPath, 0600);
 
         if (!@rename($tempPath, $path)) {
             @unlink($tempPath);
+        } else {
+            @chmod($path, 0600);
         }
+    }
+
+    private function isTrustedCacheFile(string $path): bool
+    {
+        if (!is_file($path)) {
+            return false;
+        }
+
+        if (function_exists('posix_geteuid')) {
+            $owner = @fileowner($path);
+
+            if ($owner === false || $owner !== posix_geteuid()) {
+                return false;
+            }
+        }
+
+        $perms = @fileperms($path);
+
+        if ($perms !== false && ($perms & 0022) !== 0) {
+            return false;
+        }
+
+        return true;
+    }
+
+    /**
+     * @param array<array-key, mixed> $value
+     */
+    private static function containsObject(array $value, int $depth = 0): bool
+    {
+        if ($depth > 128) {
+            return true;
+        }
+
+        foreach ($value as $item) {
+            if (is_object($item)) {
+                return true;
+            }
+
+            if (is_array($item) && self::containsObject($item, $depth + 1)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 }

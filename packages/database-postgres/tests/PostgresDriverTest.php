@@ -12,6 +12,7 @@ use Renesans\Database\Postgres\PostgresDriver;
 use Renesans\EventLoop\EventLoop;
 use Renesans\EventLoop\Loop;
 use Time\Duration;
+
 use function Renesans\Coroutine\async;
 
 final class PostgresDriverTest extends TestCase
@@ -33,7 +34,7 @@ final class PostgresDriverTest extends TestCase
     public function rejectsMissingDatabaseName(): void
     {
         $error = $this->insideCoroutine(
-            fn() => (new PostgresDriver())->connect(new ConnectionOptions('pgsql', username: 'renesans')),
+            fn () => (new PostgresDriver())->connect(new ConnectionOptions('pgsql', username: 'renesans')),
         );
         self::assertInstanceOf(ConnectionException::class, $error);
         self::assertStringContainsString('database', $error->getMessage());
@@ -43,7 +44,7 @@ final class PostgresDriverTest extends TestCase
     public function rejectsUnsupportedSslModes(): void
     {
         $error = $this->insideCoroutine(
-            fn() => (new PostgresDriver())->connect(new ConnectionOptions(
+            fn () => (new PostgresDriver())->connect(new ConnectionOptions(
                 'pgsql',
                 database: 'app',
                 username: 'renesans',
@@ -59,7 +60,7 @@ final class PostgresDriverTest extends TestCase
     public function validatesTlsFilesBeforeConnecting(): void
     {
         $error = $this->insideCoroutine(
-            fn() => (new PostgresDriver())->connect(new ConnectionOptions(
+            fn () => (new PostgresDriver())->connect(new ConnectionOptions(
                 'pgsql',
                 database: 'app',
                 username: 'renesans',
@@ -75,7 +76,7 @@ final class PostgresDriverTest extends TestCase
     {
         foreach ([-1, 'abc', 1.5] as $value) {
             $error = $this->insideCoroutine(
-                fn() => (new PostgresDriver())->connect(new ConnectionOptions(
+                fn () => (new PostgresDriver())->connect(new ConnectionOptions(
                     'pgsql',
                     database: 'app',
                     username: 'renesans',

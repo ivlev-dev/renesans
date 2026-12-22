@@ -11,6 +11,7 @@ use Renesans\Database\Exception\ConnectionException;
 use Renesans\Database\Exception\ForeignKeyConstraintViolationException;
 use Renesans\Database\Exception\QueryException;
 use Renesans\Database\Exception\UniqueConstraintViolationException;
+
 use function Renesans\Coroutine\async;
 
 final class PostgresIntegrationTest extends PostgresTestCase
@@ -282,10 +283,10 @@ final class PostgresIntegrationTest extends PostgresTestCase
 
             $startedAt = \hrtime(true);
             $futureOne = async(
-                fn(): int => $first->query('SELECT ?::int AS v, pg_sleep(0.5)', [1])->rows()[0]['v'],
+                fn (): int => $first->query('SELECT ?::int AS v, pg_sleep(0.5)', [1])->rows()[0]['v'],
             );
             $futureTwo = async(
-                fn(): int => $second->query('SELECT ?::int AS v, pg_sleep(0.5)', [2])->rows()[0]['v'],
+                fn (): int => $second->query('SELECT ?::int AS v, pg_sleep(0.5)', [2])->rows()[0]['v'],
             );
             $values = Future::all([$futureOne, $futureTwo])->await();
             $elapsed = (\hrtime(true) - $startedAt) / 1_000_000_000;
@@ -294,10 +295,10 @@ final class PostgresIntegrationTest extends PostgresTestCase
             self::assertLessThan(0.95, $elapsed);
 
             $sameConnectionOne = async(
-                fn(): int => $first->query('SELECT ?::int AS v, pg_sleep(0.05)', [10])->rows()[0]['v'],
+                fn (): int => $first->query('SELECT ?::int AS v, pg_sleep(0.05)', [10])->rows()[0]['v'],
             );
             $sameConnectionTwo = async(
-                fn(): int => $first->query('SELECT ?::int AS v, pg_sleep(0.05)', [20])->rows()[0]['v'],
+                fn (): int => $first->query('SELECT ?::int AS v, pg_sleep(0.05)', [20])->rows()[0]['v'],
             );
             self::assertSame([10, 20], Future::all([$sameConnectionOne, $sameConnectionTwo])->await());
         });

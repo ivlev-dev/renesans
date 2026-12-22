@@ -14,6 +14,8 @@ final class RedisOptions
 
     public readonly string $tlsMinVersion;
 
+    public readonly bool $tls;
+
     public function __construct(
         public readonly string $host = '127.0.0.1',
         public readonly int $port = 6379,
@@ -24,7 +26,7 @@ final class RedisOptions
         public readonly float $commandTimeout = 30.0,
         public readonly string $clientName = 'renesans-redis',
         public readonly int $maxResponseBytes = self::DEFAULT_MAX_RESPONSE_BYTES,
-        public readonly bool $tls = false,
+        ?bool $tls = null,
         public readonly ?string $tlsCaFile = null,
         public readonly ?string $tlsCert = null,
         public readonly ?string $tlsKey = null,
@@ -92,6 +94,8 @@ final class RedisOptions
             || !$this->tlsVerifyPeerName
             || $this->tlsMinVersion !== '1.2';
 
+        $this->tls = $tls ?? ($hasTlsOptions || !self::isLoopbackHost($this->host));
+
         if (!$this->tls && $hasTlsOptions) {
             throw new \InvalidArgumentException('Redis TLS options require tls to be enabled');
         }
@@ -126,20 +130,20 @@ final class RedisOptions
 
         $tls = self::boolOption($config, ['tls', 'ssl'], null);
 
-        if ($tls === null) {
-            $tls = self::hasAnyOption($config, [
-                'tls',
-                'ssl',
-                'tls_ca_file',
-                'ca',
-                'tls_cert',
-                'tls_key',
-                'tls_passphrase',
-                'tls_peer_name',
-                'tls_verify_peer',
-                'tls_verify_peer_name',
-                'tls_min_version',
-            ]);
+        if ($tls === null && self::hasAnyOption($config, [
+            'tls',
+            'ssl',
+            'tls_ca_file',
+            'ca',
+            'tls_cert',
+            'tls_key',
+            'tls_passphrase',
+            'tls_peer_name',
+            'tls_verify_peer',
+            'tls_verify_peer_name',
+            'tls_min_version',
+        ])) {
+            $tls = true;
         }
 
         return new self(
@@ -580,6 +584,35 @@ final class RedisOptions
         }
 
         return $value;
+    }
+
+    private static function isLoopbackHost(string $host): bool
+    {
+        $normalized = \strtolower(\trim($host));
+
+        if ($normalized === '') {
+            return false;
+        }
+
+        if (\str_starts_with($normalized, '/') || \str_starts_with($normalized, 'unix://')) {
+            return true;
+        }
+
+        if ($normalized === 'localhost' || \str_ends_with($normalized, '.localhost')) {
+            return true;
+        }
+
+        $unbracketed = \trim($normalized, '[]');
+
+        if ($unbracketed === '::1' || $unbracketed === '::ffff:127.0.0.1') {
+            return true;
+        }
+
+        if (\filter_var($unbracketed, \FILTER_VALIDATE_IP, \FILTER_FLAG_IPV4) !== false) {
+            return \str_starts_with($unbracketed, '127.');
+        }
+
+        return false;
     }
 
     private static function normalizeTlsMinVersion(string $version): string

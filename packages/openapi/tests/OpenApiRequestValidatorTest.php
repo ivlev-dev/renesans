@@ -581,10 +581,15 @@ final class OpenApiRequestValidatorTest extends TestCase
             $result = $validator->validate($this->validGetRequest());
             self::assertTrue($result->isValid(), json_encode($result->errors, JSON_THROW_ON_ERROR));
 
-            $cacheFiles = glob($cacheDir . '/openapi-*.php');
+            $cacheFiles = glob($cacheDir . '/openapi-*.json');
             self::assertIsArray($cacheFiles);
             self::assertCount(1, $cacheFiles);
-            self::assertTrue(is_array(include $cacheFiles[0]));
+            self::assertSame(0600, fileperms($cacheFiles[0]) & 0777);
+            self::assertSame(0700, fileperms($cacheDir) & 0777);
+            $cachedRaw = file_get_contents($cacheFiles[0]);
+            self::assertIsString($cachedRaw);
+            self::assertStringNotContainsString('<?php', $cachedRaw);
+            self::assertIsArray(json_decode($cachedRaw, true, 512, JSON_THROW_ON_ERROR));
 
             $cached = OpenApiRequestValidator::fromJsonFile($file, $cacheDir);
             self::assertTrue($cached->validate($this->validGetRequest())->isValid());

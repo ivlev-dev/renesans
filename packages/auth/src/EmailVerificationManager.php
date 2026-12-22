@@ -5,6 +5,10 @@ declare(strict_types=1);
 namespace Renesans\Auth;
 
 use Closure;
+use Renesans\Auth\Audit\AuditAction;
+use Renesans\Auth\Audit\AuditLogInterface;
+use Renesans\Auth\Audit\AuditOutcome;
+use Renesans\Auth\Audit\AuditTrail;
 
 final class EmailVerificationManager
 {
@@ -18,15 +22,19 @@ final class EmailVerificationManager
      */
     private readonly ?Closure $onVerified;
 
+    private readonly AuditTrail $audit;
+
     public function __construct(
         private readonly EmailVerificationStoreInterface $store,
         private readonly UserProviderInterface $provider,
         private readonly EmailVerificationOptions $options = new EmailVerificationOptions(),
         ?\Closure $clock = null,
         ?callable $onVerified = null,
+        AuditLogInterface|AuditTrail|null $audit = null,
     ) {
         $this->clock = $clock ?? static fn (): int => time();
         $this->onVerified = $onVerified === null ? null : Closure::fromCallable($onVerified);
+        $this->audit = AuditTrail::resolve($audit, $this->clock);
     }
 
     public function request(string $userId): EmailVerificationResult
@@ -35,10 +43,7 @@ final class EmailVerificationManager
             throw new EmailVerificationException('User id must be a non-empty string without null bytes.');
         }
 
-        if ($this->provider->retrieveById($userId) === null) {
-            throw new EmailVerificationException('User not found.');
-        }
-
+        $user = $this->provider->retrieveById($userId);
         $now = $this->now();
         $plainToken = self::base64UrlEncode($this->randomBytes($this->options->tokenBytes));
         $token = new EmailVerificationToken(
@@ -48,7 +53,32 @@ final class EmailVerificationManager
             $now,
         );
 
+        if ($user === null) {
+            // Perform the same token/store work and return the same shape as for a known user
+            // so callers cannot enumerate accounts; the transient token is immediately removed.
+            $this->store->save($token);
+            $this->store->deleteByTokenHash($token->tokenHash);
+            $this->audit->record(
+                AuditAction::EMAIL_VERIFICATION_REQUESTED,
+                AuditOutcome::FAILURE,
+                actorId: $userId,
+                actorType: AuditAction::ACTOR_USER,
+                resource: 'user:' . $userId,
+                metadata: ['reason' => 'user_not_found'],
+            );
+
+            return new EmailVerificationResult($plainToken, $token);
+        }
+
         $this->store->save($token);
+        $this->audit->record(
+            AuditAction::EMAIL_VERIFICATION_REQUESTED,
+            AuditOutcome::SUCCESS,
+            actorId: $userId,
+            actorType: AuditAction::ACTOR_USER,
+            resource: 'user:' . $userId,
+            metadata: ['expires_at' => $token->expiresAt],
+        );
 
         return new EmailVerificationResult($plainToken, $token);
     }

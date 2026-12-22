@@ -31,9 +31,13 @@ final class ConfigCache
      *
      * @return array<string, string> Hashes of source config files at compile time.
      */
-    public static function compile(string $configDirectory, ?Env $env, string $cachePath): array
-    {
-        $sources = self::collectSources($configDirectory);
+    public static function compile(
+        string $configDirectory,
+        ?Env $env,
+        string $cachePath,
+        ?string $envFile = null,
+    ): array {
+        $sources = self::collectSources($configDirectory, $envFile);
         $config = Config::fromDirectory($configDirectory, $env);
         self::store($config, $cachePath, $sources);
 
@@ -77,8 +81,9 @@ final class ConfigCache
         Config $config,
         string $cachePath,
         string $configDirectory,
+        ?string $envFile = null,
     ): void {
-        self::store($config, $cachePath, self::collectSources($configDirectory));
+        self::store($config, $cachePath, self::collectSources($configDirectory, $envFile));
     }
 
     public static function load(string $cachePath): Config
@@ -100,8 +105,11 @@ final class ConfigCache
     /**
      * Loads the cache only when every config/*.php source still matches the compiled state.
      */
-    public static function loadIfFresh(string $cachePath, string $configDirectory): ?Config
-    {
+    public static function loadIfFresh(
+        string $cachePath,
+        string $configDirectory,
+        ?string $envFile = null,
+    ): ?Config {
         if (!is_file($cachePath)) {
             return null;
         }
@@ -112,15 +120,18 @@ final class ConfigCache
             return null;
         }
 
-        if ($envelope['sources'] !== self::collectSources($configDirectory)) {
+        if ($envelope['sources'] !== self::collectSources($configDirectory, $envFile)) {
             return null;
         }
 
         return self::decode($envelope, $cachePath);
     }
 
-    public static function isFresh(string $cachePath, string $configDirectory): bool
-    {
+    public static function isFresh(
+        string $cachePath,
+        string $configDirectory,
+        ?string $envFile = null,
+    ): bool {
         if (!is_file($cachePath)) {
             return false;
         }
@@ -132,7 +143,7 @@ final class ConfigCache
         }
 
         return $envelope['format'] === self::FORMAT_VERSION
-            && $envelope['sources'] === self::collectSources($configDirectory);
+            && $envelope['sources'] === self::collectSources($configDirectory, $envFile);
     }
 
     public static function exists(string $cachePath): bool
@@ -159,28 +170,50 @@ final class ConfigCache
     /**
      * @return array<string, string>
      */
-    public static function collectSources(string $configDirectory): array
+    public static function collectSources(string $configDirectory, ?string $envFile = null): array
     {
-        if (!is_dir($configDirectory)) {
-            return [];
-        }
-
-        $files = glob(rtrim($configDirectory, '/\\') . '/*.php');
-
-        if ($files === false) {
-            throw new ConfigException(sprintf('Unable to read configuration directory: %s', $configDirectory));
-        }
-
-        sort($files, SORT_STRING);
-
         $sources = [];
 
-        foreach ($files as $file) {
-            $name = pathinfo($file, PATHINFO_FILENAME);
+        if (is_dir($configDirectory)) {
+            $files = glob(rtrim($configDirectory, '/\\') . '/*.php');
+
+            if ($files === false) {
+                throw new ConfigException(sprintf('Unable to read configuration directory: %s', $configDirectory));
+            }
+
+            sort($files, SORT_STRING);
+
+            foreach ($files as $file) {
+                $name = pathinfo($file, PATHINFO_FILENAME);
+                $hash = @hash_file('sha256', $file);
+
+                if ($hash === false) {
+                    throw new ConfigException(sprintf('Unable to hash configuration file: %s', $file));
+                }
+
+                $sources[$name] = $hash;
+            }
+        }
+
+        $envCandidates = [];
+
+        if ($envFile !== null) {
+            $envCandidates[basename($envFile)] = $envFile;
+        } else {
+            $baseDirectory = dirname(rtrim($configDirectory, '/\\'));
+            $envCandidates['.env'] = $baseDirectory . DIRECTORY_SEPARATOR . '.env';
+            $envCandidates['.env.local'] = $baseDirectory . DIRECTORY_SEPARATOR . '.env.local';
+        }
+
+        foreach ($envCandidates as $name => $file) {
+            if (!is_file($file)) {
+                continue;
+            }
+
             $hash = @hash_file('sha256', $file);
 
             if ($hash === false) {
-                throw new ConfigException(sprintf('Unable to hash configuration file: %s', $file));
+                throw new ConfigException(sprintf('Unable to hash environment file: %s', $file));
             }
 
             $sources[$name] = $hash;
@@ -211,8 +244,49 @@ final class ConfigCache
                 ));
             }
 
+            if (is_object($value)) {
+                throw new ConfigException(sprintf(
+                    "Cannot cache configuration: value at '%s' is an object (%s) and cannot be cached safely.",
+                    $keyPath,
+                    $value::class,
+                ));
+            }
+
             if (is_array($value)) {
                 self::assertExportable($value, $keyPath);
+            }
+        }
+    }
+
+    /**
+     * @param array<array-key, mixed> $values
+     */
+    private static function assertNoObjects(
+        array $values,
+        string $cachePath,
+        string $path = '',
+        int $depth = 0,
+    ): void {
+        if ($depth > 128) {
+            throw new ConfigException(sprintf(
+                'Configuration cache payload is nested too deeply: %s',
+                $cachePath,
+            ));
+        }
+
+        foreach ($values as $key => $value) {
+            $keyPath = $path === '' ? (string) $key : $path . '.' . (string) $key;
+
+            if (is_object($value)) {
+                throw new ConfigException(sprintf(
+                    'Configuration cache payload contains a disallowed object at "%s": %s',
+                    $keyPath,
+                    $cachePath,
+                ));
+            }
+
+            if (is_array($value)) {
+                self::assertNoObjects($value, $cachePath, $keyPath, $depth + 1);
             }
         }
     }
@@ -278,19 +352,13 @@ final class ConfigCache
             throw new ConfigException(sprintf('Configuration cache payload is corrupted: %s', $cachePath));
         }
 
-        try {
-            $values = unserialize($decoded, ['allowed_classes' => true]);
-        } catch (Throwable $error) {
-            throw new ConfigException(
-                sprintf('Unable to decode configuration cache %s: %s', $cachePath, $error->getMessage()),
-                0,
-                $error,
-            );
-        }
+        $values = @unserialize($decoded, ['allowed_classes' => false]);
 
         if (!is_array($values)) {
             throw new ConfigException(sprintf('Configuration cache payload must contain an array: %s', $cachePath));
         }
+
+        self::assertNoObjects($values, $cachePath);
 
         return new Config($values);
     }
@@ -299,9 +367,11 @@ final class ConfigCache
     {
         $directory = dirname($cachePath);
 
-        if (!is_dir($directory) && !@mkdir($directory, 0777, true) && !is_dir($directory)) {
+        if (!is_dir($directory) && !@mkdir($directory, 0700, true) && !is_dir($directory)) {
             throw new ConfigException(sprintf('Unable to create configuration cache directory: %s', $directory));
         }
+
+        @chmod($directory, 0700);
 
         $temporary = $cachePath . '.' . bin2hex(random_bytes(6)) . '.tmp';
 
@@ -310,9 +380,13 @@ final class ConfigCache
                 throw new ConfigException(sprintf('Unable to write configuration cache: %s', $cachePath));
             }
 
+            @chmod($temporary, 0600);
+
             if (!@rename($temporary, $cachePath)) {
                 throw new ConfigException(sprintf('Unable to move configuration cache into place: %s', $cachePath));
             }
+
+            @chmod($cachePath, 0600);
         } finally {
             if (is_file($temporary)) {
                 @unlink($temporary);

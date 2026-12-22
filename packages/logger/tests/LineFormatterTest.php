@@ -128,6 +128,36 @@ final class LineFormatterTest extends TestCase
     }
 
     #[Test]
+    public function itEscapesLineBreaksAndControlCharactersInMessageAndChannel(): void
+    {
+        $formatter = new LineFormatter('[{timestamp}] {channel}.{level}: {message} {context}');
+        $record = $this->record(
+            "first\nsecond\r\nthird\x1b[31m\x00",
+            ['note' => "context\nline"],
+            'info',
+            "bad\nchannel",
+        );
+
+        $formatted = $formatter->format($record);
+
+        self::assertStringNotContainsString("\n", $formatted);
+        self::assertStringNotContainsString("\r", $formatted);
+        self::assertStringNotContainsString("\x1b", $formatted);
+        self::assertStringNotContainsString("\x00", $formatted);
+        self::assertStringContainsString(
+            'bad\nchannel.INFO: first\nsecond\r\nthird\x1B[31m\x00',
+            $formatted,
+        );
+        self::assertStringContainsString('{"note":"context\nline"}', $formatted);
+
+        $default = new LineFormatter();
+        $defaultLine = $default->format($this->record("a\nb\r", channel: "c\nd"));
+        self::assertStringNotContainsString("\n", $defaultLine);
+        self::assertStringNotContainsString("\r", $defaultLine);
+        self::assertSame('[2026-01-02 03:04:05] c\nd.INFO: a\nb\r', $defaultLine);
+    }
+
+    #[Test]
     public function itKeepsUnknownPlaceholdersAndSupportsCustomFormat(): void
     {
         $formatter = new LineFormatter('{unknown} {message} {level}');

@@ -36,11 +36,13 @@ end
 redis.call('SETEX', KEYS[1], ARGV[1], ARGV[2])
 redis.call('SADD', KEYS[2], ARGV[3])
 redis.call('EXPIRE', KEYS[2], ARGV[1])
+redis.call('DEL', KEYS[3])
 return 1
 LUA;
 
     private const string DELETE_SCRIPT = <<<'LUA'
 local raw = redis.call('GET', KEYS[1])
+redis.call('DEL', KEYS[2])
 if not raw then
     return 0
 end
@@ -54,6 +56,49 @@ if ok and type(data) == 'table' then
     end
 end
 return 1
+LUA;
+
+    private const string CONSUME_SCRIPT = <<<'LUA'
+local raw = redis.call('GET', KEYS[1])
+if not raw then
+    local consumed = redis.call('GET', KEYS[2])
+    if consumed then
+        return {'reuse', consumed}
+    end
+    return {'rejected'}
+end
+local ok, data = pcall(cjson.decode, raw)
+if not ok or type(data) ~= 'table' then
+    redis.call('DEL', KEYS[1])
+    return {'rejected'}
+end
+local userId = data.userId
+local validatorHash = data.validatorHash
+local expiresAt = tonumber(data.expiresAt)
+if type(userId) ~= 'string' or userId == '' or type(validatorHash) ~= 'string' or validatorHash == '' or not expiresAt or expiresAt < 0 then
+    redis.call('DEL', KEYS[1])
+    return {'rejected'}
+end
+local now = tonumber(ARGV[2])
+if expiresAt <= now then
+    redis.call('DEL', KEYS[1])
+    if type(data.uk) == 'string' then
+        redis.call('SREM', ARGV[3] .. data.uk, ARGV[4])
+    end
+    return {'rejected'}
+end
+if validatorHash ~= ARGV[1] then
+    return {'rejected'}
+end
+redis.call('DEL', KEYS[1])
+if type(data.uk) == 'string' then
+    redis.call('SREM', ARGV[3] .. data.uk, ARGV[4])
+end
+local ttl = expiresAt - now
+if ttl > 0 then
+    redis.call('SETEX', KEYS[2], ttl, userId)
+end
+return {'consumed', raw}
 LUA;
 
     private const string DELETE_FOR_USER_SCRIPT = <<<'LUA'
@@ -193,6 +238,54 @@ LUA;
         return $token;
     }
 
+    public function consume(string $selector, string $validatorHash, int $now): RememberTokenConsumeResult
+    {
+        if ($selector === '' || str_contains($selector, "\0") || $validatorHash === '') {
+            return RememberTokenConsumeResult::rejected();
+        }
+
+        $key = $this->tokenKey($selector);
+        $consumedKey = $this->consumedKey($selector);
+        $userPrefix = $this->userPrefix();
+        $redis = $this->redis;
+
+        $result = $this->execute(fn (): mixed => $redis->eval(
+            self::CONSUME_SCRIPT,
+            [$key, $consumedKey],
+            [$validatorHash, $now, $userPrefix, $selector],
+        ));
+
+        if (!is_array($result) || !isset($result[0]) || !is_string($result[0])) {
+            throw new AuthException('Redis remember token consume returned an unexpected response.');
+        }
+
+        if ($result[0] === 'reuse') {
+            $userId = $result[1] ?? null;
+
+            if (is_string($userId) && $userId !== '') {
+                return RememberTokenConsumeResult::reused($userId);
+            }
+
+            return RememberTokenConsumeResult::rejected();
+        }
+
+        if ($result[0] === 'consumed') {
+            $raw = $result[1] ?? null;
+
+            if (!is_string($raw)) {
+                return RememberTokenConsumeResult::rejected();
+            }
+
+            $token = $this->decodeToken($selector, $raw);
+
+            return $token === null
+                ? RememberTokenConsumeResult::rejected()
+                : RememberTokenConsumeResult::consumed($token);
+        }
+
+        return RememberTokenConsumeResult::rejected();
+    }
+
     public function save(RememberToken $token): void
     {
         $selector = $token->getSelector();
@@ -223,9 +316,11 @@ LUA;
         $userPrefix = $this->userPrefix();
         $redis = $this->redis;
 
+        $consumedKey = $this->consumedKey($selector);
+
         $result = $this->execute(fn (): mixed => $redis->eval(
             self::SAVE_SCRIPT,
-            [$key, $userKey],
+            [$key, $userKey, $consumedKey],
             [$ttl, $payload, $selector, $userId, $userHash, $userPrefix],
         ));
 
@@ -241,7 +336,7 @@ LUA;
             $this->execute(fn (): mixed => $redis->del($key));
             $this->execute(fn (): mixed => $redis->eval(
                 self::SAVE_SCRIPT,
-                [$key, $userKey],
+                [$key, $userKey, $consumedKey],
                 [$ttl, $payload, $selector, $userId, $userHash, $userPrefix],
             ));
         }
@@ -257,9 +352,11 @@ LUA;
         $userPrefix = $this->userPrefix();
         $redis = $this->redis;
 
+        $consumedKey = $this->consumedKey($selector);
+
         $result = $this->execute(fn (): mixed => $redis->eval(
             self::DELETE_SCRIPT,
-            [$key],
+            [$key, $consumedKey],
             [$userPrefix, $selector],
         ));
 
@@ -413,6 +510,16 @@ LUA;
     private function tokenKey(string $selector): string
     {
         return $this->tokenPrefix() . $selector;
+    }
+
+    private function consumedPrefix(): string
+    {
+        return $this->prefix . 'consumed:';
+    }
+
+    private function consumedKey(string $selector): string
+    {
+        return $this->consumedPrefix() . $selector;
     }
 
     private function userKey(string $userId): string

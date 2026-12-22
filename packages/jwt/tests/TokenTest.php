@@ -14,6 +14,7 @@ use Renesans\Jwt\Exception\KeyNotFoundException;
 use Renesans\Jwt\Exception\SignatureException;
 use Renesans\Jwt\Exception\UnsupportedAlgorithmException;
 use Renesans\Jwt\JwtManager;
+use Renesans\Jwt\JwtOptions;
 use Renesans\Jwt\Key\EcKey;
 use Renesans\Jwt\Key\EdDsaKey;
 use Renesans\Jwt\Key\HmacKey;
@@ -377,6 +378,92 @@ final class TokenTest extends TestCase
         $manager = new JwtManager(new HmacKey(self::SECRET, 'k'));
         $token = $manager->encode(['sub' => 'alias', 'exp' => self::EXP], 'k', 'HS256');
         self::assertSame('alias', $manager->validate($token)->getSubject());
+    }
+
+    #[Test]
+    public function rejectsAlgorithmMismatchWhenPinnedInOptions(): void
+    {
+        $key = new HmacKey(self::SECRET, 'hmac');
+        $issuer = new JwtManager($key);
+        $token = $issuer->issue(['sub' => 'alice', 'exp' => self::EXP], algorithm: 'HS512');
+        $pinned = new JwtManager($key, new JwtOptions(algorithm: \Renesans\Jwt\Algorithm::HS256));
+
+        $this->expectException(UnsupportedAlgorithmException::class);
+        $this->expectExceptionMessage('expected HS256');
+        $pinned->validate($token);
+    }
+
+    #[Test]
+    public function rejectsMixedKeySetAlgorithmMismatchWhenPinned(): void
+    {
+        $keyA = new HmacKey(self::SECRET, 'a');
+        $keyB = new HmacKey(self::SECRET, 'b');
+        $issuer = new JwtManager(new KeySet([$keyA, $keyB]));
+        $token = $issuer->issue(['sub' => 'alice', 'exp' => self::EXP], 'b', 'HS512');
+        $pinned = new JwtManager(
+            new KeySet([$keyA, $keyB]),
+            new JwtOptions(algorithm: \Renesans\Jwt\Algorithm::HS256),
+        );
+
+        $this->expectException(UnsupportedAlgorithmException::class);
+        $pinned->validate($token);
+    }
+
+    #[Test]
+    public function rejectsTypMismatchAndMissingTypWhenConfigured(): void
+    {
+        $manager = new JwtManager(new HmacKey(self::SECRET));
+
+        $token = $manager->issue(['sub' => 'alice', 'exp' => self::EXP]);
+        $parts = explode('.', $token);
+        $header = Base64Url::encode('{"alg":"HS256","typ":"at+jwt"}');
+        $signingInput = $header . '.' . $parts[1];
+        $signature = Base64Url::encode(hash_hmac('sha256', $signingInput, self::SECRET, true));
+        $wrongTyp = $signingInput . '.' . $signature;
+
+        try {
+            $manager->validate($wrongTyp);
+            self::fail('Expected InvalidTokenException for typ mismatch');
+        } catch (\Renesans\Jwt\Exception\InvalidTokenException $exception) {
+            self::assertStringContainsString('typ', $exception->getMessage());
+        }
+
+        $missingHeader = Base64Url::encode('{"alg":"HS256"}');
+        $missingInput = $missingHeader . '.' . $parts[1];
+        $missingSignature = Base64Url::encode(hash_hmac('sha256', $missingInput, self::SECRET, true));
+
+        try {
+            $manager->validate($missingInput . '.' . $missingSignature);
+            self::fail('Expected InvalidTokenException for missing typ');
+        } catch (\Renesans\Jwt\Exception\InvalidTokenException $exception) {
+            self::assertStringContainsString('typ', $exception->getMessage());
+        }
+
+        $typInsensitive = new JwtManager(new HmacKey(self::SECRET), new JwtOptions(typ: 'JWT'));
+
+        $lowerHeader = Base64Url::encode('{"alg":"HS256","typ":"jwt"}');
+        $lowerInput = $lowerHeader . '.' . $parts[1];
+        $lowerSignature = Base64Url::encode(hash_hmac('sha256', $lowerInput, self::SECRET, true));
+        self::assertSame('alice', $typInsensitive->validate($lowerInput . '.' . $lowerSignature)->getSubject());
+
+        $noTyp = new JwtManager(new HmacKey(self::SECRET), new JwtOptions(typ: null));
+        self::assertSame('alice', $noTyp->validate($missingInput . '.' . $missingSignature)->getSubject());
+    }
+
+    #[Test]
+    public function rejectsNoneAlgorithmEvenWhenPinned(): void
+    {
+        $header = Base64Url::encode('{"alg":"none","typ":"JWT"}');
+        $payload = Base64Url::encode('{"sub":"alice","exp":' . self::EXP . '}');
+        $token = $header . '.' . $payload . '.' . Base64Url::encode('sig');
+
+        $pinned = new JwtManager(
+            new HmacKey(self::SECRET),
+            new JwtOptions(algorithm: \Renesans\Jwt\Algorithm::HS256),
+        );
+
+        $this->expectException(UnsupportedAlgorithmException::class);
+        $pinned->validate($token);
     }
 
     #[Test]

@@ -88,6 +88,12 @@ final class HttpHandlerTest extends TestCase
         $html = (string) $response->getBody();
         self::assertStringContainsString('<!DOCTYPE html>', $html);
         self::assertStringContainsString('swagger-ui', $html);
+        self::assertStringContainsString('swagger-ui-dist@5.36.0/swagger-ui.css', $html);
+        self::assertStringContainsString('swagger-ui-dist@5.36.0/swagger-ui-bundle.js', $html);
+        self::assertStringContainsString('integrity="sha384-z/AtSaOHGn5MJ5auAHXUypohywlIWLBZo1jeGmhdpVIbCnFhxAH92cwdV41oyINc"', $html);
+        self::assertStringContainsString('integrity="sha384-fUpRgC19yPykTqzdrUbdAg8NTiu16NEKf9U12J+IJWCg8/1mEI8f2+PEIz60Wyd+"', $html);
+        self::assertStringContainsString('crossorigin="anonymous"', $html);
+        self::assertStringNotContainsString('swagger-ui-dist@5/', $html);
         self::assertStringContainsString('&lt;script&gt;alert(1)&lt;/script&gt;', $html);
         self::assertStringNotContainsString('<script>alert(1)</script>', $html);
         self::assertStringNotContainsString('<tag>', $html);

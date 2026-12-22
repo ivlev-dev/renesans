@@ -16,6 +16,8 @@ final class AuditAction
     public const string PASSWORD_RESET_COMPLETED = 'password.reset.completed';
     public const string PASSWORD_RESET_FAILED = 'password.reset.failed';
 
+    public const string EMAIL_VERIFICATION_REQUESTED = 'email_verification.requested';
+
     public const string API_TOKEN_ISSUED = 'api_token.issued';
     public const string API_TOKEN_REVOKED = 'api_token.revoked';
     public const string API_TOKEN_REVOKED_ALL = 'api_token.revoked_all';

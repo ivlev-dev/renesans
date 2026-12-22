@@ -81,14 +81,15 @@ $jwt = $verifier->validate($token);
 
 ## Валидация claims
 
-`JwtOptions` (readonly): `leeway` (секунды, по умолчанию 0), `issuer`, `audience`, `requiredClaims`, `algorithm` (алгоритм по умолчанию для `issue`), `typ` (по умолчанию `JWT`), `clock` (`?Closure`, `callable(): int`; для удобства есть `JwtOptions::withClock()`), `requireExpiration` (по умолчанию `true`).
+`JwtOptions` (readonly): `leeway` (секунды, по умолчанию 0), `issuer`, `audience`, `requiredClaims`, `algorithm` (алгоритм по умолчанию для `issue`; если задан, `validate()` отклоняет токены с другим `alg`), `typ` (по умолчанию `JWT`; если не `null`, `validate()` требует совпадения заголовка `typ` без учёта регистра), `clock` (`?Closure`, `callable(): int`; для удобства есть `JwtOptions::withClock()`), `requireExpiration` (по умолчанию `true`).
 
 `JwtValidationOptions` (readonly) переопределяет параметры на один вызов `validate()`: `leeway`, `issuer`, `audience`, `requiredClaims`, `validateIat`, `requireExpiration`. По умолчанию `exp` обязателен: подписанный токен без `exp` отклоняется `InvalidClaimException` (ослабление возможно только явным `requireExpiration: false` в `JwtOptions` или `JwtValidationOptions`). Если заданы `issuer`/`audience`, соответствующие claims обязательны и проверяются.
 
 Проверяется:
 
 - структура токена: ровно 3 непустых base64url-сегмента без padding, JSON-объекты в header и payload;
-- `alg` в заголовке: только известный из `Algorithm`; `none` и любые неизвестные значения отклоняются (`UnsupportedAlgorithmException`);
+- `alg` в заголовке: только известный из `Algorithm`; `none`, неизвестные значения и несовпадение с `JwtOptions->algorithm` отклоняются (`UnsupportedAlgorithmException`);
+- `typ` в заголовке: при настроенном `JwtOptions->typ` обязателен и должен совпадать без учёта регистра (иначе `InvalidTokenException`); `typ: null` отключает проверку;
 - подпись ключом, выбранным по `kid` и совместимым с алгоритмом;
 - типы `sub`, `jti`, `iss` (строки), `aud` (строка или список строк), `exp`/`nbf`/`iat` (целые числа);
 - `exp`: обязателен по умолчанию (`requireExpiration: true`), иначе `InvalidClaimException`; истёк, если `exp <= now - leeway` (`ExpiredTokenException`);

@@ -11,6 +11,7 @@ use Renesans\EventLoop\Loop;
 use Renesans\MongoDb\MongoClient;
 use Renesans\MongoDb\MongoClientOptions;
 use Time\Duration;
+
 use function Renesans\Coroutine\async;
 use function Renesans\Coroutine\await;
 
@@ -37,7 +38,7 @@ abstract class MongoTestCase extends TestCase
         $this->database = self::env('MONGO_DATABASE', 'renesans_test');
         $client = $this->createClient();
         $database = $this->database;
-        $this->runCoroutine(static fn(): array => $client->command($database, ['dropDatabase' => 1]));
+        $this->runCoroutine(static fn (): array => $client->command($database, ['dropDatabase' => 1]));
     }
 
     protected function tearDown(): void
@@ -52,7 +53,7 @@ abstract class MongoTestCase extends TestCase
             try {
                 if ($client->isConnected()) {
                     $this->runCoroutine(
-                        static fn(): array => $client->command($database, ['dropDatabase' => 1]),
+                        static fn (): array => $client->command($database, ['dropDatabase' => 1]),
                         3.0,
                     );
                 }
@@ -81,6 +82,7 @@ abstract class MongoTestCase extends TestCase
             connectTimeout: 3.0,
             requestTimeout: 3.0,
             appName: 'renesans-mongodb-tests',
+            tls: false,
         ), $this->loop);
 
         $this->clients[] = $client;

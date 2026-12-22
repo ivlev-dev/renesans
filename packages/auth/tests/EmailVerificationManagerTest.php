@@ -121,17 +121,47 @@ final class EmailVerificationManagerTest extends TestCase
     #[Test]
     public function itValidatesRequestInput(): void
     {
-        foreach ([
-            fn () => $this->manager->request('missing'),
-            fn () => $this->manager->request(''),
-        ] as $call) {
-            try {
-                $call();
-                self::fail('Expected EmailVerificationException.');
-            } catch (EmailVerificationException) {
-                self::addToAssertionCount(1);
-            }
+        try {
+            $this->manager->request('');
+            self::fail('Expected EmailVerificationException.');
+        } catch (EmailVerificationException) {
+            $this->addToAssertionCount(1);
         }
+
+        $unknown = $this->manager->request('missing');
+        self::assertSame('missing', $unknown->userId());
+        self::assertNotSame('', $unknown->plainToken);
+        self::assertSame(1600, $unknown->expiresAt());
+        self::assertSame(hash('sha256', $unknown->plainToken), $unknown->token->tokenHash);
+        self::assertNull($this->store->findByTokenHash($unknown->token->tokenHash));
+        self::assertSame(0, $this->store->count());
+        self::assertNull($this->manager->validateToken($unknown->plainToken));
+        self::assertNull($this->manager->verify($unknown->plainToken));
+    }
+
+    #[Test]
+    public function itLogsUnknownUserIntersallyWithoutChangingExternalResult(): void
+    {
+        $log = new \Renesans\Auth\Audit\InMemoryAuditLog();
+        $manager = new EmailVerificationManager(
+            $this->store,
+            $this->provider,
+            new EmailVerificationOptions(ttl: 600, tokenBytes: 32),
+            function (): int {
+                return $this->now;
+            },
+            audit: new \Renesans\Auth\Audit\AuditTrail($log, function (): int {
+                return $this->now;
+            }),
+        );
+
+        $result = $manager->request('missing');
+
+        self::assertSame('missing', $result->userId());
+        self::assertCount(1, $log->all());
+        self::assertSame(\Renesans\Auth\Audit\AuditAction::EMAIL_VERIFICATION_REQUESTED, $log->all()[0]->action);
+        self::assertSame(\Renesans\Auth\Audit\AuditOutcome::FAILURE, $log->all()[0]->outcome);
+        self::assertSame('user_not_found', $log->all()[0]->metadata['reason'] ?? null);
     }
 
     private function clock(mixed &$now): \Closure

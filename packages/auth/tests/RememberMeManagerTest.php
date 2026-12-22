@@ -15,6 +15,7 @@ use Renesans\Auth\InMemoryUserProvider;
 use Renesans\Auth\RememberMeManager;
 use Renesans\Auth\RememberMeOptions;
 use Renesans\Auth\RememberToken;
+use Renesans\Auth\RememberTokenConsumeResult;
 use Renesans\Auth\Tests\Support\AuthTestSupport;
 use Renesans\Cookie\SameSite;
 use Renesans\Http\Message\ServerRequest;
@@ -214,6 +215,61 @@ final class RememberMeManagerTest extends TestCase
         self::assertNull($result->cookie);
         self::assertFalse($result->viaRemember);
         self::assertNotNull($result->forgetCookie);
+        self::assertNotNull($store->find($selector));
+    }
+
+    #[Test]
+    public function consumeIsAtomicAndDetectsReuse(): void
+    {
+        $store = new InMemoryRememberTokenStore();
+        $token = new RememberToken('s1', 'u-1', hash('sha256', 'v1'), 2000);
+        $store->save($token);
+
+        self::assertFalse($store->consume('s1', hash('sha256', 'wrong'), 1000)->isConsumed());
+        self::assertNotNull($store->find('s1'));
+
+        $first = $store->consume('s1', hash('sha256', 'v1'), 1000);
+        self::assertTrue($first->isConsumed());
+        self::assertNotNull($first->token);
+        self::assertSame('u-1', $first->token->getUserId());
+        self::assertNull($store->find('s1'));
+
+        $second = $store->consume('s1', hash('sha256', 'v1'), 1001);
+        self::assertFalse($second->isConsumed());
+        self::assertTrue($second->isReuse());
+        self::assertSame('u-1', $second->reusedUserId);
+        self::assertSame(RememberTokenConsumeResult::STATUS_REUSE, $second->status);
+
+        $store->save(new RememberToken('s2', 'u-1', hash('sha256', 'v2'), 2000));
+        $store->gc(2000);
+        self::assertFalse($store->consume('s1', hash('sha256', 'v1'), 2000)->isReuse());
+        self::assertFalse($store->consume('s2', hash('sha256', 'v2'), 2000)->isConsumed());
+        self::assertNull($store->find('s2'));
+    }
+
+    #[Test]
+    public function replayingRotatedCookieInvalidatesNewTokenChain(): void
+    {
+        $now = 1000;
+        $store = new InMemoryRememberTokenStore();
+        $provider = new InMemoryUserProvider();
+        $user = new GenericUser('u-1');
+        $provider->add($user);
+        $manager = new RememberMeManager($store, $provider, new RememberMeOptions(lifetime: 3600), $this->clock($now));
+        $firstCookie = $manager->login(new ServerRequest('GET', 'https://example.com/'), $user);
+
+        $firstAuth = $manager->authenticate($this->requestWithCookie('renesans_remember', $firstCookie->value));
+        self::assertTrue($firstAuth->isAuthenticated());
+        self::assertNotNull($firstAuth->cookie);
+        [$newSelector] = explode(':', $firstAuth->cookie->value);
+        self::assertNotNull($store->find($newSelector));
+
+        $replay = $manager->authenticate($this->requestWithCookie('renesans_remember', $firstCookie->value));
+        self::assertFalse($replay->isAuthenticated());
+        self::assertFalse($replay->viaRemember);
+        self::assertNotNull($replay->forgetCookie);
+        self::assertNull($store->find($newSelector));
+        self::assertSame(0, $store->count());
     }
 
     #[Test]

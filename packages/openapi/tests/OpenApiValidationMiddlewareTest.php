@@ -223,7 +223,7 @@ final class OpenApiValidationMiddlewareTest extends TestCase
     #[Test]
     public function logModePassesInvalidRequestAndLogsWarning(): void
     {
-        $logger = new class extends AbstractLogger {
+        $logger = new class () extends AbstractLogger {
             /** @var list<array{level: mixed, message: string, context: array<array-key, mixed>}> */
             public array $records = [];
 
@@ -382,7 +382,7 @@ final class OpenApiValidationMiddlewareTest extends TestCase
         });
         self::assertSame(200, $binary->getStatusCode());
 
-        $logger = new class extends AbstractLogger {
+        $logger = new class () extends AbstractLogger {
             /** @var list<string> */
             public array $messages = [];
 

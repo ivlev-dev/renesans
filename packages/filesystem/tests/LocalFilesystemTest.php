@@ -100,7 +100,7 @@ final class LocalFilesystemTest extends TestCase
         $filesystem->put('root.txt', 'r');
 
         $top = iterator_to_array($filesystem->listContents());
-        self::assertEqualsCanonicalizing(['docs', 'root.txt'], array_map(static fn(FileMetadata $m): string => $m->path, $top));
+        self::assertEqualsCanonicalizing(['docs', 'root.txt'], array_map(static fn (FileMetadata $m): string => $m->path, $top));
         $docs = null;
         foreach ($top as $metadata) {
             if ($metadata->path === 'docs') {
@@ -112,10 +112,10 @@ final class LocalFilesystemTest extends TestCase
         self::assertSame(0, $docs->size);
 
         $nested = iterator_to_array($filesystem->listContents('docs'));
-        self::assertEqualsCanonicalizing(['docs/a.txt', 'docs/nested'], array_map(static fn(FileMetadata $m): string => $m->path, $nested));
+        self::assertEqualsCanonicalizing(['docs/a.txt', 'docs/nested'], array_map(static fn (FileMetadata $m): string => $m->path, $nested));
 
         $recursive = iterator_to_array($filesystem->listContents('docs', true));
-        $paths = array_map(static fn(FileMetadata $m): string => $m->path, $recursive);
+        $paths = array_map(static fn (FileMetadata $m): string => $m->path, $recursive);
         self::assertContains('docs/a.txt', $paths);
         self::assertContains('docs/nested', $paths);
         self::assertContains('docs/nested/b.txt', $paths);
@@ -230,7 +230,7 @@ final class LocalFilesystemTest extends TestCase
         symlink($outside . '/secret.txt', $this->root . '/link.txt');
 
         try {
-            $paths = array_map(static fn(FileMetadata $m): string => $m->path, iterator_to_array($filesystem->listContents()));
+            $paths = array_map(static fn (FileMetadata $m): string => $m->path, iterator_to_array($filesystem->listContents()));
             self::assertSame(['inside.txt'], $paths);
         } finally {
             $this->removeDirectory($outside);

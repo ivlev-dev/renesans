@@ -14,6 +14,7 @@ use Renesans\MongoDb\Exception\CommandException;
 use Renesans\MongoDb\Exception\ConnectionException;
 use Renesans\MongoDb\MongoClient;
 use Renesans\MongoDb\UpdateResult;
+
 use function Renesans\Coroutine\async;
 
 require_once __DIR__ . '/MongoTestCase.php';
@@ -27,7 +28,7 @@ final class MongoIntegrationTest extends MongoTestCase
 
         $this->assertFalse($client->isConnected());
 
-        $result = $this->runCoroutine(static fn(): array => $client->command('admin', ['ping' => 1]));
+        $result = $this->runCoroutine(static fn (): array => $client->command('admin', ['ping' => 1]));
 
         $this->assertEquals(1, $result['ok'] ?? null);
         $this->assertTrue($client->isConnected());
@@ -41,7 +42,7 @@ final class MongoIntegrationTest extends MongoTestCase
         $client = $this->createClient();
         $collection = $client->selectCollection($this->database, 'items');
 
-        $ids = $this->runCoroutine(static fn(): array => $collection->insertMany([
+        $ids = $this->runCoroutine(static fn (): array => $collection->insertMany([
             ['name' => 'alpha', 'score' => 3, 'active' => true],
             ['name' => 'beta', 'score' => 1, 'active' => false],
             ['name' => 'gamma', 'score' => 2, 'active' => true],
@@ -53,34 +54,34 @@ final class MongoIntegrationTest extends MongoTestCase
             $this->assertInstanceOf(ObjectId::class, $id);
         }
 
-        $all = $this->runCoroutine(static fn(): array => $collection->find()->toArray());
+        $all = $this->runCoroutine(static fn (): array => $collection->find()->toArray());
         $this->assertCount(3, $all);
 
-        $sorted = $this->runCoroutine(static fn(): array => $collection->find([], ['sort' => ['score' => 1]])->toArray());
+        $sorted = $this->runCoroutine(static fn (): array => $collection->find([], ['sort' => ['score' => 1]])->toArray());
         $this->assertSame(['beta', 'gamma', 'alpha'], \array_column($sorted, 'name'));
 
-        $limited = $this->runCoroutine(static fn(): array => $collection->find(
+        $limited = $this->runCoroutine(static fn (): array => $collection->find(
             ['active' => true],
             ['sort' => ['score' => -1], 'limit' => 1],
         )->toArray());
         $this->assertCount(1, $limited);
         $this->assertSame('alpha', $limited[0]['name']);
 
-        $projected = $this->runCoroutine(static fn(): array => $collection->find(
+        $projected = $this->runCoroutine(static fn (): array => $collection->find(
             ['name' => 'gamma'],
             ['projection' => ['_id' => 0, 'name' => 1]],
         )->toArray());
         $this->assertSame([['name' => 'gamma']], $projected);
 
-        $one = $this->runCoroutine(static fn(): ?array => $collection->findOne(['name' => 'beta']));
+        $one = $this->runCoroutine(static fn (): ?array => $collection->findOne(['name' => 'beta']));
         $this->assertIsArray($one);
         $this->assertSame('beta', $one['name']);
         $this->assertSame(1, $one['score']);
 
-        $missing = $this->runCoroutine(static fn(): ?array => $collection->findOne(['name' => 'missing']));
+        $missing = $this->runCoroutine(static fn (): ?array => $collection->findOne(['name' => 'missing']));
         $this->assertNull($missing);
 
-        $skipped = $this->runCoroutine(static fn(): array => $collection->find(
+        $skipped = $this->runCoroutine(static fn (): array => $collection->find(
             [],
             ['sort' => ['score' => 1], 'skip' => 1, 'limit' => 1],
         )->toArray());
@@ -93,15 +94,15 @@ final class MongoIntegrationTest extends MongoTestCase
         $client = $this->createClient();
         $collection = $client->selectCollection($this->database, 'single_inserts');
 
-        $generated = $this->runCoroutine(static fn(): ObjectId|string => $collection->insertOne(['name' => 'auto']));
+        $generated = $this->runCoroutine(static fn (): ObjectId|string => $collection->insertOne(['name' => 'auto']));
         $this->assertInstanceOf(ObjectId::class, $generated);
 
-        $customId = $this->runCoroutine(static fn(): ObjectId|string => $collection->insertOne([
+        $customId = $this->runCoroutine(static fn (): ObjectId|string => $collection->insertOne([
             '_id' => 'custom-id',
             'name' => 'manual',
         ]));
         $this->assertSame('custom-id', $customId);
-        $this->assertSame(2, $this->runCoroutine(static fn(): int => $collection->countDocuments()));
+        $this->assertSame(2, $this->runCoroutine(static fn (): int => $collection->countDocuments()));
     }
 
     #[Test]
@@ -110,13 +111,13 @@ final class MongoIntegrationTest extends MongoTestCase
         $client = $this->createClient();
         $collection = $client->selectCollection($this->database, 'updates');
 
-        $this->runCoroutine(static fn(): array => $collection->insertMany([
+        $this->runCoroutine(static fn (): array => $collection->insertMany([
             ['name' => 'one', 'count' => 1],
             ['name' => 'two', 'count' => 2],
             ['name' => 'two', 'count' => 2],
         ]));
 
-        $updateOne = $this->runCoroutine(static fn(): UpdateResult => $collection->updateOne(
+        $updateOne = $this->runCoroutine(static fn (): UpdateResult => $collection->updateOne(
             ['name' => 'two'],
             ['$set' => ['tagged' => true], '$inc' => ['count' => 1]],
         ));
@@ -127,7 +128,7 @@ final class MongoIntegrationTest extends MongoTestCase
         $this->assertNull($updateOne->upsertedId);
         $this->assertFalse($updateOne->wasUpserted());
 
-        $updateMany = $this->runCoroutine(static fn(): UpdateResult => $collection->updateMany(
+        $updateMany = $this->runCoroutine(static fn (): UpdateResult => $collection->updateMany(
             ['name' => 'two'],
             ['$inc' => ['count' => 5]],
         ));
@@ -135,7 +136,7 @@ final class MongoIntegrationTest extends MongoTestCase
         $this->assertSame(2, $updateMany->matchedCount);
         $this->assertSame(2, $updateMany->modifiedCount);
 
-        $counts = $this->runCoroutine(static fn(): array => $collection->find(
+        $counts = $this->runCoroutine(static fn (): array => $collection->find(
             ['name' => 'two'],
             ['sort' => ['count' => 1], 'projection' => ['_id' => 0, 'count' => 1, 'tagged' => 1]],
         )->toArray());
@@ -145,7 +146,7 @@ final class MongoIntegrationTest extends MongoTestCase
             ['count' => 8, 'tagged' => true],
         ], $counts);
 
-        $upsert = $this->runCoroutine(static fn(): UpdateResult => $collection->updateOne(
+        $upsert = $this->runCoroutine(static fn (): UpdateResult => $collection->updateOne(
             ['name' => 'three'],
             ['$set' => ['count' => 10]],
             ['upsert' => true],
@@ -155,17 +156,17 @@ final class MongoIntegrationTest extends MongoTestCase
         $this->assertNotNull($upsert->upsertedId);
         $this->assertSame(0, $upsert->matchedCount);
         $this->assertSame(0, $upsert->modifiedCount);
-        $this->assertSame(4, $this->runCoroutine(static fn(): int => $collection->countDocuments()));
+        $this->assertSame(4, $this->runCoroutine(static fn (): int => $collection->countDocuments()));
 
-        $deletedOne = $this->runCoroutine(static fn(): DeleteResult => $collection->deleteOne(['name' => 'two']));
+        $deletedOne = $this->runCoroutine(static fn (): DeleteResult => $collection->deleteOne(['name' => 'two']));
         $this->assertSame(1, $deletedOne->deletedCount);
-        $this->assertSame(3, $this->runCoroutine(static fn(): int => $collection->countDocuments()));
+        $this->assertSame(3, $this->runCoroutine(static fn (): int => $collection->countDocuments()));
 
-        $deletedMany = $this->runCoroutine(static fn(): DeleteResult => $collection->deleteMany(['name' => 'two']));
+        $deletedMany = $this->runCoroutine(static fn (): DeleteResult => $collection->deleteMany(['name' => 'two']));
         $this->assertSame(1, $deletedMany->deletedCount);
-        $this->assertSame(2, $this->runCoroutine(static fn(): int => $collection->countDocuments()));
+        $this->assertSame(2, $this->runCoroutine(static fn (): int => $collection->countDocuments()));
 
-        $filteredCount = $this->runCoroutine(static fn(): int => $collection->countDocuments(['name' => 'three']));
+        $filteredCount = $this->runCoroutine(static fn (): int => $collection->countDocuments(['name' => 'three']));
         $this->assertSame(1, $filteredCount);
     }
 
@@ -175,14 +176,14 @@ final class MongoIntegrationTest extends MongoTestCase
         $client = $this->createClient();
         $collection = $client->selectCollection($this->database, 'aggregation');
 
-        $this->runCoroutine(static fn(): array => $collection->insertMany([
+        $this->runCoroutine(static fn (): array => $collection->insertMany([
             ['category' => 'a', 'amount' => 10],
             ['category' => 'a', 'amount' => 5],
             ['category' => 'b', 'amount' => 7],
             ['category' => 'c', 'amount' => 1],
         ]));
 
-        $rows = $this->runCoroutine(static fn(): array => $collection->aggregate([
+        $rows = $this->runCoroutine(static fn (): array => $collection->aggregate([
             ['$match' => ['amount' => ['$gte' => 5]]],
             ['$group' => ['_id' => '$category', 'total' => ['$sum' => '$amount'], 'count' => ['$sum' => 1]]],
             ['$sort' => ['_id' => 1]],
@@ -201,24 +202,24 @@ final class MongoIntegrationTest extends MongoTestCase
         $database = $client->selectDatabase($this->database);
         $collection = $database->collection('indexed');
 
-        $this->runCoroutine(static fn(): ObjectId|string => $collection->insertOne(['email' => 'a@example.com']));
+        $this->runCoroutine(static fn (): ObjectId|string => $collection->insertOne(['email' => 'a@example.com']));
 
-        $defaultName = $this->runCoroutine(static fn(): string => $collection->createIndex(['email' => 1]));
+        $defaultName = $this->runCoroutine(static fn (): string => $collection->createIndex(['email' => 1]));
         $this->assertSame('email_1', $defaultName);
 
-        $named = $this->runCoroutine(static fn(): string => $collection->createIndex(
+        $named = $this->runCoroutine(static fn (): string => $collection->createIndex(
             ['email' => 1, 'createdAt' => -1],
             ['name' => 'by_email_date', 'unique' => true],
         ));
         $this->assertSame('by_email_date', $named);
 
-        $collections = $this->runCoroutine(static fn(): array => $database->listCollections());
+        $collections = $this->runCoroutine(static fn (): array => $database->listCollections());
         $this->assertContains('indexed', $collections);
 
         $this->runCoroutine(static function () use ($collection): void {
             $collection->drop();
         });
-        $collections = $this->runCoroutine(static fn(): array => $database->listCollections());
+        $collections = $this->runCoroutine(static fn (): array => $database->listCollections());
         $this->assertNotContains('indexed', $collections);
 
         $this->runCoroutine(static function () use ($collection): void {
@@ -238,9 +239,9 @@ final class MongoIntegrationTest extends MongoTestCase
             $documents[] = ['index' => $i];
         }
 
-        $this->runCoroutine(static fn(): array => $collection->insertMany($documents));
+        $this->runCoroutine(static fn (): array => $collection->insertMany($documents));
 
-        $single = $this->runCoroutine(static fn(): array => $collection->find(
+        $single = $this->runCoroutine(static fn (): array => $collection->find(
             [],
             ['sort' => ['index' => 1], 'batchSize' => 1],
         )->toArray());
@@ -257,13 +258,13 @@ final class MongoIntegrationTest extends MongoTestCase
         });
         $this->assertSame([0, 1, 2, 3, 4], $iterator);
 
-        $pairs = $this->runCoroutine(static fn(): array => $collection->find(
+        $pairs = $this->runCoroutine(static fn (): array => $collection->find(
             [],
             ['sort' => ['index' => 1], 'batchSize' => 2],
         )->toArray());
         $this->assertCount(5, $pairs);
 
-        $limited = $this->runCoroutine(static fn(): array => $collection->find(
+        $limited = $this->runCoroutine(static fn (): array => $collection->find(
             [],
             ['sort' => ['index' => 1], 'batchSize' => 1, 'limit' => 3],
         )->toArray());
@@ -280,7 +281,7 @@ final class MongoIntegrationTest extends MongoTestCase
         $date = new DateTimeImmutable('2024-07-08 09:10:11.250', new DateTimeZone('UTC'));
         $binary = "\x00\x01\x02\xFF\xFE";
 
-        $id = $this->runCoroutine(static fn(): ObjectId|string => $collection->insertOne([
+        $id = $this->runCoroutine(static fn (): ObjectId|string => $collection->insertOne([
             '_id' => $objectId,
             'date' => $date,
             'nested' => ['a' => ['b' => ['c' => 'deep', 'n' => 5]]],
@@ -296,7 +297,7 @@ final class MongoIntegrationTest extends MongoTestCase
 
         $this->assertTrue($objectId->equals($id));
 
-        $found = $this->runCoroutine(static fn(): ?array => $collection->findOne(['_id' => $objectId]));
+        $found = $this->runCoroutine(static fn (): ?array => $collection->findOne(['_id' => $objectId]));
 
         $this->assertIsArray($found);
         $this->assertInstanceOf(ObjectId::class, $found['_id']);
@@ -320,11 +321,11 @@ final class MongoIntegrationTest extends MongoTestCase
         $client = $this->createClient();
         $collection = $client->selectCollection($this->database, 'unique_keys');
 
-        $this->runCoroutine(static fn(): string => $collection->createIndex(['email' => 1], ['unique' => true]));
-        $this->runCoroutine(static fn(): ObjectId|string => $collection->insertOne(['email' => 'dup@example.com']));
+        $this->runCoroutine(static fn (): string => $collection->createIndex(['email' => 1], ['unique' => true]));
+        $this->runCoroutine(static fn (): ObjectId|string => $collection->insertOne(['email' => 'dup@example.com']));
 
         try {
-            $this->runCoroutine(static fn(): ObjectId|string => $collection->insertOne(['email' => 'dup@example.com']));
+            $this->runCoroutine(static fn (): ObjectId|string => $collection->insertOne(['email' => 'dup@example.com']));
             $this->fail('Expected CommandException for duplicate key');
         } catch (CommandException $error) {
             $this->assertSame(11000, $error->getCode());
@@ -338,7 +339,7 @@ final class MongoIntegrationTest extends MongoTestCase
     {
         $client = $this->createClient();
 
-        $this->runCoroutine(static fn(): array => $client->command('admin', ['ping' => 1]));
+        $this->runCoroutine(static fn (): array => $client->command('admin', ['ping' => 1]));
         $this->assertTrue($client->isConnected());
 
         $client->close();
@@ -346,7 +347,7 @@ final class MongoIntegrationTest extends MongoTestCase
 
         $this->expectException(ConnectionException::class);
 
-        $this->runCoroutine(static fn(): array => $client->command('admin', ['ping' => 1]));
+        $this->runCoroutine(static fn (): array => $client->command('admin', ['ping' => 1]));
     }
 
     #[Test]
@@ -355,7 +356,7 @@ final class MongoIntegrationTest extends MongoTestCase
         $client = $this->createClient();
         $collection = $client->selectCollection($this->database, 'concurrent');
 
-        $this->runCoroutine(static fn(): array => $collection->insertMany([
+        $this->runCoroutine(static fn (): array => $collection->insertMany([
             ['owner' => 'a', 'value' => 1],
             ['owner' => 'b', 'value' => 2],
         ]));
@@ -384,6 +385,6 @@ final class MongoIntegrationTest extends MongoTestCase
         $this->assertInstanceOf(ObjectId::class, $secondResult['id']);
         $this->assertSame([1, 3], $firstResult['values']);
         $this->assertSame([2, 4], $secondResult['values']);
-        $this->assertSame(4, $this->runCoroutine(static fn(): int => $collection->countDocuments()));
+        $this->assertSame(4, $this->runCoroutine(static fn (): int => $collection->countDocuments()));
     }
 }

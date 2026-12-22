@@ -36,7 +36,9 @@ final class LineFormatter implements FormatterInterface
     {
         if ($this->isDefault) {
             return '[' . $record->timestamp->format('Y-m-d H:i:s') . '] '
-                . $record->channel . '.' . strtoupper($record->level) . ': ' . $record->message;
+                . self::escapeControlCharacters($record->channel)
+                . '.' . self::escapeControlCharacters(strtoupper($record->level))
+                . ': ' . self::escapeControlCharacters($record->message);
         }
 
         $format = $this->format;
@@ -47,15 +49,15 @@ final class LineFormatter implements FormatterInterface
         }
 
         if ($this->hasLevel) {
-            $replacements['{level}'] = strtoupper($record->level);
+            $replacements['{level}'] = self::escapeControlCharacters(strtoupper($record->level));
         }
 
         if ($this->hasChannel) {
-            $replacements['{channel}'] = $record->channel;
+            $replacements['{channel}'] = self::escapeControlCharacters($record->channel);
         }
 
         if ($this->hasMessage) {
-            $replacements['{message}'] = $record->message;
+            $replacements['{message}'] = self::escapeControlCharacters($record->message);
         }
 
         if ($this->hasContext) {
@@ -68,5 +70,29 @@ final class LineFormatter implements FormatterInterface
     public function getFormat(): string
     {
         return $this->format;
+    }
+
+    /**
+     * Escapes CR/LF and other ASCII control characters so user-controlled values
+     * cannot forge additional log lines or terminal control sequences.
+     */
+    private static function escapeControlCharacters(string $value): string
+    {
+        if (preg_match('/[\x00-\x1F\x7F]/', $value) !== 1) {
+            return $value;
+        }
+
+        return (string) preg_replace_callback(
+            '/[\x00-\x1F\x7F]/',
+            static function (array $matches): string {
+                return match ($matches[0]) {
+                    "\r" => '\\r',
+                    "\n" => '\\n',
+                    "\t" => '\\t',
+                    default => sprintf('\\x%02X', ord($matches[0])),
+                };
+            },
+            $value,
+        );
     }
 }

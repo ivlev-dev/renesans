@@ -38,6 +38,20 @@ final class TlsConfigTest extends TestCase
     }
 
     #[Test]
+    public function enablesVerifiedTlsByDefaultForRemoteHosts(): void
+    {
+        $config = TlsConfig::fromOptions(new RedisOptions(host: 'redis.internal'));
+        $context = $config->contextOptions();
+
+        self::assertTrue($config->isEnabled());
+        self::assertTrue($context['verify_peer']);
+        self::assertTrue($context['verify_peer_name']);
+        self::assertFalse($context['allow_self_signed']);
+        self::assertTrue($context['SNI_enabled']);
+        self::assertSame('redis.internal', $context['peer_name']);
+    }
+
+    #[Test]
     public function buildsSecureContextOptions(): void
     {
         $ca = $this->tempFile();

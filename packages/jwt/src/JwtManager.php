@@ -121,6 +121,37 @@ final class JwtManager
             throw new UnsupportedAlgorithmException(sprintf('Unsupported token algorithm: %s', $algValue));
         }
 
+        $expectedAlgorithm = $this->options->algorithm;
+
+        if ($expectedAlgorithm !== null && $alg !== $expectedAlgorithm) {
+            throw new UnsupportedAlgorithmException(sprintf(
+                'Token algorithm %s is not allowed; expected %s',
+                $alg->value,
+                $expectedAlgorithm->value,
+            ));
+        }
+
+        if (array_key_exists('typ', $header) && $header['typ'] !== null && !is_string($header['typ'])) {
+            throw new InvalidTokenException('Token header "typ" must be a string');
+        }
+
+        $expectedTyp = $this->options->typ;
+
+        if ($expectedTyp !== null && $expectedTyp !== '') {
+            $typ = $header['typ'] ?? null;
+
+            if (!is_string($typ) || $typ === '') {
+                throw new InvalidTokenException('Token header is missing "typ"');
+            }
+
+            if (strcasecmp($typ, $expectedTyp) !== 0) {
+                throw new InvalidTokenException(sprintf(
+                    'Token header "typ" is not allowed; expected %s',
+                    $expectedTyp,
+                ));
+            }
+        }
+
         if (array_key_exists('kid', $header) && $header['kid'] !== null) {
             if (!is_string($header['kid'])) {
                 throw new InvalidTokenException('Token header "kid" must be a string');

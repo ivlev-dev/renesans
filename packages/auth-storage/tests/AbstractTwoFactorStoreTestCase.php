@@ -30,7 +30,7 @@ abstract class AbstractTwoFactorStoreTestCase extends AbstractDatabaseTestCase
             $clock = static function () use (&$now): int {
                 return $now;
             };
-            $store = new DatabaseTwoFactorStore($this->connection, $this->tablePrefix, $clock);
+            $store = $this->twoFactorStore($this->connection, $this->tablePrefix, $clock);
 
             self::assertNull($store->getSecret('user-1'));
             self::assertFalse($store->isEnabled('user-1'));
@@ -105,7 +105,7 @@ abstract class AbstractTwoFactorStoreTestCase extends AbstractDatabaseTestCase
     public function twoFactorStoreRejectsInvalidInputCorruptionAndWrapsErrors(): void
     {
         $this->runCoroutine(function (): void {
-            $store = new DatabaseTwoFactorStore($this->connection, $this->tablePrefix, static fn (): int => 1000);
+            $store = $this->twoFactorStore($this->connection, $this->tablePrefix, static fn (): int => 1000);
 
             try {
                 $store->storeSecret('', 'secret');
@@ -155,7 +155,91 @@ abstract class AbstractTwoFactorStoreTestCase extends AbstractDatabaseTestCase
             }
 
             $this->expectException(TwoFactorException::class);
-            (new DatabaseTwoFactorStore($this->connection, 'missing_tables_'))->getSecret('user');
+            (new DatabaseTwoFactorStore(
+                $this->connection,
+                'missing_tables_',
+                null,
+                $this->encryptCallback(),
+                $this->decryptCallback(),
+            ))->getSecret('user');
+        });
+    }
+
+    #[Test]
+    public function twoFactorStoreEncryptsSecretsAtRestAndFailsClosedWithoutKey(): void
+    {
+        $this->runCoroutine(function (): void {
+            $store = $this->twoFactorStore($this->connection, $this->tablePrefix, static fn (): int => 1000);
+            $secret = "\x00binary\xffsecret";
+            $store->storeSecret('encrypted-user', $secret);
+            $store->storePendingSecret('encrypted-user', 'pending-secret');
+
+            $row = $this->connection->query(
+                'SELECT secret, pending_secret FROM ' . $this->quotedTable(TableNames::TWO_FACTOR_USERS)
+                . ' WHERE user_id = ?',
+                ['encrypted-user'],
+            )->first();
+            self::assertIsArray($row);
+            $storedSecret = $row['secret'] ?? null;
+            $storedPending = $row['pending_secret'] ?? null;
+            self::assertIsString($storedSecret);
+            self::assertIsString($storedPending);
+            self::assertNotSame(base64_encode($secret), $storedSecret);
+            self::assertStringStartsWith('v1:test-key:', $storedSecret);
+            self::assertStringStartsWith('v1:test-key:', $storedPending);
+            self::assertStringNotContainsString($secret, $storedSecret);
+            self::assertSame($secret, $store->getSecret('encrypted-user'));
+            self::assertSame('pending-secret', $store->getPendingSecret('encrypted-user'));
+
+            $wrongKey = $this->twoFactorStore(
+                $this->connection,
+                $this->tablePrefix,
+                static fn (): int => 1000,
+                'another-two-factor-secret-0123456789abcdef',
+            );
+
+            try {
+                $wrongKey->getSecret('encrypted-user');
+                self::fail('Expected TwoFactorException for wrong encryption key');
+            } catch (TwoFactorException) {
+                $this->addToAssertionCount(1);
+            }
+
+            $unconfigured = new DatabaseTwoFactorStore($this->connection, $this->tablePrefix);
+
+            try {
+                $unconfigured->storeSecret('no-key-user', 'secret');
+                self::fail('Expected TwoFactorException when encryption is not configured');
+            } catch (TwoFactorException $error) {
+                self::assertStringContainsString('encryption is not configured', $error->getMessage());
+            }
+
+            try {
+                $unconfigured->getSecret('encrypted-user');
+                self::fail('Expected TwoFactorException when decryption is not configured');
+            } catch (TwoFactorException $error) {
+                self::assertStringContainsString('decryption is not configured', $error->getMessage());
+            }
+
+            // AAD binds ciphertext to the user id: copying it to another user must fail decryption.
+            $this->connection->execute(
+                'UPDATE ' . $this->quotedTable(TableNames::TWO_FACTOR_USERS)
+                . ' SET secret = ? WHERE user_id = ?',
+                [$storedSecret, 'copied-user'],
+            );
+            $store->storeSecret('copied-user', 'placeholder');
+            $this->connection->execute(
+                'UPDATE ' . $this->quotedTable(TableNames::TWO_FACTOR_USERS)
+                . ' SET secret = ? WHERE user_id = ?',
+                [$storedSecret, 'copied-user'],
+            );
+
+            try {
+                $store->getSecret('copied-user');
+                self::fail('Expected TwoFactorException for ciphertext copied to another user');
+            } catch (TwoFactorException) {
+                $this->addToAssertionCount(1);
+            }
         });
     }
 
@@ -366,6 +450,41 @@ abstract class AbstractTwoFactorStoreTestCase extends AbstractDatabaseTestCase
             self::assertSame(3, $store->count('user-1'));
             self::assertFalse($store->consume('user-1', $plain));
         });
+    }
+
+    private function twoFactorStore(
+        \Renesans\Database\ConnectionInterface $connection,
+        string $tablePrefix = '',
+        ?\Closure $clock = null,
+        ?string $secret = 'renesans-two-factor-test-secret-0123456789abcdef',
+    ): DatabaseTwoFactorStore {
+        return new DatabaseTwoFactorStore(
+            $connection,
+            $tablePrefix,
+            $clock,
+            $this->encryptCallback($secret),
+            $this->decryptCallback($secret),
+        );
+    }
+
+    private function encryptCallback(?string $secret = null): \Closure
+    {
+        $encrypter = \Renesans\Encryption\Encrypter::fromSecret(
+            $secret ?? 'renesans-two-factor-test-secret-0123456789abcdef',
+            'test-key',
+        );
+
+        return static fn (string $plaintext, string $aad): string => $encrypter->encrypt($plaintext, $aad);
+    }
+
+    private function decryptCallback(?string $secret = null): \Closure
+    {
+        $encrypter = \Renesans\Encryption\Encrypter::fromSecret(
+            $secret ?? 'renesans-two-factor-test-secret-0123456789abcdef',
+            'test-key',
+        );
+
+        return static fn (string $payload, string $aad): string => $encrypter->decrypt($payload, $aad);
     }
 
     private function manager(): RecoveryCodeManager

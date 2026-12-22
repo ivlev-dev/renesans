@@ -15,6 +15,7 @@ use Renesans\Database\Postgres\Internal\TlsHandshake;
 use Renesans\EventLoop\EventLoop;
 use Renesans\EventLoop\Loop;
 use Time\Duration;
+
 use function Renesans\Coroutine\async;
 
 final class TlsHandshakeTest extends TestCase
@@ -38,7 +39,7 @@ final class TlsHandshakeTest extends TestCase
         [$client, $server] = $this->pair();
         $config = TlsConfig::fromOptions(new ConnectionOptions('pgsql'), 'localhost');
 
-        $this->runCoroutine(fn() => TlsHandshake::negotiate($client, $config, \hrtime(true) + 1_000_000_000));
+        $this->runCoroutine(fn () => TlsHandshake::negotiate($client, $config, \hrtime(true) + 1_000_000_000));
 
         self::assertSame('', $this->drain($server));
     }
@@ -53,7 +54,7 @@ final class TlsHandshakeTest extends TestCase
             'localhost',
         );
 
-        $this->runCoroutine(fn() => TlsHandshake::negotiate($client, $config, \hrtime(true) + 1_000_000_000));
+        $this->runCoroutine(fn () => TlsHandshake::negotiate($client, $config, \hrtime(true) + 1_000_000_000));
 
         self::assertSame(Protocol::sslRequest(), $this->drain($server));
     }
@@ -71,7 +72,7 @@ final class TlsHandshakeTest extends TestCase
         $error = null;
 
         try {
-            $this->runCoroutine(fn() => TlsHandshake::negotiate($client, $config, \hrtime(true) + 1_000_000_000));
+            $this->runCoroutine(fn () => TlsHandshake::negotiate($client, $config, \hrtime(true) + 1_000_000_000));
         } catch (ConnectionException $caught) {
             $error = $caught;
         }
@@ -94,7 +95,7 @@ final class TlsHandshakeTest extends TestCase
         $this->expectException(ConnectionException::class);
         $this->expectExceptionMessage('Unexpected PostgreSQL SSL negotiation response');
 
-        $this->runCoroutine(fn() => TlsHandshake::negotiate($client, $config, \hrtime(true) + 1_000_000_000));
+        $this->runCoroutine(fn () => TlsHandshake::negotiate($client, $config, \hrtime(true) + 1_000_000_000));
     }
 
     /**

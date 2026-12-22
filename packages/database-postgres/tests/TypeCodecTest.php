@@ -34,7 +34,7 @@ final class TypeCodecTest extends TestCase
         $date = new DateTimeImmutable('2024-01-02 03:04:05.123456', new DateTimeZone('UTC'));
         self::assertSame('2024-01-02 03:04:05.123456+00:00', TypeCodec::encodeParam($date));
 
-        $stringable = new class implements \Stringable {
+        $stringable = new class () implements \Stringable {
             public function __toString(): string
             {
                 return 'stringable';

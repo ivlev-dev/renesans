@@ -101,7 +101,8 @@ $options = new S3Options(
     accessKey: $_ENV['S3_ACCESS_KEY'],
     secretKey: $_ENV['S3_SECRET_KEY'],
     region: 'us-east-1',
-    endpoint: 'http://minio:9000', // для AWS можно не указывать
+    endpoint: 'http://minio:9000', // для AWS можно не указывать; HTTP требует allowInsecureHttp: true или useSsl: false
+    allowInsecureHttp: true,       // явный opt-in для localhost/dev plaintext MinIO
     pathStyle: true,
     prefix: 'app',
     publicBaseUrl: 'https://cdn.example.com',
@@ -279,6 +280,7 @@ $app = new Application(__DIR__, new Config([
                 'secret_key' => 'SECRET',
                 'region' => 'us-east-1',
                 'endpoint' => 'http://minio:9000', // для AWS можно не указывать
+                'allow_insecure_http' => true, // явный opt-in для dev plaintext MinIO
                 'session_token' => null,
                 'path_style' => true,
                 'prefix' => 'app',
@@ -310,8 +312,8 @@ $uploads = $app->get(UploadManager::class);
   Корневой `filesystem.signing_key` регистрирует общий `UrlSigner`, который используется локальными
   дисками без собственной подписи.
 - `s3`/`minio`: `bucket`, `access_key`, `secret_key` (обязательны), `region`, `endpoint`,
-  `session_token`, `path_style`, `prefix`, `public_base_url`, `use_ssl`, `default_acl`, `client`
-  (инстанс `ClientInterface` или id сервиса). Без `client` используется зарегистрированный в
+  `session_token`, `path_style`, `prefix`, `public_base_url`, `use_ssl`, `default_acl`, `allow_insecure_http`, `client`
+  (инстанс `ClientInterface` или id сервиса). `endpoint`/`public_base_url` валидируются: только `http`/`https`, без credentials/query/fragment; `http://` требует явного `allow_insecure_http: true` или `use_ssl: false` (dev opt-in). Без `client` используется зарегистрированный в
   контейнере `ClientInterface`, иначе `Renesans\Http\Client\HttpClient`, если пакет установлен.
 - `UploadManager` создаётся для default-диска. Любой готовый сервис (`FilesystemInterface`,
   `filesystem.disk.<name>`/`<name>`, `UploadManager`, `UrlSigner`) можно зарегистрировать в DI

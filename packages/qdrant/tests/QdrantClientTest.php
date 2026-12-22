@@ -50,6 +50,7 @@ final class QdrantClientTest extends TestCase
                 requestTimeout: 3.0,
                 idleTimeout: 3.0,
             ),
+            true,
         );
 
         return $this->client;
@@ -73,7 +74,7 @@ final class QdrantClientTest extends TestCase
         $this->assertTrue($client->createCollection($name, 4));
 
         $list = $client->listCollections();
-        $names = array_map(static fn(array $item): string => (string) ($item['name'] ?? ''), $list);
+        $names = array_map(static fn (array $item): string => (string) ($item['name'] ?? ''), $list);
         $this->assertContains($name, $names);
 
         $this->assertTrue($client->collectionExists($name));
@@ -108,7 +109,7 @@ final class QdrantClientTest extends TestCase
         $this->assertFalse($client->collectionExists($name));
         $this->collections = array_values(array_filter(
             $this->collections,
-            static fn(string $item): bool => $item !== $name,
+            static fn (string $item): bool => $item !== $name,
         ));
     }
 
@@ -147,7 +148,7 @@ final class QdrantClientTest extends TestCase
 
         $results = $client->search($name, [1.0, 0.0, 0.0, 0.0], 3);
         $this->assertCount(3, $results);
-        $this->assertSame([1, 2, 3], array_map(static fn(array $item): int => $item['id'], $results));
+        $this->assertSame([1, 2, 3], array_map(static fn (array $item): int => $item['id'], $results));
         $this->assertEqualsWithDelta(1.0, $results[0]['score'], 0.0001);
         $this->assertEqualsWithDelta(0.8, $results[1]['score'], 0.0001);
         $this->assertSame('first', $results[0]['payload']['label']);
@@ -159,7 +160,7 @@ final class QdrantClientTest extends TestCase
             10,
             ['must' => [['key' => 'category', 'match' => ['value' => 'a']]]],
         );
-        $this->assertSame([1, 3], array_map(static fn(array $item): int => $item['id'], $filtered));
+        $this->assertSame([1, 3], array_map(static fn (array $item): int => $item['id'], $filtered));
 
         $limited = $client->search($name, [1.0, 0.0, 0.0, 0.0], 1);
         $this->assertCount(1, $limited);
@@ -200,7 +201,7 @@ final class QdrantClientTest extends TestCase
         $this->assertSame('completed', $deletePoints['status'] ?? null);
 
         $remaining = $client->retrieve($name, [1, 2, 3]);
-        $ids = array_map(static fn(array $item): int => $item['id'], $remaining);
+        $ids = array_map(static fn (array $item): int => $item['id'], $remaining);
         sort($ids);
         $this->assertSame([1, 3], $ids);
     }
@@ -254,6 +255,7 @@ final class QdrantClientTest extends TestCase
                 requestTimeout: 2.0,
                 idleTimeout: 1.0,
             ),
+            true,
         );
 
         try {

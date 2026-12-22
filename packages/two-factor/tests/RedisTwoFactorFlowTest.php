@@ -102,7 +102,7 @@ final class RedisTwoFactorFlowTest extends RedisTwoFactorTestCase
                     ->withAttribute(Session::class, $sessionManager->start($base))
                     ->withAttribute(CookieJar::class, $jar);
             };
-            $handler = new class implements RequestHandlerInterface {
+            $handler = new class () implements RequestHandlerInterface {
                 public function handle(ServerRequestInterface $request): ResponseInterface
                 {
                     return new Response(200, [], 'ok');

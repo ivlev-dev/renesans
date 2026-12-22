@@ -24,6 +24,11 @@ final class MongoClientUriTest extends TestCase
         self::assertFalse($options->tlsInsecure);
         self::assertFalse($options->tlsDisableOcspEndpointCheck);
         self::assertSame(30.0, $options->serverSelectionTimeout);
+
+        self::assertTrue((new MongoClientOptions(host: 'mongo.internal'))->tls);
+        self::assertFalse((new MongoClientOptions(host: 'mongo.internal', tls: false))->tls);
+        self::assertTrue(MongoClientOptions::fromUri('mongodb://mongo.internal/app')->tls);
+        self::assertFalse(MongoClientOptions::fromUri('mongodb://mongo.internal/app?tls=false')->tls);
     }
 
     #[Test]
@@ -104,25 +109,25 @@ final class MongoClientUriTest extends TestCase
     public function rejectsInvalidMongoUrisAndTlsOptions(): void
     {
         $cases = [
-            static fn(): MongoClientOptions => MongoClientOptions::fromUri(''),
-            static fn(): MongoClientOptions => MongoClientOptions::fromUri('http://127.0.0.1'),
-            static fn(): MongoClientOptions => MongoClientOptions::fromUri('mongodb+srv://cluster.example/app'),
-            static fn(): MongoClientOptions => MongoClientOptions::fromUri('mongodb://host1,host2/app'),
-            static fn(): MongoClientOptions => MongoClientOptions::fromUri('mongodb://127.0.0.1/app?unknown=1'),
-            static fn(): MongoClientOptions => MongoClientOptions::fromUri('mongodb://127.0.0.1/app?authMechanism=SCRAM-SHA-1'),
-            static fn(): MongoClientOptions => MongoClientOptions::fromUri('mongodb://127.0.0.1/app?tls=maybe'),
-            static fn(): MongoClientOptions => MongoClientOptions::fromUri('mongodb://127.0.0.1/app?tls=true&ssl=false'),
-            static fn(): MongoClientOptions => MongoClientOptions::fromUri('mongodb://127.0.0.1/app?tls=false&tlsCAFile=%2Fetc%2Fca.pem'),
-            static fn(): MongoClientOptions => MongoClientOptions::fromUri('mongodb://127.0.0.1/app?serverSelectionTimeoutMS=0'),
-            static fn(): MongoClientOptions => MongoClientOptions::fromUri('mongodb://127.0.0.1/app?connectTimeoutMS=abc'),
-            static fn(): MongoClientOptions => MongoClientOptions::fromUri('mongodb://127.0.0.1/a/b'),
-            static fn(): MongoClientOptions => MongoClientOptions::fromUri('mongodb://:very-secret-password@/app'),
-            static fn(): MongoClientOptions => new MongoClientOptions(host: ''),
-            static fn(): MongoClientOptions => new MongoClientOptions(port: 0),
-            static fn(): MongoClientOptions => new MongoClientOptions(serverSelectionTimeout: 0.0),
-            static fn(): MongoClientOptions => new MongoClientOptions(tls: false, tlsCaFile: '/etc/ca.pem'),
-            static fn(): MongoClientOptions => new MongoClientOptions(tls: true, tlsCaFile: ''),
-            static fn(): MongoClientOptions => new MongoClientOptions(tls: true, tlsCertificateKeyFile: "\0bad"),
+            static fn (): MongoClientOptions => MongoClientOptions::fromUri(''),
+            static fn (): MongoClientOptions => MongoClientOptions::fromUri('http://127.0.0.1'),
+            static fn (): MongoClientOptions => MongoClientOptions::fromUri('mongodb+srv://cluster.example/app'),
+            static fn (): MongoClientOptions => MongoClientOptions::fromUri('mongodb://host1,host2/app'),
+            static fn (): MongoClientOptions => MongoClientOptions::fromUri('mongodb://127.0.0.1/app?unknown=1'),
+            static fn (): MongoClientOptions => MongoClientOptions::fromUri('mongodb://127.0.0.1/app?authMechanism=SCRAM-SHA-1'),
+            static fn (): MongoClientOptions => MongoClientOptions::fromUri('mongodb://127.0.0.1/app?tls=maybe'),
+            static fn (): MongoClientOptions => MongoClientOptions::fromUri('mongodb://127.0.0.1/app?tls=true&ssl=false'),
+            static fn (): MongoClientOptions => MongoClientOptions::fromUri('mongodb://127.0.0.1/app?tls=false&tlsCAFile=%2Fetc%2Fca.pem'),
+            static fn (): MongoClientOptions => MongoClientOptions::fromUri('mongodb://127.0.0.1/app?serverSelectionTimeoutMS=0'),
+            static fn (): MongoClientOptions => MongoClientOptions::fromUri('mongodb://127.0.0.1/app?connectTimeoutMS=abc'),
+            static fn (): MongoClientOptions => MongoClientOptions::fromUri('mongodb://127.0.0.1/a/b'),
+            static fn (): MongoClientOptions => MongoClientOptions::fromUri('mongodb://:very-secret-password@/app'),
+            static fn (): MongoClientOptions => new MongoClientOptions(host: ''),
+            static fn (): MongoClientOptions => new MongoClientOptions(port: 0),
+            static fn (): MongoClientOptions => new MongoClientOptions(serverSelectionTimeout: 0.0),
+            static fn (): MongoClientOptions => new MongoClientOptions(tls: false, tlsCaFile: '/etc/ca.pem'),
+            static fn (): MongoClientOptions => new MongoClientOptions(tls: true, tlsCaFile: ''),
+            static fn (): MongoClientOptions => new MongoClientOptions(tls: true, tlsCertificateKeyFile: "\0bad"),
         ];
 
         foreach ($cases as $case) {

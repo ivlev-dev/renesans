@@ -22,5 +22,8 @@
         "psr-4": {
             "Renesans\\OpenApi\\Tests\\": "tests/"
         }
+    },
+    "suggest": {
+        "ext-posix": "Optional: проверка владельца файлов кэша через posix_geteuid (при отсутствии расширения проверка пропускается)."
     }
 }

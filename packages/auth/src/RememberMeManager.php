@@ -68,33 +68,29 @@ final class RememberMeManager
         }
 
         [$selector, $validator] = $parsed;
-        $token = $this->store->find($selector);
+        $result = $this->store->consume($selector, hash('sha256', $validator), $this->now());
 
-        if ($token === null) {
-            return $this->failure();
-        }
+        if ($result->isReuse()) {
+            $userId = $result->reusedUserId;
 
-        $now = $this->now();
-
-        if ($token->isExpired($now)) {
-            $this->store->delete($selector);
+            if ($userId !== null && $userId !== '') {
+                $this->store->deleteForUser($userId);
+            }
 
             return $this->failure();
         }
 
-        if (!hash_equals($token->getValidatorHash(), hash('sha256', $validator))) {
+        if (!$result->isConsumed() || $result->token === null) {
             return $this->failure();
         }
 
+        $token = $result->token;
         $user = $this->provider->retrieveById($token->getUserId());
 
         if ($user === null) {
-            $this->store->delete($selector);
-
             return $this->failure();
         }
 
-        $this->store->delete($selector);
         $cookie = $this->issueCookie($user);
 
         return new RememberAuthenticationResult($user, $cookie, null, true);

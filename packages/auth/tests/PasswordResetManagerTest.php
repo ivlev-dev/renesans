@@ -129,17 +129,22 @@ final class PasswordResetManagerTest extends TestCase
     #[Test]
     public function itValidatesRequestsAndGarbageCollects(): void
     {
-        foreach ([
-            fn () => $this->manager->request('missing'),
-            fn () => $this->manager->request(''),
-        ] as $call) {
-            try {
-                $call();
-                self::fail('Expected PasswordResetException.');
-            } catch (PasswordResetException) {
-                self::addToAssertionCount(1);
-            }
+        try {
+            $this->manager->request('');
+            self::fail('Expected PasswordResetException.');
+        } catch (PasswordResetException) {
+            $this->addToAssertionCount(1);
         }
+
+        $unknown = $this->manager->request('missing');
+        self::assertSame('missing', $unknown->userId());
+        self::assertNotSame('', $unknown->plainToken);
+        self::assertSame(1600, $unknown->expiresAt());
+        self::assertSame(hash('sha256', $unknown->plainToken), $unknown->token->tokenHash);
+        self::assertNull($this->store->findByTokenHash($unknown->token->tokenHash));
+        self::assertSame(0, $this->store->count());
+        self::assertNull($this->manager->validateToken($unknown->plainToken));
+        self::assertNull($this->manager->resetPassword($unknown->plainToken, 'NewPass123'));
 
         $result = $this->manager->request('u-1');
         $this->now = 1600;

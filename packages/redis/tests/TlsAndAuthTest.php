@@ -65,7 +65,7 @@ final class TlsAndAuthTest extends RedisTestCase
             commandTimeout: 2.0,
         ));
 
-        self::assertSame('PONG', $this->runInCoroutine(static fn(): mixed => $connection->command('PING')));
+        self::assertSame('PONG', $this->runInCoroutine(static fn (): mixed => $connection->command('PING')));
         $commands = $this->loggedCommands($log);
         self::assertSame('AUTH', $commands[0] ?? null);
         self::assertSame('HELLO', $commands[1] ?? null);
@@ -85,7 +85,7 @@ final class TlsAndAuthTest extends RedisTestCase
             commandTimeout: 2.0,
         ));
 
-        self::assertSame('PONG', $this->runInCoroutine(static fn(): mixed => $connection->command('PING')));
+        self::assertSame('PONG', $this->runInCoroutine(static fn (): mixed => $connection->command('PING')));
     }
 
     #[Test]
@@ -100,7 +100,7 @@ final class TlsAndAuthTest extends RedisTestCase
             commandTimeout: 2.0,
         ));
 
-        self::assertSame('PONG', $this->runInCoroutine(static fn(): mixed => $connection->command('PING')));
+        self::assertSame('PONG', $this->runInCoroutine(static fn (): mixed => $connection->command('PING')));
     }
 
     #[Test]
@@ -137,7 +137,7 @@ final class TlsAndAuthTest extends RedisTestCase
             commandTimeout: 2.0,
         ));
 
-        self::assertSame('PONG', $this->runInCoroutine(static fn(): mixed => $connection->command('PING')));
+        self::assertSame('PONG', $this->runInCoroutine(static fn (): mixed => $connection->command('PING')));
         self::assertNotContains('AUTH', $this->loggedCommands($log));
     }
 
@@ -155,7 +155,7 @@ final class TlsAndAuthTest extends RedisTestCase
         self::assertSame(2, $connection->getProtocolVersion());
         self::assertNotSame([], $connection->getHandshakeWarnings());
         self::assertStringContainsString('HELLO 3 failed', $connection->getHandshakeWarnings()[0]);
-        self::assertSame('PONG', $this->runInCoroutine(static fn(): mixed => $connection->command('PING')));
+        self::assertSame('PONG', $this->runInCoroutine(static fn (): mixed => $connection->command('PING')));
     }
 
     #[Test]
@@ -181,8 +181,8 @@ final class TlsAndAuthTest extends RedisTestCase
             commandTimeout: 2.0,
         ));
 
-        self::assertSame('PONG', $this->runInCoroutine(static fn(): mixed => $connection->command('PING')));
-        self::assertSame('ECHOED', $this->runInCoroutine(static fn(): mixed => $connection->command('ECHO', 'ECHOED')));
+        self::assertSame('PONG', $this->runInCoroutine(static fn (): mixed => $connection->command('PING')));
+        self::assertSame('ECHOED', $this->runInCoroutine(static fn (): mixed => $connection->command('ECHO', 'ECHOED')));
     }
 
     #[Test]
@@ -246,7 +246,7 @@ final class TlsAndAuthTest extends RedisTestCase
             commandTimeout: 2.0,
         ));
 
-        self::assertSame('PONG', $this->runInCoroutine(static fn(): mixed => $connection->command('PING')));
+        self::assertSame('PONG', $this->runInCoroutine(static fn (): mixed => $connection->command('PING')));
     }
 
     #[Test]
@@ -311,7 +311,7 @@ final class TlsAndAuthTest extends RedisTestCase
             return [];
         }
 
-        return \array_values(\array_filter(\explode("\n", $content), static fn(string $line): bool => $line !== ''));
+        return \array_values(\array_filter(\explode("\n", $content), static fn (string $line): bool => $line !== ''));
     }
 
     private function connect(RedisOptions $options): RedisConnection

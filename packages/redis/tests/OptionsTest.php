@@ -70,20 +70,20 @@ final class OptionsTest extends RedisTestCase
     public function rejectsInvalidRedisOptions(): void
     {
         $cases = [
-            static fn(): RedisOptions => new RedisOptions(host: ''),
-            static fn(): RedisOptions => new RedisOptions(port: 0),
-            static fn(): RedisOptions => new RedisOptions(port: 65536),
-            static fn(): RedisOptions => new RedisOptions(database: -1),
-            static fn(): RedisOptions => new RedisOptions(connectTimeout: 0.0),
-            static fn(): RedisOptions => new RedisOptions(connectTimeout: -1.0),
-            static fn(): RedisOptions => new RedisOptions(connectTimeout: INF),
-            static fn(): RedisOptions => new RedisOptions(commandTimeout: 0.0),
-            static fn(): RedisOptions => new RedisOptions(commandTimeout: NAN),
-            static fn(): RedisOptions => new RedisOptions(clientName: ''),
-            static fn(): RedisOptions => new RedisOptions(maxResponseBytes: 0),
-            static fn(): RedisOptions => new RedisOptions(maxResponseBytes: -1),
-            static fn(): RedisOptions => RedisOptions::fromArray(['port' => 'nope']),
-            static fn(): RedisOptions => RedisOptions::fromArray(['connect_timeout' => 'abc']),
+            static fn (): RedisOptions => new RedisOptions(host: ''),
+            static fn (): RedisOptions => new RedisOptions(port: 0),
+            static fn (): RedisOptions => new RedisOptions(port: 65536),
+            static fn (): RedisOptions => new RedisOptions(database: -1),
+            static fn (): RedisOptions => new RedisOptions(connectTimeout: 0.0),
+            static fn (): RedisOptions => new RedisOptions(connectTimeout: -1.0),
+            static fn (): RedisOptions => new RedisOptions(connectTimeout: INF),
+            static fn (): RedisOptions => new RedisOptions(commandTimeout: 0.0),
+            static fn (): RedisOptions => new RedisOptions(commandTimeout: NAN),
+            static fn (): RedisOptions => new RedisOptions(clientName: ''),
+            static fn (): RedisOptions => new RedisOptions(maxResponseBytes: 0),
+            static fn (): RedisOptions => new RedisOptions(maxResponseBytes: -1),
+            static fn (): RedisOptions => RedisOptions::fromArray(['port' => 'nope']),
+            static fn (): RedisOptions => RedisOptions::fromArray(['connect_timeout' => 'abc']),
         ];
 
         foreach ($cases as $case) {
@@ -110,14 +110,14 @@ final class OptionsTest extends RedisTestCase
         self::assertSame(0.0, (new RedisPoolOptions(idleTimeout: 0.0))->idleTimeout);
 
         $cases = [
-            static fn(): RedisPoolOptions => new RedisPoolOptions(maxConnections: 0),
-            static fn(): RedisPoolOptions => new RedisPoolOptions(minConnections: -1),
-            static fn(): RedisPoolOptions => new RedisPoolOptions(maxConnections: 2, minConnections: 3),
-            static fn(): RedisPoolOptions => new RedisPoolOptions(maxIdle: -1),
-            static fn(): RedisPoolOptions => new RedisPoolOptions(idleTimeout: -1.0),
-            static fn(): RedisPoolOptions => new RedisPoolOptions(idleTimeout: INF),
-            static fn(): RedisPoolOptions => new RedisPoolOptions(acquireTimeout: 0.0),
-            static fn(): RedisPoolOptions => new RedisPoolOptions(acquireTimeout: NAN),
+            static fn (): RedisPoolOptions => new RedisPoolOptions(maxConnections: 0),
+            static fn (): RedisPoolOptions => new RedisPoolOptions(minConnections: -1),
+            static fn (): RedisPoolOptions => new RedisPoolOptions(maxConnections: 2, minConnections: 3),
+            static fn (): RedisPoolOptions => new RedisPoolOptions(maxIdle: -1),
+            static fn (): RedisPoolOptions => new RedisPoolOptions(idleTimeout: -1.0),
+            static fn (): RedisPoolOptions => new RedisPoolOptions(idleTimeout: INF),
+            static fn (): RedisPoolOptions => new RedisPoolOptions(acquireTimeout: 0.0),
+            static fn (): RedisPoolOptions => new RedisPoolOptions(acquireTimeout: NAN),
         ];
 
         foreach ($cases as $case) {

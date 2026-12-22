@@ -73,17 +73,17 @@ ENV);
 [`ConfigCache`](src/ConfigCache.php) компилирует итоговый массив `Config` в один PHP-файл, чтобы не перечитывать и не исполнять `config/*.php` при каждом запуске:
 
 - `ConfigCache::defaultPath(string $basePath): string` — путь по умолчанию `storage/cache/config.php`.
-- `ConfigCache::compile(string $configDirectory, ?Env $env, string $cachePath): array` — загружает каталог и записывает кэш вместе с хэшами исходников.
-- `ConfigCache::store(Config $config, string $cachePath, ?array $sources = null): void` и `ConfigCache::storeCompiled(Config $config, string $cachePath, string $configDirectory): void` — атомарная запись (через временный файл и `rename`).
+- `ConfigCache::compile(string $configDirectory, ?Env $env, string $cachePath, ?string $envFile = null): array` — загружает каталог и записывает кэш вместе с хэшами исходников и env-файла.
+- `ConfigCache::store(Config $config, string $cachePath, ?array $sources = null): void` и `ConfigCache::storeCompiled(Config $config, string $cachePath, string $configDirectory, ?string $envFile = null): void` — атомарная запись (через временный файл и `rename`) с правами каталога `0700` и файла `0600`.
 - `ConfigCache::load(string $cachePath): Config` — загрузка `Config` из кэша; отсутствие/повреждение формата — `ConfigException`.
-- `ConfigCache::loadIfFresh(string $cachePath, string $configDirectory): ?Config` — загрузка только если набор и содержимое `config/*.php` не изменились; иначе `null`.
-- `ConfigCache::isFresh(string $cachePath, string $configDirectory): bool`, `exists(string $cachePath): bool`, `clear(string $cachePath): bool` — проверка свежести, наличия и удаление кэша.
+- `ConfigCache::loadIfFresh(string $cachePath, string $configDirectory, ?string $envFile = null): ?Config` — загрузка только если не изменились `config/*.php` и env-файл (по умолчанию `.env`/`.env.local` в родительском каталоге `config/`, либо явный `$envFile`); иначе `null`.
+- `ConfigCache::isFresh(string $cachePath, string $configDirectory, ?string $envFile = null): bool`, `exists(string $cachePath): bool`, `clear(string $cachePath): bool` — проверка свежести, наличия и удаление кэша.
 
-Замыкания и ресурсы сериализовать нельзя: `store()`/`compile()` бросают `ConfigException` с путём до проблемного ключа (например, `app.factory`). Значения конфигурации фиксируются на момент компиляции, поэтому после изменения `.env` кэш нужно пересобрать (`config:cache`) или очистить (`config:clear`).
+Замыкания, ресурсы и любые объекты сериализовать нельзя: `store()`/`compile()` бросают `ConfigException` с путём до проблемного ключа (например, `app.factory`). При загрузке используется `unserialize(..., ['allowed_classes' => false])` и дополнительная проверка отсутствия объектов; payload с объектами отклоняется. Кэш создаётся с правами `0700` (каталог) и `0600` (файл). Изменения `.env`/`.env.local` инвалидируют кэш.
 
 ## Интеграция
 
-Используется в [`renesans/application`](../application/README.md), [`renesans/console`](../console/README.md), [`renesans/logger`](../logger/README.md) и [`renesans/cache`](../cache/README.md). В `Application` файл `.env` в `basePath` подмешивается к окружению без перезаписи уже существующих переменных, а каталог `config/` загружается автоматически, если готовая `Config` не передана. Skeleton-загрузчик `skeleton/bootstrap.php` проверяет `storage/cache/config.php` через `ConfigCache::loadIfFresh()` и передаёт готовую `Config` в `Application`, если кэш свеж.
+Используется в skeleton-загрузчике (`skeleton/bootstrap.php`) и командах `config:cache`/`config:clear`; `Application` сам `ConfigCache` не вызывает. В `Application` файл `.env` в `basePath` подмешивается к окружению без перезаписи уже существующих переменных, а каталог `config/` загружается автоматически, если готовая `Config` не передана. Skeleton-загрузчик `skeleton/bootstrap.php` проверяет `storage/cache/config.php` через `ConfigCache::loadIfFresh()` и передаёт готовую `Config` в `Application`, если кэш свеж.
 
 ## Тесты
 

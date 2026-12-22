@@ -52,6 +52,31 @@ final class RedisRememberTokenStoreTest extends RedisTestCase
     }
 
     #[Test]
+    public function itConsumesAtomicallyAndDetectsReplay(): void
+    {
+        $client = $this->createClient();
+        $now = 1000;
+        $store = new RedisRememberTokenStore($client, $this->prefix, $this->clock($now));
+
+        $result = $this->runInCoroutine(function () use ($store, $client): array {
+            $store->save(new RememberToken('consume-1', 'user-1', hash('sha256', 'validator'), 1060));
+            $mismatch = $store->consume('consume-1', hash('sha256', 'wrong'), 1000);
+            $first = $store->consume('consume-1', hash('sha256', 'validator'), 1000);
+            $second = $store->consume('consume-1', hash('sha256', 'validator'), 1000);
+            $tokenExists = $client->exists($this->prefix . 'token:consume-1');
+
+            return [$mismatch, $first, $second, $tokenExists];
+        });
+
+        self::assertFalse($result[0]->isConsumed());
+        self::assertTrue($result[1]->isConsumed());
+        self::assertSame('user-1', $result[1]->token?->getUserId());
+        self::assertTrue($result[2]->isReuse());
+        self::assertSame('user-1', $result[2]->reusedUserId);
+        self::assertSame(0, $result[3]);
+    }
+
+    #[Test]
     public function itDeletesAllTokensForUser(): void
     {
         $client = $this->createClient();

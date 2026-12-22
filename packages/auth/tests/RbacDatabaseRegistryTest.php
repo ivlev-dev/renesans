@@ -279,7 +279,7 @@ final class RbacDatabaseRegistryTest extends RbacDatabaseTestCase
                 $this->addToAssertionCount(1);
             }
 
-            $oracle = new class implements RbacSqlExecutorInterface {
+            $oracle = new class () implements RbacSqlExecutorInterface {
                 public function select(string $sql, array $params = []): array
                 {
                     return [];

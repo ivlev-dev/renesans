@@ -84,6 +84,7 @@ abstract class RedisTwoFactorTestCase extends TestCase
             'password' => getenv('REDIS_PASSWORD') ?: '',
             'database' => (int) (getenv('REDIS_DB') ?: 15),
             'client_name' => 'renesans-two-factor-test',
+            'tls' => false,
         ]);
     }
 

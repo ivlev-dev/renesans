@@ -27,12 +27,13 @@ final class QdrantClient
     private readonly array $jsonHeaders;
 
     public function __construct(
-        string $baseUrl = 'http://qdrant:6333',
+        string $baseUrl = 'https://qdrant:6333',
         private readonly ?string $apiKey = null,
         ?HttpClient $http = null,
         ?HttpClientOptions $options = null,
+        bool $allowInsecureHttp = false,
     ) {
-        $this->baseUrl = rtrim($baseUrl, '/');
+        $this->baseUrl = self::validateBaseUrl($baseUrl, $allowInsecureHttp);
         $this->ownsHttp = $http === null;
         $this->http = $http ?? new HttpClient($options ?? new HttpClientOptions());
         $headers = [];
@@ -44,6 +45,44 @@ final class QdrantClient
         $this->headers = $headers;
         $headers['Content-Type'] = 'application/json';
         $this->jsonHeaders = $headers;
+    }
+
+    private static function validateBaseUrl(string $baseUrl, bool $allowInsecureHttp): string
+    {
+        $normalized = rtrim(trim($baseUrl), '/');
+
+        if ($normalized === '') {
+            throw new \InvalidArgumentException('Qdrant base URL must not be empty');
+        }
+
+        $parts = parse_url($normalized);
+
+        if (!is_array($parts)) {
+            throw new \InvalidArgumentException('Invalid Qdrant base URL: ' . $baseUrl);
+        }
+
+        $scheme = strtolower((string) ($parts['scheme'] ?? ''));
+        $host = $parts['host'] ?? null;
+
+        if (!in_array($scheme, ['http', 'https'], true) || !is_string($host) || $host === '') {
+            throw new \InvalidArgumentException('Qdrant base URL must use http or https with a host: ' . $baseUrl);
+        }
+
+        if (isset($parts['user']) || isset($parts['pass'])) {
+            throw new \InvalidArgumentException('Qdrant base URL must not contain credentials');
+        }
+
+        if (isset($parts['query']) || isset($parts['fragment'])) {
+            throw new \InvalidArgumentException('Qdrant base URL must not contain a query string or fragment');
+        }
+
+        if ($scheme === 'http' && !$allowInsecureHttp) {
+            throw new \InvalidArgumentException(
+                'Qdrant base URL must use HTTPS; set allowInsecureHttp=true explicitly for localhost/development',
+            );
+        }
+
+        return $normalized;
     }
 
     public function close(): void

@@ -43,12 +43,12 @@ final class MysqlConnectionProtocolTest extends TestCase
         try {
             $connection = $this->connect($server, ['statement_cache_size' => 2]);
 
-            $this->runCoroutine(fn() => $connection->execute('SELECT ? AS a', [1]));
-            $this->runCoroutine(fn() => $connection->execute('SELECT ? AS b', [2]));
-            $this->runCoroutine(fn() => $connection->execute('SELECT ? AS a', [3]));
-            $this->runCoroutine(fn() => $connection->execute('SELECT ? AS c', [4]));
+            $this->runCoroutine(fn () => $connection->execute('SELECT ? AS a', [1]));
+            $this->runCoroutine(fn () => $connection->execute('SELECT ? AS b', [2]));
+            $this->runCoroutine(fn () => $connection->execute('SELECT ? AS a', [3]));
+            $this->runCoroutine(fn () => $connection->execute('SELECT ? AS c', [4]));
 
-            $this->pump(fn() => \count($server->closedStatements) >= 1);
+            $this->pump(fn () => \count($server->closedStatements) >= 1);
             self::assertSame([2], $server->closedStatements);
             self::assertSame(
                 ['SELECT ? AS a', 'SELECT ? AS b', 'SELECT ? AS c'],
@@ -70,7 +70,7 @@ final class MysqlConnectionProtocolTest extends TestCase
             );
 
             $connection->close();
-            $this->pump(fn() => \count($server->closedStatements) >= 3);
+            $this->pump(fn () => \count($server->closedStatements) >= 3);
             self::assertSame([2, 1, 3], $server->closedStatements);
             self::assertContains(chr(Protocol::COM_QUIT), $server->commands);
         } finally {
@@ -86,10 +86,10 @@ final class MysqlConnectionProtocolTest extends TestCase
         try {
             $connection = $this->connect($server, ['statement_cache_size' => 0]);
 
-            $this->runCoroutine(fn() => $connection->execute('SELECT ? AS a', [1]));
-            $this->runCoroutine(fn() => $connection->execute('SELECT ? AS a', [2]));
+            $this->runCoroutine(fn () => $connection->execute('SELECT ? AS a', [1]));
+            $this->runCoroutine(fn () => $connection->execute('SELECT ? AS a', [2]));
 
-            $this->pump(fn() => \count($server->closedStatements) >= 2);
+            $this->pump(fn () => \count($server->closedStatements) >= 2);
             self::assertSame([1, 2], self::executedStatementIds($server->commands));
             self::assertSame([1, 2], $server->closedStatements);
             self::assertSame(
@@ -117,22 +117,22 @@ final class MysqlConnectionProtocolTest extends TestCase
 
         try {
             $connection = $this->connect($server, ['statement_cache_size' => 8]);
-            $this->runCoroutine(fn() => $connection->execute('SELECT ? AS a', [1]));
+            $this->runCoroutine(fn () => $connection->execute('SELECT ? AS a', [1]));
 
             $server->executeError = "\xFF" . \pack('v', 1062) . '#23000' . 'Duplicate entry';
 
             try {
-                $this->runCoroutine(fn() => $connection->execute('SELECT ? AS a', [2]));
+                $this->runCoroutine(fn () => $connection->execute('SELECT ? AS a', [2]));
                 self::fail('Expected UniqueConstraintViolationException');
             } catch (UniqueConstraintViolationException $exception) {
                 self::assertStringContainsString('1062', $exception->getMessage());
             }
 
-            $this->pump(fn() => \count($server->closedStatements) >= 1);
+            $this->pump(fn () => \count($server->closedStatements) >= 1);
             self::assertSame([1], $server->closedStatements);
 
-            $this->runCoroutine(fn() => $connection->execute('SELECT ? AS a', [3]));
-            $this->pump(fn() => \count(self::executedStatementIds($server->commands)) >= 3);
+            $this->runCoroutine(fn () => $connection->execute('SELECT ? AS a', [3]));
+            $this->pump(fn () => \count(self::executedStatementIds($server->commands)) >= 3);
 
             self::assertSame([1, 2], self::preparedStatementIds($server->commands));
             self::assertSame([1, 1, 2], self::executedStatementIds($server->commands));
@@ -150,7 +150,7 @@ final class MysqlConnectionProtocolTest extends TestCase
 
         try {
             $connection = $this->connect($server, ['sslmode' => 'prefer']);
-            $result = $this->runCoroutine(fn() => $connection->execute('SELECT ? AS a', [5]));
+            $result = $this->runCoroutine(fn () => $connection->execute('SELECT ? AS a', [5]));
 
             self::assertSame(1, $result->affectedRows());
             self::assertSame(0, $server->sslRequests);
@@ -199,7 +199,7 @@ final class MysqlConnectionProtocolTest extends TestCase
 
             self::assertInstanceOf(ConnectionException::class, $error);
             self::assertStringContainsString('TLS handshake timed out', $error->getMessage());
-            $this->pump(fn() => $server->sslRequests >= 1, 0.5);
+            $this->pump(fn () => $server->sslRequests >= 1, 0.5);
             self::assertSame(1, $server->sslRequests);
         } finally {
             $server->close();
@@ -272,7 +272,7 @@ final class MysqlConnectionProtocolTest extends TestCase
     private static function commandTypes(array $commands): array
     {
         return \array_map(
-            static fn(string $payload): int => $payload === '' ? -1 : \ord($payload[0]),
+            static fn (string $payload): int => $payload === '' ? -1 : \ord($payload[0]),
             $commands,
         );
     }

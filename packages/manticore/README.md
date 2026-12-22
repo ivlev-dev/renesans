@@ -19,7 +19,7 @@ use Renesans\Http\Client\HttpClientOptions;
 use Renesans\Manticore\ManticoreClient;
 
 $client = new ManticoreClient(
-    'http://manticore:9308',
+    'https://manticore:9308',
     null,
     new HttpClientOptions(connectTimeout: 2.0, requestTimeout: 5.0),
 );
@@ -60,7 +60,7 @@ try {
 
 [`ManticoreClient`](src/ManticoreClient.php):
 
-- Конструктор `new ManticoreClient(string $baseUrl = 'http://manticore:9308', ?HttpClient $http = null, ?HttpClientOptions $options = null)`. `$baseUrl` должен быть `http://` или `https://` с хостом, иначе `InvalidArgumentException`. Если `HttpClient` не передан, создаётся собственный с `HttpClientOptions`; `close()` закрывает его только в этом случае.
+- Конструктор `new ManticoreClient(string $baseUrl = 'https://manticore:9308', ?HttpClient $http = null, ?HttpClientOptions $options = null, bool $allowInsecureHttp = false)`. `$baseUrl` должен использовать `https://` по умолчанию; `http://` допускается только при явном `allowInsecureHttp: true` (localhost/dev). URL обязан содержать хост, без credentials/query/fragment и только схемы `http`/`https`, иначе `InvalidArgumentException`. Если `HttpClient` не передан, создаётся собственный с `HttpClientOptions`; `close()` закрывает его только в этом случае.
 - `sql(string $query): array` и синоним `query(string $sql): array` — `POST /sql?mode=raw` с телом SQL (`text/plain`), возвращают декодированный JSON.
 - `createTable(string $table, array $columns, array $options = []): void` — строит `CREATE TABLE`; `$columns` — ассоциативный массив `имя => тип` или список готовых определений вроде `'category string attribute'`; `$options` — `имя => значение` (bool `true` добавляет флаг, `false` опускает; числа/строки экранируются и заключаются в кавычки) или список готовых строк-опций. Идентификаторы проверяются `^[A-Za-z_][A-Za-z0-9_]*$`, пустой список колонок и небезопасные строки отклоняются `ManticoreException`.
 - `dropTable(string $table): void` — `DROP TABLE IF EXISTS`.
@@ -85,7 +85,7 @@ try {
 
 ## Интеграция
 
-Зависит от `renesans/coroutine`, `renesans/event-loop`, `renesans/http-client`, `renesans/http-message`. В `docker-compose.yml` сервис `manticore` доступен из PHP-контейнера как `http://manticore:9308`.
+Зависит от `renesans/coroutine`, `renesans/event-loop`, `renesans/http-client`, `renesans/http-message`. В `docker-compose.yml` сервис `manticore` доступен из PHP-контейнера как `http://manticore:9308`; для plaintext-подключения в dev явно передайте `allowInsecureHttp: true`.
 
 ## Тесты
 
@@ -94,4 +94,4 @@ make test ARGS="--testsuite=Manticore"
 docker compose exec -T php ./vendor/bin/phpunit packages/manticore/tests
 ```
 
-Интеграционные тесты ходят в живой Manticore (`MANTICORE_URL`, по умолчанию `http://manticore:9308`) и создают/удаляют временные таблицы.
+Интеграционные тесты ходят в живой Manticore (`MANTICORE_URL`, по умолчанию `http://manticore:9308`; в тестовом helper явно передан `allowInsecureHttp: true`) и создают/удаляют временные таблицы.

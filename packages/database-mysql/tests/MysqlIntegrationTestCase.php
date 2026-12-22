@@ -53,6 +53,7 @@ abstract class MysqlIntegrationTestCase extends TestCase
         $baseOptions = [
             'connect_timeout' => 3.0,
             'request_timeout' => 3.0,
+            'sslmode' => 'disable',
         ];
 
         return new ConnectionOptions(

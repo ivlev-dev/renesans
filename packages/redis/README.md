@@ -79,7 +79,7 @@ Loop::run();
 
 [`RedisOptions`](src/RedisOptions.php): `host` (`127.0.0.1`), `port` (`6379`), `password` (`null`), `username` (`null`), `database` (`0`), `connectTimeout` (`5.0`), `commandTimeout` (`30.0`), `clientName` (`renesans-redis`), `maxResponseBytes` (`67108864`, 64 MiB), а также TLS-параметры:
 
-- `tls` (`false`) — включить TLS; при включении используется TLS 1.2+ (клиентские методы TLS 1.2/1.3);
+- `tls` (`true` для удалённых хостов, `false` для `localhost`/`127.0.0.0/8`/`::1`/Unix-сокета) — TLS 1.2+/1.3 с проверкой цепочки и имени. Для loopback по умолчанию plaintext; для удалённого хоста TLS включается автоматически. Явное `tls: false` (или `tls=false` в DSN/массиве) — документированный dev opt-in для plaintext-подключения;
 - `tlsCaFile` (`null`) — путь к CA-сертификату (PEM); для self-signed/корпоративного CA;
 - `tlsCert` / `tlsKey` (`null`) — клиентский сертификат и приватный ключ (mTLS); ключ требует сертификат;
 - `tlsPassphrase` (`null`) — пароль приватного ключа; требует клиентский сертификат;
@@ -91,8 +91,8 @@ Loop::run();
 
 Таймауты — конечные положительные числа, `maxResponseBytes` — положительное целое. Есть фабрики:
 
-- `RedisOptions::fromArray(array)` — ключи `host`, `port`, `password`, `username`, `auth`, `database`, `connect_timeout`, `command_timeout`, `client_name`, `max_response_bytes`, `tls`/`ssl`, `tls_ca_file`/`ca`, `tls_cert`, `tls_key`, `tls_passphrase`, `tls_peer_name`, `tls_verify_peer`, `tls_verify_peer_name`, `tls_min_version`. Если TLS-опции заданы без `tls`/`ssl`, TLS включается автоматически; явное `tls => false` с TLS-опциями отклоняется.
-- `RedisOptions::fromDsn('rediss://user:pass@redis.example:6380/3?tls_ca_file=%2Fetc%2Fssl%2Fca.pem&tls_peer_name=redis.internal', [...overrides])` — схемы `redis://` и `rediss://` (TLS), `redis+unix:///path/to.sock?db=2` для Unix-сокета. Поддерживаются percent-encoding кредов/путей, `db`/`database`, `auth`, `tls*`, таймауты, `client_name`, `max_response_bytes`. Неизвестные и конфликтующие параметры отклоняются; пароль никогда не попадает в текст исключений.
+- `RedisOptions::fromArray(array)` — ключи `host`, `port`, `password`, `username`, `auth`, `database`, `connect_timeout`, `command_timeout`, `client_name`, `max_response_bytes`, `tls`/`ssl`, `tls_ca_file`/`ca`, `tls_cert`, `tls_key`, `tls_passphrase`, `tls_peer_name`, `tls_verify_peer`, `tls_verify_peer_name`, `tls_min_version`. Если `tls`/`ssl` не заданы, TLS включается для удалённого хоста (или при наличии TLS-опций) и выключается для loopback; явное `tls => false` с TLS-опциями отклоняется.
+- `RedisOptions::fromDsn('rediss://user:pass@redis.example:6380/3?tls_ca_file=%2Fetc%2Fssl%2Fca.pem&tls_peer_name=redis.internal', [...overrides])` — схемы `redis://` (TLS по умолчанию для удалённого хоста) и `rediss://` (TLS принудительно), `redis+unix:///path/to.sock?db=2` для Unix-сокета. Поддерживаются percent-encoding кредов/путей, `db`/`database`, `auth`, `tls*`, таймауты, `client_name`, `max_response_bytes`. Неизвестные и конфликтующие параметры отклоняются; пароль никогда не попадает в текст исключений.
 
 ### TLS
 

@@ -212,7 +212,7 @@ final class ClientIntegrationTest extends RedisTestCase
         $key = $this->key('error');
 
         try {
-            $this->runInCoroutine(static fn(): mixed => $client->command('NO_SUCH_COMMAND'));
+            $this->runInCoroutine(static fn (): mixed => $client->command('NO_SUCH_COMMAND'));
             self::fail('Expected CommandException');
         } catch (CommandException $error) {
             self::assertSame('ERR', $error->errorType);
@@ -290,7 +290,7 @@ final class ClientIntegrationTest extends RedisTestCase
         $client = $this->trackClient(new RedisClient($pool, null, $this->loop));
 
         self::assertSame($pool, $client->getPool());
-        self::assertTrue($this->runInCoroutine(static fn(): bool => $client->ping()));
+        self::assertTrue($this->runInCoroutine(static fn (): bool => $client->ping()));
         self::assertSame(1, $pool->stats()['created']);
     }
 
@@ -308,7 +308,7 @@ final class ClientIntegrationTest extends RedisTestCase
 
         $this->expectException(ConnectionException::class);
 
-        $this->runInCoroutine(fn(): RedisConnection => RedisConnection::connect($options, $this->loop));
+        $this->runInCoroutine(fn (): RedisConnection => RedisConnection::connect($options, $this->loop));
     }
 
     #[Test]
@@ -319,7 +319,7 @@ final class ClientIntegrationTest extends RedisTestCase
 
         try {
             $this->runInCoroutine(
-                static fn(): mixed => $client->command('BLPOP', 'renesans:redis:test:never:list', 5),
+                static fn (): mixed => $client->command('BLPOP', 'renesans:redis:test:never:list', 5),
             );
             self::fail('Expected TimeoutException');
         } catch (TimeoutException) {
@@ -330,6 +330,6 @@ final class ClientIntegrationTest extends RedisTestCase
         self::assertGreaterThanOrEqual(0.2, $elapsed);
         self::assertLessThan(2.0, $elapsed);
         self::assertSame(0, $client->getPool()->stats()['created']);
-        self::assertTrue($this->runInCoroutine(static fn(): bool => $client->ping()));
+        self::assertTrue($this->runInCoroutine(static fn (): bool => $client->ping()));
     }
 }

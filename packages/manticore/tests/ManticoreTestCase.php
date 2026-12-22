@@ -66,6 +66,7 @@ abstract class ManticoreTestCase extends TestCase
             $baseUrl ?? $this->baseUrl(),
             null,
             $options ?? new HttpClientOptions(connectTimeout: 2.0, requestTimeout: 3.0),
+            true,
         );
 
         $this->clients[] = $client;

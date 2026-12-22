@@ -43,7 +43,21 @@ final class PasswordResetManager
             throw new PasswordResetException('User id must be a non-empty string without null bytes.');
         }
 
-        if ($this->provider->retrieveById($userId) === null) {
+        $user = $this->provider->retrieveById($userId);
+        $now = $this->now();
+        $plainToken = self::base64UrlEncode($this->randomBytes($this->options->tokenBytes));
+        $token = new PasswordResetToken(
+            $userId,
+            hash('sha256', $plainToken),
+            $now + $this->options->ttl,
+            $now,
+        );
+
+        if ($user === null) {
+            // Perform the same token/store work and return the same shape as for a known user
+            // so callers cannot enumerate accounts; the transient token is immediately removed.
+            $this->store->save($token);
+            $this->store->deleteByTokenHash($token->tokenHash);
             $this->audit->record(
                 AuditAction::PASSWORD_RESET_REQUESTED,
                 AuditOutcome::FAILURE,
@@ -53,17 +67,8 @@ final class PasswordResetManager
                 metadata: ['reason' => 'user_not_found'],
             );
 
-            throw new PasswordResetException('User not found.');
+            return new PasswordResetTokenResult($plainToken, $token);
         }
-
-        $now = $this->now();
-        $plainToken = self::base64UrlEncode($this->randomBytes($this->options->tokenBytes));
-        $token = new PasswordResetToken(
-            $userId,
-            hash('sha256', $plainToken),
-            $now + $this->options->ttl,
-            $now,
-        );
 
         $this->store->save($token);
         $this->audit->record(

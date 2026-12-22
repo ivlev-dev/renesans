@@ -24,6 +24,7 @@ final class S3Options
         public readonly ?string $publicBaseUrl = null,
         public readonly bool $useSsl = true,
         public readonly string $defaultAcl = '',
+        public readonly bool $allowInsecureHttp = false,
     ) {
         if (trim($bucket) === '' || str_contains($bucket, '/')) {
             throw new InvalidConfigurationException('S3 bucket name is invalid');
@@ -45,6 +46,14 @@ final class S3Options
             throw new InvalidConfigurationException('S3 public base URL must not be empty');
         }
 
+        if ($endpoint !== null) {
+            self::validateUrl($this->resolvedEndpoint(), $this->useSsl, $this->allowInsecureHttp, 'endpoint');
+        }
+
+        if ($publicBaseUrl !== null) {
+            self::validateUrl(trim($publicBaseUrl), $this->useSsl, $this->allowInsecureHttp, 'public base URL');
+        }
+
         $this->normalizedPrefixValue = $this->normalizePrefix();
     }
 
@@ -59,6 +68,46 @@ final class S3Options
             return PathNormalizer::normalize($this->prefix);
         } catch (InvalidPathException $exception) {
             throw new InvalidConfigurationException('Invalid S3 prefix: ' . $this->prefix, 0, $exception);
+        }
+    }
+
+    private static function validateUrl(
+        string $url,
+        bool $useSsl,
+        bool $allowInsecureHttp,
+        string $label,
+    ): void {
+        if (str_contains($url, '://') || str_starts_with($url, '//')) {
+            $candidate = $url;
+        } else {
+            $candidate = ($useSsl ? 'https' : 'http') . '://' . $url;
+        }
+
+        $parts = parse_url($candidate);
+
+        if (!is_array($parts)) {
+            throw new InvalidConfigurationException('Invalid S3 ' . $label . ': ' . $url);
+        }
+
+        $scheme = strtolower((string) ($parts['scheme'] ?? ''));
+        $host = $parts['host'] ?? null;
+
+        if (($scheme !== 'http' && $scheme !== 'https') || !is_string($host) || $host === '') {
+            throw new InvalidConfigurationException('S3 ' . $label . ' must use http or https with a host');
+        }
+
+        if (isset($parts['user']) || isset($parts['pass'])) {
+            throw new InvalidConfigurationException('S3 ' . $label . ' must not contain credentials');
+        }
+
+        if (isset($parts['query']) || isset($parts['fragment'])) {
+            throw new InvalidConfigurationException('S3 ' . $label . ' must not contain a query string or fragment');
+        }
+
+        if ($scheme === 'http' && !$allowInsecureHttp && $useSsl) {
+            throw new InvalidConfigurationException(
+                'S3 ' . $label . ' must use HTTPS; set allowInsecureHttp=true explicitly for localhost/development',
+            );
         }
     }
 

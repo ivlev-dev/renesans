@@ -24,6 +24,16 @@ final class TlsOptionsTest extends TestCase
         self::assertTrue($options->tlsVerifyPeer);
         self::assertTrue($options->tlsVerifyPeerName);
         self::assertSame('1.2', $options->tlsMinVersion);
+
+        $remote = new RedisOptions(host: 'redis.internal');
+        self::assertTrue($remote->tls);
+
+        $explicitPlaintext = new RedisOptions(host: 'redis.internal', tls: false);
+        self::assertFalse($explicitPlaintext->tls);
+
+        self::assertFalse(RedisOptions::fromDsn('redis://127.0.0.1/0')->tls);
+        self::assertTrue(RedisOptions::fromDsn('redis://redis.internal/0')->tls);
+        self::assertFalse(RedisOptions::fromDsn('redis://redis.internal/0?tls=false')->tls);
     }
 
     #[Test]
@@ -145,21 +155,21 @@ final class TlsOptionsTest extends TestCase
     public function rejectsInvalidTlsOptionsAndDsn(): void
     {
         $cases = [
-            static fn(): RedisOptions => new RedisOptions(tls: false, tlsCaFile: '/tmp/ca.pem'),
-            static fn(): RedisOptions => new RedisOptions(tls: true, tlsMinVersion: '1.1'),
-            static fn(): RedisOptions => new RedisOptions(tls: true, tlsPeerName: '  '),
-            static fn(): RedisOptions => new RedisOptions(tls: true, tlsCaFile: ''),
-            static fn(): RedisOptions => RedisOptions::fromArray(['tls' => 'maybe']),
-            static fn(): RedisOptions => RedisOptions::fromArray(['tls' => true, 'ssl' => false]),
-            static fn(): RedisOptions => RedisOptions::fromArray(['auth' => ['only-user', 'pass', 'extra']]),
-            static fn(): RedisOptions => RedisOptions::fromArray(['password' => 'one', 'auth' => 'two']),
-            static fn(): RedisOptions => RedisOptions::fromDsn('http://127.0.0.1'),
-            static fn(): RedisOptions => RedisOptions::fromDsn('redis:///0'),
-            static fn(): RedisOptions => RedisOptions::fromDsn('redis://127.0.0.1/not-a-db'),
-            static fn(): RedisOptions => RedisOptions::fromDsn('rediss://127.0.0.1?tls=false'),
-            static fn(): RedisOptions => RedisOptions::fromDsn('redis://127.0.0.1?unknown=1'),
-            static fn(): RedisOptions => RedisOptions::fromDsn('rediss://127.0.0.1', ['tls' => false]),
-            static fn(): RedisOptions => RedisOptions::fromDsn('redis://:sup3r-secret@127.0.0.1?tls=maybe'),
+            static fn (): RedisOptions => new RedisOptions(tls: false, tlsCaFile: '/tmp/ca.pem'),
+            static fn (): RedisOptions => new RedisOptions(tls: true, tlsMinVersion: '1.1'),
+            static fn (): RedisOptions => new RedisOptions(tls: true, tlsPeerName: '  '),
+            static fn (): RedisOptions => new RedisOptions(tls: true, tlsCaFile: ''),
+            static fn (): RedisOptions => RedisOptions::fromArray(['tls' => 'maybe']),
+            static fn (): RedisOptions => RedisOptions::fromArray(['tls' => true, 'ssl' => false]),
+            static fn (): RedisOptions => RedisOptions::fromArray(['auth' => ['only-user', 'pass', 'extra']]),
+            static fn (): RedisOptions => RedisOptions::fromArray(['password' => 'one', 'auth' => 'two']),
+            static fn (): RedisOptions => RedisOptions::fromDsn('http://127.0.0.1'),
+            static fn (): RedisOptions => RedisOptions::fromDsn('redis:///0'),
+            static fn (): RedisOptions => RedisOptions::fromDsn('redis://127.0.0.1/not-a-db'),
+            static fn (): RedisOptions => RedisOptions::fromDsn('rediss://127.0.0.1?tls=false'),
+            static fn (): RedisOptions => RedisOptions::fromDsn('redis://127.0.0.1?unknown=1'),
+            static fn (): RedisOptions => RedisOptions::fromDsn('rediss://127.0.0.1', ['tls' => false]),
+            static fn (): RedisOptions => RedisOptions::fromDsn('redis://:sup3r-secret@127.0.0.1?tls=maybe'),
         ];
 
         foreach ($cases as $case) {

@@ -16,11 +16,11 @@ final class QdrantUnitTest extends TestCase
     #[Test]
     public function normalizesBaseUrlAndOwnsClient(): void
     {
-        $client = new QdrantClient('http://example.test:6333///');
+        $client = new QdrantClient('https://example.test:6333///');
 
         try {
             $baseUrl = new ReflectionProperty(QdrantClient::class, 'baseUrl');
-            $this->assertSame('http://example.test:6333', $baseUrl->getValue($client));
+            $this->assertSame('https://example.test:6333', $baseUrl->getValue($client));
         } finally {
             $client->close();
         }
@@ -30,16 +30,49 @@ final class QdrantUnitTest extends TestCase
     public function closeDoesNotCloseInjectedClient(): void
     {
         $http = new \Renesans\Http\Client\HttpClient();
-        $client = new QdrantClient('http://example.test:6333', null, $http);
+        $client = new QdrantClient('https://example.test:6333', null, $http);
 
         $owns = new ReflectionProperty(QdrantClient::class, 'ownsHttp');
         $this->assertFalse($owns->getValue($client));
 
         $baseUrl = new ReflectionProperty(QdrantClient::class, 'baseUrl');
-        $this->assertSame('http://example.test:6333', $baseUrl->getValue($client));
+        $this->assertSame('https://example.test:6333', $baseUrl->getValue($client));
 
         $client->close();
         $http->close();
+    }
+
+    #[Test]
+    public function validatesBaseUrlSchemeHostAndComponents(): void
+    {
+        $client = new QdrantClient('http://127.0.0.1:6333', null, null, null, true);
+
+        try {
+            $baseUrl = new ReflectionProperty(QdrantClient::class, 'baseUrl');
+            $this->assertSame('http://127.0.0.1:6333', $baseUrl->getValue($client));
+        } finally {
+            $client->close();
+        }
+
+        $invalid = [
+            'http://qdrant:6333',
+            'ftp://qdrant:6333',
+            'qdrant:6333',
+            'https://user:pass@qdrant:6333',
+            'https://qdrant:6333/?x=1',
+            'https://qdrant:6333/#fragment',
+            'https://',
+            '',
+        ];
+
+        foreach ($invalid as $baseUrl) {
+            try {
+                new QdrantClient($baseUrl);
+                $this->fail('Expected InvalidArgumentException for ' . $baseUrl);
+            } catch (\InvalidArgumentException) {
+                $this->addToAssertionCount(1);
+            }
+        }
     }
 
     #[Test]

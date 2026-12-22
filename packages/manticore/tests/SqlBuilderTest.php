@@ -106,7 +106,7 @@ final class SqlBuilderTest extends TestCase
     #[Test]
     public function clientValidatesIdentifiersBeforeSendingRequest(): void
     {
-        $client = new ManticoreClient('http://127.0.0.1:1');
+        $client = new ManticoreClient('http://127.0.0.1:1', null, null, true);
 
         try {
             try {
@@ -139,5 +139,38 @@ final class SqlBuilderTest extends TestCase
     {
         $this->expectException(\InvalidArgumentException::class);
         new ManticoreClient('ftp://manticore:9308');
+    }
+
+    #[Test]
+    public function validatesBaseUrlTlsDefaultAndComponents(): void
+    {
+        $client = new ManticoreClient('https://manticore.example:9308');
+
+        try {
+            $baseUrl = new \ReflectionProperty(ManticoreClient::class, 'baseUrl');
+            $this->assertSame('https://manticore.example:9308', $baseUrl->getValue($client));
+        } finally {
+            $client->close();
+        }
+
+        $invalid = [
+            'http://manticore:9308',
+            'https://user:pass@manticore:9308',
+            'https://manticore:9308/?x=1',
+            'https://manticore:9308/#fragment',
+            'https://',
+        ];
+
+        foreach ($invalid as $baseUrl) {
+            try {
+                new ManticoreClient($baseUrl);
+                $this->fail('Expected InvalidArgumentException for ' . $baseUrl);
+            } catch (\InvalidArgumentException) {
+                $this->addToAssertionCount(1);
+            }
+        }
+
+        $dev = new ManticoreClient('http://manticore:9308', null, null, true);
+        $dev->close();
     }
 }

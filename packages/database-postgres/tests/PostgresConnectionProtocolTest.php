@@ -13,6 +13,7 @@ use Renesans\Database\Postgres\PostgresConnection;
 use Renesans\EventLoop\EventLoop;
 use Renesans\EventLoop\Loop;
 use Time\Duration;
+
 use function Renesans\Coroutine\async;
 
 final class PostgresConnectionProtocolTest extends TestCase
@@ -39,7 +40,7 @@ final class PostgresConnectionProtocolTest extends TestCase
         $sqlC = 'SELECT ?::int AS v, 3 AS w';
 
         $this->prewrite($server, self::selectResponse('1'));
-        $result = $this->runCoroutine(fn() => $connection->query($sqlA, [1]));
+        $result = $this->runCoroutine(fn () => $connection->query($sqlA, [1]));
         self::assertSame([['v' => 1]], $result->rows());
 
         $first = self::parseMessages($this->drain($server));
@@ -49,7 +50,7 @@ final class PostgresConnectionProtocolTest extends TestCase
         self::assertSame('renesans_stmt_1', self::parseBindStatement($first[1]['payload']));
 
         $this->prewrite($server, self::selectResponse('2', false));
-        $result = $this->runCoroutine(fn() => $connection->query($sqlA, [2]));
+        $result = $this->runCoroutine(fn () => $connection->query($sqlA, [2]));
         self::assertSame([['v' => 2]], $result->rows());
 
         $reused = self::parseMessages($this->drain($server));
@@ -57,19 +58,19 @@ final class PostgresConnectionProtocolTest extends TestCase
         self::assertSame('renesans_stmt_1', self::parseBindStatement($reused[0]['payload']));
 
         $this->prewrite($server, self::selectResponse('7'));
-        $this->runCoroutine(fn() => $connection->query($sqlB, [7]));
+        $this->runCoroutine(fn () => $connection->query($sqlB, [7]));
         $second = self::parseMessages($this->drain($server));
         self::assertSame(['P', 'B', 'D', 'E', 'S'], \array_column($second, 'type'));
         self::assertSame('renesans_stmt_2', self::parseMessageName($second[0]['payload']));
 
         $this->prewrite($server, self::selectResponse('9'));
-        $this->runCoroutine(fn() => $connection->query($sqlA, [9]));
+        $this->runCoroutine(fn () => $connection->query($sqlA, [9]));
         $touched = self::parseMessages($this->drain($server));
         self::assertSame(['B', 'D', 'E', 'S'], \array_column($touched, 'type'));
         self::assertSame('renesans_stmt_1', self::parseBindStatement($touched[0]['payload']));
 
         $this->prewrite($server, self::selectResponse('10'));
-        $this->runCoroutine(fn() => $connection->query($sqlC, [10]));
+        $this->runCoroutine(fn () => $connection->query($sqlC, [10]));
         $evicted = self::parseMessages($this->drain($server));
         self::assertSame(['C', 'P', 'B', 'D', 'E', 'S'], \array_column($evicted, 'type'));
         self::assertSame("Srenesans_stmt_2\0", $evicted[0]['payload']);
@@ -90,7 +91,7 @@ final class PostgresConnectionProtocolTest extends TestCase
 
         for ($i = 1; $i <= 2; $i++) {
             $this->prewrite($server, self::selectResponse((string) $i));
-            $result = $this->runCoroutine(fn() => $connection->query($sql, [$i]));
+            $result = $this->runCoroutine(fn () => $connection->query($sql, [$i]));
             self::assertSame([['v' => $i]], $result->rows());
 
             $messages = self::parseMessages($this->drain($server));
@@ -111,7 +112,7 @@ final class PostgresConnectionProtocolTest extends TestCase
         $sql = 'SELECT ?::int AS v';
 
         $this->prewrite($server, self::selectResponse('1'));
-        $this->runCoroutine(fn() => $connection->query($sql, [1]));
+        $this->runCoroutine(fn () => $connection->query($sql, [1]));
         self::parseMessages($this->drain($server));
 
         $error = Protocol::buildMessage('E', 'SERROR' . "\0" . 'C0A000' . "\0"
@@ -120,7 +121,7 @@ final class PostgresConnectionProtocolTest extends TestCase
         $cleanup = Protocol::buildMessage('3', '') . Protocol::buildMessage('Z', 'I');
         $this->prewrite($server, $error . $cleanup . self::selectResponse('5', true));
 
-        $result = $this->runCoroutine(fn() => $connection->query($sql, [5]));
+        $result = $this->runCoroutine(fn () => $connection->query($sql, [5]));
         self::assertSame([['v' => 5]], $result->rows());
 
         $messages = self::parseMessages($this->drain($server));
@@ -147,7 +148,7 @@ final class PostgresConnectionProtocolTest extends TestCase
         );
 
         try {
-            $this->runCoroutine(fn() => $connection->query($sql, [1]));
+            $this->runCoroutine(fn () => $connection->query($sql, [1]));
             self::fail('Expected QueryException');
         } catch (QueryException $exception) {
             self::assertStringContainsString('SQLSTATE 42601', $exception->getMessage());
@@ -157,7 +158,7 @@ final class PostgresConnectionProtocolTest extends TestCase
         self::assertSame(['P', 'B', 'D', 'E', 'S'], \array_column($failed, 'type'));
 
         $this->prewrite($server, self::selectResponse('3'));
-        $result = $this->runCoroutine(fn() => $connection->query($sql, [3]));
+        $result = $this->runCoroutine(fn () => $connection->query($sql, [3]));
         self::assertSame([['v' => 3]], $result->rows());
 
         $retried = self::parseMessages($this->drain($server));
@@ -184,7 +185,7 @@ final class PostgresConnectionProtocolTest extends TestCase
             . Protocol::buildMessage('Z', 'I');
         \fwrite($server, $startupResponses);
 
-        $connection = $this->runCoroutine(fn() => PostgresConnection::open(
+        $connection = $this->runCoroutine(fn () => PostgresConnection::open(
             $client,
             $this->loop,
             'user',

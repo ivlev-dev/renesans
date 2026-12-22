@@ -377,6 +377,70 @@ abstract class AbstractAuthStoreTestCase extends AbstractDatabaseTestCase
     }
 
     #[Test]
+    public function rememberTokenConsumeIsAtomicDetectsReuseAndPersistsTombstone(): void
+    {
+        $this->runCoroutine(function (): void {
+            $clock = static fn (): int => 1000;
+            $store = new DatabaseRememberTokenStore($this->connection, $this->tablePrefix, $clock);
+            $store->save(new RememberToken('consume-1', 'user-1', hash('sha256', 'v1'), 2000));
+
+            self::assertFalse($store->consume('consume-1', hash('sha256', 'wrong'), 1000)->isConsumed());
+            self::assertNotNull($store->find('consume-1'));
+
+            $first = $store->consume('consume-1', hash('sha256', 'v1'), 1000);
+            self::assertTrue($first->isConsumed());
+            self::assertSame('user-1', $first->token?->getUserId());
+            self::assertNull($store->find('consume-1'));
+
+            $second = $store->consume('consume-1', hash('sha256', 'v1'), 1001);
+            self::assertTrue($second->isReuse());
+            self::assertSame('user-1', $second->reusedUserId);
+
+            $store->save(new RememberToken('consume-2', 'user-1', hash('sha256', 'v2'), 2000));
+            self::assertNotNull($store->find('consume-2'));
+            $store->deleteForUser('user-1');
+            self::assertNull($store->find('consume-2'));
+            self::assertFalse($store->consume('consume-1', hash('sha256', 'v1'), 1001)->isReuse());
+            self::assertSame(
+                0,
+                $store->consume('consume-1', hash('sha256', 'v1'), 1001)->isReuse() ? 1 : 0,
+            );
+
+            $store->save(new RememberToken('expired-consume', 'user-2', hash('sha256', 'v'), 900));
+            self::assertFalse($store->consume('expired-consume', hash('sha256', 'v'), 1000)->isConsumed());
+            self::assertNull($store->find('expired-consume'));
+            self::assertFalse($store->consume('', hash('sha256', 'v'), 1000)->isConsumed());
+            self::assertFalse($store->consume("bad\0", hash('sha256', 'v'), 1000)->isConsumed());
+            self::assertFalse($store->consume('x', '', 1000)->isConsumed());
+        });
+    }
+
+    #[Test]
+    public function rememberTokenConsumeIsAtomicUnderConcurrency(): void
+    {
+        $this->runCoroutine(function (): void {
+            $clock = static fn (): int => 1000;
+            $store = new DatabaseRememberTokenStore($this->connection, $this->tablePrefix, $clock);
+            $secondConnection = $this->connectAnother(static::DRIVER);
+            $secondStore = new DatabaseRememberTokenStore($secondConnection, $this->tablePrefix, $clock);
+            $validatorHash = hash('sha256', 'concurrent-validator');
+            $store->save(new RememberToken('remember-concurrent', 'user-1', $validatorHash, 2000));
+            $futures = [
+                async(static fn () => $store->consume('remember-concurrent', $validatorHash, 1000)),
+                async(static fn () => $secondStore->consume('remember-concurrent', $validatorHash, 1000)),
+            ];
+
+            $results = all($futures)->await();
+            $consumed = array_values(array_filter($results, static fn ($result): bool => $result->isConsumed()));
+            $reused = array_values(array_filter($results, static fn ($result): bool => $result->isReuse()));
+            self::assertCount(1, $consumed);
+            self::assertCount(1, $reused);
+            self::assertSame('user-1', $reused[0]->reusedUserId);
+            self::assertNull($store->find('remember-concurrent'));
+        });
+    }
+
+    #[Test]
     public function passwordResetConsumeIsAtomicUnderConcurrency(): void
     {
         $this->runCoroutine(function (): void {

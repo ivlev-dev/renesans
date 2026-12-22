@@ -134,6 +134,7 @@ abstract class AuthStorageTestCase extends TestCase
                     'connect_timeout' => 2.0,
                     'request_timeout' => 5.0,
                     'application_name' => 'renesans-auth-storage-tests',
+                    'sslmode' => 'disable',
                 ],
             );
         }
@@ -148,6 +149,7 @@ abstract class AuthStorageTestCase extends TestCase
             [
                 'connect_timeout' => 2.0,
                 'request_timeout' => 5.0,
+                'sslmode' => 'disable',
             ],
         );
     }

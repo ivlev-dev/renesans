@@ -28,7 +28,7 @@ final class S3FilesystemTest extends TestCase
 
     public function testPutSignsRequestAndSendsHeaders(): void
     {
-        $client = new FakeHttpClient(static fn(): ResponseInterface => new Response(200));
+        $client = new FakeHttpClient(static fn (): ResponseInterface => new Response(200));
         $filesystem = $this->filesystem($client);
 
         $filesystem->put('folder/hello world.txt', 'hi', [
@@ -57,7 +57,7 @@ final class S3FilesystemTest extends TestCase
 
     public function testDefaultAclAndPutFile(): void
     {
-        $client = new FakeHttpClient(static fn(): ResponseInterface => new Response(200));
+        $client = new FakeHttpClient(static fn (): ResponseInterface => new Response(200));
         $filesystem = $this->filesystem($client, ['defaultAcl' => 'public-read']);
 
         $source = sys_get_temp_dir() . '/renesans-s3-source-' . bin2hex(random_bytes(6)) . '.txt';
@@ -81,7 +81,7 @@ final class S3FilesystemTest extends TestCase
 
     public function testVirtualHostAndPrefix(): void
     {
-        $client = new FakeHttpClient(static fn(): ResponseInterface => new Response(200));
+        $client = new FakeHttpClient(static fn (): ResponseInterface => new Response(200));
         $filesystem = $this->filesystem($client, [
             'endpoint' => 'https://s3.example.com',
             'bucket' => 'mybucket',
@@ -133,7 +133,7 @@ final class S3FilesystemTest extends TestCase
 
     public function testErrorXmlMapsToS3Exception(): void
     {
-        $client = new FakeHttpClient(static fn(): ResponseInterface => new Response(
+        $client = new FakeHttpClient(static fn (): ResponseInterface => new Response(
             403,
             [],
             '<Error><Code>AccessDenied</Code><Message>Access Denied</Message><RequestId>REQ123</RequestId></Error>',
@@ -158,7 +158,7 @@ final class S3FilesystemTest extends TestCase
     public function testNetworkExceptionMapsToS3Exception(): void
     {
         $client = new FakeHttpClient(static function (): ResponseInterface {
-            throw new class('connection refused') extends RuntimeException implements ClientExceptionInterface {
+            throw new class ('connection refused') extends RuntimeException implements ClientExceptionInterface {
             };
         });
         $filesystem = $this->filesystem($client);
@@ -251,7 +251,7 @@ final class S3FilesystemTest extends TestCase
 
     public function testCopyErrors(): void
     {
-        $notFound = $this->filesystem(new FakeHttpClient(static fn(): ResponseInterface => new Response(404)));
+        $notFound = $this->filesystem(new FakeHttpClient(static fn (): ResponseInterface => new Response(404)));
         try {
             $notFound->copy('missing.txt', 'copy.txt');
             self::fail('Expected FileNotFoundException');
@@ -259,7 +259,7 @@ final class S3FilesystemTest extends TestCase
             self::assertTrue(true);
         }
 
-        $errorXml = $this->filesystem(new FakeHttpClient(static fn(): ResponseInterface => new Response(
+        $errorXml = $this->filesystem(new FakeHttpClient(static fn (): ResponseInterface => new Response(
             200,
             [],
             '<Error><Code>InternalError</Code><Message>copy failed</Message><RequestId>R2</RequestId></Error>',
@@ -350,7 +350,7 @@ final class S3FilesystemTest extends TestCase
 
     public function testListContentsNonRecursiveWithDelimiter(): void
     {
-        $client = new FakeHttpClient(fn(): ResponseInterface => new Response(200, [], $this->listXml([
+        $client = new FakeHttpClient(fn (): ResponseInterface => new Response(200, [], $this->listXml([
             ['key' => 'a.txt', 'size' => 5, 'lastModified' => '2023-11-14T22:13:20.000Z'],
             ['key' => 'docs/', 'size' => 0],
         ], ['docs/'])));
@@ -358,7 +358,7 @@ final class S3FilesystemTest extends TestCase
         $client->requests = [];
 
         $items = iterator_to_array($filesystem->listContents());
-        $paths = array_map(static fn(FileMetadata $m): string => $m->path, $items);
+        $paths = array_map(static fn (FileMetadata $m): string => $m->path, $items);
         self::assertEqualsCanonicalizing(['a.txt', 'docs'], $paths);
 
         foreach ($items as $item) {
@@ -381,14 +381,14 @@ final class S3FilesystemTest extends TestCase
 
     public function testListContentsSubdirectoryWithPrefix(): void
     {
-        $client = new FakeHttpClient(fn(): ResponseInterface => new Response(200, [], $this->listXml([
+        $client = new FakeHttpClient(fn (): ResponseInterface => new Response(200, [], $this->listXml([
             ['key' => 'uploads/docs/x.txt', 'size' => 2],
         ], ['uploads/docs/sub/'])));
         $filesystem = $this->filesystem($client, ['prefix' => 'uploads']);
         $client->requests = [];
 
         $items = iterator_to_array($filesystem->listContents('docs'));
-        $paths = array_map(static fn(FileMetadata $m): string => $m->path, $items);
+        $paths = array_map(static fn (FileMetadata $m): string => $m->path, $items);
         self::assertEqualsCanonicalizing(['docs/x.txt', 'docs/sub'], $paths);
 
         $query = [];
@@ -416,7 +416,7 @@ final class S3FilesystemTest extends TestCase
         $client->requests = [];
 
         $items = iterator_to_array($filesystem->listContents('', true));
-        $paths = array_map(static fn(FileMetadata $m): string => $m->path, $items);
+        $paths = array_map(static fn (FileMetadata $m): string => $m->path, $items);
         self::assertSame(['a.txt', 'sub/b.txt'], $paths);
         self::assertCount(2, $client->requests);
 
@@ -433,7 +433,7 @@ final class S3FilesystemTest extends TestCase
 
     public function testMakeDirectory(): void
     {
-        $client = new FakeHttpClient(static fn(): ResponseInterface => new Response(201));
+        $client = new FakeHttpClient(static fn (): ResponseInterface => new Response(201));
         $filesystem = $this->filesystem($client);
 
         self::assertTrue($filesystem->makeDirectory('docs/nested'));
@@ -450,7 +450,7 @@ final class S3FilesystemTest extends TestCase
 
     public function testUrlsAndPresignedUrls(): void
     {
-        $client = new FakeHttpClient(static fn(): ResponseInterface => new Response(200));
+        $client = new FakeHttpClient(static fn (): ResponseInterface => new Response(200));
         $public = $this->filesystem($client, [
             'endpoint' => 'https://s3.example.com',
             'publicBaseUrl' => 'https://cdn.example.com/files',
@@ -483,7 +483,7 @@ final class S3FilesystemTest extends TestCase
 
     public function testTemporaryUrlValidatesExpiry(): void
     {
-        $filesystem = $this->filesystem(new FakeHttpClient(static fn(): ResponseInterface => new Response(200)));
+        $filesystem = $this->filesystem(new FakeHttpClient(static fn (): ResponseInterface => new Response(200)));
 
         foreach ([self::NOW, self::NOW - 10, self::NOW + 604801] as $expires) {
             try {
@@ -497,7 +497,7 @@ final class S3FilesystemTest extends TestCase
 
     public function testPresignedUrlVirtualHostAndSessionToken(): void
     {
-        $client = new FakeHttpClient(static fn(): ResponseInterface => new Response(200));
+        $client = new FakeHttpClient(static fn (): ResponseInterface => new Response(200));
         $filesystem = $this->filesystem($client, [
             'endpoint' => 'https://s3.example.com',
             'bucket' => 'mybucket',
@@ -524,8 +524,34 @@ final class S3FilesystemTest extends TestCase
         $default = new S3Options(bucket: 'bucket', accessKey: 'key', secretKey: 'secret', region: 'eu-west-1');
         self::assertSame('https://s3.eu-west-1.amazonaws.com', $default->resolvedEndpoint());
 
-        $httpExplicit = new S3Options(bucket: 'bucket', accessKey: 'key', secretKey: 'secret', endpoint: 'http://localhost:9000');
+        $httpExplicit = new S3Options(
+            bucket: 'bucket',
+            accessKey: 'key',
+            secretKey: 'secret',
+            endpoint: 'http://localhost:9000',
+            allowInsecureHttp: true,
+        );
         self::assertSame('http://localhost:9000', $httpExplicit->resolvedEndpoint());
+
+        try {
+            new S3Options(bucket: 'bucket', accessKey: 'key', secretKey: 'secret', endpoint: 'http://minio:9000');
+            self::fail('Expected InvalidConfigurationException for plaintext S3 endpoint');
+        } catch (InvalidConfigurationException) {
+            self::assertTrue(true);
+        }
+
+        try {
+            new S3Options(
+                bucket: 'bucket',
+                accessKey: 'key',
+                secretKey: 'secret',
+                endpoint: 'https://user:pass@s3.example.com',
+                allowInsecureHttp: true,
+            );
+            self::fail('Expected InvalidConfigurationException for credentials in URL');
+        } catch (InvalidConfigurationException) {
+            self::assertTrue(true);
+        }
 
         try {
             new S3Options(bucket: '', accessKey: 'key', secretKey: 'secret');
@@ -542,26 +568,26 @@ final class S3FilesystemTest extends TestCase
         }
 
         try {
-            $this->filesystem(new FakeHttpClient(static fn(): ResponseInterface => new Response(200)), ['endpoint' => 'ftp://example.com']);
+            $this->filesystem(new FakeHttpClient(static fn (): ResponseInterface => new Response(200)), ['endpoint' => 'ftp://example.com']);
             self::fail('Expected InvalidConfigurationException');
         } catch (InvalidConfigurationException) {
             self::assertTrue(true);
         }
 
         $this->expectException(InvalidConfigurationException::class);
-        $this->filesystem(new FakeHttpClient(static fn(): ResponseInterface => new Response(200)), ['endpoint' => 'http://']);
+        $this->filesystem(new FakeHttpClient(static fn (): ResponseInterface => new Response(200)), ['endpoint' => 'http://']);
     }
 
     public function testPathTraversalIsRejected(): void
     {
-        $filesystem = $this->filesystem(new FakeHttpClient(static fn(): ResponseInterface => new Response(200)));
+        $filesystem = $this->filesystem(new FakeHttpClient(static fn (): ResponseInterface => new Response(200)));
         $this->expectException(InvalidPathException::class);
         $filesystem->put('../escape.txt', 'x');
     }
 
     public function testListFastPathDecodesEntitiesAndFallsBackForComplexXml(): void
     {
-        $simple = new FakeHttpClient(static fn(): ResponseInterface => new Response(200, [], '<?xml version="1.0" encoding="UTF-8"?>'
+        $simple = new FakeHttpClient(static fn (): ResponseInterface => new Response(200, [], '<?xml version="1.0" encoding="UTF-8"?>'
             . '<ListBucketResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/">'
             . '<Contents><Key>docs/a &amp; b &lt;c&gt;.txt</Key><LastModified>2023-11-14T22:13:20.000Z</LastModified><Size>3</Size></Contents>'
             . '<CommonPrefixes><Prefix>docs/sub&amp;dir/</Prefix></CommonPrefixes>'
@@ -574,7 +600,7 @@ final class S3FilesystemTest extends TestCase
         self::assertSame('docs/sub&dir', $items[1]->path);
         self::assertTrue($items[1]->isDirectory);
 
-        $complex = new FakeHttpClient(static fn(): ResponseInterface => new Response(200, [], '<?xml version="1.0" encoding="UTF-8"?>'
+        $complex = new FakeHttpClient(static fn (): ResponseInterface => new Response(200, [], '<?xml version="1.0" encoding="UTF-8"?>'
             . '<s3:ListBucketResult xmlns:s3="http://s3.amazonaws.com/doc/2006-03-01/">'
             . '<s3:Contents><s3:Key><![CDATA[docs/cdata.txt]]></s3:Key><s3:Size>2</s3:Size></s3:Contents>'
             . '<s3:IsTruncated>false</s3:IsTruncated></s3:ListBucketResult>'));
@@ -586,7 +612,7 @@ final class S3FilesystemTest extends TestCase
 
     public function testErrorXmlFastPathAndMalformedXmlFallback(): void
     {
-        $client = new FakeHttpClient(static fn(): ResponseInterface => new Response(
+        $client = new FakeHttpClient(static fn (): ResponseInterface => new Response(
             403,
             [],
             '<Error><Code>AccessDenied</Code><Message>Denied &amp; blocked</Message><RequestId>REQ-1</RequestId></Error>',
@@ -600,7 +626,7 @@ final class S3FilesystemTest extends TestCase
             self::assertSame('REQ-1', $exception->requestId());
         }
 
-        $malformed = new FakeHttpClient(static fn(): ResponseInterface => new Response(500, [], '<Error><Code>Broken'));
+        $malformed = new FakeHttpClient(static fn (): ResponseInterface => new Response(500, [], '<Error><Code>Broken'));
         $this->expectException(S3Exception::class);
         $this->filesystem($malformed)->get('secret.txt');
     }
@@ -641,11 +667,12 @@ final class S3FilesystemTest extends TestCase
             pathStyle: $overrides['pathStyle'] ?? true,
             prefix: $overrides['prefix'] ?? '',
             publicBaseUrl: $overrides['publicBaseUrl'] ?? null,
-            useSsl: true,
+            useSsl: $overrides['useSsl'] ?? true,
             defaultAcl: $overrides['defaultAcl'] ?? '',
+            allowInsecureHttp: $overrides['allowInsecureHttp'] ?? true,
         );
 
-        return new S3Filesystem($options, $client, static fn(): int => self::NOW);
+        return new S3Filesystem($options, $client, static fn (): int => self::NOW);
     }
 
     /**

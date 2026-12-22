@@ -19,6 +19,7 @@ use Renesans\MongoDb\MongoClientOptions;
 use Renesans\MongoDb\Tests\Support\FakeMongoServer;
 use Renesans\MongoDb\Tests\Support\TlsCertificate;
 use Time\Duration;
+
 use function Renesans\Coroutine\async;
 
 final class MongoTlsAndScramTest extends TestCase
@@ -93,7 +94,7 @@ final class MongoTlsAndScramTest extends TestCase
             requestTimeout: 2.0,
         ));
 
-        $result = $this->runCoroutine(static fn(): array => $client->command('admin', ['ping' => 1]));
+        $result = $this->runCoroutine(static fn (): array => $client->command('admin', ['ping' => 1]));
 
         self::assertSame(1.0, $result['ok'] ?? null);
         self::assertTrue($client->isConnected());
@@ -118,7 +119,7 @@ final class MongoTlsAndScramTest extends TestCase
         ));
 
         try {
-            $this->runCoroutine(static fn(): array => $client->command('admin', ['ping' => 1]));
+            $this->runCoroutine(static fn (): array => $client->command('admin', ['ping' => 1]));
             self::fail('Expected ConnectionException for invalid SCRAM proof');
         } catch (ConnectionException $error) {
             self::assertStringContainsString('authentication failed', \strtolower($error->getMessage()));
@@ -151,7 +152,7 @@ final class MongoTlsAndScramTest extends TestCase
             requestTimeout: 2.0,
         ));
 
-        $result = $this->runCoroutine(static fn(): array => $client->command('admin', ['ping' => 1]));
+        $result = $this->runCoroutine(static fn (): array => $client->command('admin', ['ping' => 1]));
 
         self::assertSame(1.0, $result['ok'] ?? null);
         self::assertContains('SASLSTART', $this->loggedCommands($log));
@@ -174,7 +175,7 @@ final class MongoTlsAndScramTest extends TestCase
         ));
 
         try {
-            $this->runCoroutine(static fn(): array => $client->command('admin', ['ping' => 1]));
+            $this->runCoroutine(static fn (): array => $client->command('admin', ['ping' => 1]));
             self::fail('Expected TlsException for untrusted certificate');
         } catch (TlsException $error) {
             self::assertInstanceOf(ConnectionException::class, $error);
@@ -200,7 +201,7 @@ final class MongoTlsAndScramTest extends TestCase
         ));
 
         try {
-            $this->runCoroutine(static fn(): array => $client->command('admin', ['ping' => 1]));
+            $this->runCoroutine(static fn (): array => $client->command('admin', ['ping' => 1]));
             self::fail('Expected TlsException for hostname mismatch');
         } catch (TlsException $error) {
             self::assertStringContainsString('TLS', $error->getMessage());
@@ -224,7 +225,7 @@ final class MongoTlsAndScramTest extends TestCase
             requestTimeout: 2.0,
         ));
 
-        $result = $this->runCoroutine(static fn(): array => $client->command('admin', ['ping' => 1]));
+        $result = $this->runCoroutine(static fn (): array => $client->command('admin', ['ping' => 1]));
 
         self::assertSame(1.0, $result['ok'] ?? null);
     }
@@ -247,7 +248,7 @@ final class MongoTlsAndScramTest extends TestCase
         ));
 
         try {
-            $this->runCoroutine(static fn(): array => $client->command('admin', ['ping' => 1]));
+            $this->runCoroutine(static fn (): array => $client->command('admin', ['ping' => 1]));
             self::fail('Expected TlsException for hostname mismatch');
         } catch (TlsException $error) {
             self::assertStringContainsString('TLS', $error->getMessage());
@@ -271,7 +272,7 @@ final class MongoTlsAndScramTest extends TestCase
             requestTimeout: 2.0,
         ));
 
-        $result = $this->runCoroutine(static fn(): array => $client->command('admin', ['ping' => 1]));
+        $result = $this->runCoroutine(static fn (): array => $client->command('admin', ['ping' => 1]));
 
         self::assertSame(1.0, $result['ok'] ?? null);
     }
@@ -327,7 +328,7 @@ final class MongoTlsAndScramTest extends TestCase
             return [];
         }
 
-        return \array_values(\array_filter(\explode("\n", $content), static fn(string $line): bool => $line !== ''));
+        return \array_values(\array_filter(\explode("\n", $content), static fn (string $line): bool => $line !== ''));
     }
 
     private function runCoroutine(callable $callback, float $timeout = 5.0): mixed

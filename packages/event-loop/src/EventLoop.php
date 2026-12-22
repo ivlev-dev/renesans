@@ -423,25 +423,102 @@ final class EventLoop
         }
 
         $didWork = false;
-        $processed = 0;
+        $microtasksRemaining = false;
         $microtasks = $this->microtasks;
 
-        while ($processed < self::TICK_BATCH_LIMIT && $microtasks->size > 0) {
-            $head = $microtasks->head;
-            $callback = $microtasks->items[$head];
-            $arguments = null;
+        if ($microtasks->size > 0) {
+            [$didWork, $microtasksRemaining, $stopped] = $this->drainQueue($microtasks, self::TICK_BATCH_LIMIT);
 
-            if ($microtasks->arguments !== []) {
-                $arguments = $microtasks->arguments[$head] ?? null;
+            if ($stopped) {
+                return $didWork;
+            }
+        }
 
-                if ($arguments !== null) {
-                    unset($microtasks->arguments[$head]);
+        $hasTimers = !$this->timers->isEmpty();
+
+        if ($hasTimers) {
+            [$timerWork, $stopped] = $this->runDueTimers();
+            $didWork = $didWork || $timerWork;
+
+            if ($stopped) {
+                return $didWork;
+            }
+        }
+
+        $now = $hasTimers ? \hrtime(true) : 0;
+        $nextTimer = $hasTimers ? $this->timers->nextExpiration() : null;
+        $readyImmediate = $microtasksRemaining
+            || $this->deferred->size > 0
+            || ($nextTimer !== null && $nextTimer <= $now);
+        $hasWatchers = $this->streamStates !== [] || $this->signalStatesById !== [];
+        $shouldWait = $hasWatchers || $nextTimer !== null || $readyImmediate;
+
+        if ($shouldWait) {
+            $waitNs = $this->resolveWaitNanoseconds($readyImmediate, $hasWatchers, $nextTimer, $now, $timeoutNs);
+
+            if ($hasWatchers || $this->hasPositiveWait($waitNs)) {
+                [$watchWork, $stopped] = $this->pollWatchers($waitNs);
+                $didWork = $didWork || $watchWork;
+
+                if ($stopped) {
+                    return $didWork;
                 }
             }
 
-            $microtasks->items[$head] = null;
-            $microtasks->head = $head + 1;
-            $microtasks->size--;
+            if (!$this->timers->isEmpty()) {
+                [$timerWork, $stopped] = $this->runDueTimers();
+                $didWork = $didWork || $timerWork;
+
+                if ($stopped) {
+                    return $didWork;
+                }
+            }
+
+            if ($this->signalStatesById !== []) {
+                [$signalWork, $stopped] = $this->dispatchSignals();
+                $didWork = $didWork || $signalWork;
+
+                if ($stopped) {
+                    return $didWork;
+                }
+            }
+        }
+
+        $deferred = $this->deferred;
+        $deferredLimit = \min($deferred->size, self::TICK_BATCH_LIMIT);
+
+        if ($deferredLimit > 0) {
+            [$deferredWork] = $this->drainQueue($deferred, $deferredLimit);
+            $didWork = $didWork || $deferredWork;
+        }
+
+        return $didWork;
+    }
+
+    /**
+     * @return array{0: bool, 1: bool, 2: bool} [didWork, hasPendingWithinBatch, stopped]
+     */
+    private function drainQueue(CallbackQueue $queue, int $limit): array
+    {
+        $didWork = false;
+        $processed = 0;
+
+        while ($processed < $limit && $queue->size > 0) {
+            $head = $queue->head;
+            $callback = $queue->items[$head];
+            $arguments = null;
+
+            if ($queue->arguments !== []) {
+                $arguments = $queue->arguments[$head] ?? null;
+
+                if ($arguments !== null) {
+                    unset($queue->arguments[$head]);
+                }
+            }
+
+            $queue->items[$head] = null;
+            $queue->head = $head + 1;
+            $queue->size--;
 
             if ($callback === null) {
                 continue;
@@ -461,213 +538,159 @@ final class EventLoop
             $processed++;
 
             if ($this->stopRequested) {
-                $microtasks->afterDrain();
-                return $didWork;
+                $queue->afterDrain();
+
+                return [$didWork, true, true];
             }
         }
 
         if ($processed > 0) {
-            $microtasks->afterDrain();
+            $queue->afterDrain();
         }
 
-        $microtasksRemaining = $processed === self::TICK_BATCH_LIMIT && $microtasks->size > 0;
-        $hasTimers = !$this->timers->isEmpty();
+        return [$didWork, $processed === $limit && $queue->size > 0, false];
+    }
 
-        if ($hasTimers) {
-            $now = \hrtime(true);
-            [$timerCallbacks, $timerArgs] = $this->timers->drainDueBatches($now);
-            $timerCount = \count($timerCallbacks);
+    /**
+     * @return array{0: bool, 1: bool} [didWork, stopped]
+     */
+    private function runDueTimers(): array
+    {
+        $now = \hrtime(true);
+        [$timerCallbacks, $timerArgs] = $this->timers->drainDueBatches($now);
+        $didWork = false;
+        $timerCount = \count($timerCallbacks);
 
-            for ($i = 0; $i < $timerCount; $i++) {
-                $this->invokeTimerArgs($timerCallbacks[$i], $timerArgs[$i]);
-                $didWork = true;
-
-                if ($this->stopRequested) {
-                    return $didWork;
-                }
-            }
-        }
-
-        if ($this->stopRequested) {
-            return $didWork;
-        }
-
-        $now = $hasTimers ? \hrtime(true) : 0;
-        $nextTimer = $hasTimers ? $this->timers->nextExpiration() : null;
-        $readyImmediate = $microtasksRemaining
-            || $this->deferred->size > 0
-            || ($nextTimer !== null && $nextTimer <= $now);
-        $hasWatchers = $this->streamStates !== [] || $this->signalStatesById !== [];
-        $shouldWait = $hasWatchers || $nextTimer !== null || $readyImmediate;
-
-        if ($shouldWait) {
-            if ($readyImmediate) {
-                $waitNs = 0;
-            } elseif ($nextTimer !== null) {
-                $waitNs = \max(0, $nextTimer - $now);
-            } elseif ($hasWatchers) {
-                $waitNs = null;
-            } else {
-                $waitNs = 0;
-            }
-
-            if ($timeoutNs !== null && ($waitNs === null || $timeoutNs < $waitNs)) {
-                $waitNs = \max(0, $timeoutNs);
-            }
-
-            if ($hasWatchers || $this->hasPositiveWait($waitNs)) {
-                try {
-                    $events = $this->context->wait(
-                        $waitNs === null ? null : DurationUtil::fromNanoseconds((int) $waitNs),
-                        self::MAX_EVENTS,
-                    );
-                } catch (FailedPollWaitException) {
-                    $events = [];
-                }
-
-                foreach ($events as $pollWatcher) {
-                    if ($this->stopRequested) {
-                        return $didWork;
-                    }
-
-                    if ($pollWatcher === $this->signalPollWatcher) {
-                        if ($this->dispatchSignals()) {
-                            $didWork = true;
-                        }
-
-                        continue;
-                    }
-
-                    $state = $pollWatcher->getData();
-
-                    if (!$state instanceof StreamState || !$state->active) {
-                        continue;
-                    }
-
-                    $stream = $state->stream;
-
-                    if (!\is_resource($stream)) {
-                        $this->cancelStreamState($state);
-                        continue;
-                    }
-
-                    $errorTriggered = $pollWatcher->hasTriggered(Event::Error);
-                    $hangUpTriggered = $pollWatcher->hasTriggered(Event::HangUp);
-                    $readTriggered = $pollWatcher->hasTriggered(Event::Read) || $errorTriggered || $hangUpTriggered;
-                    $writeTriggered = $pollWatcher->hasTriggered(Event::Write);
-                    $publicWatcher = $state->publicWatcher;
-                    $didWork = true;
-
-                    if ($readTriggered && $state->onReadable !== null && $publicWatcher !== null) {
-                        try {
-                            ($state->onReadable)($stream, $publicWatcher);
-                        } catch (\Throwable $error) {
-                            $this->handleError($error);
-                        }
-                    }
-
-                    if ($this->isStreamActive($state) && !$this->shouldStop() && $writeTriggered && $state->onWritable !== null && $publicWatcher !== null) {
-                        try {
-                            ($state->onWritable)($stream, $publicWatcher);
-                        } catch (\Throwable $error) {
-                            $this->handleError($error);
-                        }
-                    }
-
-                    if (!$this->isStreamActive($state)) {
-                        continue;
-                    }
-
-                    if (($state->oneShot && ($readTriggered || $writeTriggered)) || $errorTriggered || $hangUpTriggered || !$this->isResourceOpen($stream)) {
-                        $this->cancelStreamState($state);
-                    }
-                }
-
-                if ($this->signalStatesById !== [] && $this->dispatchSignals()) {
-                    $didWork = true;
-                }
-            }
-
-            if ($this->stopRequested) {
-                return $didWork;
-            }
-
-            if (!$this->timers->isEmpty()) {
-                $now = \hrtime(true);
-                [$timerCallbacks, $timerArgs] = $this->timers->drainDueBatches($now);
-                $timerCount = \count($timerCallbacks);
-
-                for ($i = 0; $i < $timerCount; $i++) {
-                    $this->invokeTimerArgs($timerCallbacks[$i], $timerArgs[$i]);
-                    $didWork = true;
-
-                    if ($this->stopRequested) {
-                        return $didWork;
-                    }
-                }
-            }
-
-            if ($this->signalStatesById !== [] && $this->dispatchSignals()) {
-                $didWork = true;
-            }
-
-            if ($this->shouldStop()) {
-                return $didWork;
-            }
-        }
-
-        $batch = $this->deferred->size;
-
-        if ($batch > self::TICK_BATCH_LIMIT) {
-            $batch = self::TICK_BATCH_LIMIT;
-        }
-
-        $deferred = $this->deferred;
-
-        for ($i = 0; $i < $batch; $i++) {
-            $head = $deferred->head;
-            $callback = $deferred->items[$head];
-            $arguments = null;
-
-            if ($deferred->arguments !== []) {
-                $arguments = $deferred->arguments[$head] ?? null;
-
-                if ($arguments !== null) {
-                    unset($deferred->arguments[$head]);
-                }
-            }
-
-            $deferred->items[$head] = null;
-            $deferred->head = $head + 1;
-            $deferred->size--;
-
-            if ($callback === null) {
-                continue;
-            }
-
-            try {
-                if ($arguments === null) {
-                    $callback();
-                } else {
-                    $callback(...$arguments);
-                }
-            } catch (\Throwable $error) {
-                $this->handleError($error);
-            }
-
+        for ($i = 0; $i < $timerCount; $i++) {
+            $this->invokeTimerArgs($timerCallbacks[$i], $timerArgs[$i]);
             $didWork = true;
 
             if ($this->stopRequested) {
-                $deferred->afterDrain();
-                return $didWork;
+                return [$didWork, true];
             }
         }
 
-        if ($batch > 0) {
-            $deferred->afterDrain();
+        return [$didWork, false];
+    }
+
+    private function resolveWaitNanoseconds(
+        bool $readyImmediate,
+        bool $hasWatchers,
+        ?int $nextTimer,
+        int $now,
+        ?int $timeoutNs,
+    ): ?int {
+        if ($readyImmediate) {
+            $waitNs = 0;
+        } elseif ($nextTimer !== null) {
+            $waitNs = \max(0, $nextTimer - $now);
+        } elseif ($hasWatchers) {
+            $waitNs = null;
+        } else {
+            $waitNs = 0;
         }
 
-        return $didWork;
+        if ($timeoutNs !== null && ($waitNs === null || $timeoutNs < $waitNs)) {
+            $waitNs = \max(0, $timeoutNs);
+        }
+
+        return $waitNs;
+    }
+
+    /**
+     * @return array{0: bool, 1: bool} [didWork, stopped]
+     */
+    private function pollWatchers(?int $waitNs): array
+    {
+        $didWork = false;
+
+        try {
+            $events = $this->context->wait(
+                $waitNs === null ? null : DurationUtil::fromNanoseconds($waitNs),
+                self::MAX_EVENTS,
+            );
+        } catch (FailedPollWaitException) {
+            $events = [];
+        }
+
+        foreach ($events as $pollWatcher) {
+            if ($this->stopRequested) {
+                return [$didWork, true];
+            }
+
+            if ($pollWatcher === $this->signalPollWatcher) {
+                [$signalWork] = $this->dispatchSignals();
+
+                if ($signalWork) {
+                    $didWork = true;
+                }
+
+                continue;
+            }
+
+            if ($this->handleStreamEvent($pollWatcher)) {
+                $didWork = true;
+            }
+        }
+
+        if ($this->signalStatesById !== []) {
+            [$signalWork] = $this->dispatchSignals();
+
+            if ($signalWork) {
+                $didWork = true;
+            }
+        }
+
+        return [$didWork, $this->stopRequested];
+    }
+
+    private function handleStreamEvent(Watcher $pollWatcher): bool
+    {
+        $state = $pollWatcher->getData();
+
+        if (!$state instanceof StreamState || !$state->active) {
+            return false;
+        }
+
+        $stream = $state->stream;
+
+        if (!\is_resource($stream)) {
+            $this->cancelStreamState($state);
+
+            return false;
+        }
+
+        $errorTriggered = $pollWatcher->hasTriggered(Event::Error);
+        $hangUpTriggered = $pollWatcher->hasTriggered(Event::HangUp);
+        $readTriggered = $pollWatcher->hasTriggered(Event::Read) || $errorTriggered || $hangUpTriggered;
+        $writeTriggered = $pollWatcher->hasTriggered(Event::Write);
+        $publicWatcher = $state->publicWatcher;
+
+        if ($readTriggered && $state->onReadable !== null && $publicWatcher !== null) {
+            try {
+                ($state->onReadable)($stream, $publicWatcher);
+            } catch (\Throwable $error) {
+                $this->handleError($error);
+            }
+        }
+
+        if ($this->isStreamActive($state) && !$this->shouldStop() && $writeTriggered && $state->onWritable !== null && $publicWatcher !== null) {
+            try {
+                ($state->onWritable)($stream, $publicWatcher);
+            } catch (\Throwable $error) {
+                $this->handleError($error);
+            }
+        }
+
+        if (!$this->isStreamActive($state)) {
+            return true;
+        }
+
+        if (($state->oneShot && ($readTriggered || $writeTriggered)) || $errorTriggered || $hangUpTriggered || !$this->isResourceOpen($stream)) {
+            $this->cancelStreamState($state);
+        }
+
+        return true;
     }
 
     /**
@@ -791,7 +814,10 @@ final class EventLoop
         return $events;
     }
 
-    private function dispatchSignals(): bool
+    /**
+     * @return array{0: bool, 1: bool} [didWork, stopped]
+     */
+    private function dispatchSignals(): array
     {
         $didWork = false;
 
@@ -806,7 +832,7 @@ final class EventLoop
 
             for ($i = 0; $i < $length; $i++) {
                 if ($this->stopRequested) {
-                    return $didWork;
+                    return [$didWork, true];
                 }
 
                 $signal = \ord($chunk[$i]);
@@ -827,13 +853,13 @@ final class EventLoop
                     $didWork = true;
 
                     if ($this->stopRequested) {
-                        return $didWork;
+                        return [$didWork, true];
                     }
                 }
             }
         }
 
-        return $didWork;
+        return [$didWork, false];
     }
 
     private function handleError(\Throwable $error): void

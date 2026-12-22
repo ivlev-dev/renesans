@@ -728,11 +728,19 @@ final class Http3Connection
 
     public function handleStreamReset(int $streamId, int $errorCode, int $reliableSize = 0): void
     {
+        if (!$this->quic->isConnected()) {
+            return;
+        }
+
         $this->propagateStreamReset($streamId, $errorCode, $reliableSize);
     }
 
     public function handleStopSending(int $streamId, int $errorCode = 0): void
     {
+        if (!$this->quic->isConnected()) {
+            return;
+        }
+
         $this->stoppedStreams[$streamId] = $errorCode;
         $this->propagateStreamReset($streamId, $errorCode, 0);
     }
@@ -743,6 +751,10 @@ final class Http3Connection
      */
     public function pollStreamCancellations(): void
     {
+        if (!$this->quic->isConnected()) {
+            return;
+        }
+
         $streamIds = [
             ...\array_keys($this->requests),
             ...\array_keys($this->responses),
@@ -1021,6 +1033,10 @@ final class Http3Connection
 
     private function handleStreamData(int $streamId, string $data, bool $fin): void
     {
+        if (!$this->quic->isConnected()) {
+            return;
+        }
+
         $kind = $this->streamKinds[$streamId] ?? self::KIND_PENDING;
 
         switch ($kind) {
@@ -1194,10 +1210,29 @@ final class Http3Connection
             throw new Http3Exception('Unexpected server-initiated bidirectional stream');
         }
 
+        if (!$this->ready) {
+            return;
+        }
+
         $this->streamKinds[$streamId] = self::KIND_REQUEST;
         $this->streamParsers[$streamId] = new Http3FrameParser();
         unset($this->streamBuffers[$streamId], $this->streamFins[$streamId]);
         $this->processRequestStreamData($streamId, $buffer, $fin);
+    }
+
+    private function flushPendingRemoteStreams(): void
+    {
+        foreach (\array_keys($this->streamKinds) as $streamId) {
+            if ($this->streamKinds[$streamId] !== self::KIND_PENDING) {
+                continue;
+            }
+
+            if (($this->streamBuffers[$streamId] ?? '') === '' && !($this->streamFins[$streamId] ?? false)) {
+                continue;
+            }
+
+            $this->classifyRemoteStream($streamId);
+        }
     }
 
     private function openAndRouteWebTransportStream(
@@ -1278,6 +1313,7 @@ final class Http3Connection
                 }
 
                 $this->readyCallbacks = [];
+                $this->flushPendingRemoteStreams();
             }
 
             if ($frame->type === Http3FrameType::GOAWAY) {
@@ -1334,6 +1370,10 @@ final class Http3Connection
 
     private function processRequestStreamData(int $streamId, string $data, bool $fin): void
     {
+        if (!$this->ready || !$this->quic->isConnected()) {
+            return;
+        }
+
         $parser = $this->streamParsers[$streamId] ?? new Http3FrameParser();
         $this->streamParsers[$streamId] = $parser;
 
@@ -1395,6 +1435,10 @@ final class Http3Connection
     private function handleHeadersFrame(int $streamId, array $headers): void
     {
         if ($this->isServer) {
+            if (!$this->ready || !$this->quic->isConnected()) {
+                return;
+            }
+
             if (isset($this->requests[$streamId])) {
                 return;
             }
@@ -1560,6 +1604,10 @@ final class Http3Connection
 
     private function handleDatagram(string $payload): void
     {
+        if (!$this->quic->isConnected() || !$this->ready) {
+            return;
+        }
+
         $length = \strlen($payload);
 
         if ($length === 0) {

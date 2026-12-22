@@ -15,21 +15,26 @@ use Renesans\Quic\Crypto\PacketKeys;
 use Renesans\Quic\Frame\AckFrame;
 use Renesans\Quic\Frame\ConnectionCloseFrame;
 use Renesans\Quic\Frame\CryptoFrame;
+use Renesans\Quic\Frame\DataBlockedFrame;
 use Renesans\Quic\Frame\DatagramFrame;
 use Renesans\Quic\Frame\Frame;
 use Renesans\Quic\Frame\HandshakeDoneFrame;
 use Renesans\Quic\Frame\MaxDataFrame;
 use Renesans\Quic\Frame\MaxStreamDataFrame;
 use Renesans\Quic\Frame\MaxStreamsFrame;
-use Renesans\Quic\Frame\PaddingFrame;
 use Renesans\Quic\Frame\NewConnectionIdFrame;
+use Renesans\Quic\Frame\NewTokenFrame;
+use Renesans\Quic\Frame\PaddingFrame;
 use Renesans\Quic\Frame\PathChallengeFrame;
 use Renesans\Quic\Frame\PathResponseFrame;
-use Renesans\Quic\Frame\RetireConnectionIdFrame;
+use Renesans\Quic\Frame\PingFrame;
 use Renesans\Quic\Frame\ResetStreamAtFrame;
 use Renesans\Quic\Frame\ResetStreamFrame;
+use Renesans\Quic\Frame\RetireConnectionIdFrame;
 use Renesans\Quic\Frame\StopSendingFrame;
+use Renesans\Quic\Frame\StreamDataBlockedFrame;
 use Renesans\Quic\Frame\StreamFrame;
+use Renesans\Quic\Frame\StreamsBlockedFrame;
 use Renesans\Quic\Observability\QuicMetrics;
 use Renesans\Quic\Packet\RetryPacket;
 use Renesans\Quic\Packet\LongPacketType;
@@ -67,6 +72,9 @@ final class QuicConnection
     private const int DEFAULT_RETRY_TOKEN_TTL = 60;
     private const int DEFAULT_STREAM_URGENCY = 3;
     private const int MAX_STREAM_URGENCY = 7;
+    private const int TRANSPORT_ERROR_PROTOCOL_VIOLATION = 0x0A;
+    private const int MAX_PENDING_APPLICATION_FRAMES = 256;
+    private const int MAX_PENDING_APPLICATION_FRAME_BYTES = 1_048_576;
 
     private ?ConnectionId $localConnectionId = null;
 
@@ -154,6 +162,11 @@ final class QuicConnection
     private bool $retryValidated = false;
 
     private bool $addressValidated = false;
+
+    /** @var list<Frame> Frames received before the handshake is authenticated. */
+    private array $pendingApplicationFrames = [];
+
+    private int $pendingApplicationFrameBytes = 0;
 
     private int $bytesReceived = 0;
 
@@ -434,7 +447,8 @@ final class QuicConnection
         $connection->statelessResetSecret = $statelessResetSecret;
         $connection->clientCertificateValidator = $clientCertificateValidator;
         $connection->ticketStore = $ticketStore;
-        $connection->addressValidated = !$requireRetry;
+        // Servers always start unvalidated; the address becomes validated when
+        // a valid Retry token is presented or a Handshake packet is decrypted.
 
         if ($clock !== null) {
             $connection->clock = $clock;
@@ -633,6 +647,16 @@ final class QuicConnection
 
         $frames = FrameCodec::decodeAll($payload);
 
+        foreach ($frames as $frame) {
+            $violation = $this->frameLevelViolation($level, $frame);
+
+            if ($violation !== null) {
+                $this->abortWithError($level, self::TRANSPORT_ERROR_PROTOCOL_VIOLATION, $violation);
+
+                return $this->flush($now);
+            }
+        }
+
         if (($level === self::LEVEL_APPLICATION
                 || ($level === self::LEVEL_EARLY && $this->handshakeComplete))
             && self::framesAreAckEliciting($frames)) {
@@ -644,6 +668,10 @@ final class QuicConnection
         }
 
         foreach ($frames as $frame) {
+            if ($this->closed) {
+                break;
+            }
+
             $this->handleFrame($level, $frame, $now);
         }
 
@@ -662,6 +690,12 @@ final class QuicConnection
      */
     public function onConnected(callable $callback): self
     {
+        if ($this->handshakeComplete) {
+            $callback($this);
+
+            return $this;
+        }
+
         $this->connectedCallbacks[] = $callback;
 
         return $this;
@@ -726,6 +760,11 @@ final class QuicConnection
     public function isConnected(): bool
     {
         return $this->handshakeComplete;
+    }
+
+    public function isAddressValidated(): bool
+    {
+        return $this->addressValidated;
     }
 
     public function isHandshakeConfirmed(): bool
@@ -1370,8 +1409,149 @@ final class QuicConnection
         return $this->flush();
     }
 
+    private function frameLevelViolation(int $level, Frame $frame): ?string
+    {
+        $allowed = match ($level) {
+            self::LEVEL_INITIAL, self::LEVEL_HANDSHAKE => $frame instanceof PaddingFrame
+                || $frame instanceof PingFrame
+                || $frame instanceof AckFrame
+                || $frame instanceof CryptoFrame
+                || ($frame instanceof ConnectionCloseFrame && !$frame->application),
+            self::LEVEL_EARLY => $frame instanceof PaddingFrame
+                || $frame instanceof PingFrame
+                || $frame instanceof ConnectionCloseFrame
+                || $frame instanceof StreamFrame
+                || $frame instanceof DatagramFrame
+                || $frame instanceof ResetStreamFrame
+                || $frame instanceof ResetStreamAtFrame
+                || $frame instanceof StopSendingFrame
+                || $frame instanceof MaxDataFrame
+                || $frame instanceof MaxStreamDataFrame
+                || $frame instanceof MaxStreamsFrame
+                || $frame instanceof DataBlockedFrame
+                || $frame instanceof StreamDataBlockedFrame
+                || $frame instanceof StreamsBlockedFrame,
+            self::LEVEL_APPLICATION => true,
+            default => false,
+        };
+
+        if (!$allowed) {
+            return 'Frame ' . $frame::class . ' is not allowed at encryption level ' . $level;
+        }
+
+        if ($level === self::LEVEL_EARLY && !$this->isEarlyDataAuthenticated()) {
+            return '0-RTT frame received without an authenticated early-data ticket';
+        }
+
+        if ($frame instanceof HandshakeDoneFrame && $this->role !== self::ROLE_CLIENT) {
+            return 'HANDSHAKE_DONE received by server';
+        }
+
+        if ($frame instanceof NewTokenFrame && $this->role === self::ROLE_SERVER) {
+            return 'NEW_TOKEN received by server';
+        }
+
+        return null;
+    }
+
+    private function isEarlyDataAuthenticated(): bool
+    {
+        return $this->role === self::ROLE_SERVER
+            && $this->tlsServer !== null
+            && $this->tlsServer->isEarlyDataAccepted()
+            && $this->tlsServer->earlyKeys() !== null;
+    }
+
+    private function abortWithError(int $level, int $errorCode, string $reason): void
+    {
+        if ($this->closed) {
+            return;
+        }
+
+        $frame = new ConnectionCloseFrame($errorCode, 0, $reason, false);
+
+        try {
+            if ($level === self::LEVEL_INITIAL || $level === self::LEVEL_HANDSHAKE) {
+                $this->queuePacket($level, [$frame]);
+            } elseif ($this->handshakeComplete && $this->applicationSecrets() !== null) {
+                $this->queuePacket(self::LEVEL_APPLICATION, [$frame]);
+            }
+        } catch (QuicException) {
+        }
+
+        $this->closed = true;
+
+        foreach ($this->closeCallbacks as $callback) {
+            $callback($this);
+        }
+    }
+
+    private function requiresApplicationAuthentication(Frame $frame): bool
+    {
+        return $frame instanceof StreamFrame
+            || $frame instanceof DatagramFrame
+            || $frame instanceof ResetStreamFrame
+            || $frame instanceof ResetStreamAtFrame
+            || $frame instanceof StopSendingFrame
+            || $frame instanceof HandshakeDoneFrame;
+    }
+
+    private function bufferApplicationFrame(Frame $frame): void
+    {
+        $bytes = match (true) {
+            $frame instanceof StreamFrame => \strlen($frame->data),
+            $frame instanceof DatagramFrame => \strlen($frame->data),
+            default => 0,
+        };
+
+        if (\count($this->pendingApplicationFrames) >= self::MAX_PENDING_APPLICATION_FRAMES
+            || $this->pendingApplicationFrameBytes + $bytes > self::MAX_PENDING_APPLICATION_FRAME_BYTES) {
+            $this->abortWithError(
+                self::LEVEL_APPLICATION,
+                self::TRANSPORT_ERROR_PROTOCOL_VIOLATION,
+                'Too many application frames before handshake completion',
+            );
+
+            return;
+        }
+
+        $this->pendingApplicationFrames[] = $frame;
+        $this->pendingApplicationFrameBytes += $bytes;
+    }
+
+    private function flushPendingApplicationFrames(): void
+    {
+        if (!$this->handshakeComplete || $this->pendingApplicationFrames === []) {
+            return;
+        }
+
+        $frames = $this->pendingApplicationFrames;
+        $this->pendingApplicationFrames = [];
+        $this->pendingApplicationFrameBytes = 0;
+
+        foreach ($frames as $frame) {
+            if ($this->closed) {
+                return;
+            }
+
+            $this->handleFrame(self::LEVEL_APPLICATION, $frame);
+        }
+    }
+
     private function handleFrame(int $level, Frame $frame, ?float $now = null): void
     {
+        if ($this->closed) {
+            return;
+        }
+
+        if ($level === self::LEVEL_APPLICATION
+            && !$this->handshakeComplete
+            && $this->requiresApplicationAuthentication($frame)) {
+            $this->bufferApplicationFrame($frame);
+
+            return;
+        }
+
         if ($frame instanceof AckFrame) {
             $this->processAck(self::packetNumberSpace($level), $frame, $now);
 
@@ -1614,6 +1794,8 @@ final class QuicConnection
         foreach ($this->connectedCallbacks as $callback) {
             $callback($this);
         }
+
+        $this->flushPendingApplicationFrames();
     }
 
     /**
@@ -1684,7 +1866,7 @@ final class QuicConnection
         }
 
         $control = [];
-        /** @var list<array{item: array{level: int, frames: list<Frame>, sequence: int}, urgency: int, incremental: bool, streamId: ?int}> $data */
+        /** @var list<array{item: array{level: int, frames: list<Frame>, sequence: int}, urgency: int, incremental: bool, streamId: ?int, offset: ?int}> $data */
         $data = [];
 
         foreach ($this->pendingSendFrames as $item) {
@@ -1701,6 +1883,7 @@ final class QuicConnection
                 'urgency' => $priority['urgency'],
                 'incremental' => $priority['incremental'],
                 'streamId' => $priority['streamId'],
+                'offset' => $priority['offset'],
             ];
         }
 
@@ -1722,6 +1905,18 @@ final class QuicConnection
 
             if ($sequence !== 0) {
                 return $sequence;
+            }
+
+            $streamId = ($left['streamId'] ?? \PHP_INT_MAX) <=> ($right['streamId'] ?? \PHP_INT_MAX);
+
+            if ($streamId !== 0) {
+                return $streamId;
+            }
+
+            $offset = ($left['offset'] ?? \PHP_INT_MAX) <=> ($right['offset'] ?? \PHP_INT_MAX);
+
+            if ($offset !== 0) {
+                return $offset;
             }
 
             return $left['item']['level'] <=> $right['item']['level'];
@@ -1796,7 +1991,7 @@ final class QuicConnection
 
     /**
      * @param list<Frame> $frames
-     * @return array{control: bool, urgency: int, incremental: bool, streamId: ?int}
+     * @return array{control: bool, urgency: int, incremental: bool, streamId: ?int, offset: ?int}
      */
     private function pendingFramesPriority(array $frames): array
     {
@@ -1804,6 +1999,7 @@ final class QuicConnection
         $urgency = null;
         $incremental = false;
         $streamId = null;
+        $offset = null;
         $multipleStreams = false;
 
         foreach ($frames as $frame) {
@@ -1818,6 +2014,10 @@ final class QuicConnection
                     || ($priority['urgency'] === $urgency && $incremental && !$priority['incremental'])) {
                     $urgency = $priority['urgency'];
                     $incremental = $priority['incremental'];
+                }
+
+                if ($offset === null || $frame->offset < $offset) {
+                    $offset = $frame->offset;
                 }
 
                 if ($streamId === null) {
@@ -1847,6 +2047,7 @@ final class QuicConnection
                 'urgency' => -1,
                 'incremental' => false,
                 'streamId' => null,
+                'offset' => null,
             ];
         }
 
@@ -1855,6 +2056,7 @@ final class QuicConnection
             'urgency' => $urgency ?? self::DEFAULT_STREAM_URGENCY,
             'incremental' => $incremental,
             'streamId' => $multipleStreams ? null : $streamId,
+            'offset' => $multipleStreams ? null : $offset,
         ];
     }
 
@@ -1912,24 +2114,27 @@ final class QuicConnection
 
         if ($flowPayload !== '') {
             $payload .= $flowPayload;
-            $this->pendingMaxData = null;
-            $this->pendingMaxStreamData = [];
         }
 
         if ($this->role === self::ROLE_CLIENT && $level === self::LEVEL_INITIAL) {
             $payload = $this->padClientInitialPayload($payload);
         }
 
-        $packetNumber = $this->nextPacketNumber[$numberSpace]++;
+        $packetNumber = $this->nextPacketNumber[$numberSpace];
         $keys = $this->localKeys($level);
         $protected = $this->protectPacket($level, $packetNumber, $payload, $keys);
+        $packetSize = \strlen($protected);
 
-        if ($this->role === self::ROLE_SERVER && !$this->addressValidated
-            && $this->bytesSent + \strlen($protected) > 3 * $this->bytesReceived) {
-            throw new QuicException('Server anti-amplification limit exceeded before address validation');
+        if ($this->exceedsAntiAmplificationLimit($packetSize)) {
+            return false;
         }
 
-        $packetSize = \strlen($protected);
+        if ($flowPayload !== '') {
+            $this->pendingMaxData = null;
+            $this->pendingMaxStreamData = [];
+        }
+
+        $this->nextPacketNumber[$numberSpace]++;
         $this->bytesSent += $packetSize;
         $this->packetsSent++;
         $this->outgoingDatagrams[] = $protected;
@@ -1967,16 +2172,16 @@ final class QuicConnection
             return false;
         }
 
-        $packetNumber = $this->nextPacketNumber[self::LEVEL_APPLICATION]++;
+        $packetNumber = $this->nextPacketNumber[self::LEVEL_APPLICATION];
         $keys = $this->localKeys(self::LEVEL_APPLICATION);
         $protected = $this->protectPacket(self::LEVEL_APPLICATION, $packetNumber, $payload, $keys);
         $packetSize = \strlen($protected);
 
-        if ($this->role === self::ROLE_SERVER && !$this->addressValidated
-            && $this->bytesSent + $packetSize > 3 * $this->bytesReceived) {
-            throw new QuicException('Server anti-amplification limit exceeded before address validation');
+        if ($this->exceedsAntiAmplificationLimit($packetSize)) {
+            return false;
         }
 
+        $this->nextPacketNumber[self::LEVEL_APPLICATION]++;
         $this->bytesSent += $packetSize;
         $this->packetsSent++;
         $this->outgoingDatagrams[] = $protected;
@@ -2094,21 +2299,30 @@ final class QuicConnection
             return;
         }
 
-        $packetNumber = $this->nextPacketNumber[self::LEVEL_APPLICATION]++;
+        $packetNumber = $this->nextPacketNumber[self::LEVEL_APPLICATION];
         $keys = $this->localKeys(self::LEVEL_APPLICATION);
         $protected = $this->protectPacket(self::LEVEL_APPLICATION, $packetNumber, $ackPayload, $keys);
         $packetSize = \strlen($protected);
 
-        if ($this->role === self::ROLE_SERVER && !$this->addressValidated
-            && $this->bytesSent + $packetSize > 3 * $this->bytesReceived) {
+        if ($this->exceedsAntiAmplificationLimit($packetSize)) {
             return;
         }
 
+        $this->nextPacketNumber[self::LEVEL_APPLICATION]++;
         $this->bytesSent += $packetSize;
         $this->packetsSent++;
         $this->outgoingDatagrams[] = $protected;
         $this->ackPending = false;
         $this->ackDeadline = null;
+    }
+
+    private function exceedsAntiAmplificationLimit(int $packetSize): bool
+    {
+        if ($this->role !== self::ROLE_SERVER || $this->addressValidated) {
+            return false;
+        }
+
+        return $this->bytesSent + $packetSize > 3 * $this->bytesReceived;
     }
 
     private function protectPacket(int $level, int $packetNumber, string $payload, PacketKeys $keys): string
@@ -2595,6 +2809,11 @@ final class QuicConnection
                 $token,
             );
             $wire = PacketCodec::encode($retry);
+
+            if ($this->exceedsAntiAmplificationLimit(\strlen($wire))) {
+                return false;
+            }
+
             $this->bytesSent += \strlen($wire);
             $this->outgoingDatagrams[] = $wire;
 

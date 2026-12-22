@@ -1,0 +1,310 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Renesans\Quic;
+
+use InvalidArgumentException;
+use Renesans\Quic\Frame\AckEcnCounts;
+use Renesans\Quic\Frame\AckFrame;
+use Renesans\Quic\Frame\ConnectionCloseFrame;
+use Renesans\Quic\Frame\CryptoFrame;
+use Renesans\Quic\Frame\DataBlockedFrame;
+use Renesans\Quic\Frame\Frame;
+use Renesans\Quic\Frame\FrameType;
+use Renesans\Quic\Frame\HandshakeDoneFrame;
+use Renesans\Quic\Frame\MaxDataFrame;
+use Renesans\Quic\Frame\MaxStreamDataFrame;
+use Renesans\Quic\Frame\MaxStreamsFrame;
+use Renesans\Quic\Frame\NewConnectionIdFrame;
+use Renesans\Quic\Frame\NewTokenFrame;
+use Renesans\Quic\Frame\PaddingFrame;
+use Renesans\Quic\Frame\PathChallengeFrame;
+use Renesans\Quic\Frame\PathResponseFrame;
+use Renesans\Quic\Frame\PingFrame;
+use Renesans\Quic\Frame\ResetStreamFrame;
+use Renesans\Quic\Frame\RetireConnectionIdFrame;
+use Renesans\Quic\Frame\StopSendingFrame;
+use Renesans\Quic\Frame\StreamDataBlockedFrame;
+use Renesans\Quic\Frame\StreamFrame;
+use Renesans\Quic\Frame\StreamsBlockedFrame;
+
+/**
+ * QUIC v1 frame codec (RFC 9000 Section 19).
+ */
+final class FrameCodec
+{
+    public static function encode(Frame $frame): string
+    {
+        return match (true) {
+            $frame instanceof PaddingFrame => \str_repeat("\0", $frame->length),
+            $frame instanceof PingFrame => "\x01",
+            $frame instanceof AckFrame => self::encodeAck($frame),
+            $frame instanceof ResetStreamFrame => VarInt::encode(0x04)
+                . VarInt::encode($frame->streamId)
+                . VarInt::encode($frame->errorCode)
+                . VarInt::encode($frame->finalSize),
+            $frame instanceof StopSendingFrame => VarInt::encode(0x05)
+                . VarInt::encode($frame->streamId)
+                . VarInt::encode($frame->errorCode),
+            $frame instanceof CryptoFrame => VarInt::encode(0x06)
+                . VarInt::encode($frame->offset)
+                . VarInt::encode(\strlen($frame->data))
+                . $frame->data,
+            $frame instanceof NewTokenFrame => VarInt::encode(0x07)
+                . VarInt::encode(\strlen($frame->token))
+                . $frame->token,
+            $frame instanceof StreamFrame => self::encodeStream($frame),
+            $frame instanceof MaxDataFrame => VarInt::encode(0x10) . VarInt::encode($frame->maxData),
+            $frame instanceof MaxStreamDataFrame => VarInt::encode(0x11)
+                . VarInt::encode($frame->streamId)
+                . VarInt::encode($frame->maxStreamData),
+            $frame instanceof MaxStreamsFrame => VarInt::encode($frame->bidirectional ? 0x12 : 0x13)
+                . VarInt::encode($frame->maxStreams),
+            $frame instanceof DataBlockedFrame => VarInt::encode(0x14) . VarInt::encode($frame->limit),
+            $frame instanceof StreamDataBlockedFrame => VarInt::encode(0x15)
+                . VarInt::encode($frame->streamId)
+                . VarInt::encode($frame->limit),
+            $frame instanceof StreamsBlockedFrame => VarInt::encode($frame->bidirectional ? 0x16 : 0x17)
+                . VarInt::encode($frame->limit),
+            $frame instanceof NewConnectionIdFrame => VarInt::encode(0x18)
+                . VarInt::encode($frame->sequenceNumber)
+                . VarInt::encode($frame->retirePriorTo)
+                . \pack('C', $frame->connectionId->length())
+                . $frame->connectionId->bytes
+                . $frame->statelessResetToken,
+            $frame instanceof RetireConnectionIdFrame => VarInt::encode(0x19) . VarInt::encode($frame->sequenceNumber),
+            $frame instanceof PathChallengeFrame => VarInt::encode(0x1A) . $frame->data,
+            $frame instanceof PathResponseFrame => VarInt::encode(0x1B) . $frame->data,
+            $frame instanceof ConnectionCloseFrame => self::encodeConnectionClose($frame),
+            $frame instanceof HandshakeDoneFrame => VarInt::encode(0x1E),
+            default => throw new InvalidArgumentException('Unsupported QUIC frame type'),
+        };
+    }
+
+    public static function decode(string $payload, int &$offset = 0): Frame
+    {
+        if ($offset < 0 || $offset >= \strlen($payload)) {
+            throw new QuicException('Truncated QUIC frame');
+        }
+
+        $type = VarInt::decode($payload, $offset);
+
+        if (FrameType::isStreamType($type)) {
+            $streamId = VarInt::decode($payload, $offset);
+            $streamOffset = ($type & 0x04) !== 0 ? VarInt::decode($payload, $offset) : 0;
+            $lengthPresent = ($type & 0x02) !== 0;
+            $fin = ($type & 0x01) !== 0;
+
+            if ($lengthPresent) {
+                $length = VarInt::decode($payload, $offset);
+                $data = self::take($payload, $offset, $length);
+            } else {
+                $data = \substr($payload, $offset);
+                $offset = \strlen($payload);
+            }
+
+            return new StreamFrame($streamId, $streamOffset, $data, $fin, $lengthPresent);
+        }
+
+        return match ($type) {
+            0x00 => self::decodePadding($payload, $offset),
+            0x01 => new PingFrame(),
+            0x02, 0x03 => self::decodeAck($payload, $offset, $type === 0x03),
+            0x04 => new ResetStreamFrame(
+                VarInt::decode($payload, $offset),
+                VarInt::decode($payload, $offset),
+                VarInt::decode($payload, $offset),
+            ),
+            0x05 => new StopSendingFrame(
+                VarInt::decode($payload, $offset),
+                VarInt::decode($payload, $offset),
+            ),
+            0x06 => self::decodeCrypto($payload, $offset),
+            0x07 => self::decodeNewToken($payload, $offset),
+            0x10 => new MaxDataFrame(VarInt::decode($payload, $offset)),
+            0x11 => new MaxStreamDataFrame(
+                VarInt::decode($payload, $offset),
+                VarInt::decode($payload, $offset),
+            ),
+            0x12 => new MaxStreamsFrame(VarInt::decode($payload, $offset), true),
+            0x13 => new MaxStreamsFrame(VarInt::decode($payload, $offset), false),
+            0x14 => new DataBlockedFrame(VarInt::decode($payload, $offset)),
+            0x15 => new StreamDataBlockedFrame(
+                VarInt::decode($payload, $offset),
+                VarInt::decode($payload, $offset),
+            ),
+            0x16 => new StreamsBlockedFrame(VarInt::decode($payload, $offset), true),
+            0x17 => new StreamsBlockedFrame(VarInt::decode($payload, $offset), false),
+            0x18 => self::decodeNewConnectionId($payload, $offset),
+            0x19 => new RetireConnectionIdFrame(VarInt::decode($payload, $offset)),
+            0x1A => new PathChallengeFrame(self::take($payload, $offset, 8)),
+            0x1B => new PathResponseFrame(self::take($payload, $offset, 8)),
+            0x1C, 0x1D => self::decodeConnectionClose($payload, $offset, $type === 0x1D),
+            0x1E => new HandshakeDoneFrame(),
+            default => throw new QuicException('Unknown QUIC frame type: ' . $type),
+        };
+    }
+
+    /**
+     * @return list<Frame>
+     */
+    public static function decodeAll(string $payload): array
+    {
+        $frames = [];
+        $offset = 0;
+        $length = \strlen($payload);
+
+        while ($offset < $length) {
+            $frames[] = self::decode($payload, $offset);
+        }
+
+        return $frames;
+    }
+
+    private static function encodeAck(AckFrame $frame): string
+    {
+        $bytes = VarInt::encode($frame->ecn === null ? 0x02 : 0x03)
+            . VarInt::encode($frame->largestAcknowledged)
+            . VarInt::encode($frame->ackDelay)
+            . VarInt::encode(\count($frame->ackRanges))
+            . VarInt::encode($frame->firstAckRange);
+
+        foreach ($frame->ackRanges as $range) {
+            $bytes .= VarInt::encode($range['gap']) . VarInt::encode($range['length']);
+        }
+
+        if ($frame->ecn !== null) {
+            $bytes .= VarInt::encode($frame->ecn->ect0)
+                . VarInt::encode($frame->ecn->ect1)
+                . VarInt::encode($frame->ecn->ce);
+        }
+
+        return $bytes;
+    }
+
+    private static function encodeStream(StreamFrame $frame): string
+    {
+        $bytes = VarInt::encode($frame->frameType()) . VarInt::encode($frame->streamId);
+
+        if ($frame->offset > 0) {
+            $bytes .= VarInt::encode($frame->offset);
+        }
+
+        if ($frame->lengthPresent) {
+            $bytes .= VarInt::encode(\strlen($frame->data));
+        }
+
+        return $bytes . $frame->data;
+    }
+
+    private static function encodeConnectionClose(ConnectionCloseFrame $frame): string
+    {
+        $bytes = VarInt::encode($frame->application ? 0x1D : 0x1C) . VarInt::encode($frame->errorCode);
+
+        if (!$frame->application) {
+            $bytes .= VarInt::encode($frame->frameType);
+        }
+
+        return $bytes . VarInt::encode(\strlen($frame->reason)) . $frame->reason;
+    }
+
+    private static function decodePadding(string $payload, int &$offset): PaddingFrame
+    {
+        $length = \strlen($payload);
+        $count = 1;
+
+        while ($offset < $length && $payload[$offset] === "\0") {
+            $count++;
+            $offset++;
+        }
+
+        return new PaddingFrame($count);
+    }
+
+    private static function decodeAck(string $payload, int &$offset, bool $ecn): AckFrame
+    {
+        $largest = VarInt::decode($payload, $offset);
+        $delay = VarInt::decode($payload, $offset);
+        $rangeCount = VarInt::decode($payload, $offset);
+        $firstRange = VarInt::decode($payload, $offset);
+
+        if ($rangeCount > 1_000_000) {
+            throw new QuicException('ACK range count is unreasonably large');
+        }
+
+        $ranges = [];
+
+        for ($index = 0; $index < $rangeCount; $index++) {
+            $ranges[] = [
+                'gap' => VarInt::decode($payload, $offset),
+                'length' => VarInt::decode($payload, $offset),
+            ];
+        }
+
+        $ecnCounts = null;
+
+        if ($ecn) {
+            $ecnCounts = new AckEcnCounts(
+                VarInt::decode($payload, $offset),
+                VarInt::decode($payload, $offset),
+                VarInt::decode($payload, $offset),
+            );
+        }
+
+        return new AckFrame($largest, $delay, $firstRange, $ranges, $ecnCounts);
+    }
+
+    private static function decodeCrypto(string $payload, int &$offset): CryptoFrame
+    {
+        $cryptoOffset = VarInt::decode($payload, $offset);
+        $length = VarInt::decode($payload, $offset);
+
+        return new CryptoFrame($cryptoOffset, self::take($payload, $offset, $length));
+    }
+
+    private static function decodeNewToken(string $payload, int &$offset): NewTokenFrame
+    {
+        $length = VarInt::decode($payload, $offset);
+
+        return new NewTokenFrame(self::take($payload, $offset, $length));
+    }
+
+    private static function decodeNewConnectionId(string $payload, int &$offset): NewConnectionIdFrame
+    {
+        $sequenceNumber = VarInt::decode($payload, $offset);
+        $retirePriorTo = VarInt::decode($payload, $offset);
+        $length = \ord(self::take($payload, $offset, 1));
+
+        if ($length < 1 || $length > ConnectionId::MAX_LENGTH) {
+            throw new QuicException('NEW_CONNECTION_ID length must be between 1 and 20');
+        }
+
+        $connectionId = new ConnectionId(self::take($payload, $offset, $length));
+        $token = self::take($payload, $offset, 16);
+
+        return new NewConnectionIdFrame($sequenceNumber, $retirePriorTo, $connectionId, $token);
+    }
+
+    private static function decodeConnectionClose(string $payload, int &$offset, bool $application): ConnectionCloseFrame
+    {
+        $errorCode = VarInt::decode($payload, $offset);
+        $frameType = $application ? 0 : VarInt::decode($payload, $offset);
+        $reasonLength = VarInt::decode($payload, $offset);
+        $reason = self::take($payload, $offset, $reasonLength);
+
+        return new ConnectionCloseFrame($errorCode, $frameType, $reason, $application);
+    }
+
+    private static function take(string $payload, int &$offset, int $length): string
+    {
+        if ($length < 0 || $offset + $length > \strlen($payload)) {
+            throw new QuicException('Truncated QUIC frame');
+        }
+
+        $bytes = \substr($payload, $offset, $length);
+        $offset += $length;
+
+        return $bytes;
+    }
+}

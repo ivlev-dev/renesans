@@ -4,7 +4,7 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "acde495e80aea96c1e476b68203a76c6",
+    "content-hash": "b4046e49e7bacf00e4c7e469622b4f48",
     "packages": [
         {
             "name": "nikic/php-parser",
@@ -1202,7 +1202,7 @@
             "dist": {
                 "type": "path",
                 "url": "packages/application",
-                "reference": "2c0affa3f6d46521f3d1c0dac0443f70ce7fdd96"
+                "reference": "7944ff14764318cb6ff1ddcfb6b3a16f23b55f3c"
             },
             "require": {
                 "ext-pcntl": "*",
@@ -1247,7 +1247,7 @@
             "dist": {
                 "type": "path",
                 "url": "packages/auth",
-                "reference": "a94eabd4b033fbf550affeaece8a1d8605acdc65"
+                "reference": "6e0c52c01361cb1a8713b2dd54c8dc51acafa603"
             },
             "require": {
                 "php": "^8.6",
@@ -1289,7 +1289,7 @@
             "dist": {
                 "type": "path",
                 "url": "packages/auth-storage",
-                "reference": "af1a4679760623c13b8506b137da15635aedeee1"
+                "reference": "cea62ab1ed4ed5591021c72e4754198d07b1a8bd"
             },
             "require": {
                 "php": "^8.6",
@@ -1329,7 +1329,7 @@
             "dist": {
                 "type": "path",
                 "url": "packages/cache",
-                "reference": "61e8a206c136bc55f9649739fd43a8ac11f4bae6"
+                "reference": "45e24de6b755bbce8f253e46de023ca3a8b8a47a"
             },
             "require": {
                 "php": "^8.6",
@@ -1368,7 +1368,7 @@
             "dist": {
                 "type": "path",
                 "url": "packages/config",
-                "reference": "8ea3c0bf7ca4ed95982adcea4805b041460d5986"
+                "reference": "12da189124c5d2eb966e695318ad5db6c84f9c7a"
             },
             "require": {
                 "php": "^8.6"
@@ -1399,7 +1399,7 @@
             "dist": {
                 "type": "path",
                 "url": "packages/console",
-                "reference": "e244fc46764ecc56d204f362d116d95209a6d8af"
+                "reference": "aed58bdd46da82cf7139fe7f3c43ff8e18db60fc"
             },
             "require": {
                 "php": "^8.6",
@@ -1434,7 +1434,7 @@
             "dist": {
                 "type": "path",
                 "url": "packages/cookie",
-                "reference": "4d406623e9b9ed063da26dba67d658c2b8787bc2"
+                "reference": "7cdf09157513ee256c1248bba0e701b5f244763f"
             },
             "require": {
                 "php": "^8.6",
@@ -1468,7 +1468,7 @@
             "dist": {
                 "type": "path",
                 "url": "packages/coroutine",
-                "reference": "dac0fe3f9a5d48bfb9dff20919d00c82058342db"
+                "reference": "fc10852f7aed548134238833bc0b4ad00bfabbe0"
             },
             "require": {
                 "php": "^8.6",
@@ -1503,7 +1503,7 @@
             "dist": {
                 "type": "path",
                 "url": "packages/csrf",
-                "reference": "4676bf37193d672a3fec0a03b186d2bfe956bb06"
+                "reference": "ccbc0c1ecab7b87e98d71bba73a28c0fd91b2aac"
             },
             "require": {
                 "php": "^8.6",
@@ -1542,7 +1542,7 @@
             "dist": {
                 "type": "path",
                 "url": "packages/database",
-                "reference": "931bc6eb7b036ddacd1f5aa55db60524c72c3a06"
+                "reference": "bbc4f779959311a6763c6c23320cbed6a79bbc76"
             },
             "require": {
                 "php": "^8.6",
@@ -1575,7 +1575,7 @@
             "dist": {
                 "type": "path",
                 "url": "packages/database-mysql",
-                "reference": "92c2afb512691f193b0159c0a44b4a324d53206e"
+                "reference": "7c74e6e6a67c5b0629f40cf120c23bcb6ec2a3ef"
             },
             "require": {
                 "ext-openssl": "*",
@@ -1610,7 +1610,7 @@
             "dist": {
                 "type": "path",
                 "url": "packages/database-postgres",
-                "reference": "6b375334b80d161087708bc50d09e87f0439be2e"
+                "reference": "6cd038812f1c93df617caf09ed8627f19fb6112f"
             },
             "require": {
                 "ext-openssl": "*",
@@ -1645,7 +1645,7 @@
             "dist": {
                 "type": "path",
                 "url": "packages/database-sqlite",
-                "reference": "b622be202415965ad1bc924d41c2a33691345a44"
+                "reference": "0840be45b8c242dac7e43cdb25d075ce1106ffe3"
             },
             "require": {
                 "ext-sqlite3": "*",
@@ -1680,7 +1680,7 @@
             "dist": {
                 "type": "path",
                 "url": "packages/dev-server",
-                "reference": "53f130eedc665559820cb07e2bf79f82924be802"
+                "reference": "3d2c913b89a264e6f599abc823ef025c48e35800"
             },
             "require": {
                 "ext-inotify": "*",
@@ -1714,7 +1714,7 @@
             "dist": {
                 "type": "path",
                 "url": "packages/di",
-                "reference": "06de81b50161353c32bb54335954a3d0d264f083"
+                "reference": "58787c8445cfcd27e1b1feadfee2872bfe1037aa"
             },
             "require": {
                 "php": "^8.6",
@@ -1749,7 +1749,7 @@
             "dist": {
                 "type": "path",
                 "url": "packages/dns",
-                "reference": "e47bc4cb681ddabd6044b69f7235760f98e4dc45"
+                "reference": "31bedd1b3314cde53f0a083f7fee7d2ef5c9b391"
             },
             "require": {
                 "php": "^8.6",
@@ -1782,7 +1782,7 @@
             "dist": {
                 "type": "path",
                 "url": "packages/encryption",
-                "reference": "4bcf554aa3cef74a9c68b959abc8088916bf55a9"
+                "reference": "6cc0c10cb5d9189077935603d199210a6f37ee0a"
             },
             "require": {
                 "ext-sodium": "*",
@@ -1814,7 +1814,7 @@
             "dist": {
                 "type": "path",
                 "url": "packages/event-loop",
-                "reference": "a6cb6a9293ebedbf26cb4513f30ce39019d6f0b8"
+                "reference": "482ff379daa6c134106320ba57afc03ad05818fc"
             },
             "require": {
                 "ext-pcntl": "*",
@@ -1846,7 +1846,7 @@
             "dist": {
                 "type": "path",
                 "url": "packages/events",
-                "reference": "0cc36c5b2e0ed787f25fb2f97f3cd0eeeeeb4b2a"
+                "reference": "729eadaeb29ed617a64596f88e0302965e9c6359"
             },
             "require": {
                 "php": "^8.6",
@@ -1883,7 +1883,7 @@
             "dist": {
                 "type": "path",
                 "url": "packages/features",
-                "reference": "b5d6e070d5abb4c8cec3762a257e505416b01f85"
+                "reference": "dd5b375d0d412951c51430db46a44331c9e82a5e"
             },
             "require": {
                 "php": "^8.6",
@@ -1920,7 +1920,7 @@
             "dist": {
                 "type": "path",
                 "url": "packages/filesystem",
-                "reference": "c3eb2310fae2d30df3c3d897a34d3c40f8daccb6"
+                "reference": "5312c85d953c91d3f309d817eeb6737177d04d5c"
             },
             "require": {
                 "ext-dom": "*",
@@ -1961,7 +1961,7 @@
             "dist": {
                 "type": "path",
                 "url": "packages/http",
-                "reference": "b1175f366fa526e0c46880a4a31d61f544101139"
+                "reference": "b520aa98f4465905c4548e6acb48a2e9716e3a26"
             },
             "require": {
                 "php": "^8.6",
@@ -2004,7 +2004,7 @@
             "dist": {
                 "type": "path",
                 "url": "packages/http-client",
-                "reference": "5553378dc724445f0fd9e3373133e35d125848fa"
+                "reference": "8380a8078b0ec0929680b17c8f32a48cd559a754"
             },
             "require": {
                 "php": "^8.6",
@@ -2042,7 +2042,7 @@
             "dist": {
                 "type": "path",
                 "url": "packages/http-message",
-                "reference": "242768a667144abb4a5eb7718ac4b120df503856"
+                "reference": "061737f0d6561c2be864e5685e883685c6e849b2"
             },
             "require": {
                 "php": "^8.6",
@@ -2075,7 +2075,7 @@
             "dist": {
                 "type": "path",
                 "url": "packages/http2",
-                "reference": "9fbd65548ef8888d00073fb979a89560409ef27f"
+                "reference": "79c7b2d7f5eb0208237c684457a119ff7d3fbcbb"
             },
             "require": {
                 "php": "^8.6"
@@ -2106,7 +2106,7 @@
             "dist": {
                 "type": "path",
                 "url": "packages/jwt",
-                "reference": "5dce9f3eec3aa9d53f8ab7a8d2f81c68d4be299c"
+                "reference": "767e722417db8d71a5e8449933041b8323338600"
             },
             "require": {
                 "ext-openssl": "*",
@@ -2139,7 +2139,7 @@
             "dist": {
                 "type": "path",
                 "url": "packages/logger",
-                "reference": "f3e3abb0c4d2f52f5d747d3f984bbc4b939cdd5d"
+                "reference": "03d082246412d77bd2836e7b96143922c86b4cd9"
             },
             "require": {
                 "php": "^8.6",
@@ -2172,7 +2172,7 @@
             "dist": {
                 "type": "path",
                 "url": "packages/mailer",
-                "reference": "23902c3d5484aaf85fab6e01ee24d2d45053c461"
+                "reference": "40aba8663ee74f385e002856a02d57fbdd255bff"
             },
             "require": {
                 "ext-mbstring": "*",
@@ -2212,7 +2212,7 @@
             "dist": {
                 "type": "path",
                 "url": "packages/manticore",
-                "reference": "5ad256678308ff240b45f653122d345065dd5e6f"
+                "reference": "604795a821546035e5281e7be483a132e45dd7a7"
             },
             "require": {
                 "php": "^8.6",
@@ -2245,7 +2245,7 @@
             "dist": {
                 "type": "path",
                 "url": "packages/migrations",
-                "reference": "8886fd245784fbebaa40c619ece34f8793219416"
+                "reference": "446c3952c280d178e38df30a111f6a8d07c7c3d6"
             },
             "require": {
                 "php": "^8.6",
@@ -2280,7 +2280,7 @@
             "dist": {
                 "type": "path",
                 "url": "packages/mongodb",
-                "reference": "ad0073eddc1f2026edf8d5365c09e15570b668a5"
+                "reference": "4ef8e9cffe440a1d188f906f1372430959527b12"
             },
             "require": {
                 "ext-openssl": "*",
@@ -2314,7 +2314,7 @@
             "dist": {
                 "type": "path",
                 "url": "packages/mongodb-odm",
-                "reference": "de488df35eabedb0f507248a442fb2f3e4395f14"
+                "reference": "0c142288480695b9c957848de2de5fe61564462f"
             },
             "require": {
                 "php": "^8.6",
@@ -2346,7 +2346,7 @@
             "dist": {
                 "type": "path",
                 "url": "packages/oauth2-client",
-                "reference": "369e9d1fec2fcf04c7e1e124a6c09576f50abd0f"
+                "reference": "db51d2f28762dad6652c793022af81203c822ae4"
             },
             "require": {
                 "ext-openssl": "*",
@@ -2384,7 +2384,7 @@
             "dist": {
                 "type": "path",
                 "url": "packages/oauth2-server",
-                "reference": "edb5d564b3fda454d3632169487540d4b2912420"
+                "reference": "94348d7e07002c99c93f71edb7f72f6e7fe3e3ac"
             },
             "require": {
                 "ext-openssl": "*",
@@ -2423,7 +2423,7 @@
             "dist": {
                 "type": "path",
                 "url": "packages/observability",
-                "reference": "b7bef262c10deeb4dbb2204476d20896a939c51a"
+                "reference": "130f39371634e37020f212751ccfb5bc309638ff"
             },
             "require": {
                 "php": "^8.6",
@@ -2467,7 +2467,7 @@
             "dist": {
                 "type": "path",
                 "url": "packages/oidc",
-                "reference": "1287e386129f0654b20a1a44fa504ad7b07873ca"
+                "reference": "91195208bd22ddec195ef60fb8e55e7d449e9921"
             },
             "require": {
                 "ext-openssl": "*",
@@ -2507,7 +2507,7 @@
             "dist": {
                 "type": "path",
                 "url": "packages/openapi",
-                "reference": "ce25de8d9d36f3c1394a8c11a1e91cce18db5138"
+                "reference": "fb98b97f364f229716ff4c9b91a15ef62781a509"
             },
             "require": {
                 "php": "^8.6",
@@ -2545,7 +2545,7 @@
             "dist": {
                 "type": "path",
                 "url": "packages/orm",
-                "reference": "a588e86e312b554de90578f844a514bbeb769d43"
+                "reference": "a06ef22f5ca5b44c3086eea5ebf1f9683fcc1c7c"
             },
             "require": {
                 "ext-dom": "*",
@@ -2589,7 +2589,7 @@
             "dist": {
                 "type": "path",
                 "url": "packages/password",
-                "reference": "de91caccd3164694a04383698bddb51d6fbf272e"
+                "reference": "c098e8848358e083fe86d89cd14c1205b4f7adc4"
             },
             "require": {
                 "php": "^8.6"
@@ -2623,7 +2623,7 @@
             "dist": {
                 "type": "path",
                 "url": "packages/qdrant",
-                "reference": "ab9a5acd99b4b58fda6201a52e371244be02a232"
+                "reference": "c2cab374096cd23c819426ee235ec0dc2ae59279"
             },
             "require": {
                 "php": "^8.6",
@@ -2656,7 +2656,7 @@
             "dist": {
                 "type": "path",
                 "url": "packages/queue",
-                "reference": "1f21e7eb37884de8d16c68c76a8623b320afa478"
+                "reference": "424d73006a78f091f0a22066cd3a37f423f0b850"
             },
             "require": {
                 "php": "^8.6",
@@ -2692,12 +2692,43 @@
             }
         },
         {
+            "name": "renesans/quic",
+            "version": "0.1.0",
+            "dist": {
+                "type": "path",
+                "url": "packages/quic",
+                "reference": "55b0e2de85626b032c42041ad17306b97b530055"
+            },
+            "require": {
+                "php": "^8.6"
+            },
+            "type": "library",
+            "autoload": {
+                "psr-4": {
+                    "Renesans\\Quic\\": "src/"
+                }
+            },
+            "autoload-dev": {
+                "psr-4": {
+                    "Renesans\\Quic\\Tests\\": "tests/"
+                }
+            },
+            "license": [
+                "MIT"
+            ],
+            "description": "Renesans QUIC/HTTP-3 wire codec foundation: varints, packet numbers, packets and frames",
+            "transport-options": {
+                "symlink": true,
+                "relative": true
+            }
+        },
+        {
             "name": "renesans/rate-limit",
             "version": "0.1.0",
             "dist": {
                 "type": "path",
                 "url": "packages/rate-limit",
-                "reference": "98d4bb41315ec17d1ffe47af8eeaf3f63b0ab06c"
+                "reference": "f89aeaf7ccd91c658ff0313f642e1d758905a813"
             },
             "require": {
                 "php": "^8.6",
@@ -2739,7 +2770,7 @@
             "dist": {
                 "type": "path",
                 "url": "packages/redis",
-                "reference": "5fd165052b4ab4a6a5d11a28f498b826cc62613e"
+                "reference": "63ca067ca941dc68edc8c0dec7eb86ff664a9b1a"
             },
             "require": {
                 "ext-openssl": "*",
@@ -2773,7 +2804,7 @@
             "dist": {
                 "type": "path",
                 "url": "packages/reflection",
-                "reference": "5114596491be8a1c9d438484e235a9bf10671d3b"
+                "reference": "09005d031227e4d6406cb53d1f51c82615397851"
             },
             "require": {
                 "php": "^8.6"
@@ -2804,7 +2835,7 @@
             "dist": {
                 "type": "path",
                 "url": "packages/runtime",
-                "reference": "2298241827d9419cfce69f3077c38ec5bda7b0e3"
+                "reference": "1bfa98db6fb6fb42bfb8824ebfdf1dfe60de03dc"
             },
             "require": {
                 "ext-pcntl": "*",
@@ -2842,7 +2873,7 @@
             "dist": {
                 "type": "path",
                 "url": "packages/scheduler",
-                "reference": "6208578c2f5ae25a0410456fbc9737b28421e9c4"
+                "reference": "fd163ca74a200334253dc4b53ba9f56a7d0ae696"
             },
             "require": {
                 "php": "^8.6",
@@ -2882,7 +2913,7 @@
             "dist": {
                 "type": "path",
                 "url": "packages/security",
-                "reference": "975c3f2508394930bfd787fb0ffa7c89f92665a5"
+                "reference": "f9ef6055ee573c86ea3ad44261e32d754f406c80"
             },
             "require": {
                 "php": "^8.6",
@@ -2921,7 +2952,7 @@
             "dist": {
                 "type": "path",
                 "url": "packages/serializer",
-                "reference": "6e0cd74d0dc441074f9b01d67a3bb4a09764ce18"
+                "reference": "8f948bf0f86a513ba73acc302128f8edeb4d7a87"
             },
             "require": {
                 "ext-xml": "*",
@@ -2955,7 +2986,7 @@
             "dist": {
                 "type": "path",
                 "url": "packages/server",
-                "reference": "2ee479bcfa8295442f2d2391623b434b08ab946d"
+                "reference": "0f9339638676795bb453be297d413640f056d2ed"
             },
             "require": {
                 "php": "^8.6",
@@ -2991,7 +3022,7 @@
             "dist": {
                 "type": "path",
                 "url": "packages/session",
-                "reference": "42def1a83939f63e0dc09f466e55b35f4b01a4b8"
+                "reference": "418955c962f40e171c962170a264b40b69c6a501"
             },
             "require": {
                 "php": "^8.6",
@@ -3031,7 +3062,7 @@
             "dist": {
                 "type": "path",
                 "url": "packages/state-machine",
-                "reference": "d8ccc280d50d17a122389774a2e1764b3d6c1a0b"
+                "reference": "971f8f40450d01131b730a037ddc5d2912e43c1f"
             },
             "require": {
                 "php": "^8.6",
@@ -3064,7 +3095,7 @@
             "dist": {
                 "type": "path",
                 "url": "packages/testing",
-                "reference": "ca089ac43a58454aa4a6d140212dbadf1607b7fa"
+                "reference": "96c42108d116bf34ef6580edff4501c0819d4fd8"
             },
             "require": {
                 "php": "^8.6",
@@ -3110,7 +3141,7 @@
             "dist": {
                 "type": "path",
                 "url": "packages/translation",
-                "reference": "458509813f049f761a150275bfdfb2dd2f76e308"
+                "reference": "e8cae8733787bd52fb2211ff27d405aae0b31527"
             },
             "require": {
                 "php": "^8.6"
@@ -3144,7 +3175,7 @@
             "dist": {
                 "type": "path",
                 "url": "packages/two-factor",
-                "reference": "57c6a3e543c1ccebebc9d17b25af8b3404aed771"
+                "reference": "b23c195e1cf00616138a8d2561bd7c81f0656a5c"
             },
             "require": {
                 "php": "^8.6",
@@ -3183,7 +3214,7 @@
             "dist": {
                 "type": "path",
                 "url": "packages/validation",
-                "reference": "f4be4ff1fd3e941fe190a4be8b83e0d37b3002f2"
+                "reference": "0944be192bfdd67adc06ed4ee29143bc6cc781a6"
             },
             "require": {
                 "php": "^8.6",
@@ -3220,7 +3251,7 @@
             "dist": {
                 "type": "path",
                 "url": "packages/webauthn",
-                "reference": "65fa2af4bd244ec2dc9c0abf7844366b5cee18a3"
+                "reference": "0e2235867a95616f8b4dbcf5818320310c9092d6"
             },
             "require": {
                 "ext-openssl": "*",
@@ -3254,7 +3285,7 @@
             "dist": {
                 "type": "path",
                 "url": "packages/webdav",
-                "reference": "ce005fa37df9edf7c380d7e97ee406d47fd0c837"
+                "reference": "72adb4618787c43b1e89b28f5aabfae7a7a265ec"
             },
             "require": {
                 "ext-dom": "*",
@@ -3291,7 +3322,7 @@
             "dist": {
                 "type": "path",
                 "url": "packages/webhooks",
-                "reference": "ee2fc3c38cc4405898b0f9c6aa1ff07ccac4328c"
+                "reference": "6b4c57fb16d9c351b625da435f7932d7de29d5a4"
             },
             "require": {
                 "php": "^8.6",
@@ -3331,7 +3362,7 @@
             "dist": {
                 "type": "path",
                 "url": "packages/websocket",
-                "reference": "953dcad4b28d912627685a33293ecd6a9e15c19f"
+                "reference": "f1e25aefb9522c7ee6881599a32dc2bb22459114"
             },
             "require": {
                 "ext-openssl": "*",

@@ -60,6 +60,8 @@ ORM, миграции, очереди, планировщик, полноцен�
 - **HTTP-клиент** [`renesans/http-client`](packages/http-client/README.md): PSR-18, HTTP/1.1 и
   HTTP/2 (ALPN/h2c/Upgrade/push), асинхронный DNS с кешем и coalescing, пул соединений, лимиты
   активных соединений, idle-sweep, streaming, редиректы, таймауты.
+- **QUIC-фундамент** [`renesans/quic`](packages/quic/README.md): кодек varint, packet number,
+  заголовков пакетов и фреймов QUIC v1 (RFC 9000); TLS 1.3/HTTP-3/WebTransport — в следующих этапах.
 - **DNS** [`renesans/dns`](packages/dns/README.md): wire-кодек и корутиновый UDP/TCP-клиент с
   положительным/отрицательным кешем TTL, coalescing и переиспользованием сокетов.
 - **WebSocket** [`renesans/websocket`](packages/websocket/README.md): RFC 6455 сервер/клиент,
@@ -939,7 +941,7 @@ php benchmarks/bin/check-thresholds.php --quick
 - **WebSocket:** broadcast/presence в нескольких воркерах требуют shared store/bridge
   (Redis). SSE реализован в `renesans/http` (`Renesans\Http\Sse`), но история событий и
   heartbeat остаются на стороне приложения.
-- **WebTransport/HTTP/3:** не поддерживаются; транспорт ограничен TCP/TLS с HTTP/1.1 и HTTP/2.
+- **QUIC/HTTP-3/WebTransport:** начат [`renesans/quic`](packages/quic/README.md) (проводной кодек varint/пакетов/фреймов), но полноценный QUIC/TLS 1.3, HTTP/3 и WebTransport ещё не реализованы; прикладной транспорт — TCP/TLS с HTTP/1.1 и HTTP/2.
 - **Экосистема:** нет GraphQL/gRPC, multi-tenancy, платежей/SMS/push, админ-панели, встроенной
   обработки изображений; есть HTTP-клиенты Qdrant/Manticore без индексатора.
 - **Пакетные границы:** ряд пакетов (`cache`, `logger`, `migrations`, `orm`, `queue`,
@@ -976,7 +978,7 @@ php benchmarks/bin/check-thresholds.php --quick
 ├── docker-compose.yml       # php, postgres, mysql, mongo, redis, qdrant, manticore (секреты обязательны)
 ├── docker/php/              # Dockerfile образа renesans/php:8.6 (расширения, PCOV, Composer, PIE)
 ├── docs/                    # MkDocs: guides, architecture, reference, en, API Reference
-├── packages/                # 59 пакетов: src, tests, README, composer.json
+├── packages/                # 60 пакетов: src, tests, README, composer.json
 ├── benchmarks/              # бенчмарки, пороги, Docker-стенд
 ├── scripts/                 # generate-api-reference.php, check-package-dependencies.php
 ├── skeleton/                # эталонное приложение (auth API, health, миграции, CLI, тесты)

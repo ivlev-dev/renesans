@@ -1,0 +1,19 @@
+{
+    "name": "renesans/quic",
+    "description": "Renesans QUIC/HTTP-3 wire codec foundation: varints, packet numbers, packets and frames",
+    "type": "library",
+    "license": "MIT",
+    "require": {
+        "php": "^8.6"
+    },
+    "autoload": {
+        "psr-4": {
+            "Renesans\\Quic\\": "src/"
+        }
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "Renesans\\Quic\\Tests\\": "tests/"
+        }
+    }
+}

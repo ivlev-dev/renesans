@@ -38,6 +38,11 @@ use Renesans\Observability\Dev\RequestProfile;
 use Renesans\Observability\Metrics\Histogram;
 use Renesans\Orm\Collection\ArrayCollection;
 use Renesans\Orm\Collection\PersistentCollection;
+use Renesans\Quic\ConnectionId;
+use Renesans\Quic\Frame\StreamFrame;
+use Renesans\Quic\FrameCodec;
+use Renesans\Quic\Packet\InitialPacket;
+use Renesans\Quic\PacketCodec;
 use Renesans\Redis\RedisClient;
 use Renesans\Redis\RedisOptions;
 use Renesans\Scheduler\CronExpression;
@@ -367,6 +372,27 @@ $cases = [
                 throw new RuntimeException('hits');
             }
         }, 1, $rounds);
+    },
+    'quic' => static function (int $rounds): void {
+        $payload = '';
+        for ($i = 0; $i < 16; $i++) {
+            $payload .= FrameCodec::encode(new StreamFrame(4, $i * 64, \str_repeat('x', 64)));
+        }
+        stats('quic:frames_decode_16', static function () use ($payload): void {
+            FrameCodec::decodeAll($payload);
+        }, 5000, $rounds);
+
+        $wire = PacketCodec::encode(new InitialPacket(
+            PacketCodec::VERSION_1,
+            ConnectionId::fromHex('8394c8f03e515708'),
+            ConnectionId::empty(),
+            packetNumber: 2,
+            payload: $payload,
+            packetNumberLength: 1,
+        ));
+        stats('quic:packet_decode_initial', static function () use ($wire): void {
+            PacketCodec::decode($wire);
+        }, 20000, $rounds);
     },
     'rejected-candidates' => static function (int $rounds): void {
         $profiles = [];

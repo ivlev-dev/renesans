@@ -49,14 +49,14 @@ flowchart TD
 |------|--------|------------|
 | Рантайм | `event-loop`, `coroutine`, `reflection` | Event loop на Polling API, корутины/Future/каналы, кэш рефлексии |
 | Каркас | `config`, `di`, `application`, `console`, `logger` | Конфигурация/`.env`, PSR-11 DI, жизненный цикл приложения, CLI, PSR-3 |
-| Транспорт и протоколы | `server`, `http-message`, `http2`, `http`, `http-client`, `websocket`, `webhooks`, `dns` | TCP/TLS, PSR-7/17, HTTP/2 framing/HPACK, HTTP-сервер и клиент, WebSocket, исходящие вебхуки, DNS |
+| Транспорт и протоколы | `server`, `http-message`, `http2`, `http`, `http-client`, `websocket`, `quic`, `webhooks`, `dns` | TCP/TLS, PSR-7/17, HTTP/2 framing/HPACK, HTTP-сервер и клиент, WebSocket, проводной QUIC-кодек, исходящие вебхуки, DNS |
 | Хранилища | `database`, `database-postgres`, `database-mysql`, `database-sqlite`, `mongodb`, `mongodb-odm`, `redis`, `cache`, `migrations` | Пул соединений, драйверы БД, ORM/ODM, Redis-клиент, PSR-6/16, миграции |
 | Прикладные сервисы | `http-client`-базированные `qdrant`, `manticore`, `mailer`, `filesystem`, `scheduler`, `queue`, `events`, `state-machine`, `validation`, `serializer`, `translation`, `features`, `encryption` | Поиск, почта, файлы, планировщик/очереди, события, валидация, сериализация, i18n, флаги, шифрование |
 | Безопасность и auth | `password`, `jwt`, `cookie`, `session`, `csrf`, `auth`, `auth-storage`, `oauth2-server`, `oauth2-client`, `oidc`, `webauthn`, `two-factor`, `rate-limit`, `security` | Пароли, JWT, cookies/сессии/CSRF, guards/Gate/API-токены, OAuth2/OIDC, passkeys, 2FA, лимиты, security-заголовки |
 | Прочее | `webdav`, `dev-server`, `runtime`, `testing`, `observability`, `openapi`, `webhooks` | WebDAV Class 2, dev-супервизор, production process manager, тестовые хелперы/фабрики, метрики/трассировка/health/профайлер, OpenAPI 3.1, вебхуки |
 
 Полная таблица с namespace и ссылками на README — в [справочнике пакетов](../reference/packages.md).
-У всех 59 пакетов есть собственный `README.md` с примерами и описанием публичного API; справочник
+У всех 60 пакетов есть собственный `README.md` с примерами и описанием публичного API; справочник
 пакетов и эта страница синхронизированы с актуальным составом `packages/*`.
 
 Сквозные возможности поверх пакетов: `renesans/observability` (health/readiness, Prometheus,

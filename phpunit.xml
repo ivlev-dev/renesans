@@ -97,6 +97,9 @@
         <testsuite name="Http2">
             <directory>packages/http2/tests</directory>
         </testsuite>
+        <testsuite name="Quic">
+            <directory>packages/quic/tests</directory>
+        </testsuite>
         <testsuite name="Dns">
             <directory>packages/dns/tests</directory>
         </testsuite>

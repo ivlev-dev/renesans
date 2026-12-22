@@ -49,6 +49,7 @@
 | `renesans/password` | `Renesans\Password` | Argon2id/bcrypt хеширование, `PasswordPolicy`, rehash, dummy-проверка | [README](../../packages/password/README.md) |
 | `renesans/qdrant` | `Renesans\Qdrant` | Клиент Qdrant поверх `renesans/http-client`: коллекции, точки, поиск, scroll, payload | [README](../../packages/qdrant/README.md) |
 | `renesans/queue` | `Renesans\Queue` | Очереди: InMemory/Redis/Database драйверы, `Worker` (retry/backoff/visibility/DLQ/graceful stop), `QueueServiceProvider`, CLI `queue:work/failed/retry/flush` | [README](../../packages/queue/README.md) |
+| `renesans/quic` | `Renesans\Quic` | Проводной кодек QUIC v1/v2: varint, packet number, заголовки пакетов, coalesced-датаграммы, фреймы RFC 9000; TLS 1.3/HTTP-3/WebTransport — следующие этапы | [README](../../packages/quic/README.md) |
 | `renesans/rate-limit` | `Renesans\RateLimit` | Fixed/Sliding/TokenBucket, InMemory (TTL/LRU/O(1)) / Redis (`EVALSHA`) / SQL хранилища, PSR-15 middleware, корректный `X-Forwarded-For`, `RateLimitServiceProvider` | [README](../../packages/rate-limit/README.md) |
 | `renesans/redis` | `Renesans\Redis` | Корутиновый RESP2/RESP3-клиент: пул, pipeline, MULTI/EXEC, pub/sub, Lua, инкрементальный декодер и лимит ответа, TLS, ACL/AUTH | [README](../../packages/redis/README.md) |
 | `renesans/reflection` | `Renesans\Reflection` | `ReflectionCache` и метаданные классов/методов/свойств/параметров/атрибутов, безопасный `ValueCodec` | [README](../../packages/reflection/README.md) |

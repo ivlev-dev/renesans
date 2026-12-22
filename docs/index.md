@@ -24,6 +24,8 @@ WebDAV, dev-супервизор и production process manager.
   idle-sweep, синхронный режим вне корутин.
 - **WebSocket** — сервер/клиент RFC 6455 (`ws://`/`wss://`), Origin/аутентификация до `101`,
   hub с комнатами/presence/broadcast и pub/sub-мостом для нескольких воркеров.
+- **QUIC-фундамент** — `renesans/quic`: проводной кодек varint, packet number, заголовков
+  пакетов и фреймов RFC 9000; TLS 1.3, HTTP/3 и WebTransport ещё не реализованы.
 - **Server-Sent Events** — `Renesans\Http\Sse\SseEvent`/`SseResponse` поверх `StreamingBody`:
   многострочные `data`, `id`/`event`/`retry`, JSON-события, комментарии, `Last-Event-ID`,
   HTTP/1.1 chunked и HTTP/2.

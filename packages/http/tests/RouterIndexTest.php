@@ -122,6 +122,43 @@ final class RouterIndexTest extends TestCase
     }
 
     #[Test]
+    public function largerDynamicTablesUseTrieIndexAndKeepComplexOrder(): void
+    {
+        $complexFirst = new Router();
+        $complexFirst->get('/items/{path:.+}', self::text('complex'));
+
+        for ($i = 1; $i <= 7; $i++) {
+            $complexFirst->get(
+                '/items/{id:\d+}/' . $i,
+                static fn (ServerRequestInterface $r): ResponseInterface => new Response(200, [], 'item' . $r->getAttribute('id')),
+            );
+        }
+
+        $complexFirst->get('/items/fixed', self::text('static'));
+
+        self::assertSame('complex', (string) $complexFirst->handle(self::request('GET', '/items/5/3'))->getBody());
+        self::assertSame('complex', (string) $complexFirst->handle(self::request('GET', '/items/fixed'))->getBody());
+
+        $indexed = new Router();
+        $indexed->get('/items/fixed', self::text('static'));
+
+        for ($i = 1; $i <= 7; $i++) {
+            $indexed->get(
+                '/items/{id:\d+}/' . $i,
+                static fn (ServerRequestInterface $r): ResponseInterface => new Response(200, [], 'item' . $r->getAttribute('id')),
+            );
+        }
+
+        $indexed->get('/items/{path:.+}', self::text('complex'));
+
+        self::assertSame('static', (string) $indexed->handle(self::request('GET', '/items/fixed'))->getBody());
+        self::assertSame('item5', (string) $indexed->handle(self::request('GET', '/items/5/3'))->getBody());
+        self::assertSame('complex', (string) $indexed->handle(self::request('GET', '/items/abc/3'))->getBody());
+        self::assertSame('complex', (string) $indexed->handle(self::request('GET', '/items/5/99'))->getBody());
+        self::assertSame(404, $indexed->handle(self::request('GET', '/missing/5/99'))->getStatusCode());
+    }
+
+    #[Test]
     public function duplicateStructuralRoutesUseFirstRegistration(): void
     {
         $router = new Router();

@@ -52,6 +52,8 @@ final class Router implements RequestHandlerInterface
 
     private const int SEGMENT_DIGITS_OR_EMPTY = 3;
 
+    private const int LINEAR_DYNAMIC_LIMIT = 6;
+
     private const array SEGMENT_PATTERNS = [
         '[^/]+' => self::SEGMENT_NON_EMPTY,
         '[^/]*' => self::SEGMENT_ANY,
@@ -64,6 +66,7 @@ final class Router implements RequestHandlerInterface
     /**
      * @var array<string, array{
      *     static: array<string, array{method: string, path: string, handler: callable|array<array-key, mixed>|RequestHandlerInterface, regex: string, params: list<string>, order: int, name: string|null, namePrefix: string, middleware: list<MiddlewareInterface|callable>}>,
+     *     linear: list<array{method: string, path: string, handler: callable|array<array-key, mixed>|RequestHandlerInterface, regex: string, params: list<string>, order: int, name: string|null, namePrefix: string, middleware: list<MiddlewareInterface|callable>}>|null,
      *     trie: list<array{static: array<string, int>, dynamic: array<int, int>, route: array{method: string, path: string, handler: callable|array<array-key, mixed>|RequestHandlerInterface, regex: string, params: list<string>, order: int, name: string|null, namePrefix: string, middleware: list<MiddlewareInterface|callable>}|null, paramPositions: array<int, string>, minOrder: int}>,
      *     complex: list<array{method: string, path: string, handler: callable|array<array-key, mixed>|RequestHandlerInterface, regex: string, params: list<string>, order: int, name: string|null, namePrefix: string, middleware: list<MiddlewareInterface|callable>}>
      * }>
@@ -835,8 +838,30 @@ final class Router implements RequestHandlerInterface
     private function findRoute(string $method, string $path, array &$matches): ?array
     {
         $index = $this->methodIndexes[$method] ??= $this->buildMethodIndex($method);
-
         $staticRoute = $index['static'][$path] ?? null;
+
+        if ($index['linear'] !== null) {
+            $staticOrder = $staticRoute !== null ? $staticRoute['order'] : \PHP_INT_MAX;
+
+            foreach ($index['linear'] as $dynamicRoute) {
+                if ($dynamicRoute['order'] >= $staticOrder) {
+                    break;
+                }
+
+                $dynamicMatches = [];
+
+                if (\preg_match($dynamicRoute['regex'], $path, $dynamicMatches) === 1) {
+                    $matches = $dynamicMatches;
+
+                    return $dynamicRoute;
+                }
+            }
+
+            $matches = [];
+
+            return $staticRoute;
+        }
+
         $bestRoute = $staticRoute;
         $bestOrder = $staticRoute !== null ? $staticRoute['order'] : \PHP_INT_MAX;
         $bestParamPositions = null;
@@ -932,6 +957,7 @@ final class Router implements RequestHandlerInterface
     /**
      * @return array{
      *     static: array<string, array{method: string, path: string, handler: callable|array<array-key, mixed>|RequestHandlerInterface, regex: string, params: list<string>, order: int, name: string|null, namePrefix: string, middleware: list<MiddlewareInterface|callable>}>,
+     *     linear: list<array{method: string, path: string, handler: callable|array<array-key, mixed>|RequestHandlerInterface, regex: string, params: list<string>, order: int, name: string|null, namePrefix: string, middleware: list<MiddlewareInterface|callable>}>|null,
      *     trie: list<array{static: array<string, int>, dynamic: array<int, int>, route: array{method: string, path: string, handler: callable|array<array-key, mixed>|RequestHandlerInterface, regex: string, params: list<string>, order: int, name: string|null, namePrefix: string, middleware: list<MiddlewareInterface|callable>}|null, paramPositions: array<int, string>, minOrder: int}>,
      *     complex: list<array{method: string, path: string, handler: callable|array<array-key, mixed>|RequestHandlerInterface, regex: string, params: list<string>, order: int, name: string|null, namePrefix: string, middleware: list<MiddlewareInterface|callable>}>
      * }
@@ -939,16 +965,7 @@ final class Router implements RequestHandlerInterface
     private function buildMethodIndex(string $method): array
     {
         $staticRoutes = [];
-        $complex = [];
-        $trie = [
-            [
-                'static' => [],
-                'dynamic' => [],
-                'route' => null,
-                'paramPositions' => [],
-                'minOrder' => \PHP_INT_MAX,
-            ],
-        ];
+        $dynamicRoutes = [];
 
         foreach ($this->routes as $route) {
             if ($route['method'] !== $method && $route['method'] !== '*') {
@@ -963,6 +980,25 @@ final class Router implements RequestHandlerInterface
                 continue;
             }
 
+            $dynamicRoutes[] = $route;
+        }
+
+        if (\count($dynamicRoutes) <= self::LINEAR_DYNAMIC_LIMIT) {
+            return ['static' => $staticRoutes, 'linear' => $dynamicRoutes, 'trie' => [], 'complex' => []];
+        }
+
+        $complex = [];
+        $trie = [
+            [
+                'static' => [],
+                'dynamic' => [],
+                'route' => null,
+                'paramPositions' => [],
+                'minOrder' => \PHP_INT_MAX,
+            ],
+        ];
+
+        foreach ($dynamicRoutes as $route) {
             $segments = self::routeSegments($route['path']);
             $paramCount = 0;
 
@@ -1044,7 +1080,7 @@ final class Router implements RequestHandlerInterface
             }
         }
 
-        return ['static' => $staticRoutes, 'trie' => $trie, 'complex' => $complex];
+        return ['static' => $staticRoutes, 'linear' => null, 'trie' => $trie, 'complex' => $complex];
     }
 
     /**

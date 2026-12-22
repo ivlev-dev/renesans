@@ -44,6 +44,15 @@ final class CorsMiddleware implements MiddlewareInterface
 
     private readonly ?string $exposedHeadersHeader;
 
+    private const int PREFLIGHT_CACHE_LIMIT = 512;
+
+    private const int PREFLIGHT_CACHE_MAX_BYTES = 65536;
+
+    /** @var array<string, array<string, string>> */
+    private array $preflightCache = [];
+
+    private int $preflightCacheBytes = 0;
+
     /**
      * @param CorsOptions|array<array-key, mixed> $options
      */
@@ -151,49 +160,108 @@ final class CorsMiddleware implements MiddlewareInterface
 
     private function handlePreflight(ServerRequestInterface $request, string $origin): ResponseInterface
     {
-        $vary = ['Origin', 'Access-Control-Request-Method', 'Access-Control-Request-Headers'];
         $requestedMethod = \strtoupper(\trim($request->getHeaderLine('Access-Control-Request-Method')));
         $requestedHeadersLine = \trim($request->getHeaderLine('Access-Control-Request-Headers'));
+        $cacheKey = \strlen($origin) . ':' . $origin
+            . '|' . \strlen($requestedMethod) . ':' . $requestedMethod
+            . '|' . $requestedHeadersLine;
+        $headers = $this->preflightCache[$cacheKey] ?? null;
+
+        if ($headers === null) {
+            $headers = $this->buildPreflightHeaders($origin, $requestedMethod, $requestedHeadersLine);
+            $this->cachePreflight($cacheKey, $headers);
+        }
+
+        return new Response(204, $headers);
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    private function buildPreflightHeaders(string $origin, string $requestedMethod, string $requestedHeadersLine): array
+    {
+        $vary = 'Origin, Access-Control-Request-Method, Access-Control-Request-Headers';
         $requestedHeaders = $this->parseRequestedHeaders($requestedHeadersLine);
 
         $allowed = $this->isOriginAllowed($origin)
             && $this->isMethodAllowed($requestedMethod)
             && $this->areHeadersAllowed($requestedHeaders);
 
-        $response = new Response(204);
-
         if (!$allowed) {
-            return $this->appendVary($response, $vary);
+            return ['Vary' => $vary];
         }
 
-        $response = $response->withHeader('Access-Control-Allow-Origin', $this->allowOriginValue($origin));
+        $headers = [
+            'Access-Control-Allow-Origin' => $this->allowOriginValue($origin),
+        ];
 
         if ($this->options->allowCredentials) {
-            $response = $response->withHeader('Access-Control-Allow-Credentials', 'true');
+            $headers['Access-Control-Allow-Credentials'] = 'true';
         }
 
-        $allowedMethodsHeader = $this->allowAnyMethod
+        $headers['Access-Control-Allow-Methods'] = $this->allowAnyMethod
             ? $requestedMethod
             : ($this->allowedMethodsHeader ?? '');
-        $response = $response->withHeader('Access-Control-Allow-Methods', $allowedMethodsHeader);
 
         if ($requestedHeaders !== []) {
-            $response = $response->withHeader(
-                'Access-Control-Allow-Headers',
-                $requestedHeadersLine === '' ? \implode(', ', $requestedHeaders) : $requestedHeadersLine,
-            );
+            $headers['Access-Control-Allow-Headers'] = $requestedHeadersLine === ''
+                ? \implode(', ', $requestedHeaders)
+                : $requestedHeadersLine;
         } elseif ($this->allowedHeadersHeader !== null) {
-            $response = $response->withHeader(
-                'Access-Control-Allow-Headers',
-                $this->allowedHeadersHeader,
-            );
+            $headers['Access-Control-Allow-Headers'] = $this->allowedHeadersHeader;
         }
 
         if ($this->options->maxAge !== null) {
-            $response = $response->withHeader('Access-Control-Max-Age', (string) $this->options->maxAge);
+            $headers['Access-Control-Max-Age'] = (string) $this->options->maxAge;
         }
 
-        return $this->appendVary($response, $vary);
+        $headers['Vary'] = $vary;
+
+        return $headers;
+    }
+
+    /**
+     * @param array<string, string> $headers
+     */
+    private function cachePreflight(string $key, array $headers): void
+    {
+        $entryBytes = \strlen($key);
+
+        foreach ($headers as $value) {
+            $entryBytes += \strlen($value);
+        }
+
+        if ($entryBytes > self::PREFLIGHT_CACHE_MAX_BYTES) {
+            return;
+        }
+
+        while (
+            $this->preflightCache !== []
+            && (
+                \count($this->preflightCache) >= self::PREFLIGHT_CACHE_LIMIT
+                || $this->preflightCacheBytes + $entryBytes > self::PREFLIGHT_CACHE_MAX_BYTES
+            )
+        ) {
+            foreach ($this->preflightCache as $oldKey => $oldHeaders) {
+                $oldBytes = \strlen($oldKey);
+
+                foreach ($oldHeaders as $value) {
+                    $oldBytes += \strlen($value);
+                }
+
+                $this->preflightCacheBytes -= $oldBytes;
+                unset($this->preflightCache[$oldKey]);
+
+                break;
+            }
+        }
+
+        if ($this->preflightCacheBytes < 0) {
+            $this->preflightCacheBytes = 0;
+        }
+
+        $this->preflightCache[$key] = $headers;
+        $this->preflightCacheBytes += $entryBytes;
     }
 
     private function applyActualHeaders(ResponseInterface $response, string $origin): ResponseInterface
@@ -313,9 +381,15 @@ final class CorsMiddleware implements MiddlewareInterface
      */
     private function appendVary(ResponseInterface $response, array $tokens): ResponseInterface
     {
+        $varyLines = $response->getHeader('Vary');
+
+        if ($varyLines === []) {
+            return $response->withHeader('Vary', \implode(', ', $tokens));
+        }
+
         $existing = [];
 
-        foreach ($response->getHeader('Vary') as $line) {
+        foreach ($varyLines as $line) {
             foreach (\explode(',', $line) as $part) {
                 $token = \trim($part);
 

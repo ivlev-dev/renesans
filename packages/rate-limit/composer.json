@@ -14,7 +14,10 @@
     "autoload": {
         "psr-4": {
             "Renesans\\RateLimit\\": "src/"
-        }
+        },
+        "files": [
+            "src/aliases.php"
+        ]
     },
     "autoload-dev": {
         "psr-4": {

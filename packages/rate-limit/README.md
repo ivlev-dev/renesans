@@ -8,7 +8,7 @@
 composer require renesans/rate-limit
 ```
 
-Требования: PHP 8.6, `psr/http-message`, `psr/http-server-handler`, `psr/http-server-middleware`, `renesans/http-message`, `renesans/security` (для `ClientIpRateLimitKeyResolver`). `renesans/redis` опционален (`suggest`) — нужен только для `RedisRateLimitStore`. Провайдер вынесен в [`renesans/application-bindings`](../application-bindings/README.md).
+Требования: PHP 8.6, `psr/http-message`, `psr/http-server-handler`, `psr/http-server-middleware`, `renesans/http-message`, `renesans/security` (для `ClientIpRateLimitKeyResolver`). Старый FQCN `Renesans\Security\ClientIpRateLimitKeyResolver` сохранён как BC-алиас (`src/aliases.php`). `renesans/redis` опционален (`suggest`) — нужен только для `RedisRateLimitStore`. Провайдер вынесен в [`renesans/application-bindings`](../application-bindings/README.md).
 
 ## Быстрый старт
 

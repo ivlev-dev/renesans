@@ -10,8 +10,11 @@ WebDAV, dev-супервизор и production process manager.
 ## Возможности
 
 - **Event loop и корутины** — `EventLoop` поверх `Io\Poll\*` PHP 8.6, `async`/`await`, `Future`,
-  `Channel`, `Mutex`, `Semaphore`, `TaskGroup`, отмена.
-- **HTTP/1.1 и HTTP/2** — keep-alive, pipelining, chunked и потоковые тела, PSR-15 middleware,
+  `Channel`, `Mutex`, `Semaphore`, `TaskGroup`, отмена; Fiber-локальный `Loop::scoped()` и
+  `CoroutineContext`/`LoopContext` (внутри корутины `Loop::get()` возвращает её цикл).
+- **HTTP/1.1 и HTTP/2** — метапакет `renesans/http` (`http-core`: роутер/middleware/CORS/статика/SSE,
+  `http-server`: `HttpServer` и транспорт HTTP/1.1/HTTP/2; общий namespace `Renesans\Http\`),
+  keep-alive, pipelining, chunked и потоковые тела, PSR-15 middleware,
   роутер с группами/именованными маршрутами/per-route middleware и контроллерами, CORS,
   `multipart/form-data`, content negotiation, Server-Sent Events (SSE, `SseEvent`/`SseResponse`),
   Problem Details (RFC 9457), статика с
@@ -64,7 +67,8 @@ WebDAV, dev-супервизор и production process manager.
   `Database` с воркерами, retry/backoff/DLQ и graceful stop; планировщик cron с Redis-блокировками;
   локальное и S3/MinIO-хранилище с SigV4 и подписанными URL.
 - **Auth и security** — Argon2id-пароли, сессии/cookies/CSRF, guards и реестр именованных
-  guard'ов, Gate/политики, RBAC (иерархия, wildcard, in-memory и БД-реестр), audit log,
+  guard'ов, Gate/политики (`renesans/auth-rbac`), RBAC (иерархия, wildcard, in-memory и БД-реестр),
+  контракты `renesans/auth-contracts`, audit log (`renesans/auth-audit`),
   remember-me, password reset/email verification, API-токены (deny-all для пустых permissions,
   выдача только из интерактивной сессии), OAuth2 server/client (device grant, PAR, DPoP,
   JAR/JARM), OIDC RP/Provider, WebAuthn/passkeys, TOTP/HOTP 2FA, rate limiting (корректный
@@ -212,9 +216,11 @@ $app = new Application(__DIR__, new Config([
 
 ### Актуальные security-дефолты и миграции
 
-- **71 пакет** (добавлены `application-bindings`, `auth-audit`, `auth-passkeys`,
-  `auth-storage-auth`/`-oauth2-server`/`-oauth2-client`/`-oidc`/`-webauthn`/`-two-factor`/
-  `-rate-limit`, `testing-phpunit`); ServiceProvider'ы, `ConsoleKernel` и прикладные команды
+- **75 пакетов** (добавлены `application-bindings`, `auth-audit`, `auth-passkeys`,
+  `auth-contracts`, `auth-rbac`, `auth-storage-auth`/`-oauth2-server`/`-oauth2-client`/`-oidc`/
+  `-webauthn`/`-two-factor`/`-rate-limit`, `http-core`, `http-server`, `testing-phpunit`);
+  `renesans/http` — метапакет совместимости, `auth-contracts`/`auth-rbac` выделены из `auth`
+  (BC-алиасы сохранены); ServiceProvider'ы, `ConsoleKernel` и прикладные команды
   перенесены в `renesans/application-bindings` (`Renesans\Bindings\<Domain>`), baseline слоёв
   в `scripts/check-package-dependencies.php` пуст. `ClientIpRateLimitKeyResolver` теперь
   `Renesans\RateLimit\ClientIpRateLimitKeyResolver`, адаптеры Runtime —

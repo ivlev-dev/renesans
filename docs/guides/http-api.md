@@ -1,9 +1,11 @@
 # HTTP API-слой: роутинг, контроллеры, CORS, multipart, ошибки и версии
 
-Этот гайд описывает прикладной слой поверх `renesans/http`: группы и именованные маршруты,
-контроллеры и резолв аргументов, CORS, `multipart/form-data`, content negotiation, Problem Details,
-версионирование, а также интеграцию с OpenAPI и upgrade-запросами. Базовый сервер, статика,
-сжатие и кэш описаны в [`http-server.md`](http-server.md).
+Этот гайд описывает прикладной слой `renesans/http-core` (устанавливается метапакетом
+`renesans/http` вместе с `renesans/http-server`; общий namespace `Renesans\Http\`): группы и
+именованные маршруты, контроллеры и резолв аргументов, CORS, `multipart/form-data`, content
+negotiation, Problem Details, версионирование, а также интеграцию с OpenAPI и
+upgrade-запросами. Базовый сервер (`HttpServer` из `renesans/http-server`), статика, сжатие и
+кэш описаны в [`http-server.md`](http-server.md); HTTP-тесты лежат в `packages/http/tests`.
 
 ## Роутер: группы, имена и per-route middleware
 

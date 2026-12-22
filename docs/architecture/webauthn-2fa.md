@@ -3,6 +3,8 @@
 Пакеты: [`renesans/webauthn`](../../packages/webauthn/README.md),
 [`renesans/two-factor`](../../packages/two-factor/README.md),
 [`renesans/auth`](../../packages/auth/README.md),
+[`renesans/auth-contracts`](../../packages/auth-contracts/README.md) (`UserInterface`/`AuthException`),
+[`renesans/auth-rbac`](../../packages/auth-rbac/README.md) (`Gate`/RBAC),
 [`renesans/auth-passkeys`](../../packages/auth-passkeys/README.md),
 [`renesans/auth-audit`](../../packages/auth-audit/README.md),
 [`renesans/auth-storage-webauthn`](../../packages/auth-storage-webauthn/README.md),
@@ -132,7 +134,9 @@ flowchart TD
 
 `Renesans\Auth\Passkeys\PasskeyLoginService` (пакет `renesans/auth-passkeys`; BC-алиас
 `Renesans\Auth\PasskeyLoginService` сохранён) связывает `WebAuthnManager` с
-`UserProviderInterface` и `AuthManager`:
+`UserProviderInterface` (контракт `Renesans\Auth\Contracts\UserInterface` из
+`renesans/auth-contracts`, BC-алиас старого `Renesans\Auth\UserInterface`) и `AuthManager`
+(`renesans/auth`, авторизация `Gate`/RBAC — в `renesans/auth-rbac`):
 проверяет существование пользователя, завершает ceremony и вызывает `AuthManager::login()`
 (сессия + remember-cookie через `CookieJar`). `TwoFactorLoginService` не использует
 `AuthManager::attempt()` для пользователей с 2FA, чтобы не создать сессию до второго фактора;

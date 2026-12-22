@@ -166,9 +166,9 @@ $frame = $core->settings->initialLocalFrame();
 
 ### Вспомогательные классы
 
-- [`HpackInteger`](src/HpackInteger.php): `encode(int $value, int $prefixBits, int $prefix = 0): string`, `decode(string $data, int &$offset, int $prefixBits): int` — префиксное целочисленное кодирование HPACK (используется всеми полями).
-- [`HpackHuffman`](src/HpackHuffman.php): `encode(string $data): string`, `decode(string $data): string`; константа `EOS = 256`. Декодер проверяет корректность кодов, padding и завершение EOS-префиксом, при ошибке бросает `CompressionException`.
-- [`HpackStaticTable`](src/HpackStaticTable.php): `SIZE = 61`, `get(int $index): ?array`, `findName(string $name): ?int`, `findExact(string $name, string $value): ?int`.
+- [`HpackInteger`](src/Hpack/HpackInteger.php): `encode(int $value, int $prefixBits, int $prefix = 0): string`, `decode(string $data, int &$offset, int $prefixBits): int` — префиксное целочисленное кодирование HPACK (используется всеми полями).
+- [`HpackHuffman`](src/Hpack/HpackHuffman.php): `encode(string $data): string`, `decode(string $data): string`; константа `EOS = 256`. Декодер проверяет корректность кодов, padding и завершение EOS-префиксом, при ошибке бросает `CompressionException`.
+- [`HpackStaticTable`](src/Hpack/HpackStaticTable.php): `SIZE = 61`, `get(int $index): ?array`, `findName(string $name): ?int`, `findExact(string $name, string $value): ?int`.
 
 ## Валидация серверных заголовков
 

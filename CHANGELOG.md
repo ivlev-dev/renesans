@@ -11,12 +11,14 @@
 
 ## [Unreleased]
 
-Изменения после базовой линии `0.1.0`: 71 пакет вместо 60, развязка слоёв через
-`renesans/application-bindings`, новые SQL/auth-пакеты и security hardening по умолчанию.
+Изменения после базовой линии `0.1.0`: 75 пакетов вместо 60, развязка слоёв через
+`renesans/application-bindings`, разделение HTTP и auth/RBAC на пакеты, Fiber-локальный
+контекст loop/корутин, новые SQL/auth-пакеты, декомпозиция крупных классов и security
+hardening по умолчанию.
 
 ### Added
 
-- Новые пакеты (итого **71**):
+- Новые пакеты (итого **75**):
   - `renesans/application-bindings` — единственный интеграционный слой: 20 ServiceProvider'ов
     (`Renesans\Bindings\<Domain>\*`), `Renesans\Bindings\Console\ConsoleKernel`, `about`,
     `route:list`, `make:*` и команды migrations/orm/queue/scheduler.
@@ -29,6 +31,15 @@
     (`Renesans\Auth\Passkeys\*`, BC-алиасы `Renesans\Auth\Passkey*`).
   - `renesans/testing-phpunit` (`Renesans\Testing\PhpUnit\*`: `ResponseAssertions`, `MailerTester`,
     `FakeMailer`, `FakeHttpClient`); базовый `renesans/testing` больше не требует PHPUnit в runtime.
+  - `renesans/http-core` и `renesans/http-server` — разделение HTTP-пакета: `http-core` содержит
+    прикладной слой (router, PSR-15 middleware, CORS, compression, cache, static, multipart, SSE,
+    versioning, serialization, errors, events, dev/maintenance), `http-server` — транспорт и сервер
+    (`HttpServer`, `HttpServerOptions`, HTTP/1.1/HTTP/2, upgrade/push/WebTransport hook); общий
+    namespace `Renesans\Http\` сохранён, `renesans/http` стал метапакетом совместимости, тесты
+    остались в `packages/http/tests`.
+  - `renesans/auth-contracts` (`Renesans\Auth\Contracts\{UserInterface,AuthException,AuthorizationException}`
+    с BC-алиасами старых FQCN) и `renesans/auth-rbac` (`Renesans\Auth\Rbac\*`, `Gate` с BC-алиасом
+    `Renesans\Auth\Gate`); `renesans/auth` стал тоньше и зависит от них без циклов.
 - `Renesans\Testing\ServiceAvailability` — единый readiness/skip-контракт интеграционных тестов
   (`RENESANS_TEST_REQUIRE_SERVICES`, `RENESANS_TEST_SKIP_SERVICES`, `RENESANS_REQUIRE_EXTENSIONS`,
   `CI=true`).
@@ -45,6 +56,16 @@
 - `ClientIpRateLimitKeyResolver` перенесён в `Renesans\RateLimit`; `Runtime` accepts
   `WorkerInterface` или callable `$workerAdapter`; адаптеры `HttpServerWorker`/`TcpServerWorker`
   перенесены в `Renesans\Application\Runtime`.
+- `Loop::scoped(EventLoop $loop, callable $callback, mixed ...$args): mixed` и внутренний
+  `Internal\LoopContext` (Fiber-локальный стек контекстов): `Loop::get()` и прокси-методы
+  возвращают цикл активного контекста/корутины; `Loop::set()`/`reset()` управляют только
+  процессным fallback-циклом; `Coroutine` хранит текущую корутину в Fiber-контексте
+  (`Internal\CoroutineContext`, `WeakMap`), а не в статическом поле.
+- **Производительность:** ограниченный кэш HPACK Huffman и нативная таблица (повторные
+  декодирования 81.9→0.43 µs, уникальные 576B 82.3→44.9 µs), индекс динамических маршрутов
+  Router (11.1→5.1 µs), кэш решений CORS preflight (10.6→5.0 µs), кэш разбора CSP (5.13→0.72 µs),
+  переиспользование времени/`writeAt`/`readAt` в сессиях (~6–8%), буферизация небольших
+  non-seekable загрузок (59.6→30.1 µs), сокращение аллокаций `TimerQueue` (−4 MB peak).
 
 ### Changed
 
@@ -61,9 +82,22 @@
   `renesans/event-loop` использует `pcntl` опционально (`suggest`); `queue:work`/`schedule:work`
   без `pcntl` работают без перехвата сигналов. `application`/`console`/`runtime`/тесты и CI
   обновлены под это.
-- **QUIC/HTTP-3/WebTransport:** `QuicConnection` и `Http3Connection` декомпозированы внутренне
-  (публичный API сохранён); `Http2WebTransportSession` декомпозирована и переведена на общий слой
-  `renesans/http2`; `quic` внутренне декомпозирован.
+- **HTTP/авторизация/рантайм:** `renesans/http` разделён на `renesans/http-core`,
+  `renesans/http-server` и метапакет `renesans/http`; `renesans/auth-rbac` и
+  `renesans/auth-contracts` выделены из `renesans/auth`; текущая корутина и цикл хранятся в
+  Fiber-локальном контексте (`Loop::scoped()`, `Internal\CoroutineContext`, `WeakMap`) вместо
+  статического `Coroutine::$current`; `EventLoop::tick()` 257→82 строк.
+- **QUIC/HTTP-3/WebTransport:** `QuicConnection` (3581→1785 строк), `Http3Connection` (2236→1777),
+  `Http2WebTransportSession` (2075→1134) декомпозированы внутренне (публичный API сохранён),
+  `Http2WebTransportSession` переведена на общий слой `renesans/http2`; `quic` внутренне
+  декомпозирован.
+- **Декомпозиция без изменения API:** `HttpServer` 1169→290, DI `Container` 1920→551,
+  `HttpKernel` 1190→185, `EntityManager` 2349→1108, `UnitOfWork` 1935→708, `AppServiceProvider`
+  700→163, `S3Filesystem` 1107→377, `Denormalizer` 1168→47, `SchemaGenerator` 1657→128,
+  `MetadataFactory` 1470→807, `XmlMappingLoader` 958→119; длинные методы
+  `OperationGenerator::buildOperation` 365→95, `RequestObjectValidator::validate` 232→44,
+  `ResponseSerializer::send` 217→110, `PacketCipher::open` 232→77; внутренние классы вынесены в
+  quic/http/openapi/serializer/filesystem/orph, публичные FQCN сохранены.
 - **Тесты/CI:** CI запускает `composer validate --strict`, `deps:check`, `composer audit --locked`,
   `php -l`, PHPUnit с PCOV и coverage-гейтом, PHPStan level 8 (текущее документированное исключение
   `packages/*/tests` — ~1485 ошибок в ~400 файлах), API-drift, PHP-CS-Fixer по всему проекту,
@@ -125,8 +159,8 @@
   `auth-audit`, `auth-passkeys`, `auth-storage-*`, `testing-phpunit`; корневой `autoload-dev`
   дополнен тестами новых пакетов.
 - Синхронизированы требования к PHP в документации (CLI NTS, образ `php:8.6-cli`) и закреплены
-  теги образов Qdrant/Manticore; документация обновлена под 71 пакет, namespace, security-дефолты,
-  бенчмарки и CI; API Reference перегенерирован.
+  теги образов Qdrant/Manticore; документация обновлена под 75 пакетов, namespace, разделение
+  HTTP/auth, Loop::scoped, security-дефолты, бенчмарки и CI; API Reference перегенерирован.
 
 ### Removed / Breaking changes
 
@@ -144,7 +178,11 @@
 - `renesans/auth-storage` больше не содержит доменных `Database*Store` (установите нужный
   `auth-storage-*` адаптер; старые FQCN работают как BC-алиасы при его наличии).
 - `Renesans\Auth\Passkeys\*` — новый namespace passkeys (`Renesans\Auth\Passkey*` — BC-алиасы при
-  установленном `auth-passkeys`).
+  установленном `auth-passkeys`). `Renesans\Auth\Gate` — BC-алиас `Renesans\Auth\Rbac\Gate`;
+  `Renesans\Auth\UserInterface`/`AuthException`/`AuthorizationException` — BC-алиасы
+  `Renesans\Auth\Contracts\*` при установленных `auth-rbac`/`auth-contracts` (они приходят
+  транзитивно с `renesans/auth`). `renesans/http` больше не содержит исходников: подключайте
+  метапакет или явно `http-core`/`http-server`.
 
 ## [0.1.0] - 2026-12-19
 

@@ -2,7 +2,9 @@
 
 Пакеты: [`renesans/runtime`](../../packages/runtime/README.md),
 [`renesans/application`](../../packages/application/README.md),
-[`renesans/http`](../../packages/http/README.md),
+[`renesans/http`](../../packages/http/README.md) (метапакет),
+[`renesans/http-core`](../../packages/http-core/README.md),
+[`renesans/http-server`](../../packages/http-server/README.md),
 [`renesans/server`](../../packages/server/README.md),
 [`renesans/auth-storage`](../../packages/auth-storage/README.md),
 [`renesans/observability`](../../packages/observability/README.md),

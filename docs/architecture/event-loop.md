@@ -22,8 +22,10 @@ flowchart TD
     Stop --> Idle["Цикл idle или stop()"]
 ```
 
-- `EventLoop` создаётся с `Backend::Auto` (нативный Polling API PHP 8.6).
-- `Loop` — статический фасад над циклом по умолчанию: `get()`, `set()`, `reset()`.
+- `EventLoop` создаётся с `Backend::Auto` (нативный Polling API PHP 8.6); `EventLoop::tick()`
+  декомпозирован на внутренние методы (257→82 строки) без изменения поведения.
+- `Loop` — статический фасад: `get()`, `scoped(EventLoop $loop, callable $callback, mixed ...$args): mixed`,
+  `set()`, `reset()` и прокси-методы к циклу текущего контекста.
 - `queue()` — микрозадачи до опроса I/O, `defer()` — колбэки конца тика.
 - `delay()`/`repeat()` возвращают `Timer` с `cancel()`/`isActive()`; аргументы после колбэка
   передаются в колбэк.
@@ -36,6 +38,41 @@ flowchart TD
 - `run()` выходит, когда нет таймеров/watcher'ов/колбэков; `runOnce()` выполняет один тик;
   `stop()` прерывает цикл на следующем шаге. Ошибки колбэков уходят в `setErrorHandler()`, иначе
   пробрасываются из `run()`.
+
+## Fiber-локальный контекст цикла и корутины
+
+- `Loop::scoped()` привязывает явный `EventLoop` к текущему контексту выполнения через
+  `Internal\LoopContext` (Fiber-локальный стек): `Loop::get()` и все прокси-методы (`queue()`,`
+  `defer()`, `delay()`, `onReadable()`, `run()` и т.д.) обращаются к этому циклу. Вложенные
+  `Loop::scoped()` перекрывают внешний контекст и восстанавливают его после выхода, в том числе
+  при исключении или приостановке Fiber; другие Fiber сохраняют собственный контекст.
+- `Loop::set()`/`Loop::reset()` управляют только процессным циклом по умолчанию (fallback), когда
+  активного `scoped()`-контекста нет. Это удобно для CLI/точки входа, но не перекрывает активный
+  контекст корутины.
+- `Coroutine` исполняет пользовательский callback внутри `Loop::scoped($loop, ...)`, поэтому
+  внутри корутины `Loop::get()` возвращает именно её цикл, даже если рядом работают корутины на
+  других `EventLoop`. Текущая корутина определяется через `Internal\CoroutineContext` (активный
+  Fiber + `WeakMap`); статическое поле `Coroutine::$current` удалено. `Coroutine::getCurrent()`/
+  `getCurrentId()` возвращают `null` вне корутины (включая чужой Fiber).
+
+```php
+<?php
+
+declare(strict_types=1);
+
+use Renesans\EventLoop\EventLoop;
+use Renesans\EventLoop\Loop;
+
+$loop = new EventLoop();
+
+Loop::scoped($loop, static function () use ($loop): void {
+    // внутри callback (и его корутин) Loop::get() === $loop
+    Loop::delay(0.01, static function (): void {});
+    Loop::run();
+});
+
+// Вне scoped-контекста снова действует fallback-цикл Loop::set()/reset().
+```
 
 ## Корутины
 
@@ -92,7 +129,10 @@ classDiagram
 ```
 
 `async(callable, ...$args): Future` создаёт корутину и возвращает её результат; ошибка остаётся в
-`Future` до `await()`. `go()` запускает корутину без ожидания результата и возвращает `Coroutine`;
+`Future` до `await()`. Каждая корутина выполняется в собственном Fiber с Fiber-локальным контекстом
+цикла (`Loop::scoped()`), поэтому несколько корутин на разных `EventLoop` не делят глобальный
+мутабельный `Coroutine::$current`; `Coroutine::getCurrent()`/`getCurrentId()` читают контекст
+текущего Fiber. `go()` запускает корутину без ожидания результата и возвращает `Coroutine`;
 необработанная ошибка уходит в error handler цикла. `async()`/`go()` только ставят старт в очередь,
 поэтому нужен запущенный `Loop::run()`.
 
@@ -138,7 +178,8 @@ Loop::run();
 
 ## Как это используется в стеке
 
-- `DI` — асинхронные фабрики, `getAsync()`, `withScope()` и авто-scope на корутину.
+- `DI` — асинхронные фабрики, `getAsync()`, `withScope()` и авто-scope на корутину (контекст
+  корутины Fiber-локальный; см. `Container::withScope()`).
 - `Database`, `Redis`, `HTTP-клиент`, `DNS` — внутри корутины ожидают I/O, не блокируя цикл.
 - `HttpServer` и `TcpServer` — каждый handler соединения/HTTP/2-потока выполняется в корутине.
 - `HttpKernel`/`Runtime` — graceful shutdown и перезагрузка по сигналам через `onSignal()`

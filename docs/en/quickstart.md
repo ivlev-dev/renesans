@@ -58,9 +58,9 @@ declare(strict_types=1);
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
 use Renesans\EventLoop\Loop;
-use Renesans\Http\HttpServer;
+use Renesans\Http\HttpServer; // renesans/http-server (or metapackage renesans/http)
 use Renesans\Http\Message\Response;
-use Renesans\Http\Router;
+use Renesans\Http\Router; // renesans/http-core
 use function Renesans\Coroutine\async;
 use function Renesans\Coroutine\delay;
 
@@ -91,6 +91,12 @@ async(static function () use ($server): void {
 Loop::run();
 Loop::reset();
 ```
+
+`HttpServer` comes from `renesans/http-server`; the `renesans/http` compatibility metapackage
+installs both `http-server` and `http-core` (router/middleware without transport). Inside handlers
+and coroutines `Loop::get()` returns the server's loop; for isolated scenarios use
+`Loop::scoped($loop, fn () => ...)` with an explicit `EventLoop` (`Loop::set()`/`reset()` only
+manage the process-wide fallback loop).
 
 ## 4. Minimal Application + HttpKernel
 

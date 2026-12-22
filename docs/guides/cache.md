@@ -170,4 +170,5 @@ docker compose exec -T php ./vendor/bin/phpstan analyse --memory-limit=1G packag
 - **HTTP response cache:** `ResponseCacheMiddleware` принимает `ResponseCacheStoreInterface`.
   `MemoryResponseCacheStore` — O(1) LRU (двусвязный список + map, `Vary`-бакеты, TTL,
   `expiredCount`/`evictionCount`), `RedisResponseCacheStore` — общий кеш для нескольких воркеров
-  (`SCAN`, zset-LRU, лимит записей). `packages/http/composer.json` зависит от `renesans/redis`.
+  (`SCAN`, zset-LRU, лимит записей). `packages/http-core/composer.json` объявляет
+  `renesans/redis` в `suggest` (Redis-адаптер опционален; адаптер находится в `http-core`).

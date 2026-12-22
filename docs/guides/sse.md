@@ -1,6 +1,7 @@
 # Server-Sent Events (SSE)
 
-Пакет: [`renesans/http`](../../packages/http/README.md). Пространство имён: `Renesans\Http\Sse`.
+Пакет: [`renesans/http-core`](../../packages/http-core/README.md) (устанавливается метапакетом
+[`renesans/http`](../../packages/http/README.md)). Пространство имён: `Renesans\Http\Sse`.
 
 SSE-ответ строится поверх потокового тела [`StreamingBody`](../../packages/http/README.md#streamingbody):
 сервер отдаёт `text/event-stream` чанками по мере генерации событий, не буферизуя весь ответ.

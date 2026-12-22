@@ -21,8 +21,8 @@ flowchart TD
     Skeleton["Skeleton / приложение"] --> App["Application, Console, Skeleton"]
     Skeleton --> Bindings["application-bindings: ServiceProviders, ConsoleKernel, команды"]
     Bindings --> App
-    Bindings --> Http["HTTP/1.1 + HTTP/2 Server, Router, Middleware"]
-    Bindings --> Auth["Auth, AuthAudit, AuthPasskeys, OAuth2, OIDC, WebAuthn, TwoFactor, RateLimit"]
+    Bindings --> Http["renesans/http (метапакет) → http-core + http-server (HTTP/1.1 + HTTP/2)"]
+    Bindings --> Auth["Auth + AuthContracts + AuthRbac, AuthAudit, AuthPasskeys, OAuth2, OIDC, WebAuthn, TwoFactor, RateLimit"]
     Bindings --> Data["ORM, Migrations, Cache, Session, Queue, Scheduler"]
     Http --> Server["TcpServer, TLS, ALPN, UDP"]
     Http --> Message["PSR-7/PSR-17 http-message"]
@@ -45,7 +45,8 @@ flowchart TD
 ```
 
 Направление зависимостей — от прикладных пакетов к транспорту, данным и рантайму. Пакеты не
-содержат циклических зависимостей: например, `renesans/http` не знает о `renesans/auth`, а
+содержат циклических зависимостей: например, HTTP-пакеты (`renesans/http-core`/`http-server`) не знают
+о `renesans/auth`, `renesans/auth-contracts` не зависит от `auth`/`auth-rbac`, а
 `renesans/rate-limit` читает `AuthContext` только по строке класса-атрибута. `renesans/security`
 больше не зависит от `rate-limit` (`ClientIpRateLimitKeyResolver` перенесён в
 `Renesans\RateLimit`), `renesans/auth-storage` больше не тянет доменные пакеты, а
@@ -57,27 +58,30 @@ flowchart TD
 |------|--------|------------|
 | Рантайм | `event-loop`, `coroutine`, `reflection` | Event loop на Polling API, корутины/Future/каналы, кэш рефлексии |
 | Каркас и интеграция | `config`, `di`, `application`, `console`, `application-bindings`, `logger`, `runtime` | Конфигурация/`.env`, PSR-11 DI, жизненный цикл приложения, CLI, провайдеры/команды/ConsoleKernel, PSR-3, production process manager |
-| Транспорт и протоколы | `server`, `http-message`, `http2`, `http`, `http-client`, `websocket`, `quic`, `webhooks`, `dns` | TCP/TLS и UDP, PSR-7/17, HTTP/2 framing/HPACK + общий `Connection\*`, HTTP-сервер и клиент, WebSocket, QUIC/TLS1.3/HTTP3/WebTransport, исходящие вебхуки, DNS |
+| Транспорт и протоколы | `server`, `http-message`, `http2`, `http` (метапакет), `http-core`, `http-server`, `http-client`, `websocket`, `quic`, `webhooks`, `dns` | TCP/TLS и UDP, PSR-7/17, HTTP/2 framing/HPACK + общий `Connection\*`, прикладной HTTP-слой и HTTP-сервер/клиент, WebSocket, QUIC/TLS1.3/HTTP3/WebTransport, исходящие вебхуки, DNS |
 | Хранилища | `database`, `database-postgres`, `database-mysql`, `database-sqlite`, `mongodb`, `mongodb-odm`, `redis`, `cache`, `migrations` | Пул соединений, драйверы БД, ORM/ODM, Redis-клиент, PSR-6/16, миграции |
 | Прикладные сервисы | `http-client`-базированные `qdrant`, `manticore`, `mailer`, `filesystem`, `scheduler`, `queue`, `events`, `state-machine`, `validation`, `serializer`, `translation`, `features`, `encryption` | Поиск, почта, файлы, планировщик/очереди, события, валидация, сериализация, i18n, флаги, шифрование |
-| Безопасность и auth | `password`, `jwt`, `cookie`, `session`, `csrf`, `auth`, `auth-audit`, `auth-passkeys`, `auth-storage`, `auth-storage-auth`, `auth-storage-oauth2-server`, `auth-storage-oauth2-client`, `auth-storage-oidc`, `auth-storage-webauthn`, `auth-storage-two-factor`, `auth-storage-rate-limit`, `oauth2-server`, `oauth2-client`, `oidc`, `webauthn`, `two-factor`, `rate-limit`, `security` | Пароли, JWT, cookies/сессии/CSRF, guards/Gate/API-токены, аудит, passkeys, OAuth2/OIDC, WebAuthn, 2FA, лимиты, security-заголовки, SQL-адаптеры |
+| Безопасность и auth | `password`, `jwt`, `cookie`, `session`, `csrf`, `auth`, `auth-contracts`, `auth-rbac`, `auth-audit`, `auth-passkeys`, `auth-storage`, `auth-storage-auth`, `auth-storage-oauth2-server`, `auth-storage-oauth2-client`, `auth-storage-oidc`, `auth-storage-webauthn`, `auth-storage-two-factor`, `auth-storage-rate-limit`, `oauth2-server`, `oauth2-client`, `oidc`, `webauthn`, `two-factor`, `rate-limit`, `security` | Пароли, JWT, cookies/сессии/CSRF, guards/контракты/`Gate` и RBAC/API-токены, аудит, passkeys, OAuth2/OIDC, WebAuthn, 2FA, лимиты, security-заголовки, SQL-адаптеры |
 | Прочее | `webdav`, `dev-server`, `testing`, `testing-phpunit`, `observability`, `openapi` | WebDAV Class 2, dev-супервизор, тестовые хелперы/фабрики, PHPUnit-хелперы, метрики/трассировка/health/профайлер, OpenAPI 3.1 |
 
 Полная таблица с namespace и ссылками на README — в [справочнике пакетов](../reference/packages.md).
-У всех **71** пакета есть собственный `README.md` с примерами и описанием публичного API; справочник
-пакетов и эта страница синхронизированы с актуальным составом `packages/*`.
+У всех **75** пакетов есть собственный `README.md` с примерами и описанием публичного API; справочник
+пакетов и эта страница синхронизированы с актуальным составом `packages/*` (у 74 пакетов есть
+`src/`, `renesans/http` — метапакет совместимости для `http-core` + `http-server`).
 
 Сквозные возможности поверх пакетов: `renesans/observability` (health/readiness, Prometheus,
 W3C tracing/OTLP, access log, `InstrumentedConnection`/`InstrumentedQueueDriver`/
 `InstrumentedHttpClient`/`InstrumentedRedisClient`, dev-профайлер и debug toolbar),
 `renesans/openapi` (генерация OpenAPI 3.1 из `Router`/DTO, runtime-валидация запросов/ответов),
-`renesans/http` (Router с группами/именами, CORS, multipart, Problem Details, версионирование,
-upgrade через middleware, maintenance mode), `renesans/events`/`scheduler`/`queue` (PSR-14,
+`renesans/http` (метапакет для `http-core`: Router с группами/именами, CORS, multipart, Problem
+Details, версионирование, upgrade через middleware, maintenance mode; и `http-server`: `HttpServer`,
+HTTP/1.1/HTTP-2, TLS/ALPN, push, `onWebTransport()`), `renesans/events`/`scheduler`/`queue` (PSR-14,
 lifecycle-события, фоновая обработка и cron), `renesans/mailer` (MIME/SMTP/DKIM, шаблоны писем и
 уведомления), `renesans/webhooks` (подписи, SSRF-политика, ретраи/DLQ), `renesans/auth` (реестр
 guard'ов, RBAC in-memory/БД, audit log), `renesans/features` (feature flags с Redis/БД
 хранилищами), `renesans/webdav`, `renesans/testing` (in-process `TestClient`, фабрики/фейки) и
-`renesans/security` (заголовки, CSP, прокси).
+`renesans/security` (заголовки, CSP, прокси), `renesans/auth-contracts`/`renesans/auth-rbac`
+(контракты и `Gate`/RBAC в `Renesans\Auth\Contracts\*` и `Renesans\Auth\Rbac\*`).
 
 ## Жизненный цикл приложения
 
@@ -113,6 +117,17 @@ sequenceDiagram
   `RequestScopeInterface::run()` на каждый HTTP/1.1-запрос (включая keep-alive) и каждый
   HTTP/2-поток; `HttpKernel` по умолчанию подключает `ContainerRequestScope` поверх
   `Container::withScope()`.
+- **Fiber-локальный контекст цикла и корутины.** `Coroutine` хранит текущую корутину в
+  `WeakMap` (`Internal\CoroutineContext`), а `Loop::scoped(EventLoop $loop, callable $callback,
+  mixed ...$args): mixed` — явный цикл в Fiber-локальном стеке (`Internal\LoopContext`). Внутри
+  корутины `Loop::get()` и прокси-методы возвращают её цикл; вложенные `scoped()` перекрывают и
+  восстанавливают контекст при исключении/приостановке Fiber, другие Fiber изолированы.
+  `Loop::set()`/`Loop::reset()` управляют только процессным fallback-циклом.
+- **HTTP разделён на слои.** `renesans/http-core` — прикладной слой (router, PSR-15 middleware,
+  CORS, compression, cache, static, multipart, SSE, versioning, serialization, errors, events,
+  dev/maintenance) без зависимости от транспорта; `renesans/http-server` — `HttpServer`,
+  `HttpServerOptions`, HTTP/1.1/HTTP-2 и `Server/*` поверх `http-core`; `renesans/http` —
+  метапакет, сохраняющий namespace `Renesans\Http\` и все прежние FQCN.
 - **Только хеши секретов в хранилищах.** Пароли — Argon2id/bcrypt, OAuth2/API/remember/reset-токены —
   SHA-256, remember-me дополнительно хранит tombstone использованных selector
   (`auth_remember_token_consumed`) и отзывает семейство/пользователя при reuse; TOTP-секреты
@@ -201,12 +216,30 @@ sequenceDiagram
 проверяет граф, allowlist/suggest и слои; `renesans/application-bindings` — единственное явное
 исключение как интеграционный слой.
 
-## Внутренняя декомпозиция (публичный API сохранён)
+## Внутренняя декомпозиция и производительность (публичный API сохранён)
 
-Внутренние рефакторинги без изменения публичных контрактов: `QuicConnection` 3581→1785 строк,
-`Http3Connection` 2236→1777, `Http2WebTransportSession` 2075→1134, DI `Container` 1920→551,
-`HttpKernel` 1190→185, `EntityManager` 2349→1108, `UnitOfWork` 1935→708, skeleton
-`AppServiceProvider` 700→163. Общий HTTP/2 connection-слой вынесен в `Renesans\Http2\Connection\*`
-(используется сервером, клиентом и WebTransport over HTTP/2). Активные работы по оставшимся
-long-method классам (`HttpServer`, S3, `Denormalizer`, `SchemaGenerator` и др.) идут отдельно;
-после их merge API reference догенерируется повторно.
+Внутренние рефакторинги без изменения публичных контрактов (LOC до→после):
+
+| Класс | LOC | Класс | LOC |
+|-------|-----|-------|-----|
+| `QuicConnection` | 3581→1785 | `Http3Connection` | 2236→1777 |
+| `Http2WebTransportSession` | 2075→1134 | `HttpServer` | 1169→290 |
+| DI `Container` | 1920→551 | `HttpKernel` | 1190→185 |
+| `EntityManager` | 2349→1108 | `UnitOfWork` | 1935→708 |
+| skeleton `AppServiceProvider` | 700→163 | `S3Filesystem` | 1107→377 |
+| `Denormalizer` | 1168→47 | `SchemaGenerator` | 1657→128 |
+| `MetadataFactory` | 1470→807 | `XmlMappingLoader` | 958→119 |
+
+Длинные методы также разбиты на внутренние шаги: `OperationGenerator::buildOperation` 365→95,
+`RequestObjectValidator::validate` 232→44, `ResponseSerializer::send` 217→110,
+`PacketCipher::open` 232→77, `EventLoop::tick` 257→82. Общий HTTP/2 connection-слой вынесен в
+`Renesans\Http2\Connection\*` (используется сервером, клиентом и WebTransport over HTTP/2);
+внутренние классы разнесены по quic/http/openapi/serializer/filesystem/orph, публичные FQCN и
+контракты сохранены, BC-алиасы не дублируются в API reference.
+
+Горячий путь оптимизирован без изменения API: ограниченный кэш и нативная таблица HPACK Huffman
+(повторные декодирования 81.9→0.43 µs, уникальные 576B 82.3→44.9 µs), индекс динамических
+маршрутов `Router` (11.1→5.1 µs; для малых таблиц сохранён линейный поиск), кэш решений CORS
+preflight (10.6→5.0 µs), кэш разбора CSP (5.13→0.72 µs), переиспользование времени запроса и
+`writeAt`/`readAt` в сессиях (~6–8%), буферизация небольших non-seekable загрузок (59.6→30.1 µs)
+и сокращение аллокаций `TimerQueue` (−4 MB peak).

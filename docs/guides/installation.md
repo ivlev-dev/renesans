@@ -116,7 +116,7 @@ curl -i -H 'X-Request-Id: demo-1' http://127.0.0.1:8080/health
 Текущая линия пакетов — `0.1.0` (невыпущенные изменения — в разделе `[Unreleased]`
 [`CHANGELOG.md`](../../CHANGELOG.md)); в манифестах пакетов поле `version` не дублируется.
 Namespace доменных пакетов — `Renesans\<Package>`, Integration-слой —
-`Renesans\Bindings\<Domain>` (`renesans/application-bindings`, 71 пакет всего). Минимальный
+`Renesans\Bindings\<Domain>` (`renesans/application-bindings`, 75 пакетов всего). Минимальный
 пример на `Application` + `HttpKernel`:
 
 ```php

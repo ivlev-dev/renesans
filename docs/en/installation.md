@@ -40,7 +40,7 @@ make docs-api                  # regenerate docs/reference/api
 make down                      # stop containers (volumes are kept)
 ```
 
-The package graph has **71 packages**. Service providers, `ConsoleKernel` and application commands
+The package graph has **75 packages** (`renesans/http` is a compatibility metapackage for `http-core` + `http-server`). Service providers, `ConsoleKernel` and application commands
 live in `renesans/application-bindings` (`Renesans\Bindings\*`); the layer baseline in
 `scripts/check-package-dependencies.php` is empty and `renesans/redis` is optional (`suggest`) in
 13 packages. `ext-pcntl` is installed in the Docker image for graceful shutdown/signals, but it is
@@ -75,7 +75,7 @@ curl -i -H 'X-Request-Id: demo-1' http://127.0.0.1:8080/health
 
 ## Package versions
 
-All 71 packages are on the `0.1.0` line; unreleased changes are tracked in `[Unreleased]`
+All 75 packages are on the `0.1.0` line; unreleased changes are tracked in `[Unreleased]`
 ([`CHANGELOG.md`](../../CHANGELOG.md)). Package manifests do not duplicate `version` and rely on
 Semantic Versioning via Composer path/version resolution.
 

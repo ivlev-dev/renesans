@@ -442,7 +442,7 @@ $decoded = PacketCodec::decode($datagram);
   `Http2WebTransportAdapter` + `Http2Connection` + `StreamByteTransport`/
   `ServerConnectionByteTransport`. `WebTransport-Init` и `Origin` адаптер автоматически не
   добавляет/не проверяет — это делает приложение. Существующий
-  `packages/http/src/Internal/Http2Connection.php` не расширялся — адаптер использует
+  `packages/http-server/src/Internal/Http2Connection.php` не расширялся — адаптер использует
   отдельное соединение на примитивах `packages/http2`.
 - Retry/stateless reset: нет per-CID карты reset-токенов (токен выводится HMAC(secret, DCID))
   и rate-limit на reset-ответы; сервер не обрабатывает входящие Stateless Reset (только

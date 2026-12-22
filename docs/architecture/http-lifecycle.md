@@ -1,10 +1,19 @@
 # Жизненный цикл HTTP/1.1 и HTTP/2 запроса
 
 Пакеты: [`renesans/server`](../../packages/server/README.md),
-[`renesans/http`](../../packages/http/README.md),
+[`renesans/http`](../../packages/http/README.md) (метапакет),
+[`renesans/http-core`](../../packages/http-core/README.md) (прикладной слой:
+`Router`, middleware, CORS, compression, cache, static, SSE, errors, events, versioning),
+[`renesans/http-server`](../../packages/http-server/README.md) (`HttpServer`, `HttpServerOptions`,
+HTTP/1.1/HTTP-2 транспорт, upgrade/push, `Server/*`),
 [`renesans/http2`](../../packages/http2/README.md),
 [`renesans/http-message`](../../packages/http-message/README.md),
 [`renesans/http-client`](../../packages/http-client/README.md).
+
+`renesans/http` не содержит исходников: это метапакет совместимости, устанавливающий
+`http-core` + `http-server`. Оба пакета делят namespace `Renesans\Http\` без одноимённых
+классов; `http-server` зависит от `http-core`, обратной зависимости нет. HTTP-тесты остаются в
+`packages/http/tests`.
 
 ## HTTP/1.1
 

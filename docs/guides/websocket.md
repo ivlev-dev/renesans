@@ -1,7 +1,8 @@
 # WebSocket
 
 Пакет: [`renesans/websocket`](../../packages/websocket/README.md). Реализован RFC 6455 поверх
-`HttpServer` (`onUpgrade('websocket', ...)`) и корутин.
+`HttpServer` из [`renesans/http-server`](../../packages/http-server/README.md) (метапакет
+[`renesans/http`](../../packages/http/README.md); `onUpgrade('websocket', ...)`) и корутин.
 
 ## Сервер
 

@@ -78,8 +78,31 @@ $request = new ServerRequest(
 $response = $dispatcher->handle($request);
 ```
 
-Для тестов с корутинами и event loop используйте `new EventLoop()` (или `Loop::set()`/`Loop::reset()`
-между сценариями), `CoroutineRunner::run()` для БД, `InMemory*` хранилища
+Для тестов с корутинами и event loop используйте `new EventLoop()` и `Loop::scoped($loop, fn () =>
+...)` (внутри корутины `Loop::get()` возвращает её собственный цикл; текущая корутина хранится в
+Fiber-локальном `Internal\CoroutineContext`, а не в статическом поле). `Loop::set()`/`Loop::reset()`
+управляют только процессным fallback-циклом — между сценариями достаточно `Loop::reset()` или
+отдельного `Loop::scoped()`. Пример:
+
+```php
+<?php
+
+declare(strict_types=1);
+
+use Renesans\EventLoop\EventLoop;
+use Renesans\EventLoop\Loop;
+use function Renesans\Coroutine\async;
+
+$loop = new EventLoop();
+Loop::scoped($loop, static function () use ($loop): void {
+    async(static function (): void {
+        // Loop::get() === $loop, даже если параллельно идут сценарии на другом EventLoop
+    });
+    $loop->run();
+});
+```
+
+Также используйте `CoroutineRunner::run()` для БД, `InMemory*` хранилища
 (`InMemoryUserProvider`, `InMemorySessionStore`, `InMemoryRateLimitStore`,
 `InMemoryTwoFactorStore`, `InMemoryCredentialStore`, `InMemoryChallengeStore`), `MemoryTransport`
 или `FakeMailer` для `renesans/mailer`, инъекцию `clock` (`fn (): int`) для детерминированного
@@ -190,9 +213,12 @@ $response->status(); // 201
 $transport->last()?->textBody; // текст письма (в реальном тесте используйте MailerTester::extractTokens())
 ```
 
-Для интеграционных тестов с реальным HTTP-сервером (`HttpServer`) и корутинами используйте
-`tests/IntegrationTestCase`-подобную обвязку: поднимайте `EventLoop`, вызывайте `CoroutineRunner::run()`
-для БД и завершайте сервер `stop()` в `finally`, чтобы не оставлять висящих сокетов.
+Для интеграционных тестов с реальным HTTP-сервером (`HttpServer` из `renesans/http-server`) и
+корутинами используйте `tests/IntegrationTestCase`-подобную обвязку: поднимайте `EventLoop`,
+оборачивайте сценарий в `Loop::scoped($loop, ...)` (внутри handler'а/middleware `Loop::get()`
+указывает на цикл сервера), вызывайте `CoroutineRunner::run()` для БД и завершайте сервер
+`stop()` в `finally`, чтобы не оставлять висящих сокетов. Для тестов router/middleware без сокета
+достаточно `renesans/http-core`.
 
 ## Проверка документации и API reference
 
@@ -230,8 +256,9 @@ php benchmarks/bin/check-thresholds.php --quick
   `composer audit --locked` (root и benchmarks) и `php -l` по `src`, `packages`, `skeleton/src`,
   `skeleton/tests`, `tests` и `benchmarks`;
 - `tests` — PHPUnit корневого `phpunit.xml` с сервисами Postgres/MySQL/Mongo/Redis/Qdrant/Manticore
-  (`CI=true`, `RENESANS_REQUIRE_EXTENSIONS=1`, `RENESANS_TEST_REQUIRE_SERVICES=1`) и покрытием PCOV
-  (`coverage.xml`), затем coverage-гейт
+  (`CI=true`, `RENESANS_REQUIRE_EXTENSIONS=1`, `RENESANS_TEST_REQUIRE_SERVICES=1`; локально
+  `RENESANS_TEST_SKIP_SERVICES=1|all|<list>` принудительно пропускает сервисные тесты) и покрытием
+  PCOV (`coverage.xml`), затем coverage-гейт
   `php scripts/check-coverage.php --coverage=coverage.xml --min-total=20 --min-critical=10`
   (критичные пакеты: `http`, `quic`, `jwt`, `auth`, `security` — минимум 10% строк каждый), затем
   PHPUnit `-c skeleton/phpunit.xml`;

@@ -3,11 +3,16 @@
 Пакеты: [`renesans/password`](../../packages/password/README.md),
 [`renesans/jwt`](../../packages/jwt/README.md),
 [`renesans/auth`](../../packages/auth/README.md),
+[`renesans/auth-contracts`](../../packages/auth-contracts/README.md),
+[`renesans/auth-rbac`](../../packages/auth-rbac/README.md),
 [`renesans/auth-audit`](../../packages/auth-audit/README.md),
 [`renesans/auth-passkeys`](../../packages/auth-passkeys/README.md),
 [`renesans/rate-limit`](../../packages/rate-limit/README.md),
 [`renesans/auth-storage`](../../packages/auth-storage/README.md) (ядро схемы) и SQL-адаптеры
-`renesans/auth-storage-*`.
+`renesans/auth-storage-*`. `renesans/auth` подключает `auth-contracts` и `auth-rbac` транзитивно;
+контракты (`UserInterface`, `AuthException`, `AuthorizationException`) живут в
+`Renesans\Auth\Contracts\*`, `Gate`/RBAC — в `Renesans\Auth\Rbac\*` (BC-алиасы старых FQCN
+`Renesans\Auth\*` сохранены).
 
 ## Пароли
 
@@ -152,8 +157,9 @@ $userFromToken = $jwtGuard->authenticate(
 
 declare(strict_types=1);
 
-use Renesans\Auth\Gate;
-use Renesans\Auth\UserInterface;
+use Renesans\Auth\Rbac\Gate;
+use Renesans\Auth\Contracts\UserInterface;
+// BC-алиасы: Renesans\Auth\Gate и Renesans\Auth\UserInterface работают при установленных пакетах
 
 $gate = new Gate();
 $gate->define(
@@ -166,8 +172,12 @@ $allowed = $gate->allows($user, 'posts.update', 'post-1');
 $gate->authorize($user, 'posts.update', 'post-1');
 ```
 
-`AuthContext` доступен в атрибуте запроса `AuthContext::class` и предоставляет `user()`, `id()`,
-`guard()`, `viaRemember()`, `hasRole()`, `hasPermission()`, `can()`, `cannot()`, `authorize()`.
+`Gate` и RBAC-классы физически находятся в пакете `renesans/auth-rbac` (namespace
+`Renesans\Auth\Rbac`, `Gate` — `Renesans\Auth\Rbac\Gate`; старый `Renesans\Auth\Gate` — BC-алиас),
+а `UserInterface`/`AuthException`/`AuthorizationException` — в `renesans/auth-contracts`
+(`Renesans\Auth\Contracts\*` с BC-алиасами). `AuthContext` доступен в атрибуте запроса
+`AuthContext::class` и предоставляет `user()`, `id()`, `guard()`, `viaRemember()`, `hasRole()`,
+`hasPermission()`, `can()`, `cannot()`, `authorize()`.
 `RequireAuthMiddleware` возвращает `401`, `RequireRoleMiddleware` и `RequireAbilityMiddleware` — `401`
 для гостя и `403` при нехватке прав; можно передать кастомные ответы/callback.
 
@@ -466,6 +476,10 @@ docker compose exec -T php ./vendor/bin/phpunit -c skeleton/phpunit.xml
   remember → `session` + `viaRemember=true`) сохранены.
 
 ## RBAC: роли, права, иерархия и БД
+
+> RBAC вынесен в пакет `renesans/auth-rbac` (namespace `Renesans\Auth\Rbac`, `Gate` —
+> `Renesans\Auth\Rbac\Gate`; BC-алиас `Renesans\Auth\Gate`). `renesans/auth` зависит от него
+> транзитивно; контракты пользователя/исключений — в `renesans/auth-contracts`.
 
 - Контракты `AccessControlRegistryInterface`, `MutableAccessControlRegistryInterface`,
   `RevisionAwareAccessControlRegistryInterface`; `AccessControl` вычисляет результативные

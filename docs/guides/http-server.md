@@ -1,8 +1,17 @@
 # HTTP-сервер, роутер, middleware, статика, сжатие и кэш
 
-Пакет: [`renesans/http`](../../packages/http/README.md). Транспорт — [`renesans/server`](../../packages/server/README.md),
-сообщения — [`renesans/http-message`](../../packages/http-message/README.md), HTTP/2 — [`renesans/http2`](../../packages/http2/README.md).
-Клиент описан в [`renesans/http-client`](../../packages/http-client/README.md) и ниже в разделе «HTTP-клиент».
+Пакет: [`renesans/http`](../../packages/http/README.md) — метапакет совместимости, устанавливающий
+[`renesans/http-core`](../../packages/http-core/README.md) (прикладной слой: Router, PSR-15
+middleware, CORS, сжатие, response cache, статика, multipart, SSE, версионирование,
+сериализация, ошибки, lifecycle-события, dev/maintenance) и
+[`renesans/http-server`](../../packages/http-server/README.md) (`HttpServer`, `HttpServerOptions`,
+HTTP/1.1 и HTTP/2, upgrade/push, `onWebTransport()`, `Server/*`). Оба пакета используют общий
+namespace `Renesans\Http\` без дублирования классов, зависимость направлена
+`http-server -> http-core`; тесты HTTP-слоя остаются в `packages/http/tests`. Транспорт —
+[`renesans/server`](../../packages/server/README.md), сообщения —
+[`renesans/http-message`](../../packages/http-message/README.md), HTTP/2 —
+[`renesans/http2`](../../packages/http2/README.md). Клиент описан в
+[`renesans/http-client`](../../packages/http-client/README.md) и ниже в разделе «HTTP-клиент».
 
 ## Минимальный сервер
 
@@ -49,6 +58,13 @@ Loop::reset();
 `Router` поддерживает `get/post/put/patch/delete/options/head/any`, параметры `{name}` и
 `{name:regex}`, атрибуты `id`, `_route_params`, `_route`, ответ `405` с `Allow` и fallback на `GET`
 для `HEAD`.
+
+Внутри handler'а/middleware и корутин сервера `Loop::get()` возвращает цикл именно этого
+`HttpServer` (сервер исполняет pipeline внутри `Loop::scoped()`); для независимых сценариев в
+одном процессе создавайте `new EventLoop()` и оборачивайте запуск в `Loop::scoped($loop, fn () =>
+...)`. `Loop::set()`/`Loop::reset()` управляют только процессным fallback-циклом. HTTP-тесты
+(включая HTTP/2, TLS/ALPN, upgrade, slowloris) находятся в `packages/http/tests`; для тестов
+router/middleware без сокета достаточно `renesans/http-core`.
 
 ## Middleware (PSR-15)
 
@@ -254,6 +270,19 @@ HTTP/2 работает через ALPN `h2` поверх TLS, h2c prior knowled
 (`Renesans\Http2\Connection\*`) используется HTTP/2-сервером, HTTP/2-клиентом и
 WebTransport over HTTP/2; `HttpServer::onWebTransport()` передаёт h2-соединения во внешний
 WebTransport-обработчик (см. [`quic.md`](quic.md)).
+
+## Производительность горячего пути
+
+- `Router` индексирует динамические маршруты по первому сегменту (11.1→5.1 µs), сохраняя
+  линейный fallback для малых таблиц;
+- `CorsMiddleware` кэширует решения preflight (10.6→5.0 µs);
+- HTTP/2 HPACK использует ограниченный кэш и нативную таблицу Huffman (повторные декодирования
+  81.9→0.43 µs, уникальные 576B 82.3→44.9 µs);
+- сессии переиспользуют время запроса и `writeAt`/`readAt` (~6–8%), загрузки non-seekable
+  потоков буферизуются в памяти при небольшом размере (59.6→30.1 µs), `TimerQueue` меньше
+  аллоцирует (−4 MB peak);
+- `SecurityHeadersMiddleware` кэширует разбор CSP (5.13→0.72 µs), а `ResponseCacheMiddleware`
+  хранит несжатые тела и отдаёт готовые заголовки.
 
 ## Лимиты и таймауты
 

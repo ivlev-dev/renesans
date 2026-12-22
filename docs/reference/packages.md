@@ -1,18 +1,23 @@
 # Справочник пакетов
 
-Актуальный список **71** пакета по `packages/*/README.md` (все версии `0.1.0`, лицензия MIT).
+Актуальный список **75** пакетов по `packages/*/README.md` (все версии `0.1.0`, лицензия MIT).
 Каждый пакет подключён в корневом `composer.json` через path-репозиторий `packages/*` и
-содержит `src/`, `tests/`, `README.md` и `composer.json`. Сгенерированный по исходникам
-справочник публичных классов/методов/свойств/констант — в
+содержит `README.md` и `composer.json`; у 74 пакетов есть `src/`, а `renesans/http` — метапакет
+совместимости без исходников (устанавливает `http-core` и `http-server`). Тесты лежат в
+`packages/*/tests` (часть наборов выделенных пакетов остаётся в родительских пакетах, например
+HTTP-тесты — в `packages/http/tests`). Сгенерированный
+по исходникам справочник публичных классов/методов/свойств/констант — в
 [API Reference](api/index.md) (`php scripts/generate-api-reference.php`, `make docs-api`).
 
 | Пакет | Namespace | Назначение | Документация |
 |-------|-----------|------------|--------------|
 | `renesans/application` | `Renesans\Application` | Каркас приложения: `.env`/конфиги, DI, `boot`/`shutdown`, `HttpKernel` (request scope, ошибки, события, полные опции сервера), адаптеры Runtime `Renesans\Application\Runtime\HttpServerWorker`/`TcpServerWorker`; `ext-pcntl` опционален | [README](../../packages/application/README.md) |
 | `renesans/application-bindings` | `Renesans\Bindings` | Единственный интеграционный слой: 20 ServiceProvider'ов (cache/logger/migrations/orm/queue/scheduler/csrf/events/features/filesystem/mailer/observability/rate-limit/security/session/webhooks/websocket), `Renesans\Bindings\Console\ConsoleKernel`, `about`/`route:list`/`make:*` и команды migrations/orm/queue/scheduler | [README](../../packages/application-bindings/README.md) |
-| `renesans/auth` | `Renesans\Auth` | AuthManager/GuardRegistry/кастомные guard'ы, пользователи, PasswordAuthenticator, Session/JWT/API guards, remember-me (атомарный consume/reuse detection), Gate/политики, RBAC (in-memory и БД), middleware, password reset/email verification (anti-enumeration), API-токены; audit и passkeys вынесены в отдельные пакеты | [README](../../packages/auth/README.md) |
+| `renesans/auth` | `Renesans\Auth` | AuthManager/GuardRegistry/кастомные guard'ы, пользователи, PasswordAuthenticator, Session/JWT/API guards, remember-me (атомарный consume/reuse detection), middleware, password reset/email verification (anti-enumeration), API-токены; Gate/RBAC, contracts, audit и passkeys вынесены в `auth-rbac`/`auth-contracts`/`auth-audit`/`auth-passkeys` и подключаются транзитивно | [README](../../packages/auth/README.md) |
 | `renesans/auth-audit` | `Renesans\Auth\Audit` | Аудит аутентификации: `AuditEvent`/`AuditAction`/`AuditOutcome`/`AuditTrail`, журналы InMemory/Callable/Psr/Null, `AuditQuery`, `SensitiveDataMasker` | [README](../../packages/auth-audit/README.md) |
+| `renesans/auth-contracts` | `Renesans\Auth\Contracts` | Общие контракты auth-стека без циклов: `UserInterface`, `AuthException`, `AuthorizationException`; BC-алиасы старых FQCN `Renesans\Auth\*` | [README](../../packages/auth-contracts/README.md) |
 | `renesans/auth-passkeys` | `Renesans\Auth\Passkeys` | Passkey/WebAuthn-вход для auth: `PasskeyLoginService`, `PasskeyAuthenticator`, `PasskeyAuthenticationResult`, `PasskeyException`; BC-алиасы старых `Renesans\Auth\Passkey*` | [README](../../packages/auth-passkeys/README.md) |
+| `renesans/auth-rbac` | `Renesans\Auth\Rbac` | Авторизация и RBAC: `Gate` (BC-алиас `Renesans\Auth\Gate`), `AccessControl`, `AccessControlRegistryInterface`/`InMemory*`/`DatabaseAccessControlRegistry`, `RbacSqlExecutorInterface`/`ConnectionAccessControlExecutor`, `PermissionMatcher`, `RbacSchema`; зависит от `auth-contracts` и `auth-audit` | [README](../../packages/auth-rbac/README.md) |
 | `renesans/auth-storage` | `Renesans\AuthStorage` | Ядро SQL-хранилищ: `AuthSchema` (все таблицы, включая `auth_remember_token_consumed`), `TableNames`, `Dialect`, `AbstractDatabaseStore`; доменные адаптеры вынесены в `auth-storage-*` | [README](../../packages/auth-storage/README.md) |
 | `renesans/auth-storage-auth` | `Renesans\AuthStorage\Auth` | SQL-хранилища API-токенов, remember-me (tombstone reuse detection), password reset и email verification; BC-алиасы старых FQCN | [README](../../packages/auth-storage-auth/README.md) |
 | `renesans/auth-storage-oauth2-client` | `Renesans\AuthStorage\OAuth2\Client` | SQL-хранилища authorization state и токенов OAuth2-клиента | [README](../../packages/auth-storage-oauth2-client/README.md) |
@@ -39,9 +44,11 @@
 | `renesans/events` | `Renesans\Events` | PSR-14-совместимый диспетчер: приоритеты, wildcard, подписчики, async-доставка | [README](../../packages/events/README.md) |
 | `renesans/features` | `Renesans\Features` | Feature flags: allow/deny, rollout, варианты; хранилища Array/Memory/JsonFile/Redis/Database, аудит мутаций | [README](../../packages/features/README.md) |
 | `renesans/filesystem` | `Renesans\Filesystem` | Файловые абстракции, Local/S3/MinIO, AWS SigV4, подписанные URL, `UploadManager`; S3 HTTPS по умолчанию | [README](../../packages/filesystem/README.md) |
-| `renesans/http` | `Renesans\Http` | HTTP/1.1 и HTTP/2 сервер: PSR-15, Router (группы/имена/контроллеры), CORS (запрет wildcard+credentials), multipart, Problem Details, версионирование, статика, сжатие, response cache, TLS/ALPN, streaming, push, maintenance mode, `onWebTransport()` | [README](../../packages/http/README.md) |
+| `renesans/http` | `Renesans\Http` | Метапакет совместимости (`type: metapackage`): устанавливает `http-core` + `http-server`, сохраняя прежний публичный API и namespace `Renesans\Http\`; тесты HTTP-слоя лежат в `packages/http/tests` | [README](../../packages/http/README.md) |
 | `renesans/http-client` | `Renesans\Http\Client` | PSR-18 HTTP/1.1 и HTTP/2-клиент: ALPN/h2c/push, пул, лимиты активных соединений, idle-sweep, асинхронный DNS, `addressFilter` (IP pinning), редиректы, сжатие, streaming | [README](../../packages/http-client/README.md) |
+| `renesans/http-core` | `Renesans\Http` | Протокольно-независимый прикладной HTTP-слой: `Router` (группы/имена/контроллеры), PSR-15 `MiddlewareDispatcher`, CORS (запрет wildcard+credentials), multipart, Problem Details, версионирование, статика, сжатие, response cache, serialization, события, maintenance mode, dev-рендереры; без зависимости от транспорта | [README](../../packages/http-core/README.md) |
 | `renesans/http-message` | `Renesans\Http\Message` | Реализация PSR-7/PSR-17 (`Request`, `ServerRequest`, `Response`, `Uri`, `Stream`, `UploadedFile`), запрет CRLF/управляющих символов в reason-phrase | [README](../../packages/http-message/README.md) |
+| `renesans/http-server` | `Renesans\Http` | Транспорт и сервер: `HttpServer`, `HttpServerOptions`, HTTP/1.1/HTTP/2, h2c, TLS/ALPN, доставка PSR-15 pipeline, `UpgradeContext`/`UpgradeHandlerInterface`, `PushRequest`, server push, `onWebTransport()`, TLS reload, graceful stop; зависит от `http-core` | [README](../../packages/http-server/README.md) |
 | `renesans/http2` | `Renesans\Http2` | HTTP/2 wire-кодек: инкрементальный `FrameParser`, HPACK/Huffman, служебные кадры, валидация заголовков и общий connection-слой `Renesans\Http2\Connection\*` для сервера, клиента и WebTransport | [README](../../packages/http2/README.md) |
 | `renesans/jwt` | `Renesans\Jwt` | JWT/JWS (RFC 7515/7519): HS/RS/ES/EdDSA, `KeySet`, JWKS, обязательный `exp`, pinned `alg`/`typ`, минимальная длина HMAC, revocation | [README](../../packages/jwt/README.md) |
 | `renesans/logger` | `Renesans\Logger` | PSR-3 логгер: каналы, интерполяция с маскированием секретов, `LineFormatter` с экранированием CRLF/control-символов, stream handlers | [README](../../packages/logger/README.md) |
@@ -84,6 +91,8 @@
 
 - Подключайте пакеты через Composer (`composer require renesans/<name>`); в монорепозитории
   path-репозитории уже настроены (версии `0.1.0` заданы `repositories.options.versions`).
+  Для HTTP обычно достаточно метапакета `renesans/http`; для тестов прикладного слоя без
+  сервера — `renesans/http-core`, для сервера без метапакета — `renesans/http-server`.
 - Все пакеты используют `declare(strict_types=1)`, ориентируются на PSR-12 (PHP-CS-Fixer:
   `.php-cs-fixer.dist.php`, `composer cs`) и проверяются PHPStan level 8.
 - Публичные API описаны в `packages/<name>/README.md`; примеры и граничные случаи — в

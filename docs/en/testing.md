@@ -79,11 +79,32 @@ $request = new ServerRequest(
 $response = $dispatcher->handle($request);
 ```
 
-For coroutine/event loop tests use `new EventLoop()` (or `Loop::set()`/`Loop::reset()` between
-scenarios), `CoroutineRunner::run()` for DB, `InMemory*` stores (`InMemoryUserProvider`,
-`InMemorySessionStore`, `InMemoryRateLimitStore`, `InMemoryTwoFactorStore`, `InMemoryCredentialStore`,
-`InMemoryChallengeStore`), `MemoryTransport`/`FakeMailer` for `renesans/mailer`, and injectable
-`clock` (`fn (): int`) for deterministic time.
+For coroutine/event loop tests use `new EventLoop()` and `Loop::scoped($loop, fn () => ...)`
+(inside a coroutine `Loop::get()` returns its own loop; the current coroutine is tracked in the
+Fiber-local `Internal\CoroutineContext`, not in a static field). `Loop::set()`/`Loop::reset()` only
+manage the process-wide fallback loop; use `Loop::reset()` between scenarios or a dedicated
+`Loop::scoped()`. Also use `CoroutineRunner::run()` for DB, `InMemory*` stores
+(`InMemoryUserProvider`, `InMemorySessionStore`, `InMemoryRateLimitStore`, `InMemoryTwoFactorStore`,
+`InMemoryCredentialStore`, `InMemoryChallengeStore`), `MemoryTransport`/`FakeMailer` for
+`renesans/mailer`, and injectable `clock` (`fn (): int`) for deterministic time.
+
+```php
+<?php
+
+declare(strict_types=1);
+
+use Renesans\EventLoop\EventLoop;
+use Renesans\EventLoop\Loop;
+use function Renesans\Coroutine\async;
+
+$loop = new EventLoop();
+Loop::scoped($loop, static function () use ($loop): void {
+    async(static function (): void {
+        // Loop::get() === $loop even if another scenario runs on a different EventLoop
+    });
+    $loop->run();
+});
+```
 
 ## Package `renesans/testing`
 
@@ -164,8 +185,10 @@ $response->status(); // 201
 $text = $transport->last()?->textBody ?? '';
 ```
 
-For real `HttpServer` integration tests run inside coroutines/EventLoop and always call
-`$server->stop()` in `finally` to release sockets.
+For real `HttpServer` (`renesans/http-server`) integration tests run inside coroutines/EventLoop,
+wrap scenarios in `Loop::scoped($loop, ...)` (handlers/middleware see the server loop via
+`Loop::get()`), and always call `$server->stop()` in `finally` to release sockets. Router/middleware
+tests without sockets only need `renesans/http-core`.
 
 ## Documentation/API checks
 

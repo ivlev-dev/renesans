@@ -6,7 +6,11 @@ rate limiting, security headers/CSP and trusted proxy/IP resolution. SQL adapter
 `renesans/auth-storage-auth`, `-oauth2-server`, `-oauth2-client`, `-oidc`, `-webauthn`,
 `-two-factor`, `-rate-limit` (core `renesans/auth-storage` keeps `AuthSchema`/`TableNames`/`Dialect`/
 `AbstractDatabaseStore`; old `Renesans\AuthStorage\Database*` FQCN remain BC aliases when the
-adapter is installed). Audit events live in `renesans/auth-audit` (`Renesans\Auth\Audit`), passkeys
+adapter is installed). Shared auth contracts live in `renesans/auth-contracts`
+(`Renesans\Auth\Contracts\{UserInterface,AuthException,AuthorizationException}`, BC aliases for old
+`Renesans\Auth\*` names), authorization/RBAC and `Gate` live in `renesans/auth-rbac`
+(`Renesans\Auth\Rbac\*`; old `Renesans\Auth\Gate` is a BC alias) and both are required transitively
+by `renesans/auth`. Audit events live in `renesans/auth-audit` (`Renesans\Auth\Audit`), passkeys
 integration in `renesans/auth-passkeys` (`Renesans\Auth\Passkeys\*`, BC aliases for
 `Renesans\Auth\Passkey*`).
 
@@ -99,8 +103,8 @@ session/CSRF token after login/2FA/passkey authentication.
 `ApiTokenManager` issues `<prefix><selector>.<secret>` tokens (default prefix `rnsp_`), stores only
 selector and `sha256(plain)`. `ApiTokenGuard` accepts `Authorization: Bearer rnsp_...` or
 `X-API-Key: rnsp_...`; `AuthContext` guard is `api`. Token permissions intersect with user
-permissions in `Gate`/`RequireAbilityMiddleware`. An empty permission list means no abilities (not
-wildcard). Stores: `InMemoryApiTokenStore`, `RedisApiTokenStore`, `DatabaseApiTokenStore`; tokens
+permissions in `Gate` (`Renesans\Auth\Rbac\Gate`; BC alias `Renesans\Auth\Gate`) /
+`RequireAbilityMiddleware`. An empty permission list means no abilities (not wildcard). Stores: `InMemoryApiTokenStore`, `RedisApiTokenStore`, `DatabaseApiTokenStore`; tokens
 are revoked, not physically deleted.
 
 ### 2FA, passkeys, OAuth2/OIDC

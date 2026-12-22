@@ -126,7 +126,7 @@ $client->subscribe(['events'], static function (string $channel, string $message
 `renesans/auth`/`auth-storage` (remember/API/reset/verification), `renesans/oauth2-server`/
 `oauth2-client`/`oidc`/`webauthn`/`two-factor` (коды, состояния, вызовы, replay-защита),
 `renesans/queue` (`RedisQueueDriver`), `renesans/scheduler` (`RedisSchedulerStore`) и
-`renesans/http` (`RedisResponseCacheStore`). Для изоляции окружений используйте префиксы ключей.
+`renesans/http-core` (`RedisResponseCacheStore`). Для изоляции окружений используйте префиксы ключей.
 
 ## Ограничения
 

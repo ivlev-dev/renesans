@@ -229,7 +229,8 @@
   WebTransport-стек; обычные PSR HTTP/2-запросы по h2 на этом сервере одновременно не
   обслуживаются (HTTP/1.1 — обслуживаются), совместное мультиплексирование обычного
   HTTP/2 и WebTransport на одном h2-соединении не реализовано.
-  `packages/http/src/Internal/Http2Connection.php` не менялся. `WebTransport-Init` и
+  `packages/http-server/src/Internal/Http2Connection.php` не расширялся (серверный HTTP/2
+  вынесен в `renesans/http-server`). `WebTransport-Init` и
   проверка `Origin` адаптером автоматически не добавляются/не выполняются — приложение
   передаёт/проверяет заголовки и отклоняет запрос через `rejectSession()`/обработчик.
   Пример:
@@ -331,7 +332,7 @@
   `InMemoryStreamTransport` — тестовый транспорт; реальные — `Http2WebTransportAdapter` +
   `Http2Connection` + `StreamByteTransport`/`ServerConnectionByteTransport`.
   `WebTransport-Init` и `Origin` адаптер автоматически не добавляет/не проверяет — это
-  делает приложение. `packages/http/src/Internal/Http2Connection.php` не расширялся —
+  делает приложение. `packages/http-server/src/Internal/Http2Connection.php` не расширялся —
   адаптер использует отдельное соединение на примитивах `packages/http2`.
 - Retry/stateless reset: нет per-CID карты reset-токенов/rate-limit на reset-ответы; сервер
   не обрабатывает входящие Stateless Reset (только отправляет, клиент проверяет).

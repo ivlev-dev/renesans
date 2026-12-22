@@ -1,6 +1,9 @@
 # Архитектура auth-стека
 
 Пакеты: [`renesans/auth`](../../packages/auth/README.md),
+[`renesans/auth-contracts`](../../packages/auth-contracts/README.md) (общие контракты
+`Renesans\Auth\Contracts\*`), [`renesans/auth-rbac`](../../packages/auth-rbac/README.md)
+(`Renesans\Auth\Rbac\*`: `Gate`, RBAC, `RbacSchema`),
 [`renesans/auth-audit`](../../packages/auth-audit/README.md),
 [`renesans/auth-passkeys`](../../packages/auth-passkeys/README.md),
 [`renesans/auth-storage`](../../packages/auth-storage/README.md) (ядро схемы) и адаптеры
@@ -58,6 +61,11 @@ classDiagram
       +allows(user, ability, args)
       +authorize(user, ability, args)
     }
+    class Contracts {
+      <<interface>> UserInterface
+      AuthException
+      AuthorizationException
+    }
     class AuthContext {
       +user
       +guard
@@ -76,11 +84,18 @@ classDiagram
     AuthManager --> Gate
     AuthManager --> AuthContext
     AuthContext --> Gate
+    AuthManager ..> Contracts : uses
     PasswordAuthenticator --> UserProviderInterface
     SessionGuard --> UserProviderInterface
     JwtGuard --> UserProviderInterface
     ApiTokenGuard --> UserProviderInterface
 ```
+
+`Gate` и RBAC-классы вынесены в `renesans/auth-rbac` (namespace `Renesans\Auth\Rbac`,
+BC-алиас `Renesans\Auth\Gate`), а `UserInterface`/`AuthException`/`AuthorizationException` — в
+`renesans/auth-contracts` (`Renesans\Auth\Contracts`, BC-алиасы старых FQCN). `renesans/auth`
+подключает оба пакета транзитивно и стал тоньше (≈9523→6343 LOC), сохраняя прежний публичный API.
+Диаграмма показывает логический `Gate` из `Renesans\Auth\Rbac\Gate`.
 
 ## Порядок middleware
 
@@ -343,13 +358,16 @@ Production-хранилища реализуют те же интерфейсы,
   (`RememberMeGuard`), но состав/порядок можно переопределить (`guards:`), выбрать guard по имени
   (`authenticateUsing()`), передать явную цепочку (`authenticateChain()`) или запросить `guard($name)`.
   `PasswordAuthenticator` и `RememberMeManager` остаются отдельными сервисами.
-- **RBAC:** кроме `InMemoryAccessControlRegistry` добавлен `DatabaseAccessControlRegistry` поверх
-  `RbacSqlExecutorInterface` (адаптер `ConnectionAccessControlExecutor` принимает
-  `ConnectionInterface`/`ConnectionPool`). `RbacSchema` создаёт таблицы ролей, прав,
-  `role_permissions`, `role_parents`, `user_roles` и таблицу ревизии для SQLite/PostgreSQL/MySQL;
-  `AccessControl` инвалидируется по ревизии; `Gate`/`AuthContext`/`RequireRoleMiddleware`/
-  `RequireAbilityMiddleware` учитывают иерархию, импликации прав и wildcard. В `skeleton` таблицы
-  создаются миграцией `create_rbac_tables`.
+- **RBAC:** пакет `renesans/auth-rbac` (namespace `Renesans\Auth\Rbac`, `Gate` —
+  `Renesans\Auth\Rbac\Gate`, BC-алиас `Renesans\Auth\Gate`) содержит
+  `InMemoryAccessControlRegistry`, `DatabaseAccessControlRegistry` поверх `RbacSqlExecutorInterface`
+  (адаптер `ConnectionAccessControlExecutor` принимает `ConnectionInterface`/`ConnectionPool`),
+  `AccessControl`, `PermissionMatcher` и `RbacSchema` (таблицы ролей, прав, `role_permissions`,
+  `role_parents`, `user_roles` и ревизия для SQLite/PostgreSQL/MySQL). `AccessControl`
+  инвалидируется по ревизии; `Gate`/`AuthContext`/`RequireRoleMiddleware`/
+  `RequireAbilityMiddleware` учитывают иерархию, импликации прав и wildcard. Пакет зависит от
+  `auth-contracts` и `auth-audit`; `renesans/auth` подключает его транзитивно. В `skeleton`
+  таблицы создаются миграцией `create_rbac_tables`.
 - **Audit log:** пакет `renesans/auth-audit` (namespace `Renesans\Auth\Audit`):
   `AuditEvent`/`AuditAction`/`AuditOutcome`/`AuditTrail` + реализации `InMemoryAuditLog`,
   `PsrAuditLogger`, `CallableAuditLog`, `NullAuditLog`; `SensitiveDataMasker` рекурсивно скрывает

@@ -1,8 +1,14 @@
 # HTTP server, routing and middleware
 
-Renesans ships its own HTTP/1.1 and HTTP/2 server (`renesans/http`) on top of its TCP/TLS transport
-(`renesans/server`) and PSR-7 messages (`renesans/http-message`). There is no PHP-FPM/RoadRunner
-adapter: run the server directly or under [`renesans/runtime`](../../packages/runtime/README.md).
+Renesans ships its own HTTP/1.1 and HTTP/2 server on top of its TCP/TLS transport
+(`renesans/server`) and PSR-7 messages (`renesans/http-message`). `renesans/http` is a
+compatibility metapackage installing `renesans/http-core` (router, PSR-15 middleware, CORS,
+compression, response cache, static files, multipart, SSE, versioning, serialization, errors,
+lifecycle events, dev/maintenance) and `renesans/http-server` (`HttpServer`, `HttpServerOptions`,
+HTTP/1.1/HTTP-2 transport, upgrade/push, `onWebTransport()`, `Server/*`). Both share namespace
+`Renesans\Http\` without duplicate classes (`http-server -> http-core`); HTTP tests stay in
+`packages/http/tests`. There is no PHP-FPM/RoadRunner adapter: run the server directly or under
+[`renesans/runtime`](../../packages/runtime/README.md).
 
 ## Minimal server and router
 
@@ -51,6 +57,13 @@ Loop::reset();
 `Router` supports `get/post/put/patch/delete/options/head/any`, parameters `{name}` and
 `{name:regex}`, request attributes `id`, `_route_params`, `_route`, `405` with `Allow` and `HEAD`
 fallback to `GET`.
+
+Inside server handlers/middleware/coroutines `Loop::get()` returns that `HttpServer`'s loop (the
+pipeline runs inside `Loop::scoped()`); for independent scenarios in one process create
+`new EventLoop()` and run inside `Loop::scoped($loop, fn () => ...)`. `Loop::set()`/`reset()` only
+manage the process-wide fallback loop. HTTP tests (including HTTP/2, TLS/ALPN, upgrade, slowloris)
+live in `packages/http/tests`; testing router/middleware without sockets only needs
+`renesans/http-core`.
 
 ## PSR-15 middleware
 
@@ -186,6 +199,18 @@ The [`skeleton`](../../skeleton/README.md) wires `config/http.php` into `HttpKer
 
 Health endpoints are `GET /health`, `GET /health/live`, `GET /health/ready` (and
 `GET /auth/csrf` returns a CSRF token for the session cookie).
+
+## Hot-path performance
+
+- `Router` indexes dynamic routes by first segment (11.1→5.1 µs) with a linear fallback for small
+  tables;
+- `CorsMiddleware` caches preflight decisions (10.6→5.0 µs);
+- HTTP/2 HPACK uses a bounded cache and native Huffman table (repeated decodes 81.9→0.43 µs,
+  unique 576B 82.3→44.9 µs);
+- sessions reuse the request clock/`writeAt`/`readAt` (~6–8%), small non-seekable uploads are
+  buffered in memory (59.6→30.1 µs), and `TimerQueue` allocations are lower (−4 MB peak);
+- `SecurityHeadersMiddleware` caches CSP parsing (5.13→0.72 µs) and `ResponseCacheMiddleware`
+  stores uncompressed bodies.
 
 ## Limitations
 

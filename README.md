@@ -12,7 +12,7 @@ ORM, миграции, очереди, планировщик, полноцен�
   (PHP CLI-процессы, graceful shutdown/reload, TLS-reload). Адаптеров PHP-FPM/RoadRunner и
   аналогов нет.
 - **Текущая линия пакетов:** `0.1.0`; невыпущенные изменения — в `[Unreleased]`
-  [`CHANGELOG.md`](CHANGELOG.md) (71 пакет).
+  [`CHANGELOG.md`](CHANGELOG.md) (75 пакетов).
 - **Документация:** [`docs/`](docs/index.md) (MkDocs-сайт), [`README.en.md`](README.en.md)
   (English overview), [`docs/en/`](docs/en/index.md) (English guides).
 
@@ -52,12 +52,17 @@ ORM, миграции, очереди, планировщик, полноцен�
   [`renesans/event-loop`](packages/event-loop/README.md) без C-расширений и без `stream_select()`.
 - **Fiber-корутины** [`renesans/coroutine`](packages/coroutine/README.md): `async`/`go`/`await`,
   `Future`, `Deferred`, `Channel`, `Mutex`, `Semaphore`, `WaitGroup`, `TaskGroup`, отмена.
+  Текущая корутина/цикл хранятся Fiber-локально: [`Loop::scoped()`](packages/event-loop/README.md)
+  и `CoroutineContext`/`LoopContext` изолируют корутины на разных циклах без глобального состояния.
 - **TCP/TLS-сервер** [`renesans/server`](packages/server/README.md): non-blocking, backpressure,
   таймауты, `reusePort`, TLS 1.2/1.3, ALPN; `UdpSocket`/`UdpDatagram` для неблокирующего UDP.
-- **HTTP/1.1 и HTTP/2** [`renesans/http`](packages/http/README.md),
-  [`renesans/http2`](packages/http2/README.md): h2c, TLS/ALPN, server push, chunked/streaming,
-  сжатие `gzip`/`deflate`/`zstd`/`brotli`, Server-Sent Events (`SseEvent`/`SseResponse`),
-  Range/ETag, precompressed-статика, slowloris-защита.
+- **HTTP/1.1 и HTTP/2** [`renesans/http`](packages/http/README.md) (метапакет),
+  [`renesans/http-core`](packages/http-core/README.md) (router/middleware/CORS/static/SSE) и
+  [`renesans/http-server`](packages/http-server/README.md) (`HttpServer`, транспорт HTTP/1.1 и
+  HTTP/2), [`renesans/http2`](packages/http2/README.md): h2c, TLS/ALPN, server push,
+  chunked/streaming, сжатие `gzip`/`deflate`/`zstd`/`brotli`, Server-Sent Events
+  (`SseEvent`/`SseResponse`), Range/ETag, precompressed-статика, slowloris-защита. Оба HTTP-пакета
+  используют namespace `Renesans\Http\` без дублирования классов.
 - **HTTP-клиент** [`renesans/http-client`](packages/http-client/README.md): PSR-18, HTTP/1.1 и
   HTTP/2 (ALPN/h2c/Upgrade/push), асинхронный DNS с кешем и coalescing, пул соединений, лимиты
   активных соединений, idle-sweep, streaming, редиректы, таймауты.
@@ -133,9 +138,11 @@ ORM, миграции, очереди, планировщик, полноцен�
 
 - **Auth-стек:** сессии, cookie (HMAC-подпись, ротация), CSRF, rate limiting (fixed/sliding/
   token bucket, in-memory/Redis/SQL), guards (session/JWT/API-token/remember-me + реестр
-  именованных и кастомных guard'ов), RBAC (иерархия ролей, wildcard, кэш, in-memory и БД-реестр),
-  audit log, API-токены, сброс пароля, подтверждение email, 2FA (TOTP/HOTP + recovery),
-  WebAuthn/passkeys, OAuth2 server/client, OIDC provider/relying party.
+  именованных и кастомных guard'ов), RBAC (`renesans/auth-rbac`: иерархия ролей, wildcard, кэш,
+  in-memory и БД-реестр; Gate), общие контракты `renesans/auth-contracts` (`UserInterface`,
+  `AuthException`, `AuthorizationException`), audit log (`renesans/auth-audit`), API-токены,
+  сброс пароля, подтверждение email, 2FA (TOTP/HOTP + recovery), WebAuthn/passkeys, OAuth2
+  server/client, OIDC provider/relying party.
 - **Криптография:** Argon2id, AEAD XChaCha20-Poly1305 с ротацией ключей, JWT/JWS с whitelist
   алгоритмов, JWKS, обязательным `exp` и минимальной длиной HMAC-секретов.
 - **Security-дефолты:** security headers/CSP/HSTS, доверенные прокси и корректный разбор
@@ -608,13 +615,16 @@ $value = $pool->getOrSet('expensive:key', fn () => compute(), ttl: 30); // singl
 - `AuthManager`: guard'ы `SessionGuard`, `JwtGuard`, `ApiTokenGuard`, `RememberMeGuard`;
   `GuardRegistry` с именованными/кастомными guard'ами; `authenticate($request, ?string $guard)`,
   `authenticateUsing()`, `authenticateChain()`, `guards()`, `guard(string $name)`.
-- **RBAC:** `AccessControlRegistryInterface`/`MutableAccessControlRegistryInterface`/
+- **RBAC:** пакет `renesans/auth-rbac` (`Renesans\Auth\Rbac\*`; `Gate` — `Renesans\Auth\Rbac\Gate`,
+  BC-алиас `Renesans\Auth\Gate`): `AccessControlRegistryInterface`/`MutableAccessControlRegistryInterface`/
   `RevisionAwareAccessControlRegistryInterface`; `InMemoryAccessControlRegistry` (иерархия
   ролей, граф импликаций прав, wildcard `*`, `posts.*`, `reports.*.daily`, валидация циклов);
   `DatabaseAccessControlRegistry` + `ConnectionAccessControlExecutor` + `RbacSchema` (таблицы
   ролей, прав, связей, наследования и назначений пользователям; SQLite/PostgreSQL/MySQL),
   `AccessControl` с кэшем и инвалидацией по ревизии. `Gate`/`AuthContext`/`RequireRoleMiddleware`/
   `RequireAbilityMiddleware` учитывают реестр; без него сохраняется прежняя семантика.
+  Контракты `UserInterface`/`AuthException`/`AuthorizationException` вынесены в
+  `renesans/auth-contracts` (`Renesans\Auth\Contracts\*` с BC-алиасами старых FQCN).
 - **API-токены:** хранятся хеши, plain-токен показывается один раз; пустой список permissions
   означает **deny-all**, а не wildcard; выпуск/управление API-токенами разрешены только из
   интерактивной сессии (не по API-токену и не по remember-me); permissions нового токена
@@ -961,7 +971,10 @@ make deps-check                                # зависимости паке
   `renesans/testing-phpunit` (namespace `Renesans\Testing\PhpUnit`, BC-алиасы старых имён).
 - `ServiceAvailability` + env: `RENESANS_TEST_REQUIRE_SERVICES=1|all|<список>` (CI запрещает
   skip), `RENESANS_TEST_SKIP_SERVICES`, `RENESANS_REQUIRE_EXTENSIONS=1`, `CI=true`; Argon2i-тесты
-  пропускаются, если алгоритм недоступен (дефолт Argon2id).
+  пропускаются, если алгоритм недоступен (дефолт Argon2id). Для изолированных сценариев с
+  корутинами/HTTP используйте `new EventLoop()` и `Loop::scoped($loop, fn () => ...)` (внутри
+  корутины `Loop::get()` возвращает её цикл), а `Loop::set()`/`Loop::reset()` оставляйте только
+  fallback-циклу процесса. HTTP-обработчики без сокетов тестируются на `http-core`.
 - `phpunit.xml`: корневой набор + набор на каждый пакет (включая новые пакеты), `failOnWarning`/
   `failOnRisky`. Тесты Redis/PostgreSQL/MySQL/MongoDB корректно помечаются skipped, если сервис
   недоступен (в CI — fail при `RENESANS_TEST_REQUIRE_SERVICES=1`).
@@ -978,8 +991,9 @@ make deps-check                                # зависимости паке
 - `scripts/check-package-dependencies.php`: **baseline слоёв пуст** — `application-bindings`
   единственный интеграционный пакет с зависимостью от `application`/`console`; `redis` в 13
   пакетах через `suggest`; проверяются импорты `Renesans\...`, `ext-*`, циклы и allowlist.
-- `scripts/generate-api-reference.php`: 71 пакет / актуальные публичные типы (BC-алиасы не
-  дублируются как основные namespace); `php scripts/check-coverage.php` — coverage-гейт.
+- `scripts/generate-api-reference.php`: 75 пакетов (74 с `src/`; `renesans/http` — метапакет) /
+  актуальные публичные типы (BC-алиасы не дублируются как основные namespace);
+  `php scripts/check-coverage.php` — coverage-гейт.
 
 ## Бенчмарки и пороги
 
@@ -999,6 +1013,12 @@ php benchmarks/bin/check-thresholds.php --quick
 ```
 
 Пороги заданы в `benchmarks/thresholds.json`, методика — в `benchmarks/THRESHOLDS.md`.
+
+Горячий путь оптимизирован без изменения API: ограниченный кэш и нативная таблица HPACK Huffman
+(повторные декодирования 81.9→0.43 µs, уникальные 576B 82.3→44.9 µs), индекс динамических
+маршрутов `Router` (11.1→5.1 µs), кэш решений CORS preflight (10.6→5.0 µs), кэш разбора CSP
+(5.13→0.72 µs), переиспользование времени/`writeAt`/`readAt` в сессиях (~6–8%), буферизация
+небольших non-seekable загрузок (59.6→30.1 µs) и меньше аллокаций `TimerQueue` (−4 MB peak).
 `run-packages.php --only=core,database` пишет частичный `packages-<only>-latest.json` и не
 перезаписывает полный `packages-latest.json`; `run-micro.php --self-test` проверяет медиану для
 чётных/нечётных раундов; QUIC/WebTransport quick — 3 раунда, full — 5; для `latest.json` и
@@ -1060,7 +1080,7 @@ php benchmarks/bin/check-thresholds.php --quick
   возможные операции (например, Redis pipeline — одна операция); профиль запроса хранится
   in-memory (ограниченный LRU).
 - **WebSocket:** broadcast/presence в нескольких воркерах требуют shared store/bridge
-  (Redis). SSE реализован в `renesans/http` (`Renesans\Http\Sse`), но история событий и
+  (Redis). SSE реализован в `renesans/http-core` (`Renesans\Http\Sse`), но история событий и
   heartbeat остаются на стороне приложения.
 - **QUIC/HTTP-3/WebTransport:** [`renesans/quic`](packages/quic/README.md) реализует QUIC v1 connection через UDP, TLS 1.3 1-RTT с ECDSA/Ed25519/RSA-PSS, KeyUpdate, PSK/session tickets, 0-RTT с replay protection, mTLS и опциональным `CertificateValidator` (trust store, цепочка, hostname только по SAN с legacy CN opt-in `allowCommonNameFallback`, критические расширения, pathLen/keyUsage/EKU/policies, name constraints DNS/IP/email/URI/DirName, политики anyPolicy/mappings/constraints, CRL/delta CRL, direct/delegated OCSP, OCSP POST/AIA-загрузка и TTL-кэш отзыва; отзыв leaf+промежуточных CA; `FetchUrlPolicy` HTTPS-only/public IP по умолчанию, private/file/http только явным opt-in, редиректы запрещены/перепроверяются, rate-limit), Retry, anti-amplification, loss detection/PTO, flow control, `RESET_STREAM_AT`, congestion window + pacing (`CongestionController`/`Pacer`), Retry TTL/peer-binding, Stateless Reset, метрики `QuicMetrics`, ротацию CID и `PATH_CHALLENGE`/migration; HTTP/3 с QPACK dynamic/Huffman, GOAWAY/cancel, server push, RFC 9218 priorities и per-stream priority scheduler в `QuicConnection` (control/ACK первыми, data по urgency 0..7, non-incremental раньше incremental, FIFO и round-robin для incremental, перестроение при смене приоритета, приоритетные ретрансмиссии, HTTP/3 control/QPACK streams с `u=0`), WebTransport-h3 draft-17 с flow-control/blocked capsules, DRAIN/CLOSE, reset propagation и буферизацией ранних потоков/датаграмм, а также WebTransport over HTTP/2 по draft-ietf-webtrans-http2-16 (`Http2WebTransportAdapter` + общий `Http2Connection`/`Renesans\Http2\Connection\*`, `StreamByteTransport`/`ServerConnectionByteTransport`, `WebTransportHttp2Settings`/`WebTransportInit`, `WebTransportCapsule` и логические WT-потоки в capsules на одном extended CONNECT stream, `Http2WebTransportServer` поверх `Connection`/event loop и `HttpServer::onWebTransport()`). Security defaults: `QuicServer` — `requireRetry=true`, per-IP rate-limit 100 pps/burst 200, `maxConnections=1024`, `maxConnectionsPerPeer=8`, callbacks после валидации; `QuicConnection` — `addressValidated=false` до валидации, 3× anti-amplification, frame-level enforcement по encryption level, application callbacks 0-RTT/1-RTT только после handshake/валидации, HTTP/3 `onRequest` после ready; 0-RTT в multi-worker — `ServerTicketStore::forMultiWorker()`/`requireSharedReplayCache: true` (in-memory cache только single-worker). Ограничения: draft-16 не финальный RFC, коды ошибок `WT_ERROR`/`WT_STREAM_STATE_ERROR`/`WT_FLOW_CONTROL_ERROR` выбраны как 0x100..0x102; нет полного HTTP/2 priority scheduler (PRIORITY валидируется/сохраняется); при `onWebTransport()` h2-соединения HttpServer полностью уходят в обработчик (обычные PSR HTTP/2 одновременно не обслуживаются); mid-connection обновления стандартных SETTINGS не пересоздают FrameParser/HPACK decoder. Не реализованы готовый сетевой адаптер распределённого 0-RTT replay-кэша (есть callable Redis adapter), OCSP nonce, per-CID reset-токены/rate-limit. Прикладной транспорт по-прежнему TCP/TLS HTTP/1.1 и HTTP/2.
 - **Экосистема:** нет GraphQL/gRPC, multi-tenancy, платежей/SMS/push, админ-панели, встроенной
@@ -1071,24 +1091,26 @@ php benchmarks/bin/check-thresholds.php --quick
   подключён через `suggest` в 13 пакетах; `renesans/console` и `application` не требуют
   `ext-pcntl`, `event-loop` использует его опционально. Внутренние декомпозиции
   (`QuicConnection` 3581→1785, `Http3Connection` 2236→1777, `Http2WebTransportSession` 2075→1134,
-  DI `Container` 1920→551, `HttpKernel` 1190→185, `EntityManager` 2349→1108, `UnitOfWork`
-  1935→708, `AppServiceProvider` 700→163) сохраняют публичный API; активные работы по
-  `HttpServer`/S3/`Denormalizer`/`SchemaGenerator` завершатся отдельно, тогда API reference
-  догенерируется повторно.
+  `HttpServer` 1169→290, DI `Container` 1920→551, `HttpKernel` 1190→185, `EntityManager`
+  2349→1108, `UnitOfWork` 1935→708, `AppServiceProvider` 700→163, `S3Filesystem` 1107→377,
+  `Denormalizer` 1168→47, `SchemaGenerator` 1657→128, `MetadataFactory` 1470→807,
+  `XmlMappingLoader` 958→119) и длинные методы (`buildOperation` 365→95, `validate` 232→44,
+  `ResponseSerializer::send` 217→110, `PacketCipher::open` 232→77, `EventLoop::tick` 257→82)
+  сохраняют публичный API; общий HTTP/2 connection-слой вынесен в `Renesans\Http2\Connection\*`.
 
 ## Пакеты
 
-Всего **71** пакет (линия `0.1.0`, невыпущенные изменения — в `[Unreleased]`); у каждого есть
-`packages/<name>/README.md` и тесты. Корневой `composer.json` подключает `packages/*` как
+Всего **75** пакетов (линия `0.1.0`, невыпущенные изменения — в `[Unreleased]`); у каждого есть
+`packages/<name>/README.md`; тесты HTTP-слоя лежат в `packages/http/tests`. Корневой `composer.json` подключает `packages/*` как
 path-репозитории, поэтому в монорепо они доступны по именам. Полный справочник —
 [`docs/reference/packages.md`](docs/reference/packages.md).
 
 | Зона | Пакеты |
 |---|---|
 | Ядро и рантайм | `application`, `application-bindings`, `di`, `config`, `event-loop`, `coroutine`, `server`, `runtime`, `console`, `events`, `reflection`, `dev-server` |
-| HTTP и API | `http`, `http2`, `http-message`, `http-client`, `openapi`, `websocket`, `webhooks`, `dns`, `quic` |
+| HTTP и API | `http` (метапакет), `http-core`, `http-server`, `http2`, `http-message`, `http-client`, `openapi`, `websocket`, `webhooks`, `dns`, `quic` |
 | Данные | `database`, `database-postgres`, `database-mysql`, `database-sqlite`, `orm`, `migrations`, `mongodb`, `mongodb-odm`, `redis`, `cache` |
-| Auth и security | `auth`, `auth-audit`, `auth-passkeys`, `auth-storage`, `auth-storage-auth`, `auth-storage-oauth2-server`, `auth-storage-oauth2-client`, `auth-storage-oidc`, `auth-storage-webauthn`, `auth-storage-two-factor`, `auth-storage-rate-limit`, `session`, `cookie`, `csrf`, `security`, `password`, `encryption`, `jwt`, `two-factor`, `webauthn`, `oauth2-server`, `oauth2-client`, `oidc`, `rate-limit` |
+| Auth и security | `auth`, `auth-contracts`, `auth-rbac`, `auth-audit`, `auth-passkeys`, `auth-storage`, `auth-storage-auth`, `auth-storage-oauth2-server`, `auth-storage-oauth2-client`, `auth-storage-oidc`, `auth-storage-webauthn`, `auth-storage-two-factor`, `auth-storage-rate-limit`, `session`, `cookie`, `csrf`, `security`, `password`, `encryption`, `jwt`, `two-factor`, `webauthn`, `oauth2-server`, `oauth2-client`, `oidc`, `rate-limit` |
 | Фоновые задачи и коммуникации | `queue`, `scheduler`, `mailer`, `translation` |
 | Валидация, сериализация, утилиты | `validation`, `serializer`, `filesystem`, `webdav`, `state-machine`, `features`, `observability`, `logger`, `manticore`, `qdrant`, `testing`, `testing-phpunit` |
 
@@ -1106,7 +1128,7 @@ path-репозитории, поэтому в монорепо они дост�
 ├── docker-compose.yml       # php, postgres, mysql, mongo, redis, qdrant, manticore (секреты обязательны)
 ├── docker/php/              # Dockerfile образа renesans/php:8.6 (расширения, PCOV, Composer, PIE)
 ├── docs/                    # MkDocs: guides, architecture, reference, en, API Reference
-├── packages/                # 71 пакет: src, tests, README, composer.json
+├── packages/                # 75 пакетов: README, composer.json, src (кроме http), tests
 ├── benchmarks/              # бенчмарки, пороги, Docker-стенд
 ├── scripts/                 # generate-api-reference.php, check-package-dependencies.php, check-coverage.php
 ├── skeleton/                # эталонное приложение (auth API, health, миграции, CLI, тесты)

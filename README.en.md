@@ -8,18 +8,23 @@
 - **Production runtime:** only the built-in [`renesans/runtime`](packages/runtime/README.md) — no
   PHP-FPM/RoadRunner adapters
 - **Versioning:** Semantic Versioning; current package line `0.1.0`, unreleased changes in
-  `[Unreleased]` ([CHANGELOG.md](CHANGELOG.md)); **71 packages**
+  `[Unreleased]` ([CHANGELOG.md](CHANGELOG.md)); **75 packages**
 
 Russian documentation: [README.md](README.md) · [docs/index.md](docs/index.md).
 
 ## Key features
 
 - **Event loop & coroutines** — native PHP 8.6 Polling API (`Io\Poll\*`), Fiber coroutines
-  (`async`/`await`, `Channel`, `Mutex`, `Semaphore`, `TaskGroup`, cancellation).
-- **HTTP/1.1, HTTP/2 & QUIC** — own TCP/TLS transport, keep-alive, pipelining, chunked/streaming
-  bodies, PSR-15 middleware, `Router`, static files with precompressed sidecars,
-  gzip/deflate/zstd/brotli, response cache, TLS/ALPN, h2c, server push; shared HTTP/2 connection
-  layer (`Renesans\Http2\Connection\*`); PSR-18 HTTP client with `addressFilter` IP pinning;
+  (`async`/`await`, `Channel`, `Mutex`, `Semaphore`, `TaskGroup`, cancellation). Current coroutine
+  and loop are Fiber-local (`Loop::scoped()`, `CoroutineContext`/`LoopContext`); `Loop::set()`/
+  `reset()` only manage the process-wide fallback loop.
+- **HTTP/1.1, HTTP/2 & QUIC** — `renesans/http` compatibility metapackage installing
+  `renesans/http-core` (router, PSR-15 middleware, CORS, compression, cache, static files, SSE,
+  versioning, serialization/errors) and `renesans/http-server` (`HttpServer`, HTTP/1.1/HTTP/2
+  transport, upgrade/push/WebTransport hook), both sharing namespace `Renesans\Http\`; own TCP/TLS
+  transport, keep-alive, pipelining, chunked/streaming bodies, gzip/deflate/zstd/brotli, TLS/ALPN,
+  h2c, server push; shared HTTP/2 connection layer (`Renesans\Http2\Connection\*`); PSR-18 HTTP
+  client with `addressFilter` IP pinning;
   WebSocket RFC 6455; QUIC v1 / TLS 1.3 / HTTP/3 / WebTransport-h3 / WebTransport over HTTP/2
   with hardened defaults (Retry, per-IP rate limit, connection limits, frame-level enforcement,
   3× anti-amplification, SAN-only validation, HTTPS-only revocation fetcher, 0-RTT replay-cache
@@ -32,10 +37,13 @@ Russian documentation: [README.md](README.md) · [docs/index.md](docs/index.md).
   require HTTPS by default. `ConfigCache`/`ReflectionCache`/OpenAPI caches use `0700`/`0600`,
   `allowed_classes=false`/JSON, no PHP execution for reflection/OpenAPI, and `.env` freshness.
 - **Auth & security** — Argon2id passwords, sessions/cookies/CSRF, session/JWT/API guards,
-  Gate/policies, remember-me (atomic consume + tombstone reuse detection), password reset/email
-  verification (anti-enumeration dummy work), OAuth2 server/client (PAR, device grant, DPoP,
-  JAR/JARM), OIDC RP/provider (HTTPS-only issuer/endpoints, `allowedEndpointHosts`), WebAuthn/
-  passkeys (`renesans/auth-passkeys`, `Renesans\Auth\Passkeys\*`), TOTP/HOTP 2FA (secrets
+  Gate/policies (`renesans/auth-rbac`: `Renesans\Auth\Rbac\*`, BC alias `Renesans\Auth\Gate`),
+  shared contracts (`renesans/auth-contracts`: `Renesans\Auth\Contracts\{UserInterface,AuthException,
+  AuthorizationException}`, BC aliases), remember-me (atomic consume + tombstone reuse detection),
+  password reset/email verification (anti-enumeration dummy work), OAuth2 server/client (PAR,
+  device grant, DPoP, JAR/JARM), OIDC RP/provider (HTTPS-only issuer/endpoints,
+  `allowedEndpointHosts`), WebAuthn/passkeys (`renesans/auth-passkeys`, `Renesans\Auth\Passkeys\*`),
+  TOTP/HOTP 2FA (secrets
   encrypted at rest via callbacks/AAD, fail-closed without `APP_KEY`), rate limiting
   (`Renesans\RateLimit\ClientIpRateLimitKeyResolver`), auth audit (`renesans/auth-audit`),
   SQL adapters split into `renesans/auth-storage-*` (BC aliases for old FQCN), security
@@ -122,7 +130,10 @@ php scripts/check-package-dependencies.php
 `renesans/testing` no longer requires PHPUnit at runtime; PHPUnit helpers live in
 `renesans/testing-phpunit` (`Renesans\Testing\PhpUnit\*`, BC aliases preserved). Integration
 tests use `Renesans\Testing\ServiceAvailability` with `RENESANS_TEST_REQUIRE_SERVICES=1`
-(CI), `RENESANS_TEST_SKIP_SERVICES`, `RENESANS_REQUIRE_EXTENSIONS=1`, `CI=true`. CI runs
+(CI), `RENESANS_TEST_SKIP_SERVICES`, `RENESANS_REQUIRE_EXTENSIONS=1`, `CI=true`. For isolated
+coroutine/HTTP scenarios use `new EventLoop()` with `Loop::scoped($loop, fn () => ...)` (inside a
+coroutine `Loop::get()` returns its own loop); keep `Loop::set()`/`reset()` for the process
+fallback. CI runs
 `composer validate --strict`, `deps:check`, `composer audit --locked`, `php -l`, PHPUnit + PCOV
 and `scripts/check-coverage.php --min-total=20 --min-critical=10` (critical packages: http, quic,
 jwt, auth, security), skeleton tests, PHPStan level 8 (currently excludes `packages/*/tests` —
@@ -131,7 +142,9 @@ dry-run, MkDocs `build --strict`, and `thresholds-check`. Benchmarks: `run-packa
 --only=...` writes partial `packages-<only>-latest.json` without overwriting the full report;
 `run-micro.php --self-test` checks even/odd median; QUIC quick uses 3 rounds vs 5 full;
 `quick_min_ops_per_sec` exists for `latest.json`/`servers-latest.json`; OpenSwoole may be skipped;
-JIT parity uses `opcache.jit=tracing` + 128M buffer.
+JIT parity uses `opcache.jit=tracing` + 128M buffer. Hot-path optimizations include bounded HPACK
+Huffman cache/native table, dynamic router index, CORS preflight cache, CSP parse cache, session
+clock reuse, non-seekable upload buffering and lower `TimerQueue` allocations.
 
 See [docs/en/testing.md](docs/en/testing.md) and CI workflow `.github/workflows/ci.yml`.
 
@@ -152,8 +165,11 @@ See [docs/en/testing.md](docs/en/testing.md) and CI workflow `.github/workflows/
   moved to `renesans/application-bindings` (`Renesans\Bindings\...`); Runtime adapters are
   `Renesans\Application\Runtime\*`; old auth SQL stores work as BC aliases when the matching
   `auth-storage-*` adapter is installed; old `Passkey*` names are BC aliases for
-  `Renesans\Auth\Passkeys\*`. After upgrading existing SQL databases, re-run the `AuthSchema`
-  migration (adds `auth_remember_token_consumed`).
+  `Renesans\Auth\Passkeys\*`. `Renesans\Auth\Gate` is a BC alias of `Renesans\Auth\Rbac\Gate` and
+  old `Renesans\Auth\{UserInterface,AuthException,AuthorizationException}` are BC aliases of
+  `Renesans\Auth\Contracts\*` (auth-contracts/auth-rbac are pulled transitively by
+  `renesans/auth`). After upgrading existing SQL databases, re-run the `AuthSchema` migration
+  (adds `auth_remember_token_consumed`).
 - **Version:** current line `0.1.0`, MIT license.
 
 ## License

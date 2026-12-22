@@ -4,7 +4,7 @@
 
 [← API Reference](index.md)
 
-Namespace: `Renesans\Quic`, `Renesans\Quic\Frame`, `Renesans\Quic\Packet`. Публичных типов: 37.
+Namespace: `Renesans\Quic`, `Renesans\Quic\Crypto`, `Renesans\Quic\Frame`, `Renesans\Quic\Packet`. Публичных типов: 43.
 
 ## `Renesans\Quic\ConnectionId`
 
@@ -29,6 +29,79 @@ QUIC Connection ID (RFC 9000 Section 5.1): 0..20 bytes in QUIC v1.
 - `public function isEmpty(): bool`
 - `public function length(): int`
 - `public function toHex(): string`
+
+## `Renesans\Quic\Crypto\Hkdf`
+
+**final class** · namespace `Renesans\Quic\Crypto`
+
+HKDF-SHA256 and TLS 1.3 HKDF-Expand-Label (RFC 5869, RFC 8446 Section 7.1).
+
+**Cases / Constants**
+
+- `public const int HASH_LENGTH = 32`
+
+**Methods**
+
+- `public static function expand(string $prk, string $info, int $length): string`
+- `public static function expandLabel(string $secret, string $label, string $context, int $length): string`
+- `public static function extract(string $salt, string $ikm): string`
+
+## `Renesans\Quic\Crypto\InitialSecrets`
+
+**final readonly class** · namespace `Renesans\Quic\Crypto`
+
+QUIC v1 Initial secrets and keys (RFC 9001 Section 5.2).
+
+**Properties**
+
+- `public readonly string $clientSecret`
+- `public readonly string $serverSecret`
+
+**Methods**
+
+- `public function clientKeys(): Renesans\Quic\Crypto\PacketKeys`
+- `public static function derive(Renesans\Quic\ConnectionId $destinationConnectionId): Renesans\Quic\Crypto\InitialSecrets`
+- `public static function keysFromSecret(string $secret): Renesans\Quic\Crypto\PacketKeys`
+- `public function serverKeys(): Renesans\Quic\Crypto\PacketKeys`
+
+## `Renesans\Quic\Crypto\PacketCipher`
+
+**final class** · namespace `Renesans\Quic\Crypto`
+
+AES-128-GCM QUIC v1 packet protection and header protection (RFC 9001 Section 5).
+
+**Methods**
+
+- `public static function headerMask(string $sample, string $hpKey): string`
+- `public static function nonce(string $iv, int $packetNumber): string`
+- `public static function open(string $protectedPacket, Renesans\Quic\Crypto\PacketKeys $keys, int $shortDestinationIdLength = 0): Renesans\Quic\Packet\Packet`
+- `public static function protect(Renesans\Quic\Packet\Packet $packet, Renesans\Quic\Crypto\PacketKeys $keys): string`
+
+## `Renesans\Quic\Crypto\PacketKeys`
+
+**final readonly class** · namespace `Renesans\Quic\Crypto`
+
+**Properties**
+
+- `public readonly string $hpKey`
+- `public readonly string $iv`
+- `public readonly string $key`
+
+**Methods**
+
+- `public function __construct(string $key, string $iv, string $hpKey)`
+
+## `Renesans\Quic\Crypto\RetryIntegrity`
+
+**final class** · namespace `Renesans\Quic\Crypto`
+
+QUIC v1 Retry integrity tag (RFC 9000 Section 5.8).
+
+**Methods**
+
+- `public static function computeTag(Renesans\Quic\ConnectionId $originalDestinationId, string $retryPacketWithoutTag): string`
+- `public static function sign(Renesans\Quic\ConnectionId $originalDestinationId, Renesans\Quic\ConnectionId $destinationConnectionId, Renesans\Quic\ConnectionId $sourceConnectionId, string $retryToken, int $version = Renesans\Quic\PacketCodec::VERSION_1): Renesans\Quic\Packet\RetryPacket`
+- `public static function verify(Renesans\Quic\ConnectionId $originalDestinationId, Renesans\Quic\Packet\RetryPacket $packet): bool`
 
 ## `Renesans\Quic\FrameCodec`
 
@@ -387,6 +460,7 @@ QUIC v1 packet header codec (RFC 9000 Section 17). Operates on unprotected packe
 - `public static function decode(string $datagram, int &$offset = 0, int $shortDestinationIdLength = 0): Renesans\Quic\Packet\Packet`
 - `public static function decodeDatagram(string $datagram, int $shortDestinationIdLength = 0): array`
 - `public static function encode(Renesans\Quic\Packet\Packet $packet): string`
+- `public static function header(Renesans\Quic\Packet\Packet $packet, ?int $payloadLength = null): Renesans\Quic\Packet\PacketHeader` — Builds the unprotected header including the packet number field. For long-header packets $payloadLength must include the AEAD tag when the packet will be protected.
 
 ## `Renesans\Quic\PacketNumber`
 
@@ -467,6 +541,20 @@ Packet number encoding and decoding (RFC 9000 Section 17.1 and Appendix A).
 **interface** · namespace `Renesans\Quic\Packet`
 
 _Публичных членов, объявленных в этом типе, нет._
+
+## `Renesans\Quic\Packet\PacketHeader`
+
+**final readonly class** · namespace `Renesans\Quic\Packet`
+
+**Properties**
+
+- `public readonly int $packetNumberLength`
+- `public readonly int $packetNumberOffset`
+- `public readonly string $bytes`
+
+**Methods**
+
+- `public function __construct(string $bytes, int $packetNumberOffset, int $packetNumberLength)`
 
 ## `Renesans\Quic\Packet\RetryPacket`
 

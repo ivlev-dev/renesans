@@ -1,0 +1,54 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Renesans\Quic\Crypto;
+
+use InvalidArgumentException;
+
+/**
+ * HKDF-SHA256 and TLS 1.3 HKDF-Expand-Label (RFC 5869, RFC 8446 Section 7.1).
+ */
+final class Hkdf
+{
+    public const int HASH_LENGTH = 32;
+
+    public static function extract(string $salt, string $ikm): string
+    {
+        return \hash_hmac('sha256', $ikm, $salt, true);
+    }
+
+    public static function expand(string $prk, string $info, int $length): string
+    {
+        if ($length < 0 || $length > 255 * self::HASH_LENGTH) {
+            throw new InvalidArgumentException('HKDF output length is out of range');
+        }
+
+        $output = '';
+        $block = '';
+        $counter = 1;
+
+        while (\strlen($output) < $length) {
+            $block = \hash_hmac('sha256', $block . $info . \pack('C', $counter), $prk, true);
+            $output .= $block;
+            $counter++;
+        }
+
+        return \substr($output, 0, $length);
+    }
+
+    public static function expandLabel(string $secret, string $label, string $context, int $length): string
+    {
+        $fullLabel = 'tls13 ' . $label;
+
+        if (\strlen($fullLabel) > 255 || \strlen($context) > 255) {
+            throw new InvalidArgumentException('HKDF-Expand-Label label/context too long');
+        }
+
+        $info = \pack('n', $length)
+            . \chr(\strlen($fullLabel)) . $fullLabel
+            . \chr(\strlen($context)) . $context;
+
+        return self::expand($secret, $info, $length);
+    }
+}

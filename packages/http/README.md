@@ -507,7 +507,7 @@ $response = SseResponse::create(static function (): Generator {
 `lastEventId($request)` читает и обрезает `Last-Event-ID`, `encode()` принимает `iterable` или
 ленивый `callable(): iterable` из `SseEvent`/строк. Работает в HTTP/1.1 (chunked) и HTTP/2;
 `text/event-stream` не сжимается (`ResponseCompressor` пропускает его, чтобы не буферизовать
-поток). WebTransport/HTTP/3 ещё не реализованы (начат кодек [`renesans/quic`](../quic/README.md)).
+поток). WebTransport/HTTP/3 ещё не реализованы (начат [`renesans/quic`](../quic/README.md) (кодек и AES-128-GCM protection)).
 
 ## Потоковые запросы и ответы
 

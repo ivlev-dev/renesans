@@ -2697,9 +2697,10 @@
             "dist": {
                 "type": "path",
                 "url": "packages/quic",
-                "reference": "55b0e2de85626b032c42041ad17306b97b530055"
+                "reference": "38e1d2e8d32082303eed30bd052c96c197ae209e"
             },
             "require": {
+                "ext-openssl": "*",
                 "php": "^8.6"
             },
             "type": "library",

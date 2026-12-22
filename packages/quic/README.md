@@ -28,6 +28,11 @@ composer require renesans/quic
   `STREAM_DATA_BLOCKED`, `STREAMS_BLOCKED`, `NEW_CONNECTION_ID`, `RETIRE_CONNECTION_ID`,
   `PATH_CHALLENGE`, `PATH_RESPONSE`, `CONNECTION_CLOSE` (transport/application) и
   `HANDSHAKE_DONE`.
+- `Hkdf` — HKDF-SHA256 и TLS 1.3 `HKDF-Expand-Label`.
+- `InitialSecrets` — вывод Initial secrets/keys по RFC 9001 §5.2 (проверено на векторах A.1).
+- `PacketCipher` — AES-128-GCM packet protection и header protection (sample/AES-ECB) для
+  Initial/Handshake/0-RTT/Short пакетов; `protect()`/`open()` с проверкой тега.
+- `RetryIntegrity` — Retry integrity tag (RFC 9000 §5.8): `sign()`/`verify()`/`computeTag()`.
 
 ```php
 use Renesans\Quic\ConnectionId;
@@ -53,14 +58,15 @@ $decoded = PacketCodec::decode($datagram);
 
 ## Что ещё НЕ реализовано
 
-- Header protection, packet protection (AEAD) и Retry integrity tag.
-- TLS 1.3 handshake и шифрование QUIC-пакетов.
-- UDP-транспорт/сокет и интеграция с event loop (`renesans/server`/`renesans/event-loop`).
+- TLS 1.3 handshake (ClientHello/ServerHello, key schedule для Handshake/1-RTT ключей).
+- UDP-транспорт: базовый `UdpSocket`/`UdpDatagram` добавлен в [`renesans/server`](../server/README.md),
+  но связывание QUIC-соединения с датаграммами/таймерами ещё не реализовано.
 - Потеря пакетов, congestion control, потоки, flow control и connection state machine.
+- Coalesced-датаграммы с защищёнными пакетами и IPv6/ECN на QUIC-уровне.
 - HTTP/3 (QFrames, QPACK) и WebTransport (extended CONNECT/HTTP Datagrams).
 
-Планируемый порядок: (1) wire codec — текущий этап; (2) UDP-транспорт и packet
-protection/Retry integrity; (3) TLS 1.3; (4) recovery/streams/flow control; (5) HTTP/3;
+Планируемый порядок: (1) wire codec — готово; (2) packet protection/Retry integrity и UDP-сокет —
+готово; (3) TLS 1.3 handshake; (4) recovery/streams/flow control; (5) HTTP/3;
 (6) WebTransport поверх HTTP/3.
 
 ## Тесты

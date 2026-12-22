@@ -39,6 +39,8 @@ use Renesans\Observability\Metrics\Histogram;
 use Renesans\Orm\Collection\ArrayCollection;
 use Renesans\Orm\Collection\PersistentCollection;
 use Renesans\Quic\ConnectionId;
+use Renesans\Quic\Crypto\InitialSecrets;
+use Renesans\Quic\Crypto\PacketCipher;
 use Renesans\Quic\Frame\StreamFrame;
 use Renesans\Quic\FrameCodec;
 use Renesans\Quic\Packet\InitialPacket;
@@ -393,6 +395,28 @@ $cases = [
         stats('quic:packet_decode_initial', static function () use ($wire): void {
             PacketCodec::decode($wire);
         }, 20000, $rounds);
+
+        $dcid = ConnectionId::fromHex('8394c8f03e515708');
+        $secrets = InitialSecrets::derive($dcid);
+        $keys = $secrets->clientKeys();
+        $initial = new InitialPacket(
+            PacketCodec::VERSION_1,
+            $dcid,
+            ConnectionId::empty(),
+            packetNumber: 2,
+            payload: $payload,
+            packetNumberLength: 4,
+        );
+        stats('quic:initial_secrets_derive', static function () use ($dcid): void {
+            InitialSecrets::derive($dcid);
+        }, 20000, $rounds);
+        $protected = PacketCipher::protect($initial, $keys);
+        stats('quic:packet_protect_initial', static function () use ($initial, $keys): void {
+            PacketCipher::protect($initial, $keys);
+        }, 5000, $rounds);
+        stats('quic:packet_open_initial', static function () use ($protected, $keys): void {
+            PacketCipher::open($protected, $keys);
+        }, 5000, $rounds);
     },
     'rejected-candidates' => static function (int $rounds): void {
         $profiles = [];

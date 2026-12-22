@@ -9,6 +9,7 @@ use Renesans\Quic\Packet\HandshakePacket;
 use Renesans\Quic\Packet\InitialPacket;
 use Renesans\Quic\Packet\LongPacketType;
 use Renesans\Quic\Packet\Packet;
+use Renesans\Quic\Packet\PacketHeader;
 use Renesans\Quic\Packet\RetryPacket;
 use Renesans\Quic\Packet\ShortPacket;
 use Renesans\Quic\Packet\VersionNegotiationPacket;
@@ -27,41 +28,59 @@ final class PacketCodec
 
     public static function encode(Packet $packet): string
     {
+        if ($packet instanceof RetryPacket) {
+            return self::encodeRetry($packet);
+        }
+
+        if ($packet instanceof VersionNegotiationPacket) {
+            return self::encodeVersionNegotiation($packet);
+        }
+
+        $header = self::header($packet);
+
+        return $header->bytes . self::payloadOf($packet);
+    }
+
+    /**
+     * Builds the unprotected header including the packet number field.
+     * For long-header packets $payloadLength must include the AEAD tag when
+     * the packet will be protected.
+     */
+    public static function header(Packet $packet, ?int $payloadLength = null): PacketHeader
+    {
         return match (true) {
-            $packet instanceof InitialPacket => self::encodeLong(
+            $packet instanceof InitialPacket => self::longHeader(
                 LongPacketType::Initial,
                 $packet->version,
                 $packet->destinationConnectionId,
                 $packet->sourceConnectionId,
                 $packet->token,
                 $packet->packetNumber,
-                $packet->payload,
                 $packet->packetNumberLength,
+                $payloadLength ?? \strlen($packet->payload),
             ),
-            $packet instanceof ZeroRttPacket => self::encodeLong(
+            $packet instanceof ZeroRttPacket => self::longHeader(
                 LongPacketType::ZeroRtt,
                 $packet->version,
                 $packet->destinationConnectionId,
                 $packet->sourceConnectionId,
                 null,
                 $packet->packetNumber,
-                $packet->payload,
                 $packet->packetNumberLength,
+                $payloadLength ?? \strlen($packet->payload),
             ),
-            $packet instanceof HandshakePacket => self::encodeLong(
+            $packet instanceof HandshakePacket => self::longHeader(
                 LongPacketType::Handshake,
                 $packet->version,
                 $packet->destinationConnectionId,
                 $packet->sourceConnectionId,
                 null,
                 $packet->packetNumber,
-                $packet->payload,
                 $packet->packetNumberLength,
+                $payloadLength ?? \strlen($packet->payload),
             ),
-            $packet instanceof RetryPacket => self::encodeRetry($packet),
-            $packet instanceof VersionNegotiationPacket => self::encodeVersionNegotiation($packet),
-            $packet instanceof ShortPacket => self::encodeShort($packet),
-            default => throw new InvalidArgumentException('Unsupported QUIC packet type'),
+            $packet instanceof ShortPacket => self::shortHeader($packet),
+            default => throw new InvalidArgumentException('Packet type has no protected header'),
         };
     }
 
@@ -101,35 +120,71 @@ final class PacketCodec
         return $packets;
     }
 
-    private static function encodeLong(
+    private static function longHeader(
         LongPacketType $type,
         int $version,
         ConnectionId $destinationConnectionId,
         ConnectionId $sourceConnectionId,
         ?string $token,
         int $packetNumber,
-        string $payload,
         int $packetNumberLength,
-    ): string {
+        int $payloadLength,
+    ): PacketHeader {
         self::assertVersion($version);
 
         if ($packetNumberLength < 1 || $packetNumberLength > 4) {
             throw new InvalidArgumentException('Packet number length must be between 1 and 4 bytes');
         }
 
+        if ($payloadLength < 0) {
+            throw new InvalidArgumentException('Payload length must not be negative');
+        }
+
         $firstByte = 0xC0 | ($type->value << 4) | ($packetNumberLength - 1);
-        $header = \pack('C', $firstByte) . \pack('N', $version)
+        $prefix = \pack('C', $firstByte) . \pack('N', $version)
             . \pack('C', $destinationConnectionId->length()) . $destinationConnectionId->bytes
             . \pack('C', $sourceConnectionId->length()) . $sourceConnectionId->bytes;
 
         if ($token !== null) {
-            $header .= VarInt::encode(\strlen($token)) . $token;
+            $prefix .= VarInt::encode(\strlen($token)) . $token;
         }
 
-        $packetNumberBytes = PacketNumber::encodeWithLength($packetNumber, $packetNumberLength);
-        $lengthField = $packetNumberLength + \strlen($payload);
+        $lengthField = $packetNumberLength + $payloadLength;
+        $prefix .= VarInt::encode($lengthField);
+        $packetNumberOffset = \strlen($prefix);
+        $bytes = $prefix . PacketNumber::encodeWithLength($packetNumber, $packetNumberLength);
 
-        return $header . VarInt::encode($lengthField) . $packetNumberBytes . $payload;
+        return new PacketHeader($bytes, $packetNumberOffset, $packetNumberLength);
+    }
+
+    private static function shortHeader(ShortPacket $packet): PacketHeader
+    {
+        if ($packet->packetNumberLength < 1 || $packet->packetNumberLength > 4) {
+            throw new InvalidArgumentException('Packet number length must be between 1 and 4 bytes');
+        }
+
+        $firstByte = 0x40
+            | ($packet->spinBit ? 0x20 : 0)
+            | (($packet->reserved & 0x03) << 3)
+            | ($packet->keyPhase ? 0x04 : 0)
+            | ($packet->packetNumberLength - 1);
+
+        $prefix = \pack('C', $firstByte) . $packet->destinationConnectionId->bytes;
+        $packetNumberOffset = \strlen($prefix);
+        $bytes = $prefix . PacketNumber::encodeWithLength($packet->packetNumber, $packet->packetNumberLength);
+
+        return new PacketHeader($bytes, $packetNumberOffset, $packet->packetNumberLength);
+    }
+
+    private static function payloadOf(Packet $packet): string
+    {
+        return match (true) {
+            $packet instanceof InitialPacket,
+            $packet instanceof ZeroRttPacket,
+            $packet instanceof HandshakePacket,
+            $packet instanceof ShortPacket => $packet->payload,
+            default => throw new InvalidArgumentException('Packet type has no payload'),
+        };
     }
 
     private static function encodeRetry(RetryPacket $packet): string
@@ -153,24 +208,6 @@ final class PacketCodec
         }
 
         return $bytes;
-    }
-
-    private static function encodeShort(ShortPacket $packet): string
-    {
-        if ($packet->packetNumberLength < 1 || $packet->packetNumberLength > 4) {
-            throw new InvalidArgumentException('Packet number length must be between 1 and 4 bytes');
-        }
-
-        $firstByte = 0x40
-            | ($packet->spinBit ? 0x20 : 0)
-            | (($packet->reserved & 0x03) << 3)
-            | ($packet->keyPhase ? 0x04 : 0)
-            | ($packet->packetNumberLength - 1);
-
-        return \pack('C', $firstByte)
-            . $packet->destinationConnectionId->bytes
-            . PacketNumber::encodeWithLength($packet->packetNumber, $packet->packetNumberLength)
-            . $packet->payload;
     }
 
     private static function decodeLong(string $datagram, int &$offset): Packet

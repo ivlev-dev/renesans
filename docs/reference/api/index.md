@@ -3,7 +3,7 @@
 > Сгенерировано `scripts/generate-api-reference.php`. Не редактируйте вручную.
 > Обновить: `php scripts/generate-api-reference.php` (или `make docs-api`).
 
-Публичный API пакетов `renesans/*` (Namespace `Renesans\...`). Внутренние типы (namespace `...\Internal` и PHPDoc `@internal`) исключены. Всего пакетов: **60**, публичных типов: **1364**.
+Публичный API пакетов `renesans/*` (Namespace `Renesans\...`). Внутренние типы (namespace `...\Internal` и PHPDoc `@internal`) исключены. Всего пакетов: **60**, публичных типов: **1372**.
 
 | Пакет | Публичных типов | Страница |
 |-------|----------------:|----------|
@@ -48,7 +48,7 @@
 | `renesans/password` | 9 | [password.md](password.md) |
 | `renesans/qdrant` | 3 | [qdrant.md](qdrant.md) |
 | `renesans/queue` | 41 | [queue.md](queue.md) |
-| `renesans/quic` | 37 | [quic.md](quic.md) |
+| `renesans/quic` | 43 | [quic.md](quic.md) |
 | `renesans/rate-limit` | 18 | [rate-limit.md](rate-limit.md) |
 | `renesans/redis` | 13 | [redis.md](redis.md) |
 | `renesans/reflection` | 11 | [reflection.md](reflection.md) |
@@ -56,7 +56,7 @@
 | `renesans/scheduler` | 19 | [scheduler.md](scheduler.md) |
 | `renesans/security` | 24 | [security.md](security.md) |
 | `renesans/serializer` | 23 | [serializer.md](serializer.md) |
-| `renesans/server` | 9 | [server.md](server.md) |
+| `renesans/server` | 11 | [server.md](server.md) |
 | `renesans/session` | 14 | [session.md](session.md) |
 | `renesans/state-machine` | 9 | [state-machine.md](state-machine.md) |
 | `renesans/testing` | 20 | [testing.md](testing.md) |

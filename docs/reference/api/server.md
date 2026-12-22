@@ -4,7 +4,7 @@
 
 [← API Reference](index.md)
 
-Namespace: `Renesans\Server`, `Renesans\Server\Exception`. Публичных типов: 9.
+Namespace: `Renesans\Server`, `Renesans\Server\Exception`. Публичных типов: 11.
 
 ## `Renesans\Server\Connection`
 
@@ -136,4 +136,34 @@ _Публичных членов, объявленных в этом типе, �
 
 - `public function __construct(string $localCert, ?string $localKey = null, ?string $passphrase = null, array $alpnProtocols = [], bool $verifyPeer = false, ?string $ciphers = null, float $handshakeTimeout = 5.0, bool $allowSelfSigned = false, bool $verifyPeerName = true, string $minimumTlsVersion = '1.2')`
 - `public function cryptoMethod(): int`
+
+## `Renesans\Server\UdpDatagram`
+
+**final readonly class** · namespace `Renesans\Server`
+
+**Properties**
+
+- `public readonly string $data`
+- `public readonly string $local`
+- `public readonly string $peer`
+
+**Methods**
+
+- `public function __construct(string $data, string $peer, string $local)`
+
+## `Renesans\Server\UdpSocket`
+
+**final class** · namespace `Renesans\Server`
+
+**Methods**
+
+- `public function __construct(string $address = '127.0.0.1:0', ?Renesans\EventLoop\EventLoop $loop = null)`
+- `public function getAddress(): string`
+- `public function getHost(): string`
+- `public function getPort(): int`
+- `public function isRunning(): bool`
+- `public function onDatagram(callable $handler): Renesans\Server\UdpSocket`
+- `public function sendTo(string $data, string $peer): int`
+- `public function start(): void`
+- `public function stop(): void`
 

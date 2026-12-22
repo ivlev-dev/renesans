@@ -52,7 +52,7 @@ ORM, миграции, очереди, планировщик, полноцен�
 - **Fiber-корутины** [`renesans/coroutine`](packages/coroutine/README.md): `async`/`go`/`await`,
   `Future`, `Deferred`, `Channel`, `Mutex`, `Semaphore`, `WaitGroup`, `TaskGroup`, отмена.
 - **TCP/TLS-сервер** [`renesans/server`](packages/server/README.md): non-blocking, backpressure,
-  таймауты, `reusePort`, TLS 1.2/1.3, ALPN.
+  таймауты, `reusePort`, TLS 1.2/1.3, ALPN; `UdpSocket`/`UdpDatagram` для неблокирующего UDP.
 - **HTTP/1.1 и HTTP/2** [`renesans/http`](packages/http/README.md),
   [`renesans/http2`](packages/http2/README.md): h2c, TLS/ALPN, server push, chunked/streaming,
   сжатие `gzip`/`deflate`/`zstd`/`brotli`, Server-Sent Events (`SseEvent`/`SseResponse`),
@@ -61,7 +61,9 @@ ORM, миграции, очереди, планировщик, полноцен�
   HTTP/2 (ALPN/h2c/Upgrade/push), асинхронный DNS с кешем и coalescing, пул соединений, лимиты
   активных соединений, idle-sweep, streaming, редиректы, таймауты.
 - **QUIC-фундамент** [`renesans/quic`](packages/quic/README.md): кодек varint, packet number,
-  заголовков пакетов и фреймов QUIC v1 (RFC 9000); TLS 1.3/HTTP-3/WebTransport — в следующих этапах.
+  заголовков пакетов и фреймов QUIC v1 (RFC 9000), HKDF/Initial secrets, AES-128-GCM/header
+  protection и Retry integrity; UDP-сокет [`UdpSocket`](packages/server/README.md).
+  TLS 1.3/HTTP-3/WebTransport — в следующих этапах.
 - **DNS** [`renesans/dns`](packages/dns/README.md): wire-кодек и корутиновый UDP/TCP-клиент с
   положительным/отрицательным кешем TTL, coalescing и переиспользованием сокетов.
 - **WebSocket** [`renesans/websocket`](packages/websocket/README.md): RFC 6455 сервер/клиент,
@@ -941,7 +943,7 @@ php benchmarks/bin/check-thresholds.php --quick
 - **WebSocket:** broadcast/presence в нескольких воркерах требуют shared store/bridge
   (Redis). SSE реализован в `renesans/http` (`Renesans\Http\Sse`), но история событий и
   heartbeat остаются на стороне приложения.
-- **QUIC/HTTP-3/WebTransport:** начат [`renesans/quic`](packages/quic/README.md) (проводной кодек varint/пакетов/фреймов), но полноценный QUIC/TLS 1.3, HTTP/3 и WebTransport ещё не реализованы; прикладной транспорт — TCP/TLS с HTTP/1.1 и HTTP/2.
+- **QUIC/HTTP-3/WebTransport:** [`renesans/quic`](packages/quic/README.md) покрывает проводной кодек, packet/header protection AES-128-GCM и Retry integrity; в `renesans/server` есть `UdpSocket`. TLS 1.3 handshake, connection recovery/streams, HTTP/3 и WebTransport ещё не реализованы; прикладной транспорт — TCP/TLS с HTTP/1.1 и HTTP/2.
 - **Экосистема:** нет GraphQL/gRPC, multi-tenancy, платежей/SMS/push, админ-панели, встроенной
   обработки изображений; есть HTTP-клиенты Qdrant/Manticore без индексатора.
 - **Пакетные границы:** ряд пакетов (`cache`, `logger`, `migrations`, `orm`, `queue`,

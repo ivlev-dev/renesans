@@ -1,6 +1,6 @@
 # renesans/server
 
-Корутиновый TCP/TLS-сервер и абстракция соединения для Renesans: неблокирующий accept и TLS handshake, ALPN, чтение с буфером, таймауты, лимиты и конкурентная запись.
+Корутиновый TCP/TLS-сервер, UDP-сокет и абстракция соединения для Renesans: неблокирующий accept и TLS handshake, ALPN, чтение с буфером, таймауты, лимиты и конкурентная запись.
 
 Пространство имён: `Renesans\Server`.
 
@@ -61,6 +61,22 @@ Loop::reset();
 ```
 
 ## Классы и API
+
+### UdpSocket
+
+[`UdpSocket`](src/UdpSocket.php) — неблокирующий UDP-сокет с интеграцией в `EventLoop`:
+`start()` биндит `udp://host:port`, `onDatagram(callable(UdpDatagram): void)` получает
+датаграммы (`data`, `peer`, `local`), `sendTo(string $data, string $peer): int` отправляет
+ответ, `stop()` снимает watcher и закрывает сокет. Адрес — `127.0.0.1:0`, `udp://[::1]:9000`
+и т.п.; нулевой порт выбирается ОС.
+
+```php
+$socket = new UdpSocket('udp://127.0.0.1:0', $loop);
+$socket->onDatagram(static function (UdpDatagram $datagram) use ($socket): void {
+    $socket->sendTo('echo:' . $datagram->data, $datagram->peer);
+});
+$socket->start();
+```
 
 ### TcpServer
 

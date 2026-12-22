@@ -37,6 +37,6 @@ final class TimeUtil
             return $value->seconds === 0 && $value->nanoseconds === 0;
         }
 
-        return $value == 0;
+        return $value === 0 || $value === 0.0;
     }
 }

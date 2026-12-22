@@ -249,7 +249,10 @@ php -d opcache.enable_cli=1 benchmarks/bin/run-micro.php webtransport
 
 Кейсы: `quic:connection_handshake`, `http3:request_response`,
 `webtransport:session_establish`, `webtransport:stream_roundtrip`,
-`webtransport:datagram_roundtrip`.
+`webtransport:datagram_roundtrip`; группа `quic-features` дополнительно измеряет
+KeyUpdate, PSK-возобновление, RFC 5280-валидацию цепочки, congestion control, CID rotation,
+PATH_CHALLENGE, WebTransport capsules/flow-control, RESET_STREAM_AT и буферизацию ранних
+потоков/датаграмм.
 
 ## Тесты
 

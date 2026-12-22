@@ -38,11 +38,15 @@ use Renesans\Observability\Dev\RequestProfile;
 use Renesans\Observability\Metrics\Histogram;
 use Renesans\Orm\Collection\ArrayCollection;
 use Renesans\Orm\Collection\PersistentCollection;
+use Renesans\Quic\Congestion\CongestionController;
 use Renesans\Quic\ConnectionId;
+use Renesans\Quic\Http3\Capsule;
+use Renesans\Quic\Http3\CapsuleCodec;
 use Renesans\Quic\Http3\Http3Connection;
 use Renesans\Quic\Http3\Http3Setting;
 use Renesans\Quic\Http3\Http3Request;
 use Renesans\Quic\QuicConnection;
+use Renesans\Quic\WebTransport\WebTransportCapsule;
 use Renesans\Quic\WebTransport\WebTransportSession;
 use Renesans\Quic\WebTransport\WebTransportStream;
 use Renesans\Quic\Crypto\InitialSecrets;
@@ -54,15 +58,21 @@ use Renesans\Quic\PacketCodec;
 use Renesans\Quic\Tls\CertificateEntry;
 use Renesans\Quic\Tls\CertificateMessage;
 use Renesans\Quic\Tls\CertificateSigner;
+use Renesans\Quic\Tls\CertificateValidator;
 use Renesans\Quic\Tls\CertificateVerifier;
 use Renesans\Quic\Tls\CertificateVerify;
 use Renesans\Quic\Tls\ClientHello;
 use Renesans\Quic\Tls\HandshakeMessage;
 use Renesans\Quic\Tls\HandshakeType;
+use Renesans\Quic\Tls\KeyUpdate;
+use Renesans\Quic\Tls\ServerTicketStore;
+use Renesans\Quic\Tls\Tls13Client;
 use Renesans\Quic\Tls\Tls13Extensions;
+use Renesans\Quic\Tls\Tls13Server;
 use Renesans\Quic\Tls\Tls13KeySchedule;
 use Renesans\Quic\Tls\X25519;
 use Renesans\Quic\Transport\TransportParameters;
+use Renesans\Quic\VarInt;
 use Renesans\Quic\Tls\X509;
 use Renesans\Redis\RedisClient;
 use Renesans\Redis\RedisOptions;
@@ -156,6 +166,146 @@ function pumpQuicConnections(QuicConnection $client, QuicConnection $server, arr
     }
 
     throw new RuntimeException('QUIC benchmark pump did not converge');
+}
+
+function benchTlsHandshake(Tls13Client $client, Tls13Server $server): void
+{
+    $initial = $client->start();
+    $serverOutputs = $server->receive($initial->encode());
+    $clientOutputs = [];
+
+    foreach ($serverOutputs as $output) {
+        $clientOutputs = [...$clientOutputs, ...$client->receive($output->encode())];
+    }
+
+    foreach ($clientOutputs as $output) {
+        $server->receive($output->encode());
+    }
+
+    if (!$client->isComplete() || !$server->isComplete()) {
+        throw new RuntimeException('TLS benchmark handshake did not complete');
+    }
+}
+
+/**
+ * @return array{0: string, 1: string}
+ */
+function benchCertificateChain(): array
+{
+    $directory = \sys_get_temp_dir() . '/renesans-quic-bench-' . \bin2hex(\random_bytes(4));
+
+    if (!\mkdir($directory, 0700, true)) {
+        throw new RuntimeException('Failed to create benchmark certificate directory');
+    }
+
+    $rootConfig = $directory . '/root.cnf';
+    $leafConfig = $directory . '/leaf.cnf';
+
+    try {
+        if (\file_put_contents($rootConfig, "[req]\ndistinguished_name=dn\n[dn]\n[ext]\nbasicConstraints=CA:TRUE\nkeyUsage=keyCertSign,cRLSign\n") === false) {
+            throw new RuntimeException('Failed to write root certificate config');
+        }
+
+        if (\file_put_contents($leafConfig, "[req]\ndistinguished_name=dn\n[dn]\n[ext]\nsubjectAltName=DNS:localhost\nbasicConstraints=CA:FALSE\nkeyUsage=digitalSignature\nextendedKeyUsage=serverAuth\n") === false) {
+            throw new RuntimeException('Failed to write leaf certificate config');
+        }
+
+        $rootKey = @\openssl_pkey_new(['private_key_type' => OPENSSL_KEYTYPE_EC, 'curve_name' => 'prime256v1']);
+
+        if ($rootKey === false) {
+            throw new RuntimeException('Failed to create benchmark root key');
+        }
+
+        $rootCsr = @\openssl_csr_new(['commonName' => 'Bench CA'], $rootKey, ['digest_alg' => 'sha256']);
+        $rootCertificate = $rootCsr === false ? false : @\openssl_csr_sign(
+            $rootCsr,
+            null,
+            $rootKey,
+            365,
+            ['digest_alg' => 'sha256', 'config' => $rootConfig, 'x509_extensions' => 'ext'],
+            1,
+        );
+
+        if ($rootCertificate === false) {
+            throw new RuntimeException('Failed to create benchmark root certificate');
+        }
+
+        $rootPem = '';
+
+        if (!\openssl_x509_export($rootCertificate, $rootPem)) {
+            throw new RuntimeException('Failed to export benchmark root certificate');
+        }
+
+        $leafKey = @\openssl_pkey_new(['private_key_type' => OPENSSL_KEYTYPE_EC, 'curve_name' => 'prime256v1']);
+
+        if ($leafKey === false) {
+            throw new RuntimeException('Failed to create benchmark leaf key');
+        }
+
+        $leafCsr = @\openssl_csr_new(['commonName' => 'localhost'], $leafKey, ['digest_alg' => 'sha256']);
+        $leafCertificate = $leafCsr === false ? false : @\openssl_csr_sign(
+            $leafCsr,
+            $rootCertificate,
+            $rootKey,
+            30,
+            ['digest_alg' => 'sha256', 'config' => $leafConfig, 'x509_extensions' => 'ext'],
+            2,
+        );
+
+        if ($leafCertificate === false) {
+            throw new RuntimeException('Failed to create benchmark leaf certificate');
+        }
+
+        $leafPem = '';
+
+        if (!\openssl_x509_export($leafCertificate, $leafPem)) {
+            throw new RuntimeException('Failed to export benchmark leaf certificate');
+        }
+
+        return [$rootPem, $leafPem];
+    } finally {
+        @\unlink($rootConfig);
+        @\unlink($leafConfig);
+        @\rmdir($directory);
+    }
+}
+
+/**
+ * @return array{0: QuicConnection, 1: QuicConnection, 2: WebTransportSession, 3: WebTransportSession}
+ */
+function benchSetupWebTransport(string $pem, OpenSSLAsymmetricKey $ecKey, TransportParameters $serverParameters): array
+{
+    $clientConnection = QuicConnection::client();
+    $serverConnection = QuicConnection::server($pem, $ecKey, $serverParameters);
+    $wtSettings = [
+        Http3Setting::ENABLE_CONNECT_PROTOCOL => 1,
+        Http3Setting::H3_DATAGRAM => 1,
+        Http3Setting::WT_ENABLED => 1,
+        Http3Setting::WT_INITIAL_MAX_DATA => 1_048_576,
+        Http3Setting::WT_INITIAL_MAX_STREAMS_UNI => 1000,
+        Http3Setting::WT_INITIAL_MAX_STREAMS_BIDI => 1000,
+    ];
+    $server3 = new Http3Connection($serverConnection, true, $wtSettings);
+    $client3 = new Http3Connection($clientConnection, false, $wtSettings);
+    $serverSession = null;
+    $server3->onRequest(static function (Http3Request $request) use ($server3, &$serverSession): void {
+        if ($request->protocol !== 'webtransport-h3') {
+            $server3->respond($request->streamId, 405);
+
+            return;
+        }
+
+        $serverSession = $server3->acceptWebTransport($request);
+    });
+    pumpQuicConnections($clientConnection, $serverConnection, $clientConnection->start());
+    $session = $client3->openWebTransportSession('localhost', '/wt');
+    pumpQuicConnections($clientConnection, $serverConnection);
+
+    if (!$session->isEstablished() || !$serverSession instanceof WebTransportSession) {
+        throw new RuntimeException('WebTransport benchmark session setup failed');
+    }
+
+    return [$clientConnection, $serverConnection, $session, $serverSession];
 }
 
 $cases = [
@@ -642,6 +792,220 @@ $cases = [
                 throw new RuntimeException('WebTransport datagram echo failed');
             }
         }, 100, $rounds);
+    },
+    'quic-features' => static function (int $rounds): void {
+        $ecKey = @\openssl_pkey_new(['private_key_type' => OPENSSL_KEYTYPE_EC, 'curve_name' => 'prime256v1']);
+
+        if ($ecKey === false) {
+            throw new RuntimeException('Failed to create EC key');
+        }
+
+        $csr = @\openssl_csr_new(['commonName' => 'localhost'], $ecKey, ['digest_alg' => 'sha256']);
+        $cert = $csr !== false ? @\openssl_csr_sign($csr, null, $ecKey, 30, ['digest_alg' => 'sha256'], 12345) : false;
+        $pem = '';
+
+        if ($cert === false || !\openssl_x509_export($cert, $pem)) {
+            throw new RuntimeException('Failed to create benchmark certificate');
+        }
+
+        $serverParameters = TransportParameters::defaults();
+        $serverParameters->initialMaxStreamsBidi = 1000;
+        $serverParameters->initialMaxStreamsUni = 1000;
+
+        $update = new KeyUpdate(true);
+        $updateWire = $update->toMessage()->encode();
+        $secret = \str_repeat("\x42", 32);
+        stats('quic:tls_key_update_rotate', static function () use (&$secret, $updateWire): void {
+            $decoded = KeyUpdate::fromMessage(HandshakeMessage::decode($updateWire));
+
+            if (!$decoded->requestPeerUpdate) {
+                throw new RuntimeException('KeyUpdate request flag lost');
+            }
+
+            $wire = $decoded->toMessage()->encode();
+            $secret = Tls13KeySchedule::nextTrafficSecret($secret);
+            Tls13KeySchedule::packetKeys($secret);
+
+            if ($wire === '') {
+                throw new RuntimeException('KeyUpdate encode failed');
+            }
+        }, 10000, $rounds);
+
+        $store = new ServerTicketStore();
+        $serverParams = TransportParameters::defaults(new ConnectionId('server'))->encode();
+        $clientParams = TransportParameters::defaults(new ConnectionId('client'))->encode();
+        $ticketServer = new Tls13Server($ecKey, $pem, CertificateVerify::ECDSA_SECP256R1_SHA256, 'h3', $serverParams, null, $store);
+        $ticketClient = new Tls13Client('h3', $clientParams);
+        benchTlsHandshake($ticketClient, $ticketServer);
+        $ticket = $ticketServer->issueNewSessionTicket(3600, 123, 4096);
+        $ticketClient->receive($ticket->encode());
+        $resumption = $ticketClient->resumptionTicket();
+
+        if ($resumption === null) {
+            throw new RuntimeException('Session ticket was not accepted by client');
+        }
+
+        stats('quic:tls_psk_resumption_handshake', static function () use ($ecKey, $pem, $serverParams, $clientParams, $store, $resumption): void {
+            $server = new Tls13Server($ecKey, $pem, CertificateVerify::ECDSA_SECP256R1_SHA256, 'h3', $serverParams, null, $store);
+            $client = new Tls13Client('h3', $clientParams, resumptionTicket: $resumption);
+            benchTlsHandshake($client, $server);
+            $clientSecrets = $client->applicationSecrets();
+            $serverSecrets = $server->applicationSecrets();
+
+            if ($clientSecrets === null || $serverSecrets === null || !\hash_equals($clientSecrets->clientSecret, $serverSecrets->clientSecret)) {
+                throw new RuntimeException('PSK resumption key mismatch');
+            }
+        }, 20, $rounds);
+
+        [$rootPem, $leafPem] = benchCertificateChain();
+        $validator = CertificateValidator::fromPem($rootPem);
+        $leafMessage = new CertificateMessage([new CertificateEntry(X509::derFromPem($leafPem))]);
+        stats('quic:certificate_validation_chain', static function () use ($validator, $leafMessage): void {
+            $validator->validate($leafMessage, 'localhost');
+        }, 100, $rounds);
+
+        $congestion = new CongestionController(12_000, 1200);
+        $congestionCounter = 0;
+        stats('quic:congestion_control_roundtrip', static function () use ($congestion, &$congestionCounter): void {
+            $congestion->onPacketSent(1200);
+            $congestion->onPacketsAcked(1200);
+            $congestionCounter++;
+
+            if ($congestionCounter % 100 === 0) {
+                $congestion->onCongestionEvent();
+            }
+
+            if (!$congestion->canSend(1200)) {
+                throw new RuntimeException('Congestion window rejected a valid packet');
+            }
+        }, 20000, $rounds);
+
+        $cidClient = QuicConnection::client();
+        $cidServer = QuicConnection::server($pem, $ecKey, $serverParameters);
+        pumpQuicConnections($cidClient, $cidServer, $cidClient->start());
+        stats('quic:cid_rotation_roundtrip', static function () use ($cidClient, $cidServer): void {
+            $cidClient->issueNewConnectionId();
+            pumpQuicConnections($cidClient, $cidServer);
+            $retire = $cidServer->rotatePeerConnectionId();
+
+            foreach ($retire as $datagram) {
+                $cidClient->receiveDatagram($datagram);
+            }
+        }, 20, $rounds);
+
+        $pathClient = QuicConnection::client();
+        $pathServer = QuicConnection::server($pem, $ecKey, $serverParameters);
+        pumpQuicConnections($pathClient, $pathServer, $pathClient->start());
+        $challengeCounter = 0;
+        stats('quic:path_challenge_roundtrip', static function () use ($pathClient, $pathServer, &$challengeCounter): void {
+            $challengeCounter++;
+            $challenges = $pathServer->initiatePathChallenge(\pack('N', $challengeCounter) . \pack('N', $challengeCounter ^ 0x5A5A5A5A));
+
+            foreach ($challenges as $datagram) {
+                foreach ($pathClient->receiveDatagram($datagram) as $response) {
+                    $pathServer->receiveDatagram($response);
+                }
+            }
+
+            if (!$pathServer->isPathValidated()) {
+                throw new RuntimeException('Path challenge was not validated');
+            }
+        }, 50, $rounds);
+
+        $capsule = new Capsule(WebTransportCapsule::MAX_DATA, VarInt::encode(1_048_576));
+        $capsuleWire = CapsuleCodec::encode($capsule);
+        stats('webtransport:capsule_codec_roundtrip', static function () use ($capsuleWire): void {
+            $offset = 0;
+            $decoded = CapsuleCodec::decodeFrom($capsuleWire, $offset);
+
+            if ($decoded === null || $offset !== \strlen($capsuleWire) || CapsuleCodec::encode($decoded) !== $capsuleWire) {
+                throw new RuntimeException('Capsule codec roundtrip failed');
+            }
+        }, 20000, $rounds);
+
+        [$flowClient, $flowServer, $flowSession, $flowServerSession] = benchSetupWebTransport($pem, $ecKey, $serverParameters);
+        $flowCounter = 0;
+        stats('webtransport:flow_control_capsules', static function () use ($flowClient, $flowServer, $flowSession, $flowServerSession, &$flowCounter): void {
+            $flowCounter++;
+            $flowServerSession->grantMaxData(1_048_576 + $flowCounter);
+            $flowServerSession->grantMaxStreams(true, 1000 + $flowCounter);
+            pumpQuicConnections($flowClient, $flowServer);
+
+            if (!$flowSession->isEstablished()) {
+                throw new RuntimeException('WebTransport session closed during flow control update');
+            }
+        }, 50, $rounds);
+
+        [$resetClient, $resetServer, $resetSession] = benchSetupWebTransport($pem, $ecKey, $serverParameters);
+        stats('webtransport:reset_stream_at_roundtrip', static function () use ($resetClient, $resetServer, $resetSession): void {
+            $stream = $resetSession->openBidirectionalStream();
+            $stream->write('partial', false);
+            $stream->reset(7);
+            pumpQuicConnections($resetClient, $resetServer);
+
+            if (!$resetServer->isStreamReset($stream->streamId)) {
+                throw new RuntimeException('RESET_STREAM_AT did not reach peer');
+            }
+        }, 30, $rounds);
+
+        stats('webtransport:early_stream_datagram_setup', static function () use ($pem, $ecKey, $serverParameters): void {
+            $wtSettings = [
+                Http3Setting::ENABLE_CONNECT_PROTOCOL => 1,
+                Http3Setting::H3_DATAGRAM => 1,
+                Http3Setting::WT_ENABLED => 1,
+                Http3Setting::WT_INITIAL_MAX_DATA => 1_048_576,
+                Http3Setting::WT_INITIAL_MAX_STREAMS_UNI => 1000,
+                Http3Setting::WT_INITIAL_MAX_STREAMS_BIDI => 1000,
+            ];
+            $clientConnection = QuicConnection::client();
+            $serverConnection = QuicConnection::server($pem, $ecKey, $serverParameters);
+            $server3 = new Http3Connection($serverConnection, true, $wtSettings);
+            $client3 = new Http3Connection($clientConnection, false, $wtSettings);
+            $serverSession = null;
+            $earlyStream = null;
+            $earlyDatagram = null;
+            $server3->onRequest(static function (Http3Request $request) use ($server3, &$serverSession, &$earlyStream, &$earlyDatagram): void {
+                if ($request->protocol !== 'webtransport-h3') {
+                    $server3->respond($request->streamId, 405);
+
+                    return;
+                }
+
+                $serverSession = $server3->acceptWebTransport($request);
+                $serverSession->onStream(static function (WebTransportStream $stream) use (&$earlyStream): void {
+                    $stream->onData(static function (string $data, bool $fin) use (&$earlyStream): void {
+                        $earlyStream = [$data, $fin];
+                    });
+                });
+                $serverSession->onDatagram(static function (string $data) use (&$earlyDatagram): void {
+                    $earlyDatagram = $data;
+                });
+            });
+            pumpQuicConnections($clientConnection, $serverConnection, $clientConnection->start());
+            $session = $client3->openWebTransportSession('localhost', '/wt');
+            $stream = $session->openBidirectionalStream();
+            $stream->write('early', true);
+            $session->sendDatagram('early-datagram');
+            $datagrams = $clientConnection->flush();
+
+            if (\count($datagrams) < 2) {
+                throw new RuntimeException('Expected early WebTransport datagrams');
+            }
+
+            for ($index = 1; $index < \count($datagrams); $index++) {
+                $serverConnection->receiveDatagram($datagrams[$index]);
+            }
+
+            $serverConnection->receiveDatagram($datagrams[0]);
+            pumpQuicConnections($clientConnection, $serverConnection);
+
+            if (!$serverSession instanceof WebTransportSession
+                || !$serverSession->isEstablished()
+                || $earlyStream !== ['early', true]
+                || $earlyDatagram !== 'early-datagram') {
+                throw new RuntimeException('Early WebTransport stream/datagram buffering failed');
+            }
+        }, 10, $rounds);
     },
     'rejected-candidates' => static function (int $rounds): void {
         $profiles = [];

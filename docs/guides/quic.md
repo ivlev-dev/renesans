@@ -86,4 +86,5 @@
 php vendor/bin/phpunit packages/quic/tests
 php -d opcache.enable_cli=1 benchmarks/bin/run-micro.php quic
 php -d opcache.enable_cli=1 benchmarks/bin/run-micro.php webtransport
+php -d opcache.enable_cli=1 benchmarks/bin/run-micro.php quic-features
 ```

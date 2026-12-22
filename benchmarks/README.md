@@ -73,8 +73,10 @@ php -d opcache.enable_cli=1 benchmarks/bin/run-micro.php all --rounds=5
 таблицы), `filestore`/`redisstore` (O(1)-эвикция кэшей, `globPattern`), `fakehttp` (`SplQueue`),
 `ip`/`trusted`/`csp` (O(1)-эвикция кэшей), `room` (join при 300 соединениях), `collections`
 (ORM-индекс `contains` и add 5000 объектов), `quic` (кодек QUIC-пакетов/фреймов, Initial secrets, protect/open, X25519, TLS 1.3 handshake-сообщения/key schedule, CertificateVerify sign/verify), `webtransport` (QUIC handshake, HTTP/3 request/response, WebTransport session, stream и datagram roundtrip),
-`rejected-candidates` (кейсы, отклонённые после
-замеров: `CronExpression`, `InMemoryProfileStore`, `Histogram`).
+`quic-features` (TLS KeyUpdate/PSK-возобновление, RFC 5280-валидация цепочки,
+congestion control, CID rotation, PATH_CHALLENGE, WebTransport capsules/flow-control,
+RESET_STREAM_AT и буферизация ранних потоков/датаграмм), `rejected-candidates` (кейсы,
+отклонённые после замеров: `CronExpression`, `InMemoryProfileStore`, `Histogram`).
 
 **Методика «до/после»:** baseline и candidate запускаются в отдельных PHP-процессах с
 одинаковыми опциями, чередуясь парами (`N=7` пар на кейс), после прогрева. Сравниваются медиана

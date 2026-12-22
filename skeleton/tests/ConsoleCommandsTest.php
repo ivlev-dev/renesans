@@ -13,7 +13,7 @@ use Renesans\Config\Config;
 use Renesans\Config\ConfigCache;
 use Renesans\Config\Env;
 use Renesans\Console\Console;
-use Renesans\Console\ConsoleKernel;
+use Renesans\Bindings\Console\ConsoleKernel;
 use Renesans\Console\Output;
 use Renesans\EventLoop\Loop;
 use RuntimeException;

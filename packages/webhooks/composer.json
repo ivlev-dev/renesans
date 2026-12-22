@@ -21,7 +21,6 @@
         }
     },
     "suggest": {
-        "renesans/application": "WebhooksServiceProvider — опциональная интеграция с Application/ServiceProviderInterface",
         "renesans/events": "WebhookEventBridge совместим с объектами событий Renesans\\Events (без жёсткой зависимости)",
         "renesans/queue": "WebhookDeliveryJob и WebhookDeliveryJobHandler для обработки через очередь (без жёсткой зависимости)"
     }

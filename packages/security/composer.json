@@ -8,8 +8,7 @@
         "psr/http-message": "^2.0",
         "psr/http-server-handler": "^1.0",
         "psr/http-server-middleware": "^1.0",
-        "renesans/http-message": "^0.1.0",
-        "renesans/rate-limit": "^0.1.0"
+        "renesans/http-message": "^0.1.0"
     },
     "autoload": {
         "psr-4": {
@@ -20,8 +19,5 @@
         "psr-4": {
             "Renesans\\Security\\Tests\\": "tests/"
         }
-    },
-    "suggest": {
-        "renesans/application": "SecurityServiceProvider — опциональная интеграция с Application/ServiceProviderInterface"
     }
 }

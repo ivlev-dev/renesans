@@ -3,7 +3,7 @@
 
 declare(strict_types=1);
 
-use Renesans\Console\ConsoleKernel;
+use Renesans\Bindings\Console\ConsoleKernel;
 
 $app = require dirname(__DIR__) . '/bootstrap.php';
 $kernel = new ConsoleKernel($app);

@@ -11,7 +11,7 @@ use Renesans\Application\Application;
 use Renesans\Config\Config;
 use Renesans\Config\Env;
 use Renesans\Console\Console;
-use Renesans\Console\ConsoleKernel;
+use Renesans\Bindings\Console\ConsoleKernel;
 use Renesans\Console\Exception\ConsoleException;
 use Renesans\Console\Output;
 use Renesans\Console\Tests\Fixtures\CodeCommand;

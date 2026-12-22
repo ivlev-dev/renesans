@@ -10,17 +10,17 @@ use PHPUnit\Framework\Attributes\Test;
 use Renesans\Application\Application;
 use Renesans\Config\Config;
 use Renesans\Config\Env;
-use Renesans\Console\ConsoleKernel;
+use Renesans\Bindings\Console\ConsoleKernel;
 use Renesans\Console\Output;
 use Renesans\Database\ConnectionInterface;
-use Renesans\Migrations\Command\MakeMigrationCommand;
-use Renesans\Migrations\Command\MigrateCommand;
-use Renesans\Migrations\Command\MigrateDiffCommand;
-use Renesans\Migrations\Command\MigrateRollbackCommand;
-use Renesans\Migrations\Command\MigrateStatusCommand;
+use Renesans\Bindings\Migrations\Command\MakeMigrationCommand;
+use Renesans\Bindings\Migrations\Command\MigrateCommand;
+use Renesans\Bindings\Migrations\Command\MigrateDiffCommand;
+use Renesans\Bindings\Migrations\Command\MigrateRollbackCommand;
+use Renesans\Bindings\Migrations\Command\MigrateStatusCommand;
 use Renesans\Migrations\MigrationLoader;
 use Renesans\Migrations\MigrationRepository;
-use Renesans\Migrations\MigrationServiceProvider;
+use Renesans\Bindings\Migrations\MigrationServiceProvider;
 use Renesans\Migrations\Tests\Fixtures\DiffEntityV1;
 use Renesans\Migrations\Tests\Fixtures\DiffTag;
 use Renesans\Migrations\Tests\Fixtures\DiffUser;
@@ -61,7 +61,7 @@ final class MigrationCommandsTest extends TestCase
         self::assertStringContainsString('[migrated] 001 Create items', $stdout);
         self::assertSame(
             'ready',
-            $this->runCoroutine(fn(): mixed => $connection->query("SELECT 'ready'")->scalar()),
+            $this->runCoroutine(fn (): mixed => $connection->query("SELECT 'ready'")->scalar()),
         );
 
         [$code, $stdout] = $this->runConsole($base, $connection, $migrations, ['bin', 'migrate:status']);
@@ -77,14 +77,14 @@ final class MigrationCommandsTest extends TestCase
         self::assertStringContainsString('[dry-run] 001 Create items', $stdout);
         self::assertStringContainsString('DROP TABLE cmd_items', $stdout);
         self::assertNotNull($this->runCoroutine(
-            fn(): mixed => $connection->query("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'cmd_items'")->scalar(),
+            fn (): mixed => $connection->query("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'cmd_items'")->scalar(),
         ));
 
         [$code, $stdout] = $this->runConsole($base, $connection, $migrations, ['bin', 'migrate:rollback']);
         self::assertSame(0, $code);
         self::assertStringContainsString('[rolled-back] 001 Create items', $stdout);
         self::assertNull($this->runCoroutine(
-            fn(): mixed => $connection->query("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'cmd_items'")->scalar(),
+            fn (): mixed => $connection->query("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'cmd_items'")->scalar(),
         ));
 
         [$code, $stdout] = $this->runConsole($base, $connection, $migrations, ['bin', 'migrate:rollback']);
@@ -111,7 +111,7 @@ final class MigrationCommandsTest extends TestCase
         self::assertStringContainsString('[dry-run] 002 Two', $stdout);
         self::assertStringContainsString('CREATE TABLE dry_cmd', $stdout);
         self::assertFalse($this->runCoroutine(
-            static fn(): bool => (new MigrationRepository($connection))->exists(),
+            static fn (): bool => (new MigrationRepository($connection))->exists(),
         ));
 
         [$code, $stdout] = $this->runConsole($base, $connection, $migrations, ['bin', 'migrate', '--limit=1']);
@@ -268,7 +268,7 @@ final class MigrationCommandsTest extends TestCase
         self::assertSame(0, $code, $stderr);
         self::assertStringContainsString('No schema changes detected.', $stdout);
 
-        $this->runCoroutine(fn(): mixed => $connection->execute('CREATE TABLE stray_cmd_table (id INTEGER)'));
+        $this->runCoroutine(fn (): mixed => $connection->execute('CREATE TABLE stray_cmd_table (id INTEGER)'));
 
         [$code, $stdout, $stderr] = $this->runConsole(
             $base,

@@ -6,12 +6,9 @@
     "require": {
         "php": "^8.6",
         "psr/log": "^3.0",
-        "renesans/application": "^0.1.0",
-        "renesans/console": "^0.1.0",
         "renesans/coroutine": "^0.1.0",
         "renesans/database": "^0.1.0",
-        "renesans/di": "^0.1.0",
-        "renesans/redis": "^0.1.0"
+        "renesans/di": "^0.1.0"
     },
     "autoload": {
         "psr-4": {
@@ -24,6 +21,7 @@
         }
     },
     "suggest": {
-        "ext-pcntl": "Graceful shutdown queue:work по SIGTERM/SIGINT (при отсутствии сигналы не перехватываются)"
+        "ext-pcntl": "Graceful shutdown queue:work по SIGTERM/SIGINT (при отсутствии сигналы не перехватываются)",
+        "renesans/redis": "Опциональная интеграция Redis-хранилищ (RedisClient/RedisOptions); адаптеры остаются в пакете, пакет redis не требуется"
     }
 }

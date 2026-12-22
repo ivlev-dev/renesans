@@ -9,10 +9,11 @@ use Psr\Http\Message\ServerRequestInterface;
 use Renesans\EventLoop\EventLoop;
 use Renesans\Http\HttpServer;
 use Renesans\Http\Message\Response;
-use Renesans\Runtime\HttpServerWorker;
+use Renesans\Application\Runtime\HttpServerWorker;
 use Renesans\Runtime\Runtime;
 use Renesans\Runtime\RuntimeOptions;
 use Renesans\Server\ServerOptions;
+
 use function Renesans\Coroutine\delay;
 
 $mode = $argv[1] ?? '';
@@ -102,6 +103,13 @@ if ($mode === 'http-command') {
         },
         $options,
         $logger,
+        static function (mixed $worker) use ($options): \Renesans\Runtime\WorkerInterface {
+            if ($worker instanceof HttpServer) {
+                return new HttpServerWorker($worker, $worker->getLoop(), $options->gracefulTimeout);
+            }
+
+            throw new \RuntimeException('Unsupported worker type in fixture');
+        },
     );
 } else {
     fwrite(STDERR, 'unknown mode: ' . $mode . PHP_EOL);

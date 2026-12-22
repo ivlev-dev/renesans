@@ -8,8 +8,8 @@ use PHPUnit\Framework\Attributes\Test;
 use Renesans\Application\Application;
 use Renesans\Console\Console;
 use Renesans\Console\Output;
-use Renesans\Orm\Command\SchemaCreateCommand;
-use Renesans\Orm\Command\SchemaDropCommand;
+use Renesans\Bindings\Orm\Command\SchemaCreateCommand;
+use Renesans\Bindings\Orm\Command\SchemaDropCommand;
 use Renesans\Orm\EntityManager;
 use Renesans\Orm\Tests\Fixtures\FinalEntity;
 
@@ -35,7 +35,7 @@ final class SchemaCommandsTest extends CommandTestCase
                 self::assertNotContains('final_entities', $this->tableNames($app));
             });
         } finally {
-            $this->runCoroutine(fn() => $this->shutdown($app));
+            $this->runCoroutine(fn () => $this->shutdown($app));
         }
     }
 
@@ -80,7 +80,7 @@ final class SchemaCommandsTest extends CommandTestCase
                 self::assertSame('Command', $found->getName());
             });
         } finally {
-            $this->runCoroutine(fn() => $this->shutdown($app));
+            $this->runCoroutine(fn () => $this->shutdown($app));
         }
     }
 
@@ -90,7 +90,7 @@ final class SchemaCommandsTest extends CommandTestCase
         $app = $this->makeApp([]);
 
         try {
-            $result = $this->runCoroutine(fn() => $this->runConsole(
+            $result = $this->runCoroutine(fn () => $this->runConsole(
                 $app,
                 [new SchemaCreateCommand($app)],
                 ['bin/console', 'orm:schema:create'],
@@ -100,7 +100,7 @@ final class SchemaCommandsTest extends CommandTestCase
             self::assertStringContainsString('No entity classes configured (orm.classes).', $result['stderr']);
             self::assertSame('', $result['stdout']);
         } finally {
-            $this->runCoroutine(fn() => $this->shutdown($app));
+            $this->runCoroutine(fn () => $this->shutdown($app));
         }
     }
 
@@ -110,7 +110,7 @@ final class SchemaCommandsTest extends CommandTestCase
         $app = $this->makeApp();
 
         try {
-            $result = $this->runCoroutine(fn() => $this->runConsole(
+            $result = $this->runCoroutine(fn () => $this->runConsole(
                 $app,
                 [new SchemaCreateCommand($app)],
                 ['bin/console', 'orm:schema:create'],
@@ -119,7 +119,7 @@ final class SchemaCommandsTest extends CommandTestCase
             self::assertSame(1, $result['code']);
             self::assertStringContainsString('No entity classes configured (orm.classes).', $result['stderr']);
         } finally {
-            $this->runCoroutine(fn() => $this->shutdown($app));
+            $this->runCoroutine(fn () => $this->shutdown($app));
         }
     }
 
@@ -129,7 +129,7 @@ final class SchemaCommandsTest extends CommandTestCase
         $app = $this->makeApp('not-an-array');
 
         try {
-            $result = $this->runCoroutine(fn() => $this->runConsole(
+            $result = $this->runCoroutine(fn () => $this->runConsole(
                 $app,
                 [new SchemaCreateCommand($app)],
                 ['bin/console', 'orm:schema:create'],
@@ -138,7 +138,7 @@ final class SchemaCommandsTest extends CommandTestCase
             self::assertSame(1, $result['code']);
             self::assertStringContainsString("orm.classes", $result['stderr']);
         } finally {
-            $this->runCoroutine(fn() => $this->shutdown($app));
+            $this->runCoroutine(fn () => $this->shutdown($app));
         }
     }
 
@@ -164,7 +164,7 @@ final class SchemaCommandsTest extends CommandTestCase
                 self::assertContains('final_entities', $this->tableNames($app));
             });
         } finally {
-            $this->runCoroutine(fn() => $this->shutdown($app));
+            $this->runCoroutine(fn () => $this->shutdown($app));
         }
     }
 
@@ -190,7 +190,7 @@ final class SchemaCommandsTest extends CommandTestCase
                 self::assertContains('final_entities', $this->tableNames($app));
             });
         } finally {
-            $this->runCoroutine(fn() => $this->shutdown($app));
+            $this->runCoroutine(fn () => $this->shutdown($app));
         }
     }
 
@@ -216,7 +216,7 @@ final class SchemaCommandsTest extends CommandTestCase
                 self::assertNotContains('final_entities', $this->tableNames($app));
             });
         } finally {
-            $this->runCoroutine(fn() => $this->shutdown($app));
+            $this->runCoroutine(fn () => $this->shutdown($app));
         }
     }
 
@@ -226,7 +226,7 @@ final class SchemaCommandsTest extends CommandTestCase
         $app = $this->makeApp([]);
 
         try {
-            $result = $this->runCoroutine(fn() => $this->runConsole(
+            $result = $this->runCoroutine(fn () => $this->runConsole(
                 $app,
                 [new SchemaDropCommand($app)],
                 ['bin/console', 'orm:schema:drop', '--force'],
@@ -235,7 +235,7 @@ final class SchemaCommandsTest extends CommandTestCase
             self::assertSame(1, $result['code']);
             self::assertStringContainsString('No entity classes configured (orm.classes).', $result['stderr']);
         } finally {
-            $this->runCoroutine(fn() => $this->shutdown($app));
+            $this->runCoroutine(fn () => $this->shutdown($app));
         }
     }
 

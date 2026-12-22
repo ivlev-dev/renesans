@@ -1,0 +1,28 @@
+{
+    "name": "renesans/testing-phpunit",
+    "description": "PHPUnit assertion helpers for Renesans testing package (ResponseAssertions, MailerTester, FakeHttpClient)",
+    "type": "library",
+    "license": "MIT",
+    "require": {
+        "php": "^8.6",
+        "phpunit/phpunit": "^12.0 || ^13.0",
+        "psr/http-client": "^1.0",
+        "psr/http-message": "^2.0",
+        "renesans/http-message": "^0.1.0",
+        "renesans/mailer": "^0.1.0",
+        "renesans/testing": "^0.1.0"
+    },
+    "autoload": {
+        "psr-4": {
+            "Renesans\\Testing\\PhpUnit\\": "src/"
+        },
+        "files": [
+            "src/aliases.php"
+        ]
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "Renesans\\Testing\\PhpUnit\\Tests\\": "tests/"
+        }
+    }
+}

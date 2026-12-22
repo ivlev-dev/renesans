@@ -28,7 +28,7 @@ use Renesans\Webhooks\WebhookSecret;
 use Renesans\Webhooks\WebhookSigner;
 use Renesans\Webhooks\WebhookStoreInterface;
 use Renesans\Webhooks\WebhookUrlPolicyInterface;
-use Renesans\Webhooks\WebhooksServiceProvider;
+use Renesans\Bindings\Webhooks\WebhooksServiceProvider;
 use Renesans\Webhooks\Tests\Support\FakeHttpClient;
 
 final class WebhooksServiceProviderTest extends TestCase

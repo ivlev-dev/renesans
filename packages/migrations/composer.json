@@ -5,8 +5,6 @@
     "license": "MIT",
     "require": {
         "php": "^8.6",
-        "renesans/application": "^0.1.0",
-        "renesans/console": "^0.1.0",
         "renesans/database": "^0.1.0",
         "renesans/orm": "^0.1.0"
     },

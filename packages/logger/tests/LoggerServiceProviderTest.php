@@ -14,7 +14,7 @@ use Renesans\EventLoop\Loop;
 use Renesans\Logger\Exception\LoggerException;
 use Renesans\Logger\LineFormatter;
 use Renesans\Logger\Logger;
-use Renesans\Logger\LoggerServiceProvider;
+use Renesans\Bindings\Logger\LoggerServiceProvider;
 use Renesans\Logger\StreamHandler;
 
 final class LoggerServiceProviderTest extends TestCase

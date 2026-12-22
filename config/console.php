@@ -2,14 +2,14 @@
 
 declare(strict_types=1);
 
-use Renesans\Migrations\Command\MakeMigrationCommand;
-use Renesans\Migrations\Command\MigrateCommand;
-use Renesans\Migrations\Command\MigrateDiffCommand;
-use Renesans\Migrations\Command\MigrateRollbackCommand;
-use Renesans\Migrations\Command\MigrateStatusCommand;
-use Renesans\Orm\Command\MakeEntityCommand;
-use Renesans\Orm\Command\SchemaCreateCommand;
-use Renesans\Orm\Command\SchemaDropCommand;
+use Renesans\Bindings\Migrations\Command\MakeMigrationCommand;
+use Renesans\Bindings\Migrations\Command\MigrateCommand;
+use Renesans\Bindings\Migrations\Command\MigrateDiffCommand;
+use Renesans\Bindings\Migrations\Command\MigrateRollbackCommand;
+use Renesans\Bindings\Migrations\Command\MigrateStatusCommand;
+use Renesans\Bindings\Orm\Command\MakeEntityCommand;
+use Renesans\Bindings\Orm\Command\SchemaCreateCommand;
+use Renesans\Bindings\Orm\Command\SchemaDropCommand;
 
 return [
     'commands' => [

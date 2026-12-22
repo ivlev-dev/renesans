@@ -12,8 +12,7 @@
         "renesans/http-message": "^0.1.0",
         "renesans/jwt": "^0.1.0",
         "renesans/oauth2-client": "^0.1.0",
-        "renesans/oauth2-server": "^0.1.0",
-        "renesans/redis": "^0.1.0"
+        "renesans/oauth2-server": "^0.1.0"
     },
     "autoload": {
         "psr-4": {
@@ -24,5 +23,8 @@
         "psr-4": {
             "Renesans\\Oidc\\Tests\\": "tests/"
         }
+    },
+    "suggest": {
+        "renesans/redis": "Опциональная интеграция Redis-хранилищ (RedisClient/RedisOptions); адаптеры остаются в пакете, пакет redis не требуется"
     }
 }

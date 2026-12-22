@@ -11,6 +11,7 @@
                 "symlink": true,
                 "versions": {
                     "renesans/application": "0.1.0",
+                    "renesans/application-bindings": "0.1.0",
                     "renesans/auth": "0.1.0",
                     "renesans/auth-storage": "0.1.0",
                     "renesans/cache": "0.1.0",
@@ -75,6 +76,7 @@
     "require": {
         "php": "^8.6",
         "renesans/application": "^0.1.0",
+        "renesans/application-bindings": "^0.1.0",
         "renesans/auth": "^0.1.0",
         "renesans/auth-storage": "^0.1.0",
         "renesans/config": "^0.1.0",

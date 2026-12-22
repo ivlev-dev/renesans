@@ -6,8 +6,7 @@
     "require": {
         "php": "^8.6",
         "ext-openssl": "*",
-        "ext-sodium": "*",
-        "renesans/redis": "^0.1.0"
+        "ext-sodium": "*"
     },
     "autoload": {
         "psr-4": {
@@ -18,5 +17,8 @@
         "psr-4": {
             "Renesans\\WebAuthn\\Tests\\": "tests/"
         }
+    },
+    "suggest": {
+        "renesans/redis": "Опциональная интеграция Redis-хранилищ (RedisClient/RedisOptions); адаптеры остаются в пакете, пакет redis не требуется"
     }
 }

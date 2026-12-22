@@ -21,8 +21,5 @@
         "psr-4": {
             "Renesans\\Mailer\\Tests\\": "tests/"
         }
-    },
-    "suggest": {
-        "renesans/application": "MailerServiceProvider — опциональная интеграция с Application/ServiceProviderInterface"
     }
 }

@@ -15,7 +15,7 @@ use Renesans\Mailer\Dkim\DkimCanonicalization;
 use Renesans\Mailer\Dkim\DkimSigner;
 use Renesans\Mailer\Exception\MailerException;
 use Renesans\Mailer\Mailer;
-use Renesans\Mailer\MailerServiceProvider;
+use Renesans\Bindings\Mailer\MailerServiceProvider;
 use Renesans\Mailer\MessageRenderer;
 use Renesans\Mailer\Transport\LogTransport;
 use Renesans\Mailer\Transport\MemoryTransport;

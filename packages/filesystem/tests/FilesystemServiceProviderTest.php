@@ -13,7 +13,7 @@ use Renesans\Config\Config;
 use Renesans\Config\Env;
 use Renesans\Filesystem\Exception\InvalidConfigurationException;
 use Renesans\Filesystem\FilesystemInterface;
-use Renesans\Filesystem\FilesystemServiceProvider;
+use Renesans\Bindings\Filesystem\FilesystemServiceProvider;
 use Renesans\Filesystem\LocalFilesystem;
 use Renesans\Filesystem\S3\S3Filesystem;
 use Renesans\Filesystem\Tests\Support\FakeHttpClient;

@@ -12,7 +12,7 @@ use Psr\Http\Message\ServerRequestInterface;
 use Psr\Http\Message\UriInterface;
 use Psr\Http\Server\MiddlewareInterface;
 use Psr\Http\Server\RequestHandlerInterface;
-use Renesans\Application\Application;
+use Renesans\DI\ApplicationContextInterface;
 use Renesans\Auth\UserInterface;
 use Renesans\Cookie\Cookie;
 use Renesans\Cookie\CookieJar;
@@ -136,7 +136,7 @@ class TestClient
      * @param list<MiddlewareInterface|callable> $middleware
      */
     public static function fromApplication(
-        Application $app,
+        ApplicationContextInterface $app,
         array $middleware = [],
         string $baseUri = 'http://localhost',
         ?TestClock $clock = null,
@@ -849,7 +849,7 @@ class TestClient
         return is_string($path) && $path !== '' ? $path : '/';
     }
 
-    private static function resolveApplicationHandler(Application $app): RequestHandlerInterface|callable
+    private static function resolveApplicationHandler(ApplicationContextInterface $app): RequestHandlerInterface|callable
     {
         $configured = $app->config('http.handler', Router::class);
 
@@ -872,7 +872,7 @@ class TestClient
         return $resolved;
     }
 
-    private static function resolveApplicationMiddleware(Application $app, mixed $item): MiddlewareInterface|callable
+    private static function resolveApplicationMiddleware(ApplicationContextInterface $app, mixed $item): MiddlewareInterface|callable
     {
         if ($item instanceof MiddlewareInterface || is_callable($item)) {
             return $item;
@@ -893,7 +893,7 @@ class TestClient
         return $resolved;
     }
 
-    private static function resolveContainerService(Application $app, string $id, string $configKey): mixed
+    private static function resolveContainerService(ApplicationContextInterface $app, string $id, string $configKey): mixed
     {
         if (!$app->has($id) && !class_exists($id)) {
             throw new InvalidArgumentException("Cannot resolve '$id' from configuration '$configKey'");

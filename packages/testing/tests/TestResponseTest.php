@@ -9,7 +9,7 @@ use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 use Renesans\Http\Message\Response;
 use Renesans\Http\Message\Stream;
-use Renesans\Testing\ResponseAssertions;
+use Renesans\Testing\PhpUnit\ResponseAssertions;
 use Renesans\Testing\TestResponse;
 use RuntimeException;
 

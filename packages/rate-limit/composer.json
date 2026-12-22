@@ -9,7 +9,7 @@
         "psr/http-server-handler": "^1.0",
         "psr/http-server-middleware": "^1.0",
         "renesans/http-message": "^0.1.0",
-        "renesans/redis": "^0.1.0"
+        "renesans/security": "^0.1.0"
     },
     "autoload": {
         "psr-4": {
@@ -22,9 +22,8 @@
         }
     },
     "suggest": {
-        "renesans/application": "RateLimitServiceProvider — опциональная интеграция с Application/ServiceProviderInterface",
         "renesans/auth": "Опциональная интеграция UserOrIpKeyResolver с Renesans\\Auth\\AuthContext (проверяется через class_exists)",
         "renesans/auth-storage": "Опциональное SQL-хранилище DatabaseRateLimitStore (класс выбирается по имени и проверяется через class_exists); обратная зависимость auth-storage -> rate-limit исключает require",
-        "renesans/di": "RateLimitServiceProvider типизирует контейнер через Renesans\\DI\\Container"
+        "renesans/redis": "Опциональная интеграция Redis-хранилищ (RedisClient/RedisOptions); адаптеры остаются в пакете, пакет redis не требуется"
     }
 }

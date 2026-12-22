@@ -24,7 +24,7 @@ use Renesans\RateLimit\RateLimitMiddleware;
 use Renesans\RateLimit\RateLimitMiddlewareOptions;
 use Renesans\RateLimit\RateLimitResult;
 use Renesans\RateLimit\RateLimitRule;
-use Renesans\RateLimit\RateLimitServiceProvider;
+use Renesans\Bindings\RateLimit\RateLimitServiceProvider;
 use Renesans\RateLimit\RateLimiter;
 use Renesans\RateLimit\RateLimitStoreInterface;
 use Renesans\RateLimit\RedisRateLimitStore;

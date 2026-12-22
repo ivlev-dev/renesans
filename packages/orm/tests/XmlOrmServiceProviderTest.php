@@ -16,7 +16,7 @@ use Renesans\Orm\EntityManager;
 use Renesans\Orm\Exception\OrmException;
 use Renesans\Orm\Metadata\MetadataFactory;
 use Renesans\Orm\Metadata\Xml\XmlMappingLoader;
-use Renesans\Orm\OrmServiceProvider;
+use Renesans\Bindings\Orm\OrmServiceProvider;
 use Renesans\Orm\SchemaTool;
 use Renesans\Orm\Tests\Fixtures\XmlComment;
 use Renesans\Orm\Tests\Fixtures\XmlPost;

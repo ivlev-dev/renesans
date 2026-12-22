@@ -16,7 +16,7 @@ use Renesans\Features\Audit\InMemoryFeatureAuditLog;
 use Renesans\Features\FeatureException;
 use Renesans\Features\FeatureFlag;
 use Renesans\Features\FeatureManager;
-use Renesans\Features\FeaturesServiceProvider;
+use Renesans\Bindings\Features\FeaturesServiceProvider;
 use Renesans\Features\Store\DatabaseFeatureStore;
 use Renesans\Features\Store\RedisFeatureStore;
 use Renesans\Features\Tests\Support\FakeRedisServer;

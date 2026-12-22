@@ -7,7 +7,7 @@ namespace Skeleton\Tests;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 use Renesans\Application\Application;
-use Renesans\Console\ConsoleKernel;
+use Renesans\Bindings\Console\ConsoleKernel;
 use Renesans\Console\Output;
 use RuntimeException;
 

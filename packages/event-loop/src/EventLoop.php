@@ -78,7 +78,7 @@ final class EventLoop
             $state->active = false;
             foreach ($state->signals as $signal) {
                 unset($this->signalStatesBySignal[$signal]);
-                \pcntl_signal($signal, \SIG_DFL);
+                self::restoreDefaultSignal($signal);
             }
         }
 
@@ -272,6 +272,10 @@ final class EventLoop
      */
     public function onSignal(int|array $signals, callable $callback): SignalWatcher
     {
+        if (!self::signalsSupported()) {
+            throw new EventLoopException('Signal handling requires the pcntl extension');
+        }
+
         $normalized = $this->normalizeSignals($signals);
         \pcntl_async_signals(true);
         $this->ensureSignalPipe();
@@ -397,7 +401,7 @@ final class EventLoop
 
             if ($remaining === []) {
                 unset($this->signalStatesBySignal[$signal]);
-                \pcntl_signal($signal, \SIG_DFL);
+                self::restoreDefaultSignal($signal);
             } else {
                 $this->signalStatesBySignal[$signal] = $remaining;
             }
@@ -896,6 +900,22 @@ final class EventLoop
         }
 
         return $result;
+    }
+
+    private static function signalsSupported(): bool
+    {
+        return \extension_loaded('pcntl')
+            && \function_exists('pcntl_signal')
+            && \function_exists('pcntl_async_signals');
+    }
+
+    private static function restoreDefaultSignal(int $signal): void
+    {
+        if (!\function_exists('pcntl_signal')) {
+            return;
+        }
+
+        \pcntl_signal($signal, \defined('SIG_DFL') ? \SIG_DFL : 0);
     }
 
     private function ensureSignalPipe(): void

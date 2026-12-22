@@ -8,8 +8,8 @@ use PHPUnit\Framework\Attributes\Test;
 use Renesans\Application\Application;
 use Renesans\Config\Config;
 use Renesans\Config\Env;
-use Renesans\Console\ConsoleKernel;
-use Renesans\Orm\Command\MakeEntityCommand;
+use Renesans\Bindings\Console\ConsoleKernel;
+use Renesans\Bindings\Orm\Command\MakeEntityCommand;
 use Renesans\Orm\Metadata\MetadataFactory;
 
 final class MakeEntityCommandTest extends CommandTestCase

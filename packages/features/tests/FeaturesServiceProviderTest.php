@@ -16,7 +16,7 @@ use Renesans\Features\FeatureException;
 use Renesans\Features\FeatureFlag;
 use Renesans\Features\FeatureManager;
 use Renesans\Features\FeatureStoreInterface;
-use Renesans\Features\FeaturesServiceProvider;
+use Renesans\Bindings\Features\FeaturesServiceProvider;
 use Renesans\Features\InMemoryFeatureStore;
 use Renesans\Features\JsonFileFeatureStore;
 use stdClass;

@@ -13,7 +13,7 @@ use Psr\Http\Message\ResponseInterface;
 use Renesans\Http\Message\Request;
 use Renesans\Http\Message\Response;
 use Renesans\Http\Message\Stream;
-use Renesans\Testing\FakeHttpClient;
+use Renesans\Testing\PhpUnit\FakeHttpClient;
 use Renesans\Testing\FakeHttpClientException;
 
 final class FakeHttpClientTest extends TestCase

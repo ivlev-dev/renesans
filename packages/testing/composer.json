@@ -9,17 +9,16 @@
         "psr/http-message": "^2.0",
         "psr/http-server-handler": "^1.0",
         "psr/http-server-middleware": "^1.0",
-        "renesans/application": "^0.1.0",
         "renesans/auth": "^0.1.0",
         "renesans/cookie": "^0.1.0",
+        "renesans/di": "^0.1.0",
         "renesans/http": "^0.1.0",
         "renesans/http-message": "^0.1.0",
         "renesans/jwt": "^0.1.0",
         "renesans/mailer": "^0.1.0",
+        "renesans/orm": "^0.1.0",
         "renesans/password": "^0.1.0",
-        "renesans/session": "^0.1.0",
-        "phpunit/phpunit": "^12.0 || ^13.0",
-        "renesans/orm": "^0.1.0"
+        "renesans/session": "^0.1.0"
     },
     "autoload": {
         "psr-4": {
@@ -30,5 +29,8 @@
         "psr-4": {
             "Renesans\\Testing\\Tests\\": "tests/"
         }
+    },
+    "suggest": {
+        "renesans/testing-phpunit": "PHPUnit assertion-хелперы ResponseAssertions, MailerTester/FakeMailer и FakeHttpClient (подключает phpunit/phpunit только в dev)"
     }
 }

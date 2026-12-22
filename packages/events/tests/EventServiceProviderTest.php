@@ -13,7 +13,7 @@ use Renesans\Config\Config;
 use Renesans\Config\Env;
 use Renesans\Events\EventDispatcher;
 use Renesans\Events\EventDispatcherInterface;
-use Renesans\Events\EventServiceProvider;
+use Renesans\Bindings\Events\EventServiceProvider;
 use Renesans\Events\EventSubscriberInterface;
 use Renesans\Events\Exception\EventDispatcherException;
 use Renesans\Events\Exception\InvalidListenerException;

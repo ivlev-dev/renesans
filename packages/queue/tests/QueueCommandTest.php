@@ -8,11 +8,11 @@ use PHPUnit\Framework\Attributes\Test;
 use Renesans\Application\Application;
 use Renesans\Config\Config;
 use Renesans\Config\Env;
-use Renesans\Console\ConsoleKernel;
+use Renesans\Bindings\Console\ConsoleKernel;
 use Renesans\Console\Output;
 use Renesans\Queue\InMemoryQueueDriver;
 use Renesans\Queue\QueueManager;
-use Renesans\Queue\QueueServiceProvider;
+use Renesans\Bindings\Queue\QueueServiceProvider;
 
 final class QueueCommandTest extends QueueTestCase
 {

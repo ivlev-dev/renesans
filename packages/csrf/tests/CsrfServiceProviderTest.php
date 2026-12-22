@@ -15,7 +15,7 @@ use Renesans\Config\Env;
 use Renesans\Csrf\CsrfException;
 use Renesans\Csrf\CsrfMiddleware;
 use Renesans\Csrf\CsrfOptions;
-use Renesans\Csrf\CsrfServiceProvider;
+use Renesans\Bindings\Csrf\CsrfServiceProvider;
 use Renesans\Csrf\CsrfTokenManager;
 use Renesans\Http\Message\Response;
 use Renesans\Http\Message\ServerRequest;

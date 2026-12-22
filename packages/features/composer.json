@@ -18,7 +18,6 @@
         }
     },
     "suggest": {
-        "renesans/application": "FeaturesServiceProvider — опциональная интеграция с Application/ServiceProviderInterface",
         "renesans/redis": "RedisFeatureStore — хранение флагов в Redis",
         "renesans/database": "DatabaseFeatureStore — хранение флагов в БД"
     }

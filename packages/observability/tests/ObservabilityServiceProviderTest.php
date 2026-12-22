@@ -26,7 +26,7 @@ use Renesans\Observability\Metrics\MetricsMiddleware;
 use Renesans\Observability\Metrics\MetricsMiddlewareOptions;
 use Renesans\Observability\Metrics\MetricsRegistry;
 use Renesans\Observability\Metrics\PrometheusHandler;
-use Renesans\Observability\ObservabilityServiceProvider;
+use Renesans\Bindings\Observability\ObservabilityServiceProvider;
 use Renesans\Observability\Otlp\OtlpExporter;
 use Renesans\Observability\Otlp\OtlpExporterOptions;
 use Renesans\Observability\Otlp\OtlpSpanExporter;

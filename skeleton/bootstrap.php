@@ -5,15 +5,15 @@ declare(strict_types=1);
 use App\Provider\AppServiceProvider;
 use Renesans\Application\Application;
 use Renesans\Config\ConfigCache;
-use Renesans\Csrf\CsrfServiceProvider;
-use Renesans\Logger\LoggerServiceProvider;
-use Renesans\Mailer\MailerServiceProvider;
-use Renesans\Migrations\MigrationServiceProvider;
-use Renesans\Observability\ObservabilityServiceProvider;
-use Renesans\Orm\OrmServiceProvider;
-use Renesans\RateLimit\RateLimitServiceProvider;
-use Renesans\Security\SecurityServiceProvider;
-use Renesans\Session\SessionServiceProvider;
+use Renesans\Bindings\Csrf\CsrfServiceProvider;
+use Renesans\Bindings\Logger\LoggerServiceProvider;
+use Renesans\Bindings\Mailer\MailerServiceProvider;
+use Renesans\Bindings\Migrations\MigrationServiceProvider;
+use Renesans\Bindings\Observability\ObservabilityServiceProvider;
+use Renesans\Bindings\Orm\OrmServiceProvider;
+use Renesans\Bindings\RateLimit\RateLimitServiceProvider;
+use Renesans\Bindings\Security\SecurityServiceProvider;
+use Renesans\Bindings\Session\SessionServiceProvider;
 
 $autoloadFiles = [
     __DIR__ . '/vendor/autoload.php',

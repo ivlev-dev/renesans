@@ -13,12 +13,13 @@ use Renesans\Application\Events\ApplicationShuttingDown;
 use Renesans\Application\Exception\ApplicationException;
 use Renesans\Config\Config;
 use Renesans\Config\Env;
+use Renesans\DI\ApplicationContextInterface;
 use Renesans\DI\Container;
 use Renesans\EventLoop\EventLoop;
 use Renesans\EventLoop\Loop;
 use Throwable;
 
-final class Application implements ContainerInterface
+final class Application implements ContainerInterface, ApplicationContextInterface
 {
     private readonly string $basePath;
 

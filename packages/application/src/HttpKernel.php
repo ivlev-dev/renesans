@@ -99,63 +99,69 @@ final class HttpKernel
         $shutdownTimeout = $this->resolveShutdownTimeout();
         $shutdownStarted = false;
 
-        $watcher = $loop->onSignal(
-            [\SIGTERM, \SIGINT],
-            function (int $signal, SignalWatcher $signalWatcher) use ($server, $loop, $shutdownTimeout, &$shutdownStarted): void {
-                if ($shutdownStarted) {
-                    if ($server->isRunning()) {
-                        $server->stop(0.0);
-                    }
+        $watcher = null;
+        $reloadWatcher = null;
 
-                    $loop->stop();
-
-                    return;
-                }
-
-                $shutdownStarted = true;
-
-                Coroutine::createOn($loop, function () use ($server, $loop, $signalWatcher, $shutdownTimeout): void {
-                    try {
+        if (\extension_loaded('pcntl') && \function_exists('pcntl_signal')) {
+            $watcher = $loop->onSignal(
+                [\SIGTERM, \SIGINT],
+                function (int $signal, SignalWatcher $signalWatcher) use ($server, $loop, $shutdownTimeout, &$shutdownStarted): void {
+                    if ($shutdownStarted) {
                         if ($server->isRunning()) {
-                            $server->stop($shutdownTimeout);
-                        }
-                    } finally {
-                        try {
-                            $signalWatcher->cancel();
-                        } catch (\Throwable) {
+                            $server->stop(0.0);
                         }
 
                         $loop->stop();
+
+                        return;
                     }
-                });
-            },
-        );
 
-        $reloadWatcher = $loop->onSignal(
-            [\SIGHUP, \SIGUSR1],
-            function () use ($server): void {
-                if (!$server->isRunning()) {
-                    return;
-                }
+                    $shutdownStarted = true;
 
-                try {
-                    $server->reloadTlsCertificates();
-                } catch (\Throwable) {
-                }
-            },
-        );
+                    Coroutine::createOn($loop, function () use ($server, $loop, $signalWatcher, $shutdownTimeout): void {
+                        try {
+                            if ($server->isRunning()) {
+                                $server->stop($shutdownTimeout);
+                            }
+                        } finally {
+                            try {
+                                $signalWatcher->cancel();
+                            } catch (\Throwable) {
+                            }
+
+                            $loop->stop();
+                        }
+                    });
+                },
+            );
+
+            $reloadWatcher = $loop->onSignal(
+                [\SIGHUP, \SIGUSR1],
+                function () use ($server): void {
+                    if (!$server->isRunning()) {
+                        return;
+                    }
+
+                    try {
+                        $server->reloadTlsCertificates();
+                    } catch (\Throwable) {
+                    }
+                },
+            );
+        }
 
         try {
             $loop->run();
         } finally {
-            try {
-                $watcher->cancel();
-            } catch (\Throwable) {
-            }
+            foreach ([$watcher, $reloadWatcher] as $signalWatcher) {
+                if ($signalWatcher === null) {
+                    continue;
+                }
 
-            try {
-                $reloadWatcher->cancel();
-            } catch (\Throwable) {
+                try {
+                    $signalWatcher->cancel();
+                } catch (\Throwable) {
+                }
             }
 
             if ($server->isRunning()) {

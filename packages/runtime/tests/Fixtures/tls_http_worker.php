@@ -9,7 +9,7 @@ use Psr\Http\Message\ServerRequestInterface;
 use Renesans\EventLoop\EventLoop;
 use Renesans\Http\HttpServer;
 use Renesans\Http\Message\Response;
-use Renesans\Runtime\HttpServerWorker;
+use Renesans\Application\Runtime\HttpServerWorker;
 use Renesans\Server\ServerOptions;
 use Renesans\Server\TlsOptions;
 

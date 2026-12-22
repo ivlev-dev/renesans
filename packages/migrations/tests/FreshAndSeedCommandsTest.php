@@ -10,10 +10,10 @@ use PHPUnit\Framework\Attributes\Test;
 use Renesans\Application\Application;
 use Renesans\Config\Config;
 use Renesans\Config\Env;
-use Renesans\Console\ConsoleKernel;
+use Renesans\Bindings\Console\ConsoleKernel;
 use Renesans\Console\Output;
 use Renesans\Database\ConnectionInterface;
-use Renesans\Migrations\MigrationServiceProvider;
+use Renesans\Bindings\Migrations\MigrationServiceProvider;
 use Renesans\Migrations\Seeder\SeederRegistry;
 use Renesans\Migrations\Seeder\SeederRunner;
 use Renesans\Migrations\Tests\Fixtures\AlphaSeeder;
@@ -60,7 +60,7 @@ final class FreshAndSeedCommandsTest extends TestCase
 
         [$code, $stdout, $stderr] = $this->runConsole($base, $connection, $migrations, ['bin', 'migrate']);
         self::assertSame(0, $code, $stderr);
-        $this->runCoroutine(fn(): mixed => $connection->execute('CREATE TABLE cmd_stray (id INTEGER)'));
+        $this->runCoroutine(fn (): mixed => $connection->execute('CREATE TABLE cmd_stray (id INTEGER)'));
 
         [$code, $stdout, $stderr] = $this->runConsole($base, $connection, $migrations, ['bin', 'migrate:fresh']);
         self::assertSame(0, $code, $stderr);
@@ -115,7 +115,7 @@ final class FreshAndSeedCommandsTest extends TestCase
             ['DROP TABLE guard_items'],
         );
         $connection = $this->sqliteConnection();
-        $this->runCoroutine(fn(): mixed => $connection->execute('CREATE TABLE preexisting_table (id INTEGER)'));
+        $this->runCoroutine(fn (): mixed => $connection->execute('CREATE TABLE preexisting_table (id INTEGER)'));
 
         foreach (['migrate:fresh', 'migrate:reset', 'migrate:refresh', 'db:seed', 'migrate:seed'] as $command) {
             [$code, $stdout, $stderr] = $this->runConsole(
@@ -345,7 +345,7 @@ final class FreshAndSeedCommandsTest extends TestCase
 
     private function tableName(ConnectionInterface $connection, string $name): ?string
     {
-        $value = $this->runCoroutine(fn(): mixed => $connection->query(
+        $value = $this->runCoroutine(fn (): mixed => $connection->query(
             "SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?",
             [$name],
         )->scalar());

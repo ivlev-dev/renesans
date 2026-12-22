@@ -42,18 +42,8 @@ $optionalReferenceAllowlist = [
     'renesans/application' => [
         'renesans/events' => 'Application/HttpKernel ищут EventDispatcher и EventDispatcherInterface в контейнере по строковым именам классов (PSR-14), не требуя пакет событий; пакет в suggest.',
     ],
-    'renesans/events' => [
-        'renesans/application' => 'EventServiceProvider — опциональная интеграция с Application/ServiceProviderInterface; пакет в suggest.',
-    ],
-    'renesans/csrf' => [
-        'renesans/application' => 'CsrfServiceProvider — опциональная интеграция с Application/ServiceProviderInterface; пакет в suggest.',
-    ],
-    'renesans/security' => [
-        'renesans/application' => 'SecurityServiceProvider — опциональная интеграция с Application/ServiceProviderInterface; пакет в suggest.',
-    ],
     'renesans/session' => [
-        'renesans/application' => 'SessionServiceProvider — опциональная интеграция с Application/ServiceProviderInterface; пакет в suggest.',
-        'renesans/di' => 'SessionServiceProvider типизирует контейнер через Renesans\DI\Container; пакет в suggest.',
+        'renesans/redis' => 'Redis*-хранилища — опциональная интеграция; адаптеры остаются в пакете, пакет redis не требуется',
     ],
     'renesans/translation' => [
         'renesans/coroutine' => 'Translator опционально определяет текущую корутину через class_exists(Renesans\Coroutine\Coroutine); пакет в suggest.',
@@ -65,34 +55,55 @@ $optionalReferenceAllowlist = [
     ],
     'renesans/rate-limit' => [
         'renesans/auth' => 'UserOrIpKeyResolver опционально читает атрибут AuthContext через class_exists() и instanceof; пакет в suggest.',
-        'renesans/application' => 'RateLimitServiceProvider — опциональная интеграция с Application/ServiceProviderInterface; пакет в suggest.',
-        'renesans/di' => 'RateLimitServiceProvider типизирует контейнер через Renesans\DI\Container; пакет в suggest.',
         'renesans/auth-storage' => 'DatabaseRateLimitStore выбирается по строковому имени класса и проверяется через class_exists(); обратная зависимость запрещает require, пакет в suggest.',
+        'renesans/redis' => 'Redis*-хранилища — опциональная интеграция; адаптеры остаются в пакете, пакет redis не требуется',
     ],
     'renesans/observability' => [
-        'renesans/application' => 'ObservabilityServiceProvider — опциональная интеграция с Application/ServiceProviderInterface; пакет в suggest.',
+        'renesans/redis' => 'Redis*-хранилища — опциональная интеграция; адаптеры остаются в пакете, пакет redis не требуется',
     ],
     'renesans/http' => [
         'renesans/observability' => 'HtmlErrorRenderer извлекает trace_id из Span/SpanContext по строковым именам классов, не требуя пакет; пакет в suggest.',
-    ],
-    'renesans/mailer' => [
-        'renesans/application' => 'MailerServiceProvider — опциональная интеграция с Application/ServiceProviderInterface; пакет в suggest.',
-    ],
-    'renesans/filesystem' => [
-        'renesans/application' => 'FilesystemServiceProvider — опциональная интеграция с Application/ServiceProviderInterface; пакет в suggest.',
-        'renesans/http-client' => 'FilesystemServiceProvider использует Renesans\Http\Client\HttpClient как fallback PSR-18-клиент для S3 (проверка class_exists); пакет в suggest.',
+        'renesans/redis' => 'Redis*-хранилища — опциональная интеграция; адаптеры остаются в пакете, пакет redis не требуется',
     ],
     'renesans/websocket' => [
-        'renesans/application' => 'WebSocketServiceProvider — опциональная интеграция с Application/ServiceProviderInterface; пакет в suggest.',
         'renesans/redis' => 'RedisBroadcastBridge — опциональный pub/sub-мост для нескольких воркеров; пакет в suggest.',
     ],
     'renesans/features' => [
-        'renesans/application' => 'FeaturesServiceProvider — опциональная интеграция с Application/ServiceProviderInterface; пакет в suggest.',
         'renesans/redis' => 'RedisFeatureStore — опциональное хранилище флагов; пакет в suggest.',
         'renesans/database' => 'DatabaseFeatureStore — опциональное хранилище флагов; пакет в suggest.',
     ],
-    'renesans/webhooks' => [
-        'renesans/application' => 'WebhooksServiceProvider — опциональная интеграция с Application/ServiceProviderInterface; пакет в suggest.',
+    'renesans/auth' => [
+        'renesans/redis' => 'Redis*-хранилища — опциональная интеграция; адаптеры остаются в пакете, пакет redis не требуется',
+    ],
+    'renesans/cache' => [
+        'renesans/redis' => 'Redis*-хранилища — опциональная интеграция; адаптеры остаются в пакете, пакет redis не требуется',
+    ],
+    'renesans/oauth2-client' => [
+        'renesans/redis' => 'Redis*-хранилища — опциональная интеграция; адаптеры остаются в пакете, пакет redis не требуется',
+    ],
+    'renesans/oauth2-server' => [
+        'renesans/redis' => 'Redis*-хранилища — опциональная интеграция; адаптеры остаются в пакете, пакет redis не требуется',
+    ],
+    'renesans/oidc' => [
+        'renesans/redis' => 'Redis*-хранилища — опциональная интеграция; адаптеры остаются в пакете, пакет redis не требуется',
+    ],
+    'renesans/queue' => [
+        'renesans/redis' => 'Redis*-хранилища — опциональная интеграция; адаптеры остаются в пакете, пакет redis не требуется',
+    ],
+    'renesans/scheduler' => [
+        'renesans/redis' => 'Redis*-хранилища — опциональная интеграция; адаптеры остаются в пакете, пакет redis не требуется',
+    ],
+    'renesans/two-factor' => [
+        'renesans/redis' => 'Redis*-хранилища — опциональная интеграция; адаптеры остаются в пакете, пакет redis не требуется',
+    ],
+    'renesans/webauthn' => [
+        'renesans/redis' => 'Redis*-хранилища — опциональная интеграция; адаптеры остаются в пакете, пакет redis не требуется',
+    ],
+    'renesans/application-bindings' => [
+        'renesans/auth-storage' => 'RateLimitServiceProvider выбирает DatabaseRateLimitStore по строковому имени класса через class_exists(); auth-storage остаётся опциональным, пакет в suggest.',
+        'renesans/database-mysql' => 'OrmServiceProvider выбирает MysqlDriver по строке driver и проверяет через class_exists(); пакет в suggest.',
+        'renesans/database-postgres' => 'OrmServiceProvider выбирает PostgresDriver по строке driver и проверяет через class_exists(); пакет в suggest.',
+        'renesans/database-sqlite' => 'OrmServiceProvider выбирает SqliteDriver по строке driver и проверяет через class_exists(); пакет в suggest.',
     ],
 ];
 
@@ -144,43 +155,22 @@ $extensionRules = [
 ];
 
 /**
- * Зафиксированные на момент внедрения проверки нарушения слоёв: прикладные пакеты
- * (Application/Console) исторически поставляют ServiceProvider/Command в составе пакетов.
- * Новые зависимости на application/console запрещены; существующие перечислены явно и
- * выводятся как известные, чтобы их можно было вынести отдельными задачами.
+ * Baseline нарушений слоёв пуст: провайдеры и команды вынесены в renesans/application-bindings,
+ * доменные пакеты не зависят от application/console. Единственный пакет, которому разрешено
+ * зависеть от прикладного слоя, — сам интеграционный renesans/application-bindings
+ * (см. $layerIntegrationPackages); новые зависимости остальных пакетов запрещены.
  *
- * @var array<string, array<string, string>> $layerBaseline
+ * @var array<string, array<string, string>>
  */
-$layerBaseline = [
-    'renesans/cache' => [
-        'renesans/application' => 'CacheServiceProvider реализует ServiceProviderInterface (манифест вне области задачи).',
-    ],
-    'renesans/console' => [
-        'renesans/application' => 'ConsoleKernel работает с Application.',
-    ],
-    'renesans/logger' => [
-        'renesans/application' => 'LoggerServiceProvider реализует ServiceProviderInterface.',
-    ],
-    'renesans/migrations' => [
-        'renesans/application' => 'MigrationServiceProvider и команды работают с Application.',
-        'renesans/console' => 'Команды миграций наследуют AbstractCommand.',
-    ],
-    'renesans/orm' => [
-        'renesans/application' => 'OrmServiceProvider реализует ServiceProviderInterface.',
-        'renesans/console' => 'Команды ORM наследуют AbstractCommand.',
-    ],
-    'renesans/queue' => [
-        'renesans/application' => 'QueueServiceProvider и команды работают с Application.',
-        'renesans/console' => 'Команды очереди наследуют AbstractCommand.',
-    ],
-    'renesans/scheduler' => [
-        'renesans/application' => 'SchedulerServiceProvider и команды работают с Application.',
-        'renesans/console' => 'Команды планировщика наследуют AbstractCommand.',
-    ],
-    'renesans/testing' => [
-        'renesans/application' => 'TestClient собирает Application в in-process тестах.',
-    ],
-];
+$layerBaseline = [];
+
+/**
+ * Интеграционный пакет верхнего уровня, которому разрешено зависеть от application/console
+ * (провайдеры и команды предметных пакетов).
+ *
+ * @var list<string>
+ */
+$layerIntegrationPackages = ['renesans/application-bindings'];
 
 /**
  * @var array<string, array{
@@ -734,6 +724,10 @@ $knownLayerViolations = [];
 $restrictedTargets = ['renesans/application', 'renesans/console'];
 
 foreach ($packages as $name => $package) {
+    if (in_array($name, $layerIntegrationPackages, true)) {
+        continue;
+    }
+
     foreach ($restrictedTargets as $target) {
         if (!isset($package['require'][$target])) {
             continue;

@@ -13,8 +13,7 @@
         "renesans/http-client": "^0.1.0",
         "renesans/http-message": "^0.1.0",
         "renesans/database": "^0.1.0",
-        "renesans/queue": "^0.1.0",
-        "renesans/redis": "^0.1.0"
+        "renesans/queue": "^0.1.0"
     },
     "autoload": {
         "psr-4": {
@@ -27,6 +26,6 @@
         }
     },
     "suggest": {
-        "renesans/application": "ObservabilityServiceProvider — опциональная интеграция с Application/ServiceProviderInterface"
+        "renesans/redis": "Опциональная интеграция Redis-хранилищ (RedisClient/RedisOptions); адаптеры остаются в пакете, пакет redis не требуется"
     }
 }

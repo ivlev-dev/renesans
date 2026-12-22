@@ -6,8 +6,6 @@ namespace Renesans\Runtime;
 
 use InvalidArgumentException;
 use Psr\Log\LoggerInterface;
-use Renesans\Http\HttpServer;
-use Renesans\Server\TcpServer;
 use RuntimeException;
 use Throwable;
 
@@ -19,8 +17,11 @@ final class Runtime
 
     private const MANAGED_SIGNALS = [\SIGTERM, \SIGINT, \SIGHUP, \SIGUSR1];
 
-    /** @var (\Closure(int): (WorkerInterface|HttpServer|TcpServer))|null */
+    /** @var (\Closure(int): mixed)|null */
     private readonly ?\Closure $workerFactory;
+
+    /** @var (\Closure(mixed): WorkerInterface)|null */
+    private readonly ?\Closure $workerAdapter;
 
     /** @var list<string>|null */
     private readonly ?array $workerCommand;
@@ -69,14 +70,17 @@ final class Runtime
     private float $memoryCheckAt = 0.0;
 
     /**
-     * @param callable(int): (WorkerInterface|HttpServer|TcpServer)|string|list<string> $worker
+     * @param callable(int): mixed|string|list<string> $worker
      * @param LoggerInterface|callable(string, string, array<string, mixed>): void|null $logger
+     * @param (callable(mixed): mixed)|null $workerAdapter необязательный адаптер результата фабрики (например, HttpServer/TcpServer -> WorkerInterface)
      */
     public function __construct(
         callable|string|array $worker,
         ?RuntimeOptions $options = null,
         LoggerInterface|callable|null $logger = null,
+        ?callable $workerAdapter = null,
     ) {
+        $this->workerAdapter = $workerAdapter === null ? null : \Closure::fromCallable($workerAdapter);
         if (\is_string($worker)) {
             if (\trim($worker) === '') {
                 throw new InvalidArgumentException('Worker command cannot be empty');
@@ -426,15 +430,19 @@ final class Runtime
             return $result;
         }
 
-        if ($result instanceof HttpServer) {
-            return new HttpServerWorker($result, $result->getLoop(), $this->options->gracefulTimeout);
+        if ($this->workerAdapter !== null) {
+            $adapted = ($this->workerAdapter)($result);
+
+            if ($adapted instanceof WorkerInterface) {
+                return $adapted;
+            }
+
+            throw new RuntimeException('Worker adapter must return WorkerInterface');
         }
 
-        if ($result instanceof TcpServer) {
-            return new TcpServerWorker($result, $result->getLoop(), $this->options->gracefulTimeout);
-        }
-
-        throw new RuntimeException('Worker factory must return WorkerInterface, HttpServer or TcpServer');
+        throw new RuntimeException(
+            'Worker factory must return WorkerInterface or be paired with a worker adapter callback (fourth constructor argument)',
+        );
     }
 
     private function readPipes(): void

@@ -20,7 +20,7 @@ use Renesans\Config\Config;
 use Renesans\Config\Env;
 use Renesans\EventLoop\Loop;
 use Renesans\Events\EventDispatcher;
-use Renesans\Events\EventServiceProvider;
+use Renesans\Bindings\Events\EventServiceProvider;
 use RuntimeException;
 
 final class LifecycleEventsTest extends TestCase

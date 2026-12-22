@@ -84,7 +84,7 @@ use Renesans\Scheduler\CronExpression;
 use Renesans\Security\ContentSecurityPolicy;
 use Renesans\Security\Internal\IpAddress;
 use Renesans\Security\TrustedProxies;
-use Renesans\Testing\FakeHttpClient;
+use Renesans\Testing\PhpUnit\FakeHttpClient;
 
 final class MicroBenchItem
 {

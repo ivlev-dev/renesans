@@ -13,7 +13,7 @@ use Renesans\Console\CommandInterface;
 use Renesans\Console\Console;
 use Renesans\Console\Output;
 use Renesans\Database\ConnectionInterface;
-use Renesans\Orm\OrmServiceProvider;
+use Renesans\Bindings\Orm\OrmServiceProvider;
 use Renesans\Orm\Tests\Fixtures\User;
 use Renesans\Orm\Tests\TestCase;
 use Throwable;
@@ -119,7 +119,7 @@ abstract class CommandTestCase extends TestCase
             "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name",
         )->column();
 
-        return array_values(array_map(static fn(mixed $name): string => (string) $name, $names));
+        return array_values(array_map(static fn (mixed $name): string => (string) $name, $names));
     }
 
     protected function shutdown(Application $app): void

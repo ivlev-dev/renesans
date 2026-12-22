@@ -4,8 +4,7 @@
     "type": "library",
     "license": "MIT",
     "require": {
-        "php": "^8.6",
-        "renesans/application": "^0.1.0"
+        "php": "^8.6"
     },
     "autoload": {
         "psr-4": {

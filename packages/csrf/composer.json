@@ -20,8 +20,5 @@
         "psr-4": {
             "Renesans\\Csrf\\Tests\\": "tests/"
         }
-    },
-    "suggest": {
-        "renesans/application": "CsrfServiceProvider — опциональная интеграция с Application/ServiceProviderInterface"
     }
 }

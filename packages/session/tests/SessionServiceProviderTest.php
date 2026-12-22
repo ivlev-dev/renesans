@@ -25,7 +25,7 @@ use Renesans\Session\SessionException;
 use Renesans\Session\SessionManager;
 use Renesans\Session\SessionMiddleware;
 use Renesans\Session\SessionOptions;
-use Renesans\Session\SessionServiceProvider;
+use Renesans\Bindings\Session\SessionServiceProvider;
 use Renesans\Session\SessionStoreInterface;
 use Throwable;
 

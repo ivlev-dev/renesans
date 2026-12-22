@@ -10,7 +10,7 @@ use PHPUnit\Framework\Attributes\Test;
 use Renesans\Application\Application;
 use Renesans\Config\Config;
 use Renesans\Config\Env;
-use Renesans\Console\Command\AboutCommand;
+use Renesans\Bindings\Console\Command\AboutCommand;
 use Renesans\Console\Console;
 use Renesans\Console\Output;
 use Renesans\Console\Tests\Fixtures\TestCommandProvider;

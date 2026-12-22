@@ -14,7 +14,7 @@ use Renesans\WebSocket\Exception\WebSocketException;
 use Renesans\WebSocket\WebSocketClientFactory;
 use Renesans\WebSocket\WebSocketOptions;
 use Renesans\WebSocket\WebSocketServer;
-use Renesans\WebSocket\WebSocketServiceProvider;
+use Renesans\Bindings\WebSocket\WebSocketServiceProvider;
 use Throwable;
 
 final class WebSocketServiceProviderTest extends TestCase

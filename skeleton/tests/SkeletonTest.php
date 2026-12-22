@@ -10,7 +10,7 @@ use PHPUnit\Framework\TestCase;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
 use Renesans\Application\Application;
-use Renesans\Console\ConsoleKernel;
+use Renesans\Bindings\Console\ConsoleKernel;
 use Renesans\Console\Output;
 use Renesans\EventLoop\Loop;
 use Renesans\Http\Message\Response;
@@ -162,7 +162,7 @@ final class SkeletonTest extends TestCase
     public function middlewareAddsRequestIdToPlainResponses(): void
     {
         $middleware = new \App\Http\Middleware\RequestIdMiddleware();
-        $handler = new class implements \Psr\Http\Server\RequestHandlerInterface {
+        $handler = new class () implements \Psr\Http\Server\RequestHandlerInterface {
             public function handle(ServerRequestInterface $request): ResponseInterface
             {
                 return new Response(200, [], 'ok');

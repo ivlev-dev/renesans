@@ -10,7 +10,7 @@ use Renesans\RateLimit\CallableKeyResolver;
 use Renesans\RateLimit\ClientIpKeyResolver;
 use Renesans\RateLimit\RateLimitKeyResolverInterface;
 use Renesans\RateLimit\UserOrIpKeyResolver;
-use Renesans\Security\ClientIpRateLimitKeyResolver;
+use Renesans\RateLimit\ClientIpRateLimitKeyResolver;
 use Renesans\Security\ClientIpResolver;
 use Renesans\Security\TrustedProxies;
 

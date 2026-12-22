@@ -21,7 +21,7 @@ use Renesans\Config\Env;
 use Renesans\EventLoop\EventLoop;
 use Renesans\EventLoop\Loop;
 use Renesans\Events\EventDispatcher;
-use Renesans\Events\EventServiceProvider;
+use Renesans\Bindings\Events\EventServiceProvider;
 use Renesans\Http\Events\RequestFailed;
 use Renesans\Http\Events\RequestHandled;
 use Renesans\Http\Events\RequestReceived;

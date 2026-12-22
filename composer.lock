@@ -4,7 +4,7 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "b4046e49e7bacf00e4c7e469622b4f48",
+    "content-hash": "42b45748aa69cac0736489af57214b1d",
     "packages": [
         {
             "name": "nikic/php-parser",
@@ -1202,10 +1202,9 @@
             "dist": {
                 "type": "path",
                 "url": "packages/application",
-                "reference": "7944ff14764318cb6ff1ddcfb6b3a16f23b55f3c"
+                "reference": "1fbfbdcfd3fc2f36f988fb36b4698aa06e3f07d7"
             },
             "require": {
-                "ext-pcntl": "*",
                 "php": "^8.6",
                 "psr/container": "^2.0",
                 "psr/event-dispatcher": "^1.0",
@@ -1216,9 +1215,11 @@
                 "renesans/di": "^0.1.0",
                 "renesans/event-loop": "^0.1.0",
                 "renesans/http": "^0.1.0",
+                "renesans/runtime": "^0.1.0",
                 "renesans/server": "^0.1.0"
             },
             "suggest": {
+                "ext-pcntl": "Graceful shutdown и reload по сигналам в HttpKernel::run() (при отсутствии расширения цикл работает без обработчиков сигналов)",
                 "renesans/events": "Опциональная интеграция событий приложения (Application/HttpKernel ищут PSR-14 dispatcher в контейнере)"
             },
             "type": "library",
@@ -1242,12 +1243,87 @@
             }
         },
         {
+            "name": "renesans/application-bindings",
+            "version": "0.1.0",
+            "dist": {
+                "type": "path",
+                "url": "packages/application-bindings",
+                "reference": "6623bfbc4bdb5fb97de5d8361f55defdd712ce12"
+            },
+            "require": {
+                "ext-openssl": "*",
+                "php": "^8.6",
+                "psr/cache": "^3.0",
+                "psr/event-dispatcher": "^1.0",
+                "psr/http-client": "^1.0",
+                "psr/http-message": "^2.0",
+                "psr/http-server-handler": "^1.0",
+                "psr/http-server-middleware": "^1.0",
+                "psr/log": "^3.0",
+                "psr/simple-cache": "^3.0",
+                "renesans/application": "^0.1.0",
+                "renesans/cache": "^0.1.0",
+                "renesans/config": "^0.1.0",
+                "renesans/console": "^0.1.0",
+                "renesans/cookie": "^0.1.0",
+                "renesans/coroutine": "^0.1.0",
+                "renesans/csrf": "^0.1.0",
+                "renesans/database": "^0.1.0",
+                "renesans/di": "^0.1.0",
+                "renesans/events": "^0.1.0",
+                "renesans/features": "^0.1.0",
+                "renesans/filesystem": "^0.1.0",
+                "renesans/http": "^0.1.0",
+                "renesans/http-client": "^0.1.0",
+                "renesans/http-message": "^0.1.0",
+                "renesans/logger": "^0.1.0",
+                "renesans/mailer": "^0.1.0",
+                "renesans/migrations": "^0.1.0",
+                "renesans/observability": "^0.1.0",
+                "renesans/orm": "^0.1.0",
+                "renesans/queue": "^0.1.0",
+                "renesans/rate-limit": "^0.1.0",
+                "renesans/redis": "^0.1.0",
+                "renesans/scheduler": "^0.1.0",
+                "renesans/security": "^0.1.0",
+                "renesans/session": "^0.1.0",
+                "renesans/webhooks": "^0.1.0",
+                "renesans/websocket": "^0.1.0"
+            },
+            "suggest": {
+                "ext-pcntl": "Graceful shutdown queue:work по SIGTERM/SIGINT (использование защищено function_exists/defined)",
+                "renesans/auth-storage": "DatabaseRateLimitStore — опциональное SQL-хранилище rate-limit (выбирается по имени класса и проверяется через class_exists)",
+                "renesans/database-mysql": "MysqlDriver выбирается по строке driver в конфигурации и проверяется через class_exists()",
+                "renesans/database-postgres": "PostgresDriver выбирается по строке driver в конфигурации и проверяется через class_exists()",
+                "renesans/database-sqlite": "SqliteDriver выбирается по строке driver в конфигурации и проверяется через class_exists()"
+            },
+            "type": "library",
+            "autoload": {
+                "psr-4": {
+                    "Renesans\\Bindings\\": "src/"
+                }
+            },
+            "autoload-dev": {
+                "psr-4": {
+                    "Renesans\\Bindings\\Tests\\": "tests/"
+                }
+            },
+            "license": [
+                "MIT"
+            ],
+            "description": "Service providers and console commands integrating Renesans domain packages with Application",
+            "transport-options": {
+                "symlink": true,
+                "relative": true
+            }
+        },
+        {
             "name": "renesans/auth",
             "version": "0.1.0",
             "dist": {
                 "type": "path",
                 "url": "packages/auth",
-                "reference": "6e0c52c01361cb1a8713b2dd54c8dc51acafa603"
+                "reference": "cbb831f3160632bba4d0266f6059f44305060002"
             },
             "require": {
                 "php": "^8.6",
@@ -1259,9 +1335,11 @@
                 "renesans/http-message": "^0.1.0",
                 "renesans/jwt": "^0.1.0",
                 "renesans/password": "^0.1.0",
-                "renesans/redis": "^0.1.0",
                 "renesans/session": "^0.1.0",
                 "renesans/webauthn": "^0.1.0"
+            },
+            "suggest": {
+                "renesans/redis": "Опциональная интеграция Redis-хранилищ (RedisClient/RedisOptions); адаптеры остаются в пакете, пакет redis не требуется"
             },
             "type": "library",
             "autoload": {
@@ -1289,7 +1367,7 @@
             "dist": {
                 "type": "path",
                 "url": "packages/auth-storage",
-                "reference": "cea62ab1ed4ed5591021c72e4754198d07b1a8bd"
+                "reference": "a1719ff6600df14250c1f06369e95d557064db9c"
             },
             "require": {
                 "php": "^8.6",
@@ -1329,18 +1407,19 @@
             "dist": {
                 "type": "path",
                 "url": "packages/cache",
-                "reference": "45e24de6b755bbce8f253e46de023ca3a8b8a47a"
+                "reference": "6df35d0187c72baa9ede4c39c3c51ad9e9e6db00"
             },
             "require": {
                 "php": "^8.6",
                 "psr/cache": "^3.0",
                 "psr/simple-cache": "^3.0",
-                "renesans/application": "^0.1.0",
                 "renesans/config": "^0.1.0",
                 "renesans/coroutine": "^0.1.0",
                 "renesans/di": "^0.1.0",
-                "renesans/event-loop": "^0.1.0",
-                "renesans/redis": "^0.1.0"
+                "renesans/event-loop": "^0.1.0"
+            },
+            "suggest": {
+                "renesans/redis": "Опциональная интеграция Redis-хранилищ (RedisClient/RedisOptions); адаптеры остаются в пакете, пакет redis не требуется"
             },
             "type": "library",
             "autoload": {
@@ -1368,7 +1447,7 @@
             "dist": {
                 "type": "path",
                 "url": "packages/config",
-                "reference": "12da189124c5d2eb966e695318ad5db6c84f9c7a"
+                "reference": "6ca4912dd9aad4d05bee9c0f4c5f49ccb7d9440d"
             },
             "require": {
                 "php": "^8.6"
@@ -1399,11 +1478,10 @@
             "dist": {
                 "type": "path",
                 "url": "packages/console",
-                "reference": "aed58bdd46da82cf7139fe7f3c43ff8e18db60fc"
+                "reference": "5e8917a118743b11ae3a385e216834ed328118cb"
             },
             "require": {
-                "php": "^8.6",
-                "renesans/application": "^0.1.0"
+                "php": "^8.6"
             },
             "suggest": {
                 "ext-mbstring": "Для корректной ширины таблиц и регистронезависимого ввода в UTF-8 (при отсутствии используется fallback)"
@@ -1434,7 +1512,7 @@
             "dist": {
                 "type": "path",
                 "url": "packages/cookie",
-                "reference": "7cdf09157513ee256c1248bba0e701b5f244763f"
+                "reference": "3416b005ee5d5c9a8ccf274eea34f47bdeca802c"
             },
             "require": {
                 "php": "^8.6",
@@ -1468,7 +1546,7 @@
             "dist": {
                 "type": "path",
                 "url": "packages/coroutine",
-                "reference": "fc10852f7aed548134238833bc0b4ad00bfabbe0"
+                "reference": "04443bf4540de73fd6702222ab6a56a7f12f3ac5"
             },
             "require": {
                 "php": "^8.6",
@@ -1503,7 +1581,7 @@
             "dist": {
                 "type": "path",
                 "url": "packages/csrf",
-                "reference": "ccbc0c1ecab7b87e98d71bba73a28c0fd91b2aac"
+                "reference": "ebd11a2c53f5525ff53db9ffa6a0cb9cf64338e3"
             },
             "require": {
                 "php": "^8.6",
@@ -1512,9 +1590,6 @@
                 "psr/http-server-middleware": "^1.0",
                 "renesans/http-message": "^0.1.0",
                 "renesans/session": "^0.1.0"
-            },
-            "suggest": {
-                "renesans/application": "CsrfServiceProvider — опциональная интеграция с Application/ServiceProviderInterface"
             },
             "type": "library",
             "autoload": {
@@ -1542,7 +1617,7 @@
             "dist": {
                 "type": "path",
                 "url": "packages/database",
-                "reference": "bbc4f779959311a6763c6c23320cbed6a79bbc76"
+                "reference": "0c7d8e07c081cb89033745798db0a4b2c5f1926b"
             },
             "require": {
                 "php": "^8.6",
@@ -1575,7 +1650,7 @@
             "dist": {
                 "type": "path",
                 "url": "packages/database-mysql",
-                "reference": "7c74e6e6a67c5b0629f40cf120c23bcb6ec2a3ef"
+                "reference": "4b6b052cab25fb5663c81711ca0c9f98c37b4079"
             },
             "require": {
                 "ext-openssl": "*",
@@ -1610,7 +1685,7 @@
             "dist": {
                 "type": "path",
                 "url": "packages/database-postgres",
-                "reference": "6cd038812f1c93df617caf09ed8627f19fb6112f"
+                "reference": "0cc174fb6e805041a9a5f43cc921e53b7f182b51"
             },
             "require": {
                 "ext-openssl": "*",
@@ -1645,7 +1720,7 @@
             "dist": {
                 "type": "path",
                 "url": "packages/database-sqlite",
-                "reference": "0840be45b8c242dac7e43cdb25d075ce1106ffe3"
+                "reference": "3d38768cec7d04a46abdec80b5d4dbe8b1544581"
             },
             "require": {
                 "ext-sqlite3": "*",
@@ -1680,7 +1755,7 @@
             "dist": {
                 "type": "path",
                 "url": "packages/dev-server",
-                "reference": "3d2c913b89a264e6f599abc823ef025c48e35800"
+                "reference": "4b3f7bb14ba2500c0747c00f72c6f701c68b4eeb"
             },
             "require": {
                 "ext-inotify": "*",
@@ -1714,7 +1789,7 @@
             "dist": {
                 "type": "path",
                 "url": "packages/di",
-                "reference": "58787c8445cfcd27e1b1feadfee2872bfe1037aa"
+                "reference": "f96a1a7726358e582627b8ff395133e2a93e6f05"
             },
             "require": {
                 "php": "^8.6",
@@ -1749,7 +1824,7 @@
             "dist": {
                 "type": "path",
                 "url": "packages/dns",
-                "reference": "31bedd1b3314cde53f0a083f7fee7d2ef5c9b391"
+                "reference": "46b86fedee82e036f25a0e80cb4f6c11886f05d8"
             },
             "require": {
                 "php": "^8.6",
@@ -1782,7 +1857,7 @@
             "dist": {
                 "type": "path",
                 "url": "packages/encryption",
-                "reference": "6cc0c10cb5d9189077935603d199210a6f37ee0a"
+                "reference": "1a93aff4339c72c2c53e5d9812c64085389b9a5e"
             },
             "require": {
                 "ext-sodium": "*",
@@ -1814,11 +1889,13 @@
             "dist": {
                 "type": "path",
                 "url": "packages/event-loop",
-                "reference": "482ff379daa6c134106320ba57afc03ad05818fc"
+                "reference": "40c86cc25b25899bbcc6a8d5d19b40564c8d05f7"
             },
             "require": {
-                "ext-pcntl": "*",
                 "php": "^8.6"
+            },
+            "suggest": {
+                "ext-pcntl": "Обработка сигналов (onSignal/SignalWatcher); без расширения события сигналов недоступны и onSignal бросает EventLoopException"
             },
             "type": "library",
             "autoload": {
@@ -1846,16 +1923,13 @@
             "dist": {
                 "type": "path",
                 "url": "packages/events",
-                "reference": "729eadaeb29ed617a64596f88e0302965e9c6359"
+                "reference": "14d1eeaf75c8053d56f6970c8b571b43b92c7000"
             },
             "require": {
                 "php": "^8.6",
                 "psr/container": "^2.0",
                 "psr/event-dispatcher": "^1.0",
                 "renesans/coroutine": "^0.1.0"
-            },
-            "suggest": {
-                "renesans/application": "EventServiceProvider — опциональная интеграция с Application/ServiceProviderInterface"
             },
             "type": "library",
             "autoload": {
@@ -1883,14 +1957,13 @@
             "dist": {
                 "type": "path",
                 "url": "packages/features",
-                "reference": "dd5b375d0d412951c51430db46a44331c9e82a5e"
+                "reference": "95b1749980621b74ca75f2020fdc98a7a304de74"
             },
             "require": {
                 "php": "^8.6",
                 "psr/log": "^3.0"
             },
             "suggest": {
-                "renesans/application": "FeaturesServiceProvider — опциональная интеграция с Application/ServiceProviderInterface",
                 "renesans/database": "DatabaseFeatureStore — хранение флагов в БД",
                 "renesans/redis": "RedisFeatureStore — хранение флагов в Redis"
             },
@@ -1920,7 +1993,7 @@
             "dist": {
                 "type": "path",
                 "url": "packages/filesystem",
-                "reference": "5312c85d953c91d3f309d817eeb6737177d04d5c"
+                "reference": "48708e63a1adebc409675ef2bbc57304e3342e1a"
             },
             "require": {
                 "ext-dom": "*",
@@ -1930,10 +2003,6 @@
                 "psr/http-client": "^1.0",
                 "psr/http-message": "^2.0",
                 "renesans/http-message": "^0.1.0"
-            },
-            "suggest": {
-                "renesans/application": "FilesystemServiceProvider — опциональная интеграция с Application/ServiceProviderInterface",
-                "renesans/http-client": "FilesystemServiceProvider использует HttpClient как fallback PSR-18-клиент для S3 (если не задан client)"
             },
             "type": "library",
             "autoload": {
@@ -1961,7 +2030,7 @@
             "dist": {
                 "type": "path",
                 "url": "packages/http",
-                "reference": "b520aa98f4465905c4548e6acb48a2e9716e3a26"
+                "reference": "6733ae5c1fe2a26ae04a2f79aeb3f2fe8c761121"
             },
             "require": {
                 "php": "^8.6",
@@ -1972,11 +2041,11 @@
                 "renesans/event-loop": "^0.1.0",
                 "renesans/http-message": "^0.1.0",
                 "renesans/http2": "^0.1.0",
-                "renesans/redis": "^0.1.0",
                 "renesans/server": "^0.1.0"
             },
             "suggest": {
-                "renesans/observability": "HtmlErrorRenderer извлекает trace_id из атрибутов Span/SpanContext по строковым именам классов (опционально)"
+                "renesans/observability": "HtmlErrorRenderer извлекает trace_id из атрибутов Span/SpanContext по строковым именам классов (опционально)",
+                "renesans/redis": "Опциональная интеграция Redis-хранилищ (RedisClient/RedisOptions); адаптеры остаются в пакете, пакет redis не требуется"
             },
             "type": "library",
             "autoload": {
@@ -2004,7 +2073,7 @@
             "dist": {
                 "type": "path",
                 "url": "packages/http-client",
-                "reference": "8380a8078b0ec0929680b17c8f32a48cd559a754"
+                "reference": "78fc801d3082ef1b9a3824f8ece781c37d987b1c"
             },
             "require": {
                 "php": "^8.6",
@@ -2042,7 +2111,7 @@
             "dist": {
                 "type": "path",
                 "url": "packages/http-message",
-                "reference": "061737f0d6561c2be864e5685e883685c6e849b2"
+                "reference": "bf4659337db9b1c0de5fd41dcb5cb16de09c908e"
             },
             "require": {
                 "php": "^8.6",
@@ -2075,7 +2144,7 @@
             "dist": {
                 "type": "path",
                 "url": "packages/http2",
-                "reference": "79c7b2d7f5eb0208237c684457a119ff7d3fbcbb"
+                "reference": "0d9e81424db00483de03c89596f4848583798eea"
             },
             "require": {
                 "php": "^8.6"
@@ -2106,7 +2175,7 @@
             "dist": {
                 "type": "path",
                 "url": "packages/jwt",
-                "reference": "767e722417db8d71a5e8449933041b8323338600"
+                "reference": "9a1d92cd4f1926f2b2d52578cf1291d850dcde8d"
             },
             "require": {
                 "ext-openssl": "*",
@@ -2139,12 +2208,11 @@
             "dist": {
                 "type": "path",
                 "url": "packages/logger",
-                "reference": "03d082246412d77bd2836e7b96143922c86b4cd9"
+                "reference": "36ff117450af2de50a2725f536a3c97f5591774a"
             },
             "require": {
                 "php": "^8.6",
-                "psr/log": "^3.0",
-                "renesans/application": "^0.1.0"
+                "psr/log": "^3.0"
             },
             "type": "library",
             "autoload": {
@@ -2172,7 +2240,7 @@
             "dist": {
                 "type": "path",
                 "url": "packages/mailer",
-                "reference": "40aba8663ee74f385e002856a02d57fbdd255bff"
+                "reference": "8fb36d3e0309731853ddbe435192fe9f0475d073"
             },
             "require": {
                 "ext-mbstring": "*",
@@ -2182,9 +2250,6 @@
                 "psr/log": "^3.0",
                 "renesans/coroutine": "^0.1.0",
                 "renesans/event-loop": "^0.1.0"
-            },
-            "suggest": {
-                "renesans/application": "MailerServiceProvider — опциональная интеграция с Application/ServiceProviderInterface"
             },
             "type": "library",
             "autoload": {
@@ -2212,7 +2277,7 @@
             "dist": {
                 "type": "path",
                 "url": "packages/manticore",
-                "reference": "604795a821546035e5281e7be483a132e45dd7a7"
+                "reference": "e7812768b1b98284ca826a75b1be3d7515f18e60"
             },
             "require": {
                 "php": "^8.6",
@@ -2245,12 +2310,10 @@
             "dist": {
                 "type": "path",
                 "url": "packages/migrations",
-                "reference": "446c3952c280d178e38df30a111f6a8d07c7c3d6"
+                "reference": "07f98176ecae60b4e9b5566c32856a6b46b39c5e"
             },
             "require": {
                 "php": "^8.6",
-                "renesans/application": "^0.1.0",
-                "renesans/console": "^0.1.0",
                 "renesans/database": "^0.1.0",
                 "renesans/orm": "^0.1.0"
             },
@@ -2280,7 +2343,7 @@
             "dist": {
                 "type": "path",
                 "url": "packages/mongodb",
-                "reference": "4ef8e9cffe440a1d188f906f1372430959527b12"
+                "reference": "43c852db2de500de6df46a2d2ddd5891ff068775"
             },
             "require": {
                 "ext-openssl": "*",
@@ -2314,7 +2377,7 @@
             "dist": {
                 "type": "path",
                 "url": "packages/mongodb-odm",
-                "reference": "0c142288480695b9c957848de2de5fe61564462f"
+                "reference": "67c4035079bfe798336c84309cd40771333c9477"
             },
             "require": {
                 "php": "^8.6",
@@ -2346,7 +2409,7 @@
             "dist": {
                 "type": "path",
                 "url": "packages/oauth2-client",
-                "reference": "db51d2f28762dad6652c793022af81203c822ae4"
+                "reference": "b959492f61d1fe6be82a99781123b888c53d9282"
             },
             "require": {
                 "ext-openssl": "*",
@@ -2355,8 +2418,10 @@
                 "psr/http-client": "^1.0",
                 "psr/http-message": "^2.0",
                 "renesans/http-message": "^0.1.0",
-                "renesans/jwt": "^0.1.0",
-                "renesans/redis": "^0.1.0"
+                "renesans/jwt": "^0.1.0"
+            },
+            "suggest": {
+                "renesans/redis": "Опциональная интеграция Redis-хранилищ (RedisClient/RedisOptions); адаптеры остаются в пакете, пакет redis не требуется"
             },
             "type": "library",
             "autoload": {
@@ -2384,7 +2449,7 @@
             "dist": {
                 "type": "path",
                 "url": "packages/oauth2-server",
-                "reference": "94348d7e07002c99c93f71edb7f72f6e7fe3e3ac"
+                "reference": "ed9e8978d8bac8072747f2b88d34a49551635a53"
             },
             "require": {
                 "ext-openssl": "*",
@@ -2394,8 +2459,10 @@
                 "psr/http-server-handler": "^1.0",
                 "psr/http-server-middleware": "^1.0",
                 "renesans/http-message": "^0.1.0",
-                "renesans/jwt": "^0.1.0",
-                "renesans/redis": "^0.1.0"
+                "renesans/jwt": "^0.1.0"
+            },
+            "suggest": {
+                "renesans/redis": "Опциональная интеграция Redis-хранилищ (RedisClient/RedisOptions); адаптеры остаются в пакете, пакет redis не требуется"
             },
             "type": "library",
             "autoload": {
@@ -2423,7 +2490,7 @@
             "dist": {
                 "type": "path",
                 "url": "packages/observability",
-                "reference": "130f39371634e37020f212751ccfb5bc309638ff"
+                "reference": "b92285d43f58504277d5633de5894fa77b59f3b7"
             },
             "require": {
                 "php": "^8.6",
@@ -2435,11 +2502,10 @@
                 "renesans/database": "^0.1.0",
                 "renesans/http-client": "^0.1.0",
                 "renesans/http-message": "^0.1.0",
-                "renesans/queue": "^0.1.0",
-                "renesans/redis": "^0.1.0"
+                "renesans/queue": "^0.1.0"
             },
             "suggest": {
-                "renesans/application": "ObservabilityServiceProvider — опциональная интеграция с Application/ServiceProviderInterface"
+                "renesans/redis": "Опциональная интеграция Redis-хранилищ (RedisClient/RedisOptions); адаптеры остаются в пакете, пакет redis не требуется"
             },
             "type": "library",
             "autoload": {
@@ -2467,7 +2533,7 @@
             "dist": {
                 "type": "path",
                 "url": "packages/oidc",
-                "reference": "91195208bd22ddec195ef60fb8e55e7d449e9921"
+                "reference": "d565d6a220cadc1631bfe60d9359a28b6e1256ea"
             },
             "require": {
                 "ext-openssl": "*",
@@ -2478,8 +2544,10 @@
                 "renesans/http-message": "^0.1.0",
                 "renesans/jwt": "^0.1.0",
                 "renesans/oauth2-client": "^0.1.0",
-                "renesans/oauth2-server": "^0.1.0",
-                "renesans/redis": "^0.1.0"
+                "renesans/oauth2-server": "^0.1.0"
+            },
+            "suggest": {
+                "renesans/redis": "Опциональная интеграция Redis-хранилищ (RedisClient/RedisOptions); адаптеры остаются в пакете, пакет redis не требуется"
             },
             "type": "library",
             "autoload": {
@@ -2507,7 +2575,7 @@
             "dist": {
                 "type": "path",
                 "url": "packages/openapi",
-                "reference": "fb98b97f364f229716ff4c9b91a15ef62781a509"
+                "reference": "13ac337a02caf42d2bdc00a0bfa051957fce6280"
             },
             "require": {
                 "php": "^8.6",
@@ -2545,15 +2613,13 @@
             "dist": {
                 "type": "path",
                 "url": "packages/orm",
-                "reference": "a06ef22f5ca5b44c3086eea5ebf1f9683fcc1c7c"
+                "reference": "099ccde6c95c59ed261b0fd250d2292aa051111a"
             },
             "require": {
                 "ext-dom": "*",
                 "ext-libxml": "*",
                 "php": "^8.6",
-                "renesans/application": "^0.1.0",
                 "renesans/config": "^0.1.0",
-                "renesans/console": "^0.1.0",
                 "renesans/coroutine": "^0.1.0",
                 "renesans/database": "^0.1.0",
                 "renesans/reflection": "^0.1.0"
@@ -2589,7 +2655,7 @@
             "dist": {
                 "type": "path",
                 "url": "packages/password",
-                "reference": "c098e8848358e083fe86d89cd14c1205b4f7adc4"
+                "reference": "d9f9336683be7372e98f5bac73a66a13e7a12707"
             },
             "require": {
                 "php": "^8.6"
@@ -2623,7 +2689,7 @@
             "dist": {
                 "type": "path",
                 "url": "packages/qdrant",
-                "reference": "c2cab374096cd23c819426ee235ec0dc2ae59279"
+                "reference": "92dd942e6e40b65ad65a58fb33076381f6668383"
             },
             "require": {
                 "php": "^8.6",
@@ -2656,20 +2722,18 @@
             "dist": {
                 "type": "path",
                 "url": "packages/queue",
-                "reference": "424d73006a78f091f0a22066cd3a37f423f0b850"
+                "reference": "894520bf27a27c44d037c925ddea8c085ab363b7"
             },
             "require": {
                 "php": "^8.6",
                 "psr/log": "^3.0",
-                "renesans/application": "^0.1.0",
-                "renesans/console": "^0.1.0",
                 "renesans/coroutine": "^0.1.0",
                 "renesans/database": "^0.1.0",
-                "renesans/di": "^0.1.0",
-                "renesans/redis": "^0.1.0"
+                "renesans/di": "^0.1.0"
             },
             "suggest": {
-                "ext-pcntl": "Graceful shutdown queue:work по SIGTERM/SIGINT (при отсутствии сигналы не перехватываются)"
+                "ext-pcntl": "Graceful shutdown queue:work по SIGTERM/SIGINT (при отсутствии сигналы не перехватываются)",
+                "renesans/redis": "Опциональная интеграция Redis-хранилищ (RedisClient/RedisOptions); адаптеры остаются в пакете, пакет redis не требуется"
             },
             "type": "library",
             "autoload": {
@@ -2697,7 +2761,7 @@
             "dist": {
                 "type": "path",
                 "url": "packages/quic",
-                "reference": "49247020d75edb107b1a6154ca6a167e590850ea"
+                "reference": "62fae322249e73aa08fa0c6434a7da4828bb2aeb"
             },
             "require": {
                 "ext-openssl": "*",
@@ -2735,7 +2799,7 @@
             "dist": {
                 "type": "path",
                 "url": "packages/rate-limit",
-                "reference": "f89aeaf7ccd91c658ff0313f642e1d758905a813"
+                "reference": "d8d58aab1c29e674cf2ab435429bcbfd03f1958d"
             },
             "require": {
                 "php": "^8.6",
@@ -2743,13 +2807,12 @@
                 "psr/http-server-handler": "^1.0",
                 "psr/http-server-middleware": "^1.0",
                 "renesans/http-message": "^0.1.0",
-                "renesans/redis": "^0.1.0"
+                "renesans/security": "^0.1.0"
             },
             "suggest": {
-                "renesans/application": "RateLimitServiceProvider — опциональная интеграция с Application/ServiceProviderInterface",
                 "renesans/auth": "Опциональная интеграция UserOrIpKeyResolver с Renesans\\Auth\\AuthContext (проверяется через class_exists)",
                 "renesans/auth-storage": "Опциональное SQL-хранилище DatabaseRateLimitStore (класс выбирается по имени и проверяется через class_exists); обратная зависимость auth-storage -> rate-limit исключает require",
-                "renesans/di": "RateLimitServiceProvider типизирует контейнер через Renesans\\DI\\Container"
+                "renesans/redis": "Опциональная интеграция Redis-хранилищ (RedisClient/RedisOptions); адаптеры остаются в пакете, пакет redis не требуется"
             },
             "type": "library",
             "autoload": {
@@ -2777,7 +2840,7 @@
             "dist": {
                 "type": "path",
                 "url": "packages/redis",
-                "reference": "63ca067ca941dc68edc8c0dec7eb86ff664a9b1a"
+                "reference": "627701edae34bbd62b35450d18ce502d84de7586"
             },
             "require": {
                 "ext-openssl": "*",
@@ -2811,7 +2874,7 @@
             "dist": {
                 "type": "path",
                 "url": "packages/reflection",
-                "reference": "09005d031227e4d6406cb53d1f51c82615397851"
+                "reference": "eb8fda5a28aa377dac7e9c74c2c5aa16c379b316"
             },
             "require": {
                 "php": "^8.6"
@@ -2842,7 +2905,7 @@
             "dist": {
                 "type": "path",
                 "url": "packages/runtime",
-                "reference": "1bfa98db6fb6fb42bfb8824ebfdf1dfe60de03dc"
+                "reference": "af996cc9f7af754fc3c3ca408a060f7d329228ac"
             },
             "require": {
                 "ext-pcntl": "*",
@@ -2850,9 +2913,7 @@
                 "php": "^8.6",
                 "psr/log": "^3.0",
                 "renesans/coroutine": "^0.1.0",
-                "renesans/event-loop": "^0.1.0",
-                "renesans/http": "^0.1.0",
-                "renesans/server": "^0.1.0"
+                "renesans/event-loop": "^0.1.0"
             },
             "type": "library",
             "autoload": {
@@ -2880,19 +2941,17 @@
             "dist": {
                 "type": "path",
                 "url": "packages/scheduler",
-                "reference": "fd163ca74a200334253dc4b53ba9f56a7d0ae696"
+                "reference": "3522684961c378f12682b1ec4ffc5bb5be8977e8"
             },
             "require": {
                 "php": "^8.6",
                 "psr/log": "^3.0",
-                "renesans/application": "^0.1.0",
-                "renesans/console": "^0.1.0",
                 "renesans/coroutine": "^0.1.0",
-                "renesans/event-loop": "^0.1.0",
-                "renesans/redis": "^0.1.0"
+                "renesans/event-loop": "^0.1.0"
             },
             "suggest": {
-                "ext-pcntl": "Graceful shutdown демона schedule:work по SIGTERM/SIGINT (при отсутствии сигналы не перехватываются)"
+                "ext-pcntl": "Graceful shutdown демона schedule:work по SIGTERM/SIGINT (при отсутствии сигналы не перехватываются)",
+                "renesans/redis": "Опциональная интеграция Redis-хранилищ (RedisClient/RedisOptions); адаптеры остаются в пакете, пакет redis не требуется"
             },
             "type": "library",
             "autoload": {
@@ -2920,18 +2979,14 @@
             "dist": {
                 "type": "path",
                 "url": "packages/security",
-                "reference": "f9ef6055ee573c86ea3ad44261e32d754f406c80"
+                "reference": "8e29c54dc0e5b6c88baf3d8717b94ce19c6d3161"
             },
             "require": {
                 "php": "^8.6",
                 "psr/http-message": "^2.0",
                 "psr/http-server-handler": "^1.0",
                 "psr/http-server-middleware": "^1.0",
-                "renesans/http-message": "^0.1.0",
-                "renesans/rate-limit": "^0.1.0"
-            },
-            "suggest": {
-                "renesans/application": "SecurityServiceProvider — опциональная интеграция с Application/ServiceProviderInterface"
+                "renesans/http-message": "^0.1.0"
             },
             "type": "library",
             "autoload": {
@@ -2959,7 +3014,7 @@
             "dist": {
                 "type": "path",
                 "url": "packages/serializer",
-                "reference": "8f948bf0f86a513ba73acc302128f8edeb4d7a87"
+                "reference": "da2cbbc5bfa5c12094bf1ed6ed567be30b9e7b39"
             },
             "require": {
                 "ext-xml": "*",
@@ -2993,7 +3048,7 @@
             "dist": {
                 "type": "path",
                 "url": "packages/server",
-                "reference": "0f9339638676795bb453be297d413640f056d2ed"
+                "reference": "478f999923535ee212d674132249d78bcf62bcac"
             },
             "require": {
                 "php": "^8.6",
@@ -3029,19 +3084,17 @@
             "dist": {
                 "type": "path",
                 "url": "packages/session",
-                "reference": "418955c962f40e171c962170a264b40b69c6a501"
+                "reference": "2c9c3920d664f8209738db53c6db177437c97996"
             },
             "require": {
                 "php": "^8.6",
                 "psr/http-message": "^2.0",
                 "psr/http-server-handler": "^1.0",
                 "psr/http-server-middleware": "^1.0",
-                "renesans/cookie": "^0.1.0",
-                "renesans/redis": "^0.1.0"
+                "renesans/cookie": "^0.1.0"
             },
             "suggest": {
-                "renesans/application": "SessionServiceProvider — опциональная интеграция с Application/ServiceProviderInterface",
-                "renesans/di": "SessionServiceProvider типизирует контейнер через Renesans\\DI\\Container"
+                "renesans/redis": "Опциональная интеграция Redis-хранилищ (RedisClient/RedisOptions); адаптеры остаются в пакете, пакет redis не требуется"
             },
             "type": "library",
             "autoload": {
@@ -3069,7 +3122,7 @@
             "dist": {
                 "type": "path",
                 "url": "packages/state-machine",
-                "reference": "971f8f40450d01131b730a037ddc5d2912e43c1f"
+                "reference": "805a1ae8a2a4a9fa13eac26b0aaf85cddd95ca06"
             },
             "require": {
                 "php": "^8.6",
@@ -3102,18 +3155,17 @@
             "dist": {
                 "type": "path",
                 "url": "packages/testing",
-                "reference": "96c42108d116bf34ef6580edff4501c0819d4fd8"
+                "reference": "a970fb680629d570f4cb424bb037ddf909fa7f89"
             },
             "require": {
                 "php": "^8.6",
-                "phpunit/phpunit": "^12.0 || ^13.0",
                 "psr/http-client": "^1.0",
                 "psr/http-message": "^2.0",
                 "psr/http-server-handler": "^1.0",
                 "psr/http-server-middleware": "^1.0",
-                "renesans/application": "^0.1.0",
                 "renesans/auth": "^0.1.0",
                 "renesans/cookie": "^0.1.0",
+                "renesans/di": "^0.1.0",
                 "renesans/http": "^0.1.0",
                 "renesans/http-message": "^0.1.0",
                 "renesans/jwt": "^0.1.0",
@@ -3121,6 +3173,9 @@
                 "renesans/orm": "^0.1.0",
                 "renesans/password": "^0.1.0",
                 "renesans/session": "^0.1.0"
+            },
+            "suggest": {
+                "renesans/testing-phpunit": "PHPUnit assertion-хелперы ResponseAssertions, MailerTester/FakeMailer и FakeHttpClient (подключает phpunit/phpunit только в dev)"
             },
             "type": "library",
             "autoload": {
@@ -3143,12 +3198,52 @@
             }
         },
         {
+            "name": "renesans/testing-phpunit",
+            "version": "0.1.0",
+            "dist": {
+                "type": "path",
+                "url": "packages/testing-phpunit",
+                "reference": "4ed9fa47f80e4aa19da45581260241e0b29b0726"
+            },
+            "require": {
+                "php": "^8.6",
+                "phpunit/phpunit": "^12.0 || ^13.0",
+                "psr/http-client": "^1.0",
+                "psr/http-message": "^2.0",
+                "renesans/http-message": "^0.1.0",
+                "renesans/mailer": "^0.1.0",
+                "renesans/testing": "^0.1.0"
+            },
+            "type": "library",
+            "autoload": {
+                "psr-4": {
+                    "Renesans\\Testing\\PhpUnit\\": "src/"
+                },
+                "files": [
+                    "src/aliases.php"
+                ]
+            },
+            "autoload-dev": {
+                "psr-4": {
+                    "Renesans\\Testing\\PhpUnit\\Tests\\": "tests/"
+                }
+            },
+            "license": [
+                "MIT"
+            ],
+            "description": "PHPUnit assertion helpers for Renesans testing package (ResponseAssertions, MailerTester, FakeHttpClient)",
+            "transport-options": {
+                "symlink": true,
+                "relative": true
+            }
+        },
+        {
             "name": "renesans/translation",
             "version": "0.1.0",
             "dist": {
                 "type": "path",
                 "url": "packages/translation",
-                "reference": "e8cae8733787bd52fb2211ff27d405aae0b31527"
+                "reference": "3725eef4c4ff8ead3c1e297268a38b29acf63762"
             },
             "require": {
                 "php": "^8.6"
@@ -3182,7 +3277,7 @@
             "dist": {
                 "type": "path",
                 "url": "packages/two-factor",
-                "reference": "b23c195e1cf00616138a8d2561bd7c81f0656a5c"
+                "reference": "beadad7831aef0536e9685b392fd23fe485a96bd"
             },
             "require": {
                 "php": "^8.6",
@@ -3192,8 +3287,10 @@
                 "renesans/auth": "^0.1.0",
                 "renesans/http-message": "^0.1.0",
                 "renesans/password": "^0.1.0",
-                "renesans/redis": "^0.1.0",
                 "renesans/session": "^0.1.0"
+            },
+            "suggest": {
+                "renesans/redis": "Опциональная интеграция Redis-хранилищ (RedisClient/RedisOptions); адаптеры остаются в пакете, пакет redis не требуется"
             },
             "type": "library",
             "autoload": {
@@ -3221,7 +3318,7 @@
             "dist": {
                 "type": "path",
                 "url": "packages/validation",
-                "reference": "0944be192bfdd67adc06ed4ee29143bc6cc781a6"
+                "reference": "2d2498d0f58588406cdf90b1ccdd2a0e7e38bb6d"
             },
             "require": {
                 "php": "^8.6",
@@ -3258,13 +3355,15 @@
             "dist": {
                 "type": "path",
                 "url": "packages/webauthn",
-                "reference": "0e2235867a95616f8b4dbcf5818320310c9092d6"
+                "reference": "e0d11a7000acfe8ebfd7e562015100ee9c115c5d"
             },
             "require": {
                 "ext-openssl": "*",
                 "ext-sodium": "*",
-                "php": "^8.6",
-                "renesans/redis": "^0.1.0"
+                "php": "^8.6"
+            },
+            "suggest": {
+                "renesans/redis": "Опциональная интеграция Redis-хранилищ (RedisClient/RedisOptions); адаптеры остаются в пакете, пакет redis не требуется"
             },
             "type": "library",
             "autoload": {
@@ -3292,7 +3391,7 @@
             "dist": {
                 "type": "path",
                 "url": "packages/webdav",
-                "reference": "72adb4618787c43b1e89b28f5aabfae7a7a265ec"
+                "reference": "12c00862d597026ee8b99fee997eca353fc13175"
             },
             "require": {
                 "ext-dom": "*",
@@ -3329,7 +3428,7 @@
             "dist": {
                 "type": "path",
                 "url": "packages/webhooks",
-                "reference": "6b4c57fb16d9c351b625da435f7932d7de29d5a4"
+                "reference": "e1bc573cf22ff987a826747c1812ae835e46a072"
             },
             "require": {
                 "php": "^8.6",
@@ -3339,7 +3438,6 @@
                 "renesans/http-message": "^0.1.0"
             },
             "suggest": {
-                "renesans/application": "WebhooksServiceProvider — опциональная интеграция с Application/ServiceProviderInterface",
                 "renesans/events": "WebhookEventBridge совместим с объектами событий Renesans\\Events (без жёсткой зависимости)",
                 "renesans/queue": "WebhookDeliveryJob и WebhookDeliveryJobHandler для обработки через очередь (без жёсткой зависимости)"
             },
@@ -3369,7 +3467,7 @@
             "dist": {
                 "type": "path",
                 "url": "packages/websocket",
-                "reference": "f1e25aefb9522c7ee6881599a32dc2bb22459114"
+                "reference": "3b298d83aeb664fee744bf0d3bb7889195c316b7"
             },
             "require": {
                 "ext-openssl": "*",
@@ -3381,7 +3479,6 @@
                 "renesans/server": "^0.1.0"
             },
             "suggest": {
-                "renesans/application": "WebSocketServiceProvider — опциональная интеграция с Application/ServiceProviderInterface",
                 "renesans/redis": "RedisBroadcastBridge для pub/sub между воркерами"
             },
             "type": "library",

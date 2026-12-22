@@ -19,7 +19,7 @@ use Renesans\Observability\Instrumentation\InstrumentedHttpClient;
 use Renesans\Observability\Instrumentation\InstrumentedQueueDriver;
 use Renesans\Observability\Instrumentation\InstrumentedRedisClient;
 use Renesans\Observability\Metrics\MetricsRegistry;
-use Renesans\Observability\ObservabilityServiceProvider;
+use Renesans\Bindings\Observability\ObservabilityServiceProvider;
 use Renesans\Observability\Tests\Support\FakeDatabaseConnection;
 use Renesans\Observability\Tests\Support\FakeHttpClient;
 use Renesans\Queue\InMemoryQueueDriver;

@@ -4,8 +4,7 @@
     "type": "library",
     "license": "MIT",
     "require": {
-        "php": "^8.6",
-        "ext-pcntl": "*"
+        "php": "^8.6"
     },
     "autoload": {
         "psr-4": {
@@ -16,5 +15,8 @@
         "psr-4": {
             "Renesans\\EventLoop\\Tests\\": "tests/"
         }
+    },
+    "suggest": {
+        "ext-pcntl": "Обработка сигналов (onSignal/SignalWatcher); без расширения события сигналов недоступны и onSignal бросает EventLoopException"
     }
 }

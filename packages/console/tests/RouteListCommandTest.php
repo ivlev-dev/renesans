@@ -13,7 +13,7 @@ use Psr\Http\Server\RequestHandlerInterface;
 use Renesans\Application\Application;
 use Renesans\Config\Config;
 use Renesans\Config\Env;
-use Renesans\Console\Command\RouteListCommand;
+use Renesans\Bindings\Console\Command\RouteListCommand;
 use Renesans\Console\Console;
 use Renesans\Console\Output;
 use Renesans\EventLoop\Loop;

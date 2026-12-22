@@ -16,7 +16,7 @@ use Renesans\Migrations\MigrationLoader;
 use Renesans\Migrations\MigrationLock;
 use Renesans\Migrations\MigrationLockInterface;
 use Renesans\Migrations\MigrationRepository;
-use Renesans\Migrations\MigrationServiceProvider;
+use Renesans\Bindings\Migrations\MigrationServiceProvider;
 use Renesans\Migrations\Migrator;
 use Renesans\Migrations\Seeder\SeederRegistry;
 use Renesans\Migrations\Seeder\SeederRunner;

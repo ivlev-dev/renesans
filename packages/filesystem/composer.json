@@ -21,9 +21,5 @@
         "psr-4": {
             "Renesans\\Filesystem\\Tests\\": "tests/"
         }
-    },
-    "suggest": {
-        "renesans/application": "FilesystemServiceProvider — опциональная интеграция с Application/ServiceProviderInterface",
-        "renesans/http-client": "FilesystemServiceProvider использует HttpClient как fallback PSR-18-клиент для S3 (если не задан client)"
     }
 }

@@ -9,11 +9,11 @@ use PHPUnit\Framework\TestCase;
 use Renesans\Application\Application;
 use Renesans\Config\Config;
 use Renesans\Config\Env;
-use Renesans\Console\ConsoleKernel;
+use Renesans\Bindings\Console\ConsoleKernel;
 use Renesans\Console\Output;
 use Renesans\EventLoop\EventLoop;
 use Renesans\EventLoop\Loop;
-use Renesans\Scheduler\SchedulerServiceProvider;
+use Renesans\Bindings\Scheduler\SchedulerServiceProvider;
 
 final class SchedulerCommandTest extends TestCase
 {

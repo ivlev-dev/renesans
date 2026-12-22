@@ -15,7 +15,7 @@ use Renesans\Orm\EntityManager;
 use Renesans\Orm\EventManager;
 use Renesans\Orm\Exception\OrmException;
 use Renesans\Orm\Metadata\MetadataFactory;
-use Renesans\Orm\OrmServiceProvider;
+use Renesans\Bindings\Orm\OrmServiceProvider;
 use Renesans\Orm\SchemaTool;
 use Renesans\Orm\Tests\Fixtures\User;
 

@@ -12,7 +12,6 @@
         "renesans/http-message": "^0.1.0",
         "renesans/jwt": "^0.1.0",
         "renesans/password": "^0.1.0",
-        "renesans/redis": "^0.1.0",
         "renesans/session": "^0.1.0",
         "renesans/webauthn": "^0.1.0",
         "psr/log": "^3.0"
@@ -26,5 +25,8 @@
         "psr-4": {
             "Renesans\\Auth\\Tests\\": "tests/"
         }
+    },
+    "suggest": {
+        "renesans/redis": "Опциональная интеграция Redis-хранилищ (RedisClient/RedisOptions); адаптеры остаются в пакете, пакет redis не требуется"
     }
 }

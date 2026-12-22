@@ -18,8 +18,5 @@
         "psr-4": {
             "Renesans\\Events\\Tests\\": "tests/"
         }
-    },
-    "suggest": {
-        "renesans/application": "EventServiceProvider — опциональная интеграция с Application/ServiceProviderInterface"
     }
 }

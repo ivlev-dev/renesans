@@ -23,7 +23,6 @@
         }
     },
     "suggest": {
-        "renesans/application": "WebSocketServiceProvider — опциональная интеграция с Application/ServiceProviderInterface",
         "renesans/redis": "RedisBroadcastBridge для pub/sub между воркерами"
     }
 }

@@ -11,7 +11,7 @@ use Psr\Cache\CacheItemPoolInterface;
 use Psr\SimpleCache\CacheInterface;
 use Renesans\Application\Application;
 use Renesans\Cache\CacheItemPool;
-use Renesans\Cache\CacheServiceProvider;
+use Renesans\Bindings\Cache\CacheServiceProvider;
 use Renesans\Cache\Exception\CacheException;
 use Renesans\Cache\SimpleCache;
 use Renesans\Cache\Store\FileStore;

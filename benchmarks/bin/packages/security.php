@@ -8,7 +8,7 @@ use Psr\Http\Server\RequestHandlerInterface;
 use Renesans\Http\Message\Response;
 use Renesans\Http\Message\ServerRequest;
 use Renesans\Http\Message\Uri;
-use Renesans\Security\ClientIpRateLimitKeyResolver;
+use Renesans\RateLimit\ClientIpRateLimitKeyResolver;
 use Renesans\Security\ClientIpResolver;
 use Renesans\Security\ContentSecurityPolicy;
 use Renesans\Security\CspBuilder;
@@ -88,7 +88,7 @@ $handlerResponse = new Response(
     '<html><body>ok</body></html>',
 );
 
-$handler = new class($handlerResponse) implements RequestHandlerInterface {
+$handler = new class ($handlerResponse) implements RequestHandlerInterface {
     public function __construct(private readonly ResponseInterface $response)
     {
     }

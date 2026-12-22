@@ -15,7 +15,7 @@ use Renesans\Mailer\Exception\MailerException;
 use Renesans\Mailer\Exception\NotificationException;
 use Renesans\Mailer\MailMessage;
 use Renesans\Mailer\Mailer;
-use Renesans\Mailer\MailerServiceProvider;
+use Renesans\Bindings\Mailer\MailerServiceProvider;
 use Renesans\Mailer\Notification\AnonymousNotifiable;
 use Renesans\Mailer\Notification\CallbackNotificationQueue;
 use Renesans\Mailer\Notification\Channel\ArrayChannel;

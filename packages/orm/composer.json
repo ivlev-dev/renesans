@@ -7,9 +7,7 @@
         "php": "^8.6",
         "ext-dom": "*",
         "ext-libxml": "*",
-        "renesans/application": "^0.1.0",
         "renesans/config": "^0.1.0",
-        "renesans/console": "^0.1.0",
         "renesans/coroutine": "^0.1.0",
         "renesans/database": "^0.1.0",
         "renesans/reflection": "^0.1.0"

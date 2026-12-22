@@ -1,0 +1,63 @@
+{
+    "name": "renesans/application-bindings",
+    "description": "Service providers and console commands integrating Renesans domain packages with Application",
+    "type": "library",
+    "license": "MIT",
+    "require": {
+        "ext-openssl": "*",
+        "php": "^8.6",
+        "psr/cache": "^3.0",
+        "psr/event-dispatcher": "^1.0",
+        "psr/http-client": "^1.0",
+        "psr/http-message": "^2.0",
+        "psr/http-server-handler": "^1.0",
+        "psr/http-server-middleware": "^1.0",
+        "psr/log": "^3.0",
+        "psr/simple-cache": "^3.0",
+        "renesans/application": "^0.1.0",
+        "renesans/cache": "^0.1.0",
+        "renesans/config": "^0.1.0",
+        "renesans/console": "^0.1.0",
+        "renesans/cookie": "^0.1.0",
+        "renesans/coroutine": "^0.1.0",
+        "renesans/csrf": "^0.1.0",
+        "renesans/database": "^0.1.0",
+        "renesans/di": "^0.1.0",
+        "renesans/events": "^0.1.0",
+        "renesans/features": "^0.1.0",
+        "renesans/filesystem": "^0.1.0",
+        "renesans/http": "^0.1.0",
+        "renesans/http-client": "^0.1.0",
+        "renesans/http-message": "^0.1.0",
+        "renesans/logger": "^0.1.0",
+        "renesans/mailer": "^0.1.0",
+        "renesans/migrations": "^0.1.0",
+        "renesans/observability": "^0.1.0",
+        "renesans/orm": "^0.1.0",
+        "renesans/queue": "^0.1.0",
+        "renesans/rate-limit": "^0.1.0",
+        "renesans/redis": "^0.1.0",
+        "renesans/scheduler": "^0.1.0",
+        "renesans/security": "^0.1.0",
+        "renesans/session": "^0.1.0",
+        "renesans/webhooks": "^0.1.0",
+        "renesans/websocket": "^0.1.0"
+    },
+    "autoload": {
+        "psr-4": {
+            "Renesans\\Bindings\\": "src/"
+        }
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "Renesans\\Bindings\\Tests\\": "tests/"
+        }
+    },
+    "suggest": {
+        "ext-pcntl": "Graceful shutdown queue:work по SIGTERM/SIGINT (использование защищено function_exists/defined)",
+        "renesans/auth-storage": "DatabaseRateLimitStore — опциональное SQL-хранилище rate-limit (выбирается по имени класса и проверяется через class_exists)",
+        "renesans/database-mysql": "MysqlDriver выбирается по строке driver в конфигурации и проверяется через class_exists()",
+        "renesans/database-postgres": "PostgresDriver выбирается по строке driver в конфигурации и проверяется через class_exists()",
+        "renesans/database-sqlite": "SqliteDriver выбирается по строке driver в конфигурации и проверяется через class_exists()"
+    }
+}

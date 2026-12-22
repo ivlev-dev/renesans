@@ -10,8 +10,8 @@ use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 use Renesans\Mailer\Address;
 use Renesans\Mailer\Message;
-use Renesans\Testing\FakeMailer;
-use Renesans\Testing\MailerTester;
+use Renesans\Testing\PhpUnit\FakeMailer;
+use Renesans\Testing\PhpUnit\MailerTester;
 use RuntimeException;
 
 final class MailerTesterTest extends TestCase

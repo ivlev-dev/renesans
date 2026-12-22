@@ -114,6 +114,8 @@ async(static function () use ($source): void {
 
 [`Coroutine`](src/Coroutine.php): `create()`, `createOn(EventLoop)`, `createOnImmediate()`, `getCurrent()`, `getCurrentId()`, `requireCurrent()`, `getId()`, `isStarted()`, `isRunning()`, `isSuspended()`, `isTerminated()`, `getLoop()`, `getFuture()`, `cancel()`, `onComplete()`, `suspend(?callable $onCancel)`, `resume()`, `resumeWithError()`, `yieldCurrent()`. `create()`/`createOn()` планируют старт через очередь цикла; `createOnImmediate()` стартует сразу.
 
+Текущая корутина определяется по активному Fiber через `WeakMap` (`Coroutine::getCurrent()`/`getCurrentId()` возвращают `null` вне корутины, в том числе внутри чужого Fiber). Каждая корутина выполняет пользовательский код внутри `Loop::scoped($loop, ...)`, поэтому `Loop::get()` и прокси-методы `Loop` внутри неё указывают на её собственный `EventLoop`, а несколько корутин на разных циклах не разделяют глобальный mutable-контекст. После завершения или отмены корутины ссылка на неё удаляется из контекстного `WeakMap`.
+
 ## Интеграция
 
 Используется напрямую в [`renesans/di`](../di/README.md) (асинхронные фабрики, `getAsync()`, `withScope()`), [`renesans/database`](../database/README.md) (все операции БД требуют корутину), [`renesans/dns`](../dns/README.md), `http-client`, `redis` и серверах. Для синхронного запуска корутинной операции из обычного кода используйте `Renesans\Database\CoroutineRunner::run()` или собственный цикл с `async()` + `Loop::run()`.

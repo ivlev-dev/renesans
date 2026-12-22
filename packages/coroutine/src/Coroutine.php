@@ -5,13 +5,12 @@ declare(strict_types=1);
 namespace Renesans\Coroutine;
 
 use Renesans\Coroutine\Exception\OperationCancelledException;
+use Renesans\Coroutine\Internal\CoroutineContext;
 use Renesans\EventLoop\EventLoop;
 use Renesans\EventLoop\Loop;
 
 final class Coroutine
 {
-    private static ?self $current = null;
-
     private static int $nextId = 0;
 
     private readonly int $id;
@@ -70,14 +69,16 @@ final class Coroutine
         $closure = $callback instanceof \Closure ? $callback : \Closure::fromCallable($callback);
         $this->deferred = new Deferred($loop);
         $this->future = new Future($this->deferred);
-        $this->fiber = new \Fiber(static function () use ($closure, $args): mixed {
-            return $closure(...$args);
+        $this->fiber = new \Fiber(static function () use ($closure, $args, $loop): mixed {
+            return Loop::scoped($loop, $closure, ...$args);
         });
+        CoroutineContext::bind($this->fiber, $this);
     }
 
     public static function create(callable $callback, mixed ...$args): self
     {
-        $loop = self::$current !== null ? self::$current->loop : Loop::get();
+        $current = CoroutineContext::current();
+        $loop = $current !== null ? $current->loop : Loop::get();
 
         return self::createOn($loop, $callback, ...$args);
     }
@@ -106,12 +107,12 @@ final class Coroutine
 
     public static function getCurrent(): ?self
     {
-        return self::$current;
+        return CoroutineContext::current();
     }
 
     public static function getCurrentId(): ?int
     {
-        return self::$current?->id;
+        return CoroutineContext::current()?->id;
     }
 
     /**
@@ -119,13 +120,7 @@ final class Coroutine
      */
     public static function requireCurrent(): self
     {
-        $current = self::$current;
-
-        if ($current === null) {
-            throw new \LogicException('Operation must be called inside a coroutine');
-        }
-
-        return $current;
+        return CoroutineContext::current() ?? throw new \LogicException('Operation must be called inside a coroutine');
     }
 
     /**
@@ -163,7 +158,7 @@ final class Coroutine
 
     public function isRunning(): bool
     {
-        return self::$current === $this;
+        return CoroutineContext::current() === $this;
     }
 
     public function isSuspended(): bool
@@ -225,7 +220,7 @@ final class Coroutine
             return;
         }
 
-        if (self::$current === $this) {
+        if (CoroutineContext::current() === $this) {
             $this->cancelPendingError = $error;
             throw $error;
         }
@@ -259,7 +254,7 @@ final class Coroutine
      */
     public function resumeDirect(mixed $value = null): bool
     {
-        if (self::$current !== null || $this->terminated || !$this->suspended || $this->resumeScheduled) {
+        if (CoroutineContext::current() !== null || $this->terminated || !$this->suspended || $this->resumeScheduled) {
             $this->scheduleResume(false, $value);
 
             return false;
@@ -285,8 +280,6 @@ final class Coroutine
         }
 
         $this->started = true;
-        $previous = self::$current;
-        self::$current = $this;
 
         try {
             $this->fiber->start();
@@ -296,8 +289,6 @@ final class Coroutine
             }
         } catch (\Throwable $error) {
             $this->finishRejected($error);
-        } finally {
-            self::$current = $previous;
         }
     }
 
@@ -346,12 +337,7 @@ final class Coroutine
      */
     public static function yieldCurrent(): void
     {
-        $current = self::$current;
-
-        if ($current === null) {
-            throw new \LogicException('Operation must be called inside a coroutine');
-        }
-
+        $current = CoroutineContext::current() ?? throw new \LogicException('Operation must be called inside a coroutine');
         $current->suspended = true;
         $current->resumeScheduled = true;
         $current->loop->queueClosure($current->yieldCallback ??= $current->resumeFromYield(...));
@@ -376,18 +362,13 @@ final class Coroutine
 
         $this->resumeScheduled = false;
         $this->suspended = false;
-        $previous = self::$current;
-        self::$current = $this;
 
         try {
             $this->fiber->resume();
         } catch (\Throwable $error) {
-            self::$current = $previous;
             $this->finishRejected($error);
             return;
         }
-
-        self::$current = $previous;
 
         if ($this->fiber->isTerminated()) {
             $this->finishFulfilled($this->fiber->getReturn());
@@ -423,8 +404,6 @@ final class Coroutine
 
         $this->suspended = false;
         $this->onCancel = null;
-        $previous = self::$current;
-        self::$current = $this;
 
         try {
             if ($throw) {
@@ -438,8 +417,6 @@ final class Coroutine
             }
         } catch (\Throwable $error) {
             $this->finishRejected($error);
-        } finally {
-            self::$current = $previous;
         }
     }
 
@@ -450,6 +427,7 @@ final class Coroutine
         }
 
         $this->terminated = true;
+        CoroutineContext::unbind($this->fiber);
         $this->suspended = false;
         $this->onCancel = null;
         $this->resumeScheduled = false;
@@ -468,6 +446,7 @@ final class Coroutine
         }
 
         $this->terminated = true;
+        CoroutineContext::unbind($this->fiber);
         $this->suspended = false;
         $this->onCancel = null;
         $this->resumeScheduled = false;

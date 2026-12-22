@@ -26,7 +26,7 @@ Namespace: `Renesans\Config`, `Renesans\Config\Exception`. Публичных т
 
 **final class** · namespace `Renesans\Config`
 
-Compiles the effective configuration into a single PHP file that can be loaded without parsing every config/\*.php file again.
+Compiles the effective configuration into a non-executable JSON data file that can be loaded without parsing every config/\*.php file again. The cache is never included/required as PHP: it is read with file\_get\_contents(), decoded as JSON and the payload is unserialized with allowed\_classes=false. Files not owned by the current user or accessible by group/others (must be 0600) are rejected.
 
 **Methods**
 

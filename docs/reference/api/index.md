@@ -3,7 +3,7 @@
 > Сгенерировано `scripts/generate-api-reference.php`. Не редактируйте вручную.
 > Обновить: `php scripts/generate-api-reference.php` (или `make docs-api`).
 
-Публичный API пакетов `renesans/*` (Namespace `Renesans\...`). Внутренние типы (namespace `...\Internal` и PHPDoc `@internal`) исключены. Всего пакетов: **74**, публичных типов: **1483**.
+Публичный API пакетов `renesans/*` (Namespace `Renesans\...`). Внутренние типы (namespace `...\Internal` и PHPDoc `@internal`) исключены. Всего пакетов: **74**, публичных типов: **1485**.
 
 | Пакет | Публичных типов | Страница |
 |-------|----------------:|----------|
@@ -55,7 +55,7 @@
 | `renesans/oauth2-client` | 26 | [oauth2-client.md](oauth2-client.md) |
 | `renesans/oauth2-server` | 90 | [oauth2-server.md](oauth2-server.md) |
 | `renesans/observability` | 55 | [observability.md](observability.md) |
-| `renesans/oidc` | 45 | [oidc.md](oidc.md) |
+| `renesans/oidc` | 47 | [oidc.md](oidc.md) |
 | `renesans/openapi` | 33 | [openapi.md](openapi.md) |
 | `renesans/orm` | 37 | [orm.md](orm.md) |
 | `renesans/password` | 9 | [password.md](password.md) |

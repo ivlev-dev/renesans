@@ -1224,6 +1224,7 @@ QUIC v1 connection state machine for client and server over datagram transport. 
 - `public function isClosed(): bool`
 - `public function isConnected(): bool`
 - `public function isEarlyDataAccepted(): bool`
+- `public function isEarlyDataAuthenticated(): bool` — True when this server connection accepted and authenticated a 0-RTT ticket (validated ticket/replay state and derived early traffic keys).
 - `public function isHandshakeConfirmed(): bool`
 - `public function isPathValidated(): bool`
 - `public function isStreamFinished(int $streamId): bool`

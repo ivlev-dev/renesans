@@ -4,7 +4,7 @@
 
 [← API Reference](index.md)
 
-Namespace: `Renesans\Oidc\Client`, `Renesans\Oidc\Exception`, `Renesans\Oidc\Provider`, `Renesans\Oidc\Support`. Публичных типов: 45.
+Namespace: `Renesans\Oidc\Client`, `Renesans\Oidc\Exception`, `Renesans\Oidc\Provider`, `Renesans\Oidc\Support`. Публичных типов: 47.
 
 ## `Renesans\Oidc\Client\DiscoveryCacheInterface`
 
@@ -22,7 +22,7 @@ Namespace: `Renesans\Oidc\Client`, `Renesans\Oidc\Exception`, `Renesans\Oidc\Pro
 
 **Methods**
 
-- `public function __construct(Psr\Http\Client\ClientInterface $httpClient, ?Renesans\Oidc\Client\DiscoveryCacheInterface $cache = null, ?Closure $clock = null, ?Renesans\Oidc\Client\ProviderMetadata $metadata = null, array $allowedEndpointHosts = [], bool $allowInsecureHttp = false)`
+- `public function __construct(Psr\Http\Client\ClientInterface $httpClient, ?Renesans\Oidc\Client\DiscoveryCacheInterface $cache = null, ?Closure $clock = null, ?Renesans\Oidc\Client\ProviderMetadata $metadata = null, array $allowedEndpointHosts = [], bool $allowInsecureHttp = false, bool $allowUnsafeRedirectingClient = false)`
 - `public function discover(string $issuer, int $ttlSeconds = 3600, bool $refresh = false): Renesans\Oidc\Client\ProviderMetadata`
 
 ## `Renesans\Oidc\Client\IdTokenValidator`
@@ -95,7 +95,7 @@ Namespace: `Renesans\Oidc\Client`, `Renesans\Oidc\Exception`, `Renesans\Oidc\Pro
 
 **Methods**
 
-- `public function __construct(Psr\Http\Client\ClientInterface $httpClient, ?Closure $clock = null, int $ttlSeconds = 3600, ?Renesans\Oidc\Client\JwksCacheInterface $cache = null)`
+- `public function __construct(Psr\Http\Client\ClientInterface $httpClient, ?Closure $clock = null, int $ttlSeconds = 3600, ?Renesans\Oidc\Client\JwksCacheInterface $cache = null, bool $allowInsecureHttp = false, bool $allowUnsafeRedirectingClient = false)`
 - `public function clearCache(?string $jwksUri = null): void`
 - `public function getKeys(string $jwksUri, bool $forceRefresh = false): Renesans\Jwt\Key\KeySet`
 
@@ -107,6 +107,14 @@ Namespace: `Renesans\Oidc\Client`, `Renesans\Oidc\Exception`, `Renesans\Oidc\Pro
 
 - `public function clearCache(?string $jwksUri = null): void`
 - `public function getKeys(string $jwksUri, bool $forceRefresh = false): Renesans\Jwt\Key\KeySet`
+
+## `Renesans\Oidc\Client\NonRedirectingHttpClientInterface`
+
+**interface** · namespace `Renesans\Oidc\Client`
+
+Marker for PSR-18 clients that never follow redirects internally. Implementations must return 3xx responses to the caller unchanged and must not re-send the request (including Authorization headers, client secrets or authorization codes) to a Location target. OIDC rejects every 3xx response from discovery, token, JWKS and UserInfo endpoints.
+
+_Публичных членов, объявленных в этом типе, нет._
 
 ## `Renesans\Oidc\Client\OidcAuthenticationResult`
 
@@ -212,7 +220,7 @@ Namespace: `Renesans\Oidc\Client`, `Renesans\Oidc\Exception`, `Renesans\Oidc\Pro
 
 **Methods**
 
-- `public function __construct(Renesans\Oidc\Client\OidcOptions $options, Psr\Http\Client\ClientInterface $httpClient, ?Renesans\OAuth2\Client\OAuth2Client $oauth2Client = null, ?Renesans\Oidc\Client\DiscoveryClient $discovery = null, ?Renesans\Oidc\Client\OidcAuthorizationStateStoreInterface $stateStore = null, ?Renesans\Oidc\Client\JwksProviderInterface $jwksFetcher = null, ?Closure $clock = null)`
+- `public function __construct(Renesans\Oidc\Client\OidcOptions $options, Psr\Http\Client\ClientInterface $httpClient, ?Renesans\OAuth2\Client\OAuth2Client $oauth2Client = null, ?Renesans\Oidc\Client\DiscoveryClient $discovery = null, ?Renesans\Oidc\Client\OidcAuthorizationStateStoreInterface $stateStore = null, ?Renesans\Oidc\Client\JwksProviderInterface $jwksFetcher = null, ?Closure $clock = null, bool $allowUnsafeRedirectingClient = false)`
 - `public function buildEndSessionUrl(?string $idToken = null, ?string $postLogoutRedirectUri = null, ?string $state = null): ?string`
 - `public function clearJwksCache(): void`
 - `public function createAuthorizationUrl(?array $scopes = null, ?string $state = null, ?bool $usePkce = null, ?string $nonce = null, ?array $extraParams = []): Renesans\Oidc\Client\OidcAuthorizationRequest`
@@ -395,7 +403,7 @@ _Публичных членов, объявленных в этом типе, �
 
 **Methods**
 
-- `public function __construct(Renesans\Oidc\Client\OidcOptions $options, Psr\Http\Client\ClientInterface $httpClient, ?Renesans\OAuth2\Client\DpopProofBuilder $dpopProofBuilder = null)`
+- `public function __construct(Renesans\Oidc\Client\OidcOptions $options, Psr\Http\Client\ClientInterface $httpClient, ?Renesans\OAuth2\Client\DpopProofBuilder $dpopProofBuilder = null, bool $allowUnsafeRedirectingClient = false)`
 - `public function request(string $endpoint, array $params): array`
 - `public function requestEndpoint(string $endpoint, array $params): array`
 
@@ -638,6 +646,18 @@ _Публичных членов, объявленных в этом типе, �
 **Methods**
 
 - `public function getClaims(string $subject, array $scopes, array $context = []): array`
+
+## `Renesans\Oidc\Support\EndpointAddressPolicy`
+
+**final class** · namespace `Renesans\Oidc\Support`
+
+SSRF-safe address policy for OIDC endpoints (discovery, token, JWKS, userinfo). Only global unicast addresses are allowed. Loopback addresses are permitted solely when allowInsecureHttp is explicitly enabled for local development.
+
+**Methods**
+
+- `public static function isAllowedAddress(string $ip, bool $allowInsecureHttp): bool`
+- `public static function isAllowedHost(string $host, bool $allowInsecureHttp): bool`
+- `public static function isBlockedIp(string $ip): bool`
 
 ## `Renesans\Oidc\Support\Url`
 

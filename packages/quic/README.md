@@ -68,7 +68,9 @@ composer require renesans/quic
 - `X509` — преобразования PEM/DER сертификатов.
 - `CertificateValidator` — trust store из PEM/файла/системного хранилища, проверка подписи
   цепочки (leaf → intermediates → trust anchor), сроков действия, Basic Constraints CA,
-  SAN DNS/IP и wildcard (`*.example.com`), fallback на CN; RFC 5280-проверки:
+  SAN DNS/IP и wildcard (`*.example.com`); hostname по умолчанию сверяется **только по SAN**,
+  fallback на CN доступен только явной legacy-опцией `allowCommonNameFallback: true`;
+  неподдерживаемые critical-расширения отклоняются; RFC 5280-проверки:
   `pathLenConstraint`, `keyUsage` (`digitalSignature` для leaf, `keyCertSign` для издателей),
   `extendedKeyUsage` (`serverAuth`/`clientAuth` по назначению); name constraints для DNS,
   IP (IPv4/IPv6 CIDR), email, URI и directoryName (permitted/excluded); обработка политик:
@@ -76,15 +78,26 @@ composer require renesans/quic
   (`requireExplicitPolicy`/`inhibitPolicyMapping`) и `inhibitAnyPolicy`; CRL и delta CRL
   (`CRLNumber`/`DeltaCRLIndicator`/`removeFromCRL`, объединение base+delta); OCSP
   BasicResponse direct issuer и delegated responder (цепочка responder-сертификата,
-  `id-kp-OCSPSigning`, responderID, CertID issuer hashes, сроки); загрузка CRL/OCSP по CDP/
-  FreshestCRL/AIA URI через опциональный callable или `Internal\RevocationFetcher`
-  (http/https/file, timeout, OCSP POST `application/ocsp-request` с GET-fallback,
-  `Internal\OcspRequest`); подгрузка недостающих issuer-сертификатов по AIA caIssuers
-  (PEM/DER/PKCS#7, лимиты глубины/числа fetch); кэширование CRL/OCSP/AIA через
-  `Internal\RevocationCache` (`ArrayRevocationCache`/`FileRevocationCache` с TTL);
-  strict-проверка свежести (`thisUpdate`/`nextUpdate`, `strictRevocation`).
+  `id-kp-OCSPSigning`, responderID, CertID issuer hashes, сроки); отзыв проверяется для
+  leaf **и всех промежуточных CA** цепочки (trust anchor не проверяется); загрузка CRL/OCSP по CDP/
+  FreshestCRL/AIA URI через опциональный callable или `Internal\RevocationFetcher`;
+  URL из сертификата проходят политику `Internal\FetchUrlPolicy` до вызова fetcher:
+  по умолчанию только `https://` и только публичные unicast-адреса (private/loopback/
+  link-local/metadata IPv4/IPv6, IPv4-mapped IPv6, decimal/octal/hex формы блокируются),
+  редиректы по умолчанию запрещены (`maxRedirects: 0`), ответ ограничен по размеру,
+  запросы rate-limit'ятся; `http://`/`file://` и приватные сети разрешаются только явным
+  opt-in (`allowInsecureRevocationUrls: true` у валидатора; у `RevocationFetcher` —
+  `allowInsecureSchemes`, `allowPrivateNetworks` или `RevocationFetcher::insecureForTests()`
+  для локальных тестов). `RevocationFetcher` пиннит проверенный IP, проверяет имя/SNI,
+  поддерживает ручной follow каждого redirect-hop с повторной проверкой политики, OCSP POST
+  `application/ocsp-request` с GET-fallback, `Internal\OcspRequest`; подгрузка недостающих
+  issuer-сертификатов по AIA caIssuers (PEM/DER/PKCS#7, лимиты глубины/числа fetch/размера);
+  кэширование CRL/OCSP/AIA через `Internal\RevocationCache`
+  (`ArrayRevocationCache`/`FileRevocationCache` с TTL); strict-проверка свежести
+  (`thisUpdate`/`nextUpdate`, `strictRevocation`).
   Конструктор: `new CertificateValidator($trustedPem, $crlsPem = [], $allowedPolicies = [],
-  $revocationFetcher = null, $strictRevocation = false, $revocationCache = null)`,
+  $revocationFetcher = null, $strictRevocation = false, $revocationCache = null,
+  $allowCommonNameFallback = false, $allowInsecureRevocationUrls = false)`,
   `validate(..., $purpose = 'server', $ocspResponseDer = null)`. Включается явно:
   `new Tls13Client(..., certificateValidator: $validator, serverName: 'host')` или
   `QuicConnection::client(..., certificateValidator: $validator, serverName: 'host')` /
@@ -104,9 +117,30 @@ composer require renesans/quic
   reassembly, закрытие соединения, callback-события и QUIC DATAGRAM
   (`sendDatagram`/`onDatagram`).
   - **Retry:** серверный Retry с токеном и `RetryIntegrity`, проверка `retry_source_connection_id`,
-    повтор ClientHello с новым DCID/ключами; `QuicServer(..., requireRetry: true)`.
-  - **Anti-amplification:** сервер до подтверждения адреса не отправляет больше 3× полученных
-    байт; адрес подтверждается Handshake-пакетом или валидным Retry-токеном.
+    повтор ClientHello с новым DCID/ключами; `QuicServer` по умолчанию работает с
+    `requireRetry: true` (безопасный дефолт против amplification/спуфинга), у
+    `QuicConnection::server()` дефолт `requireRetry: false` сохранён для low-level/бенчмарков,
+    но anti-amplification при этом всё равно действует.
+  - **Anti-amplification и валидация адреса:** серверное соединение всегда стартует с
+    `addressValidated = false` (в т.ч. при `requireRetry: false`); адрес подтверждается
+    валидным Retry-токеном или успешно расшифрованным Handshake-пакетом
+    (`isAddressValidated()`); до подтверждения сервер не отправляет больше 3× полученных
+    байт (лишние пакеты не отправляются/остаются в очереди, а не обрывают соединение).
+    `QuicServer` дополнительно применяет per-IP token-bucket rate-limit
+    (`rateLimitPerSecond: 100.0`, `rateLimitBurst: 200`), лимиты
+    `maxConnections: 1024` и `maxConnectionsPerPeer: 8`, отбрасывает мусорные/слишком
+    короткие (<1200) Initial-датаграммы и вызывает пользовательские `onConnection`
+    callbacks только после валидации пакета/адреса (или аутентифицированного 0-RTT),
+    очищает невалидированные соединения старше 60 с.
+  - **Frame-level enforcement и аутентификация:** допустимые frame types проверяются по
+    encryption level (RFC 9000 Table 3): Initial/Handshake — только
+    PADDING/PING/ACK/CRYPTO/CONNECTION_CLOSE (transport); 0-RTT — только
+    STREAM/DATAGRAM/RESET_STREAM/STOP_SENDING/MAX_*/BLOCKED/PADDING/PING/CONNECTION_CLOSE;
+    1-RTT — application-фреймы; нарушения закрывают соединение с `PROTOCOL_VIOLATION`
+    (0x0A) до доставки фреймов. Application callbacks для 0-RTT вызываются только после
+    валидации ticket/replay-cache, а 1-RTT application-фреймы до завершения handshake
+    буферизуются (лимит 256 фреймов / 1 MiB) и доставляются только после аутентификации
+    handshake. `HANDSHAKE_DONE` принимается только клиентом, `NEW_TOKEN` — только клиентом.
   - **Потери/PTO:** ACK удаляет подтверждённые пакеты из `sentPackets`; loss detection по
     packet threshold (3) и time threshold (9/8 RTT) с оценкой RTT (`smoothed_rtt`/`rttvar`),
     повтор потерянных CRYPTO/STREAM/HandshakeDone/Reset/Stop; PTO с RTT-based backoff;
@@ -131,8 +165,12 @@ composer require renesans/quic
     принятый 0-RTT STREAM переотправляется в 1-RTT), `QuicConnection::client(resumptionTicket: ...)`,
     `QuicConnection::server(ticketStore: ...)`, `isEarlyDataAccepted()`, `resumptionTicket()`.
     Replay protection: `ServerTicketStore::consumeEarlyData()` через подключаемый
-    `EarlyDataReplayCache` (`InMemoryEarlyDataReplayCache` по умолчанию,
-    `Internal\RedisEarlyDataReplayCache` через callable-контракт `SET NX PX`).
+    `EarlyDataReplayCache` (`InMemoryEarlyDataReplayCache` по умолчанию — только для
+    single-worker/тестов; `Internal\RedisEarlyDataReplayCache` через callable-контракт
+    `SET NX PX`). **Для multi-worker/многонодового деплоя общий replay-cache обязателен:**
+    используйте `ServerTicketStore::forMultiWorker($sharedCache)` или
+    `new ServerTicketStore($cache, requireSharedReplayCache: true)` — они fail-fast
+    отклоняют in-memory cache; `usesSharedReplayCache()` показывает режим.
   - **Congestion control:** `CongestionController` (NewReno-подобные slow start/congestion
     avoidance, учёт `bytesInFlight` по 1-RTT ack-eliciting пакетам, реакция на loss/PTO),
     ограничение очереди отправки по congestion window, `Pacer` (byte token bucket, rate =
@@ -154,7 +192,10 @@ composer require renesans/quic
     `retry_source_connection_id`), `RESET_STREAM_AT` (0x24, transport param 0x1d
     `reset_stream_at`), миграция 4-tuple (`QuicServer` по destination CID, PATH_CHALLENGE).
 - `QuicServer`/`QuicClient` — UDP-обёртки над `renesans/server::UdpSocket` и `QuicConnection`:
-  сервер маршрутизирует соединения по peer-адресу, клиент устанавливает QUIC-соединение.
+  сервер маршрутизирует соединения по peer-адресу, применяет безопасные дефолты
+  (`requireRetry: true`, per-IP rate-limit, `maxConnections`/`maxConnectionsPerPeer`,
+  фильтрация невалидных датаграмм, callbacks после валидации), клиент устанавливает
+  QUIC-соединение.
 - `Http3Frame`/`Http3FrameCodec`/`Http3FrameParser`, `Http3Settings`, `Http3Setting`,
   `Http3Connection` — HTTP/3: control stream SETTINGS, request/response HEADERS/DATA
   на client-initiated bidi streams, HTTP/3 Datagrams (Quarter Stream ID), QPACK
@@ -355,11 +396,15 @@ $decoded = PacketCodec::decode($datagram);
 
 - TLS: распределённый anti-replay для 0-RTT требует внешнего backend через callable-контракт
   (`RedisEarlyDataReplayCache`), встроенного сетевого адаптера нет; ключ backend производный,
-  raw ticket не хранится. RFC 5280: `strictRevocation` включается явно
+  raw ticket не хранится. Для multi-worker деплоя используйте
+  `ServerTicketStore::forMultiWorker()`/`requireSharedReplayCache: true`; default in-memory
+  cache рассчитан только на один процесс. RFC 5280: `strictRevocation` включается явно
   (иначе ошибка fetch откатывается к статическим CRL/OCSP), OCSP nonce не добавляется,
   для неизвестных digest OID в CertID остаётся сверка только serial; `fromFile()`/
-  `fromSystemStore()` не принимают revocation cache; `CertificateValidator` нужно
+  `fromSystemStore()` не принимают revocation cache/fetcher; `CertificateValidator` нужно
   подключать явно (по умолчанию проверяется только `CertificateVerify` без trust store).
+  `RevocationFetcher` по умолчанию не ходит по `http://`/`file://` и в приватные сети —
+  это требует явного opt-in.
 - QUIC: только QUIC v1 в `QuicConnection` (кодек заголовков умеет v2), только AES-128-GCM;
   нет ECN-congestion response, persistent congestion и полноценного slow-start pacing
   (pacing включается после первого RTT-замера); coalesced защищённые датаграммы не

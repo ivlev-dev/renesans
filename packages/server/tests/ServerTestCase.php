@@ -11,6 +11,7 @@ use Renesans\EventLoop\Loop;
 use Renesans\Server\ServerOptions;
 use Renesans\Server\TcpServer;
 use Time\Duration;
+
 use function Renesans\Coroutine\awaitReadable;
 use function Renesans\Coroutine\awaitWritable;
 
@@ -97,6 +98,26 @@ abstract class ServerTestCase extends TestCase
         }
 
         return $future->await();
+    }
+
+    /**
+     * Ограничивает буферы loopback-сокета, чтобы запись 8 MiB гарантированно
+     * упиралась в backpressure на хостах с автотюнингом TCP-буферов.
+     */
+    protected function constrainSocketBuffers(mixed $stream): void
+    {
+        if (!\function_exists('socket_import_stream') || !\is_resource($stream)) {
+            return;
+        }
+
+        $socket = @\socket_import_stream($stream);
+
+        if ($socket === false) {
+            return;
+        }
+
+        @\socket_set_option($socket, \SOL_SOCKET, \SO_SNDBUF, 65536);
+        @\socket_set_option($socket, \SOL_SOCKET, \SO_RCVBUF, 65536);
     }
 
     protected function waitFor(callable $condition, float $timeout = 1.0): void

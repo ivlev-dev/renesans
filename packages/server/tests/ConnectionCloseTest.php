@@ -9,6 +9,7 @@ use Renesans\Coroutine\Deferred;
 use Renesans\Server\Connection;
 use Renesans\Server\Exception\ConnectionClosedException;
 use Renesans\Server\ServerOptions;
+
 use function Renesans\Coroutine\async;
 use function Renesans\Coroutine\await;
 use function Renesans\Coroutine\delay;
@@ -24,7 +25,7 @@ final class ConnectionCloseTest extends ServerTestCase
         $done = new Deferred($this->loop);
         $server = $this->createServer();
         $server->onConnection(static function ($connection) use (&$error, $done): void {
-            $reader = async(static fn() => $connection->read());
+            $reader = async(static fn () => $connection->read());
             delay(0.01);
             $connection->close();
             $connection->close();
@@ -116,7 +117,7 @@ final class ConnectionCloseTest extends ServerTestCase
         try {
             $driver = async(function () use ($connection): array {
                 $error = null;
-                $writer = async(static fn() => $connection->write(\str_repeat('w', 8 * 1024 * 1024)));
+                $writer = async(static fn () => $connection->write(\str_repeat('w', 8 * 1024 * 1024)));
                 delay(0.02);
                 $started = \hrtime(true);
                 $connection->close();
@@ -154,7 +155,7 @@ final class ConnectionCloseTest extends ServerTestCase
         try {
             $driver = async(function () use ($connection): array {
                 $error = null;
-                $reader = async(static fn() => $connection->read());
+                $reader = async(static fn () => $connection->read());
                 delay(0.01);
                 $connection->close();
 
@@ -222,18 +223,27 @@ final class ConnectionCloseTest extends ServerTestCase
         $connection = new Connection(4, $serverStream, 'local', 'local', new ServerOptions(), $this->loop);
 
         try {
-            $driver = async(function () use ($connection): bool {
+            $driver = async(function () use ($connection, $clientStream): array {
+                $timedOut = false;
+
                 try {
                     $connection->write(\str_repeat('z', 8 * 1024 * 1024), 0.02);
-
-                    return false;
                 } catch (\Renesans\Server\Exception\TimeoutException) {
-                    return true;
+                    $timedOut = true;
                 }
+
+                \fwrite($clientStream, 'ok');
+                $read = $connection->read(2, 0.5);
+
+                return [$timedOut, $connection->isClosed(), $read];
             });
 
-            $this->assertTrue($this->awaitFuture($driver));
-            $this->assertFalse($connection->isClosed());
+            [$timedOut, $closed, $read] = $this->awaitFuture($driver);
+
+            $this->assertTrue($timedOut);
+            $this->assertFalse($closed);
+            $this->assertSame('ok', $read);
+            $connection->close();
             $this->assertTrue($this->loop->isIdle());
         } finally {
             $connection->close();
@@ -259,6 +269,8 @@ final class ConnectionCloseTest extends ServerTestCase
         \fclose($listener);
         \stream_set_blocking($accepted, false);
         \stream_set_blocking($client, false);
+        $this->constrainSocketBuffers($accepted);
+        $this->constrainSocketBuffers($client);
 
         return [$accepted, $client];
     }

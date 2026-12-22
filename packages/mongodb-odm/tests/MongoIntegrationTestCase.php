@@ -11,6 +11,7 @@ use Renesans\EventLoop\Loop;
 use Renesans\MongoDb\MongoClient;
 use Renesans\MongoDb\MongoClientOptions;
 use Renesans\MongoDb\Odm\DocumentManager;
+use Renesans\Testing\ServiceAvailability;
 use Time\Duration;
 
 abstract class MongoIntegrationTestCase extends TestCase
@@ -23,6 +24,7 @@ abstract class MongoIntegrationTestCase extends TestCase
 
     protected function setUp(): void
     {
+        ServiceAvailability::requireMongo($this);
         $this->databaseName = $this->env('MONGO_DATABASE', 'renesans_odm_test');
 
         $options = new MongoClientOptions(
@@ -48,6 +50,12 @@ abstract class MongoIntegrationTestCase extends TestCase
 
     protected function tearDown(): void
     {
+        if (!isset($this->client)) {
+            Loop::reset();
+
+            return;
+        }
+
         try {
             $this->runInLoop(function (): void {
                 $this->client->selectDatabase($this->databaseName)->drop();

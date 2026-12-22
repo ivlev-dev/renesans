@@ -10,6 +10,7 @@ use Renesans\Http\Client\HttpClientOptions;
 use Renesans\Qdrant\Exception\ConnectionException;
 use Renesans\Qdrant\Exception\QdrantException;
 use Renesans\Qdrant\QdrantClient;
+use Renesans\Testing\ServiceAvailability;
 
 final class QdrantClientTest extends TestCase
 {
@@ -65,6 +66,7 @@ final class QdrantClientTest extends TestCase
     #[Test]
     public function listsAndChecksCollections(): void
     {
+        ServiceAvailability::requireQdrant($this);
         $client = $this->createClient();
         $name = $this->uniqueCollection();
 
@@ -88,6 +90,7 @@ final class QdrantClientTest extends TestCase
     #[Test]
     public function createsWithCustomOptionsAndDeletesCollection(): void
     {
+        ServiceAvailability::requireQdrant($this);
         $client = $this->createClient();
         $name = $this->uniqueCollection('renesans_opts_');
 
@@ -112,6 +115,7 @@ final class QdrantClientTest extends TestCase
     #[Test]
     public function upsertsRetrievesSearchesScrollsAndManagesPayloads(): void
     {
+        ServiceAvailability::requireQdrant($this);
         $client = $this->createClient();
         $name = $this->uniqueCollection();
 
@@ -204,6 +208,7 @@ final class QdrantClientTest extends TestCase
     #[Test]
     public function acceptsPreparedPointsArray(): void
     {
+        ServiceAvailability::requireQdrant($this);
         $client = $this->createClient();
         $name = $this->uniqueCollection();
 
@@ -223,6 +228,7 @@ final class QdrantClientTest extends TestCase
     #[Test]
     public function getMissingCollectionThrowsQdrantException(): void
     {
+        ServiceAvailability::requireQdrant($this);
         $client = $this->createClient();
         $name = $this->uniqueCollection('renesans_missing_');
 

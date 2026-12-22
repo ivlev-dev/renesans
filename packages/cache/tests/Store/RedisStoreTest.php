@@ -18,6 +18,7 @@ use Renesans\Cache\Tests\TestCase;
 use Renesans\EventLoop\Loop;
 use Renesans\Redis\RedisClient;
 use Renesans\Redis\RedisOptions;
+use Renesans\Testing\ServiceAvailability;
 
 use function Renesans\Coroutine\delay;
 
@@ -25,6 +26,12 @@ final class RedisStoreTest extends TestCase
 {
     /** @var list<RedisClient> */
     private array $clients = [];
+
+    protected function setUp(): void
+    {
+        ServiceAvailability::requireRedis($this);
+        parent::setUp();
+    }
 
     protected function tearDown(): void
     {

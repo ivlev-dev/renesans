@@ -31,6 +31,18 @@ final class PasswordHasherTest extends TestCase
         return new PasswordHasher($this->fastOptions());
     }
 
+    private function skipIfArgon2iUnavailable(): void
+    {
+        if (PasswordAlgorithm::Argon2i->isAvailable()) {
+            return;
+        }
+
+        self::markTestSkipped(sprintf(
+            'Argon2i указан в password_algos(), но password_hash() недоступен на PHP %s; тест Argon2i пропущен, Argon2id/Bcrypt активны.',
+            PHP_VERSION,
+        ));
+    }
+
     #[Test]
     public function defaultHasherUsesArgon2idOptions(): void
     {
@@ -67,6 +79,7 @@ final class PasswordHasherTest extends TestCase
     #[Test]
     public function hashesAndVerifiesWithArgon2i(): void
     {
+        $this->skipIfArgon2iUnavailable();
         $hasher = new PasswordHasher($this->fastOptions(PasswordAlgorithm::Argon2i));
         $hash = $hasher->hash('argon2i-password');
 
@@ -164,6 +177,7 @@ final class PasswordHasherTest extends TestCase
     #[Test]
     public function infoExposesArgon2iParameters(): void
     {
+        $this->skipIfArgon2iUnavailable();
         $hasher = new PasswordHasher($this->fastOptions(PasswordAlgorithm::Argon2i));
         $hash = $hasher->hash('password');
         $info = $hasher->info($hash);
@@ -246,9 +260,33 @@ final class PasswordHasherTest extends TestCase
 
         self::assertTrue($bcryptHasher->needsRehash($argonHash));
         self::assertTrue($this->argonHasher()->needsRehash($bcryptHash));
+    }
 
+    #[Test]
+    public function needsRehashIsTrueWhenArgon2iHashIsComparedToArgon2id(): void
+    {
+        $this->skipIfArgon2iUnavailable();
+
+        $argonHash = $this->argonHasher()->hash('password');
         $argon2iHasher = new PasswordHasher($this->fastOptions(PasswordAlgorithm::Argon2i));
+
         self::assertTrue($argon2iHasher->needsRehash($argonHash));
+    }
+
+    #[Test]
+    public function unavailableArgon2iThrowsClearPasswordException(): void
+    {
+        if (PasswordAlgorithm::Argon2i->isAvailable()) {
+            self::markTestSkipped('Argon2i доступен в этой сборке PHP');
+        }
+
+        try {
+            new PasswordHasher($this->fastOptions(PasswordAlgorithm::Argon2i));
+            self::fail('Expected PasswordException for unavailable Argon2i');
+        } catch (PasswordException $exception) {
+            self::assertStringContainsString('argon2i', $exception->getMessage());
+            self::assertStringContainsString('not available', $exception->getMessage());
+        }
     }
 
     #[Test]
@@ -275,6 +313,7 @@ final class PasswordHasherTest extends TestCase
     #[Test]
     public function verifyAndRehashReturnsNullOnWrongPassword(): void
     {
+        $this->skipIfArgon2iUnavailable();
         $oldHasher = new PasswordHasher($this->fastOptions(PasswordAlgorithm::Argon2i));
         $hash = $oldHasher->hash('password');
         $newHasher = $this->argonHasher();
@@ -285,6 +324,7 @@ final class PasswordHasherTest extends TestCase
     #[Test]
     public function verifyAndRehashReturnsNewHashWhenNeeded(): void
     {
+        $this->skipIfArgon2iUnavailable();
         $oldHasher = new PasswordHasher($this->fastOptions(PasswordAlgorithm::Argon2i));
         $oldHash = $oldHasher->hash('password');
         $newHasher = $this->argonHasher();

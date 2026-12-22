@@ -22,6 +22,7 @@ use Renesans\Config\Config;
 use Renesans\EventLoop\Loop;
 use Renesans\Redis\RedisClient;
 use Renesans\Redis\RedisOptions;
+use Renesans\Testing\ServiceAvailability;
 
 final class CacheServiceProviderTest extends TestCase
 {
@@ -205,6 +206,7 @@ final class CacheServiceProviderTest extends TestCase
     #[Test]
     public function itRegistersRedisStoreFromDiClientWithoutClosingIt(): void
     {
+        ServiceAvailability::requireRedis($this);
         $client = $this->redisClient();
         $prefix = $this->prefix();
         $app = new Application($this->makeTempDirectory(), new Config([
@@ -256,6 +258,7 @@ final class CacheServiceProviderTest extends TestCase
     #[Test]
     public function itBuildsRedisStoreFromConnectionArrayAndClosesClientOnShutdown(): void
     {
+        ServiceAvailability::requireRedis($this);
         $prefix = $this->prefix();
         $app = $this->app([
             'cache' => [
@@ -293,6 +296,7 @@ final class CacheServiceProviderTest extends TestCase
     #[Test]
     public function itResolvesNamedRedisConnectionFromConfig(): void
     {
+        ServiceAvailability::requireRedis($this);
         $prefix = $this->prefix();
         $app = $this->app([
             'redis' => [
@@ -329,6 +333,7 @@ final class CacheServiceProviderTest extends TestCase
     #[Test]
     public function itUsesRootRedisConfigWhenStoreConnectionIsOmitted(): void
     {
+        ServiceAvailability::requireRedis($this);
         $prefix = $this->prefix();
         $app = $this->app([
             'redis' => self::redisConnectionConfig(),
@@ -360,6 +365,7 @@ final class CacheServiceProviderTest extends TestCase
     #[Test]
     public function itSupportsRedisPoolConfiguration(): void
     {
+        ServiceAvailability::requireRedis($this);
         $prefix = $this->prefix();
         $app = $this->app([
             'cache' => [

@@ -12,6 +12,7 @@ use Renesans\Redis\RedisClient;
 use Renesans\Redis\RedisOptions;
 use Renesans\Redis\RedisPool;
 use Renesans\Redis\RedisPoolOptions;
+use Renesans\Testing\ServiceAvailability;
 use Time\Duration;
 
 use function Renesans\Coroutine\async;
@@ -29,11 +30,17 @@ abstract class RateLimitRedisTestCase extends TestCase
     {
         $this->loop = new EventLoop();
         Loop::set($this->loop);
+        $this->keyPrefix = '';
+        ServiceAvailability::requireRedis($this);
         $this->keyPrefix = 'renesans:rate_limit:test:' . bin2hex(random_bytes(6)) . ':';
     }
 
     protected function tearDown(): void
     {
+        if (!isset($this->loop)) {
+            return;
+        }
+
         foreach ($this->clients as $client) {
             try {
                 $client->close();

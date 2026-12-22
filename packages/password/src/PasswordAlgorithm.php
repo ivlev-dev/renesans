@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Renesans\Password;
 
+use ValueError;
+
 enum PasswordAlgorithm: string
 {
     case Argon2id = 'argon2id';
@@ -26,12 +28,35 @@ enum PasswordAlgorithm: string
 
     public function isAvailable(): bool
     {
-        $constant = $this->constantName();
-        if (!defined($constant)) {
-            return false;
+        /** @var array<string, bool> $probeResults */
+        static $probeResults = [];
+
+        if (isset($probeResults[$this->value])) {
+            return $probeResults[$this->value];
         }
 
-        return in_array($this->hashPrefix(), password_algos(), true);
+        $constant = $this->constantName();
+        if (!defined($constant) || !in_array($this->hashPrefix(), password_algos(), true)) {
+            return $probeResults[$this->value] = false;
+        }
+
+        $algorithm = constant($constant);
+
+        if (!is_string($algorithm) && !is_int($algorithm)) {
+            return $probeResults[$this->value] = false;
+        }
+
+        $options = $this === self::Bcrypt
+            ? ['cost' => 4]
+            : ['memory_cost' => 1024, 'time_cost' => 1, 'threads' => 1];
+
+        try {
+            $hash = password_hash('availability-probe', $algorithm, $options);
+        } catch (ValueError) {
+            return $probeResults[$this->value] = false;
+        }
+
+        return $probeResults[$this->value] = str_starts_with($hash, '$' . $this->hashPrefix() . '$');
     }
 
     public function assertAvailable(): void

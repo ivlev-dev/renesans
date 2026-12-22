@@ -7,7 +7,6 @@ namespace Renesans\Server;
 use Renesans\Coroutine\CancellationSource;
 use Renesans\Coroutine\CancellationToken;
 use Renesans\Coroutine\Coroutine;
-use Renesans\Coroutine\Exception\OperationCancelledException;
 use Renesans\Coroutine\Mutex;
 use Renesans\EventLoop\EventLoop;
 use Renesans\EventLoop\StreamWatcher;
@@ -15,7 +14,6 @@ use Renesans\EventLoop\Timer;
 use Renesans\Server\Exception\ConnectionClosedException;
 use Renesans\Server\Exception\LimitExceededException;
 use Renesans\Server\Exception\TimeoutException;
-use function Renesans\Coroutine\awaitWritable;
 
 final class Connection
 {
@@ -36,13 +34,19 @@ final class Connection
 
     private readonly Mutex $writeMutex;
 
-    private ?StreamWatcher $readWatcher = null;
+    private ?StreamWatcher $streamWatcher = null;
+
+    private string $watcherMode = '';
 
     private bool $readPaused = false;
 
     private ?Coroutine $readWaiter = null;
 
     private ?Timer $readTimer = null;
+
+    private ?Coroutine $writeWaiter = null;
+
+    private ?Timer $writeTimer = null;
 
     private int $readBufferLimit;
 
@@ -51,6 +55,8 @@ final class Connection
     private readonly int $socketReadChunkSize;
 
     private readonly \Closure $readCancelCallback;
+
+    private readonly \Closure $writeCancelCallback;
 
     private bool $skipNextSocketRead = false;
 
@@ -82,7 +88,8 @@ final class Connection
         $this->socketReadChunkSize = \max(1, $options->readChunkSize);
         $this->readBufferLimit = \max(1_048_576, $options->readChunkSize * 4);
         $this->readCancelCallback = $this->cancelReadWait(...);
-        $this->readWatcher = $this->loop->onReadable($stream, $this->handleReadable(...));
+        $this->writeCancelCallback = $this->cancelWriteWait(...);
+        $this->refreshWatcher();
     }
 
     public function getId(): int
@@ -388,23 +395,31 @@ final class Connection
         $this->closed = true;
         $stream = $this->stream;
         $this->stream = null;
-        $watcher = $this->readWatcher;
-        $this->readWatcher = null;
-        $waiter = $this->readWaiter;
+        $readWaiter = $this->readWaiter;
         $this->readWaiter = null;
-        $timer = $this->readTimer;
+        $readTimer = $this->readTimer;
         $this->readTimer = null;
+        $writeWaiter = $this->writeWaiter;
+        $this->writeWaiter = null;
+        $writeTimer = $this->writeTimer;
+        $this->writeTimer = null;
 
-        if ($watcher !== null && $watcher->isActive()) {
-            $watcher->cancel();
+        $this->cancelWatcher();
+
+        if ($readTimer !== null) {
+            $readTimer->cancel();
         }
 
-        if ($timer !== null) {
-            $timer->cancel();
+        if ($writeTimer !== null) {
+            $writeTimer->cancel();
         }
 
-        if ($waiter !== null) {
-            $waiter->resumeWithError(new ConnectionClosedException('Connection is closed'));
+        if ($readWaiter !== null) {
+            $readWaiter->resumeWithError(new ConnectionClosedException('Connection is closed'));
+        }
+
+        if ($writeWaiter !== null) {
+            $writeWaiter->resumeWithError(new ConnectionClosedException('Connection is closed'));
         }
 
         try {
@@ -441,22 +456,37 @@ final class Connection
             return;
         }
 
-        $this->readWatcher = $watcher;
         $this->tryReadSocket();
 
-        if ($this->readEof) {
-            $this->stopReadWatcher();
-        } elseif (!$watcher->isActive()) {
-            if ($this->readWatcher === $watcher) {
-                $this->readWatcher = null;
-            }
-        }
-
-        if (\strlen($this->readBuffer) >= $this->readBufferLimit) {
+        if (!$this->readEof && \strlen($this->readBuffer) >= $this->readBufferLimit) {
             $this->pauseReadWatcher();
         }
 
         $this->resumeReadWaiter();
+    }
+
+    private function handleWritable(mixed $stream, StreamWatcher $watcher): void
+    {
+        if ($this->closed) {
+            return;
+        }
+
+        $waiter = $this->writeWaiter;
+
+        if ($waiter === null) {
+            return;
+        }
+
+        $this->writeWaiter = null;
+        $timer = $this->writeTimer;
+        $this->writeTimer = null;
+
+        if ($timer !== null) {
+            $timer->cancel();
+        }
+
+        $this->refreshWatcher();
+        $waiter->resume(null);
     }
 
     private function loadData(): void
@@ -486,7 +516,7 @@ final class Connection
 
         if ($chunk === false) {
             $this->readEof = true;
-            $this->stopReadWatcher();
+            $this->refreshWatcher();
 
             return;
         }
@@ -499,17 +529,7 @@ final class Connection
 
         if (\feof($stream)) {
             $this->readEof = true;
-            $this->stopReadWatcher();
-        }
-    }
-
-    private function stopReadWatcher(): void
-    {
-        $watcher = $this->readWatcher;
-        $this->readWatcher = null;
-
-        if ($watcher !== null && $watcher->isActive()) {
-            $watcher->cancel();
+            $this->refreshWatcher();
         }
     }
 
@@ -620,6 +640,62 @@ final class Connection
         }
     }
 
+    private function cancelWriteWait(): void
+    {
+        $this->writeWaiter = null;
+        $timer = $this->writeTimer;
+        $this->writeTimer = null;
+
+        if ($timer !== null) {
+            $timer->cancel();
+        }
+
+        $this->refreshWatcher();
+    }
+
+    private function refreshWatcher(): void
+    {
+        $needsRead = !$this->closed && !$this->readEof && !$this->readPaused && $this->stream !== null;
+        $needsWrite = !$this->closed && $this->writeWaiter !== null && $this->stream !== null;
+        $mode = ($needsRead ? 'r' : '') . ($needsWrite ? 'w' : '');
+
+        if ($mode === $this->watcherMode
+            && ($mode === '' || ($this->streamWatcher !== null && $this->streamWatcher->isActive()))
+        ) {
+            return;
+        }
+
+        $this->cancelWatcher();
+
+        if ($mode === '') {
+            return;
+        }
+
+        $stream = $this->stream;
+
+        if (!\is_resource($stream)) {
+            return;
+        }
+
+        $this->watcherMode = $mode;
+        $this->streamWatcher = match ($mode) {
+            'r' => $this->loop->onReadable($stream, $this->handleReadable(...)),
+            'w' => $this->loop->onWritable($stream, $this->handleWritable(...)),
+            default => $this->loop->onStream($stream, $this->handleReadable(...), $this->handleWritable(...)),
+        };
+    }
+
+    private function cancelWatcher(): void
+    {
+        $watcher = $this->streamWatcher;
+        $this->streamWatcher = null;
+        $this->watcherMode = '';
+
+        if ($watcher !== null && $watcher->isActive()) {
+            $watcher->cancel();
+        }
+    }
+
     private function pauseReadWatcher(): void
     {
         if ($this->readPaused) {
@@ -627,12 +703,7 @@ final class Connection
         }
 
         $this->readPaused = true;
-        $watcher = $this->readWatcher;
-        $this->readWatcher = null;
-
-        if ($watcher !== null && $watcher->isActive()) {
-            $watcher->cancel();
-        }
+        $this->refreshWatcher();
     }
 
     private function resumeReadWatcherIfNeeded(): void
@@ -646,72 +717,79 @@ final class Connection
         }
 
         $this->readPaused = false;
-
-        if ($this->closed || $this->readEof) {
-            return;
-        }
-
-        $stream = $this->stream;
-
-        if ($stream === null) {
-            return;
-        }
-
-        $this->readWatcher = $this->loop->onReadable($stream, $this->handleReadable(...));
+        $this->refreshWatcher();
     }
 
     private function awaitWritable(?int $deadline, string $timeoutMessage): void
     {
         $this->throwIfClosed();
-        $stream = $this->stream;
 
-        if ($stream === null) {
+        if ($this->stream === null) {
             throw new ConnectionClosedException('Connection is closed');
         }
 
-        if ($deadline === null) {
-            try {
-                awaitWritable($stream, $this->closeToken);
+        $current = Coroutine::getCurrent();
 
-                return;
-            } catch (OperationCancelledException $error) {
-                $this->throwIfClosed($error);
-
-                throw new ConnectionClosedException('Connection is closed', 0, $error);
-            }
+        if ($current === null) {
+            throw new \LogicException('Operation must be called inside a coroutine');
         }
 
-        $remaining = $deadline - \hrtime(true);
-
-        if ($remaining <= 0) {
-            throw new TimeoutException($timeoutMessage);
+        if ($this->writeWaiter !== null) {
+            throw new \LogicException('Concurrent writes are not supported');
         }
 
-        $source = new CancellationSource();
-        $timer = $this->loop->delay(
-            $remaining / 1_000_000_000,
-            static function () use ($source, $timeoutMessage): void {
-                if (!$source->isCancelled()) {
-                    $source->cancel(new TimeoutException($timeoutMessage));
-                }
-            },
-        );
-        $tokenId = $this->closeToken->addListener(static function () use ($source): void {
-            if (!$source->isCancelled()) {
-                $source->cancel(new ConnectionClosedException('Connection is closed'));
+        $timer = null;
+
+        if ($deadline !== null) {
+            $remaining = $deadline - \hrtime(true);
+
+            if ($remaining <= 0) {
+                throw new TimeoutException($timeoutMessage);
             }
-        });
+
+            $timer = $this->loop->delay(
+                $remaining / 1_000_000_000,
+                function () use ($current, $timeoutMessage): void {
+                    if ($this->writeWaiter !== $current) {
+                        return;
+                    }
+
+                    $this->writeWaiter = null;
+                    $timer = $this->writeTimer;
+                    $this->writeTimer = null;
+
+                    if ($timer !== null) {
+                        $timer->cancel();
+                    }
+
+                    $this->refreshWatcher();
+                    $current->resumeWithError(new TimeoutException($timeoutMessage));
+                },
+            );
+        }
+
+        $this->writeWaiter = $current;
+        $this->writeTimer = $timer;
+        $this->refreshWatcher();
 
         try {
-            awaitWritable($stream, $source->getToken());
-        } catch (OperationCancelledException $error) {
-            $this->throwIfClosed($error);
-
-            throw new ConnectionClosedException('Connection is closed', 0, $error);
+            Coroutine::suspend($this->writeCancelCallback);
         } finally {
-            $timer->cancel();
-            $this->closeToken->removeListener($tokenId);
+            if ($this->writeWaiter === $current) {
+                $this->writeWaiter = null;
+            }
+
+            $timer = $this->writeTimer;
+            $this->writeTimer = null;
+
+            if ($timer !== null) {
+                $timer->cancel();
+            }
+
+            $this->refreshWatcher();
         }
+
+        $this->throwIfClosed();
     }
 
     private function effectiveReadTimeout(): float

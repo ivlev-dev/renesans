@@ -10,6 +10,7 @@ use Renesans\Http\Client\HttpClientOptions;
 use Renesans\Manticore\Exception\ConnectionException;
 use Renesans\Manticore\Exception\ManticoreException;
 use Renesans\Manticore\ManticoreClient;
+use Renesans\Testing\ServiceAvailability;
 
 require_once __DIR__ . '/ManticoreTestCase.php';
 
@@ -29,6 +30,7 @@ final class ManticoreClientTest extends ManticoreTestCase
     #[Test]
     public function executesSqlAndManagesTables(): void
     {
+        ServiceAvailability::requireManticore($this);
         $table = $this->uniqueTable();
         $this->createManagedTable($table, [
             'title' => 'text',
@@ -75,6 +77,7 @@ final class ManticoreClientTest extends ManticoreTestCase
     #[Test]
     public function insertsReplacesUpdatesAndDeletesDocuments(): void
     {
+        ServiceAvailability::requireManticore($this);
         $this->withTable(
             ['title' => 'text', 'price' => 'float', 'category' => 'string'],
             function (string $table): void {
@@ -139,6 +142,7 @@ final class ManticoreClientTest extends ManticoreTestCase
     #[Test]
     public function insertsReplacesAndDeletesManyDocuments(): void
     {
+        ServiceAvailability::requireManticore($this);
         $this->withTable(
             ['title' => 'text', 'price' => 'float', 'category' => 'string'],
             function (string $table): void {
@@ -177,6 +181,7 @@ final class ManticoreClientTest extends ManticoreTestCase
     #[Test]
     public function searchesWithMatchFilterSortPaginationAndAggregations(): void
     {
+        ServiceAvailability::requireManticore($this);
         $this->withTable(
             ['title' => 'text', 'price' => 'float', 'category' => 'string'],
             function (string $table): void {
@@ -254,6 +259,7 @@ final class ManticoreClientTest extends ManticoreTestCase
     #[Test]
     public function reportsSqlAndHttpErrorsAsManticoreException(): void
     {
+        ServiceAvailability::requireManticore($this);
         try {
             $this->client()->sql('SELEC * FROM missing_table');
             $this->fail('Expected ManticoreException for invalid SQL');
@@ -336,6 +342,7 @@ final class ManticoreClientTest extends ManticoreTestCase
     #[Test]
     public function normalizesBaseUrlAndDoesNotCloseInjectedHttpClient(): void
     {
+        ServiceAvailability::requireManticore($this);
         $options = new HttpClientOptions(connectTimeout: 2.0, requestTimeout: 3.0);
         $http = new HttpClient($options);
         $first = new ManticoreClient($this->baseUrl() . '///', $http);

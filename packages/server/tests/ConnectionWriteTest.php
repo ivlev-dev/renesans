@@ -11,6 +11,7 @@ use Renesans\Server\Connection;
 use Renesans\Server\Exception\ConnectionClosedException;
 use Renesans\Server\Exception\TimeoutException;
 use Renesans\Server\ServerOptions;
+
 use function Renesans\Coroutine\async;
 use function Renesans\Coroutine\await;
 use function Renesans\Coroutine\delay;
@@ -187,6 +188,7 @@ final class ConnectionWriteTest extends ServerTestCase
             $this->assertGreaterThanOrEqual(0.04, $elapsed);
             $this->assertLessThan(1.0, $elapsed);
             $this->assertFalse($closed);
+            $connection->close();
             $this->assertTrue($this->loop->isIdle());
         } finally {
             $connection->close();
@@ -211,17 +213,25 @@ final class ConnectionWriteTest extends ServerTestCase
         );
 
         try {
-            $driver = async(function () use ($connection): bool {
+            $driver = async(function () use ($connection): array {
+                $started = \hrtime(true);
+                $timedOut = false;
+
                 try {
                     $connection->write(\str_repeat('y', 8 * 1024 * 1024));
-
-                    return false;
                 } catch (TimeoutException) {
-                    return true;
+                    $timedOut = true;
                 }
+
+                return [$timedOut, (\hrtime(true) - $started) / 1_000_000_000];
             });
 
-            $this->assertTrue($this->awaitFuture($driver));
+            [$timedOut, $elapsed] = $this->awaitFuture($driver);
+
+            $this->assertTrue($timedOut);
+            $this->assertGreaterThanOrEqual(0.025, $elapsed);
+            $this->assertLessThan(1.0, $elapsed);
+            $connection->close();
             $this->assertTrue($this->loop->isIdle());
         } finally {
             $connection->close();
@@ -266,9 +276,9 @@ final class ConnectionWriteTest extends ServerTestCase
                     }
                 });
 
-                $active = async(static fn() => $connection->write($payload));
+                $active = async(static fn () => $connection->write($payload));
                 delay(0.002);
-                $waiting = Coroutine::create(static fn() => $connection->write('DO-NOT-APPEAR'));
+                $waiting = Coroutine::create(static fn () => $connection->write('DO-NOT-APPEAR'));
                 delay(0.002);
                 $waiting->cancel();
 
@@ -284,6 +294,8 @@ final class ConnectionWriteTest extends ServerTestCase
             $this->awaitFuture($driver, 3.0);
             $this->assertSame(\strlen($payload), \strlen($received));
             $this->assertSame($payload, $received);
+            $this->assertSame('', @\fread($clientStream, 64));
+            $connection->close();
             $this->assertTrue($this->loop->isIdle());
         } finally {
             $connection->close();
@@ -309,6 +321,8 @@ final class ConnectionWriteTest extends ServerTestCase
         \fclose($listener);
         \stream_set_blocking($accepted, false);
         \stream_set_blocking($client, false);
+        $this->constrainSocketBuffers($accepted);
+        $this->constrainSocketBuffers($client);
 
         return [$accepted, $client];
     }

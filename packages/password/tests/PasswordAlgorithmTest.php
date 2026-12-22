@@ -19,20 +19,64 @@ final class PasswordAlgorithmTest extends TestCase
     }
 
     #[Test]
-    public function allAlgorithmsAreAvailableInContainer(): void
+    public function argon2idAndBcryptAreAvailable(): void
     {
-        foreach (PasswordAlgorithm::cases() as $algorithm) {
+        foreach ([PasswordAlgorithm::Argon2id, PasswordAlgorithm::Bcrypt] as $algorithm) {
             self::assertTrue($algorithm->isAvailable());
             $algorithm->assertAvailable();
         }
     }
 
     #[Test]
+    public function argon2iAvailabilityMatchesActualHashProbe(): void
+    {
+        $algorithm = PasswordAlgorithm::Argon2i;
+
+        if ($algorithm->isAvailable()) {
+            $hash = password_hash('probe', PASSWORD_ARGON2I, [
+                'memory_cost' => 1024,
+                'time_cost' => 1,
+                'threads' => 1,
+            ]);
+            self::assertStringStartsWith('$argon2i$', $hash);
+            $algorithm->assertAvailable();
+            self::assertSame(PASSWORD_ARGON2I, $algorithm->passwordAlgo());
+
+            return;
+        }
+
+        self::assertFalse($algorithm->isAvailable());
+
+        try {
+            $algorithm->assertAvailable();
+            self::fail('Expected PasswordException for unavailable Argon2i');
+        } catch (PasswordException $exception) {
+            self::assertStringContainsString('argon2i', $exception->getMessage());
+            self::assertStringContainsString('not available', $exception->getMessage());
+        }
+
+        self::markTestSkipped(sprintf(
+            'Argon2i указан в password_algos(), но password_hash() бросил ValueError на PHP %s; используется Argon2id/Bcrypt.',
+            PHP_VERSION,
+        ));
+    }
+
+    #[Test]
     public function passwordAlgoMatchesPhpConstant(): void
     {
         self::assertSame(PASSWORD_ARGON2ID, PasswordAlgorithm::Argon2id->passwordAlgo());
-        self::assertSame(PASSWORD_ARGON2I, PasswordAlgorithm::Argon2i->passwordAlgo());
         self::assertSame(PASSWORD_BCRYPT, PasswordAlgorithm::Bcrypt->passwordAlgo());
+
+        if (PasswordAlgorithm::Argon2i->isAvailable()) {
+            self::assertSame(PASSWORD_ARGON2I, PasswordAlgorithm::Argon2i->passwordAlgo());
+        } else {
+            try {
+                PasswordAlgorithm::Argon2i->passwordAlgo();
+                self::fail('Expected PasswordException for unavailable Argon2i');
+            } catch (PasswordException) {
+                self::addToAssertionCount(1);
+            }
+        }
     }
 
     #[Test]
@@ -46,9 +90,20 @@ final class PasswordAlgorithmTest extends TestCase
     #[Test]
     public function passwordAlgoReturnsAvailableConstant(): void
     {
-        self::assertContains(PasswordAlgorithm::Argon2id->passwordAlgo(), password_algos());
-        self::assertContains(PasswordAlgorithm::Argon2i->passwordAlgo(), password_algos());
-        self::assertContains(PasswordAlgorithm::Bcrypt->passwordAlgo(), password_algos());
+        foreach (PasswordAlgorithm::cases() as $algorithm) {
+            if (!$algorithm->isAvailable()) {
+                try {
+                    $algorithm->passwordAlgo();
+                    self::fail('Expected PasswordException for unavailable algorithm ' . $algorithm->value);
+                } catch (PasswordException $exception) {
+                    self::assertStringContainsString($algorithm->value, $exception->getMessage());
+                }
+
+                continue;
+            }
+
+            self::assertContains($algorithm->passwordAlgo(), password_algos());
+        }
     }
 
     #[Test]

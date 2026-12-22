@@ -194,7 +194,7 @@ final class CompressionOptions
         $semicolon = \strpos($contentType, ';');
         $mediaType = \strtolower(\trim($semicolon === false ? $contentType : \substr($contentType, 0, $semicolon)));
 
-        if ($mediaType === '') {
+        if ($mediaType === '' || $mediaType === 'text/event-stream') {
             return false;
         }
 

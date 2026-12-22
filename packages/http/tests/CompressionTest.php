@@ -16,6 +16,7 @@ use Renesans\Http\HttpServerOptions;
 use Renesans\Http\Message\Response;
 use Renesans\Http\StreamingBody;
 use Renesans\Http\Tests\Support\Http2TestClient;
+
 use function Renesans\Coroutine\delay;
 
 require_once __DIR__ . '/HttpTestCase.php';
@@ -239,6 +240,7 @@ final class CompressionTest extends HttpTestCase
         $this->assertTrue($options->isCompressibleType('text/'));
         $this->assertFalse($options->isCompressibleType('image/png'));
         $this->assertFalse($options->isCompressibleType(''));
+        $this->assertFalse($options->isCompressibleType('text/event-stream; charset=utf-8'));
 
         $this->assertSame('br', AcceptEncoding::negotiate(['gzip;q=0.500, br;q=1.000'], $options)?->token());
         $this->assertNull(AcceptEncoding::negotiate(['gzip;q=2'], $options));

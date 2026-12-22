@@ -30,6 +30,10 @@ final readonly class SseEvent
         if ($retry !== null && $retry < 0) {
             throw new InvalidArgumentException('SSE retry must be a non-negative integer');
         }
+
+        if ($comment !== null) {
+            self::assertComment($comment);
+        }
     }
 
     public static function message(
@@ -89,7 +93,7 @@ final readonly class SseEvent
             $lines[] = 'retry: ' . $this->retry;
         }
 
-        if ($this->data !== '' || ($this->comment === null && $lines === [])) {
+        if ($this->data !== '' || $this->comment === null) {
             foreach (self::splitLines($this->data) as $line) {
                 $lines[] = 'data: ' . $line;
             }
@@ -112,6 +116,13 @@ final readonly class SseEvent
     {
         if (\preg_match('/[\x00-\x1F\x7F]/', $value) === 1) {
             throw new InvalidArgumentException($label . ' must not contain control characters');
+        }
+    }
+
+    private static function assertComment(string $value): void
+    {
+        if (\preg_match('/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/', $value) === 1) {
+            throw new InvalidArgumentException('SSE comment must not contain control characters other than newlines');
         }
     }
 }

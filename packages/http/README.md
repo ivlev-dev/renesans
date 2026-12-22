@@ -506,7 +506,8 @@ $response = SseResponse::create(static function (): Generator {
 завершает кадр пустой строкой. `SseResponse::fromRequest()` — вариант фабрики с запросом,
 `lastEventId($request)` читает и обрезает `Last-Event-ID`, `encode()` принимает `iterable` или
 ленивый `callable(): iterable` из `SseEvent`/строк. Работает в HTTP/1.1 (chunked) и HTTP/2;
-WebTransport/HTTP/3 не поддерживаются.
+`text/event-stream` не сжимается (`ResponseCompressor` пропускает его, чтобы не буферизовать
+поток). WebTransport/HTTP/3 не поддерживаются.
 
 ## Потоковые запросы и ответы
 

@@ -10,11 +10,14 @@ use Psr\Http\Message\ServerRequestInterface;
 use Renesans\Http\Message\ServerRequest;
 use Renesans\Http\Sse\SseEvent;
 use Renesans\Http\Sse\SseResponse;
+use Renesans\Http\Tests\Support\Http2TestClient;
 use InvalidArgumentException;
 
 use function Renesans\Coroutine\delay;
 
 require_once __DIR__ . '/HttpTestCase.php';
+require_once __DIR__ . '/Support/Http2Response.php';
+require_once __DIR__ . '/Support/Http2TestClient.php';
 
 final class SseTest extends HttpTestCase
 {
@@ -32,6 +35,11 @@ final class SseTest extends HttpTestCase
         );
 
         self::assertSame(": ping\n\n", SseEvent::comment('ping')->format());
+        self::assertSame(": line 1\n: line 2\n\n", SseEvent::comment("line 1\nline 2")->format());
+        self::assertSame(
+            "id: 5\nevent: ping\ndata: \n\n",
+            SseEvent::message('', event: 'ping', id: '5')->format(),
+        );
         self::assertSame(
             "event: update\nretry: 3000\ndata: {\"id\":1}\n\n",
             SseEvent::json(['id' => 1], 'update', retry: 3000)->format(),
@@ -43,6 +51,19 @@ final class SseTest extends HttpTestCase
     {
         $this->expectException(InvalidArgumentException::class);
         new SseEvent('data', id: "bad\nid");
+    }
+
+    #[Test]
+    public function rejectsNegativeRetryAndControlCharactersInComment(): void
+    {
+        try {
+            new SseEvent('data', retry: -1);
+            self::fail('Expected negative retry to be rejected');
+        } catch (InvalidArgumentException) {
+        }
+
+        $this->expectException(InvalidArgumentException::class);
+        new SseEvent('data', comment: "bad\0comment");
     }
 
     #[Test]
@@ -74,7 +95,7 @@ final class SseTest extends HttpTestCase
             $client = $this->connect($server->getAddress());
             $host = $server->getHost() . ':' . $server->getPort();
             $client->write(
-                "GET /events HTTP/1.1\r\nHost: $host\r\nAccept: text/event-stream\r\n\r\n",
+                "GET /events HTTP/1.1\r\nHost: $host\r\nAccept: text/event-stream\r\nAccept-Encoding: gzip\r\n\r\n",
             );
 
             $head = $client->readUntil("\r\n\r\n");
@@ -84,6 +105,7 @@ final class SseTest extends HttpTestCase
             self::assertStringContainsString('X-Accel-Buffering: no', $head);
             self::assertStringContainsString('X-Stream-Id: sse-1', $head);
             self::assertStringContainsString('Transfer-Encoding: chunked', $head);
+            self::assertStringNotContainsString('Content-Encoding', $head);
 
             $first = $client->readUntil("data: first payload\n\n");
             self::assertSame(['first'], $generated);
@@ -130,6 +152,32 @@ final class SseTest extends HttpTestCase
         self::assertSame('no-cache', $response->getHeaderLine('Cache-Control'));
         self::assertSame('no', $response->getHeaderLine('X-Accel-Buffering'));
         self::assertSame('value', $response->getHeaderLine('X-Custom'));
+    }
+
+    #[Test]
+    public function streamsEventsOverHttp2WithoutCompression(): void
+    {
+        $server = $this->startHttpServer();
+        $server->setHandler(static fn (): ResponseInterface => SseResponse::create([
+            SseEvent::message('one', event: 'tick', id: '1'),
+            SseEvent::message('two', event: 'tick', id: '2'),
+        ]));
+
+        $this->inCoroutine(function () use ($server): void {
+            $transport = $this->connect($server->getAddress());
+            $client = new Http2TestClient($transport, $server->getHost() . ':' . $server->getPort());
+            $client->open();
+
+            $streamId = $client->nextStreamId();
+            $client->sendRequest($streamId, 'GET', '/events', ['accept-encoding' => 'gzip']);
+            $response = $client->readResponse($streamId);
+
+            self::assertSame(200, $response->status);
+            self::assertSame('text/event-stream', $response->getHeader('content-type'));
+            self::assertFalse($response->hasHeader('content-encoding'));
+            self::assertStringContainsString("id: 1\nevent: tick\ndata: one\n\n", $response->body);
+            self::assertStringContainsString("id: 2\nevent: tick\ndata: two\n\n", $response->body);
+        });
     }
 
 }

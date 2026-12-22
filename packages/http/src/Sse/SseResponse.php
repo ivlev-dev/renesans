@@ -57,7 +57,7 @@ final class SseResponse
      */
     public static function encode(iterable|callable $events): Generator
     {
-        if (\is_callable($events)) {
+        if (\is_callable($events) && !\is_iterable($events)) {
             $events = $events();
         }
 

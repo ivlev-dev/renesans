@@ -16,10 +16,31 @@ use Throwable;
  * file_get_contents(), decoded as JSON and the payload is unserialized with
  * allowed_classes=false. Files not owned by the current user or accessible by
  * group/others (must be 0600) are rejected.
+ *
+ * Owner verification requires ext-posix (posix_geteuid). On platforms without
+ * it the cache is disabled fail-closed (write/load throw ConfigException,
+ * isFresh() is false, loadIfFresh() is null) unless the caller explicitly
+ * enables the weaker getmyuid() fallback via
+ * allowInsecureMissingPosixFallback(true).
  */
 final class ConfigCache
 {
     private const FORMAT_VERSION = 2;
+
+    private static bool $allowInsecureMissingPosixFallback = false;
+
+    /**
+     * Explicit, unsafe development opt-in for platforms without ext-posix.
+     *
+     * When enabled, owner verification falls back to getmyuid() together with
+     * POSIX mode bits from lstat(), which is weaker than posix_geteuid() (and
+     * on non-POSIX filesystems mode bits may be synthesized). Keep disabled in
+     * production; install ext-posix or disable the config cache instead.
+     */
+    public static function allowInsecureMissingPosixFallback(bool $allow = true): void
+    {
+        self::$allowInsecureMissingPosixFallback = $allow;
+    }
 
     public static function defaultPath(string $basePath): string
     {
@@ -503,7 +524,7 @@ final class ConfigCache
 
         $uid = self::currentUserId();
 
-        if ($uid !== null && (int) $stat['uid'] !== $uid) {
+        if ((int) $stat['uid'] !== $uid) {
             throw new ConfigException(sprintf(
                 'Configuration cache directory is not owned by the current user: %s',
                 $directory,
@@ -544,7 +565,7 @@ final class ConfigCache
 
         $uid = self::currentUserId();
 
-        if ($uid !== null && (int) ($stat['uid'] ?? -1) !== $uid) {
+        if ((int) ($stat['uid'] ?? -1) !== $uid) {
             throw new ConfigException(sprintf(
                 'Configuration cache is not owned by the current user: %s',
                 $cachePath,
@@ -552,15 +573,39 @@ final class ConfigCache
         }
     }
 
-    private static function currentUserId(): ?int
+    private static function currentUserId(): int
     {
-        if (\function_exists('posix_geteuid')) {
+        return self::resolveUserId(
+            \function_exists('posix_geteuid'),
+            self::$allowInsecureMissingPosixFallback,
+        );
+    }
+
+    private static function resolveUserId(bool $posixAvailable, bool $allowInsecureFallback): int
+    {
+        if ($posixAvailable) {
             return \posix_geteuid();
         }
 
-        // Best-effort filesystem access: path/permission race is expected; result checked by caller.
+        if (!$allowInsecureFallback) {
+            throw new ConfigException(
+                'Configuration cache requires ext-posix (posix_geteuid) for owner verification on this platform; '
+                . 'install ext-posix, disable the config cache, or explicitly opt in to the weaker '
+                . 'getmyuid() fallback with ConfigCache::allowInsecureMissingPosixFallback(true) '
+                . '(unsafe, not recommended in production).',
+            );
+        }
+
+        // Best-effort filesystem access: fallback owner check; result validated below.
         $uid = @\getmyuid();
 
-        return \is_int($uid) ? $uid : null;
+        if (!\is_int($uid)) {
+            throw new ConfigException(
+                'Configuration cache cannot determine the current user id: ext-posix is unavailable '
+                . 'and getmyuid() failed; disable the config cache or install ext-posix.',
+            );
+        }
+
+        return $uid;
     }
 }

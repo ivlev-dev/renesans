@@ -17,6 +17,6 @@
         }
     },
     "suggest": {
-        "ext-posix": "Используется для проверки владельца кэша/каталога ConfigCache (posix_geteuid); без расширения применяется getmyuid()"
+        "ext-posix": "Обязателен для проверки владельца кэша/каталога ConfigCache (posix_geteuid); без расширения кэш отключён (fail-closed), пока явно не включён небезопасный fallback ConfigCache::allowInsecureMissingPosixFallback(true)"
     }
 }

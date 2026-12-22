@@ -290,6 +290,38 @@ final class ConfigCacheTest extends TestCase
     }
 
     #[Test]
+    public function ownerVerificationFailsClosedWithoutPosixUnlessExplicitlyOptedIn(): void
+    {
+        $method = new \ReflectionMethod(ConfigCache::class, 'resolveUserId');
+
+        try {
+            $method->invoke(null, false, false);
+            self::fail('Expected missing ext-posix rejection');
+        } catch (ConfigException $error) {
+            self::assertStringContainsString('ext-posix', $error->getMessage());
+            self::assertStringContainsString('allowInsecureMissingPosixFallback', $error->getMessage());
+        }
+
+        $fallback = $method->invoke(null, false, true);
+        self::assertSame(getmyuid(), $fallback);
+
+        if (function_exists('posix_geteuid')) {
+            self::assertSame(posix_geteuid(), $method->invoke(null, true, false));
+        }
+
+        ConfigCache::allowInsecureMissingPosixFallback(true);
+        $property = new \ReflectionProperty(ConfigCache::class, 'allowInsecureMissingPosixFallback');
+
+        try {
+            self::assertTrue($property->getValue());
+        } finally {
+            ConfigCache::allowInsecureMissingPosixFallback(false);
+        }
+
+        self::assertFalse($property->getValue());
+    }
+
+    #[Test]
     public function itNeverExecutesPhpPayloadInCacheFile(): void
     {
         $directory = $this->createDirectory();

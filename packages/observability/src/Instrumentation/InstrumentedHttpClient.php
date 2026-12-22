@@ -184,6 +184,7 @@ final class InstrumentedHttpClient implements ClientInterface
                 $outcome,
             );
         } catch (Throwable) {
+            // Observability instrumentation must never break the wrapped operation.
         }
     }
 
@@ -276,6 +277,7 @@ final class InstrumentedHttpClient implements ClientInterface
                 $errorCounter->inc();
             }
         } catch (Throwable) {
+            // Observability instrumentation must never break the wrapped operation.
         }
     }
 

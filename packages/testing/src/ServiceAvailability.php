@@ -128,6 +128,7 @@ final class ServiceAvailability
             : $host;
         $errno = 0;
         $errstr = '';
+        // Stream I/O may fail or the peer may close concurrently; warnings suppressed, result handled explicitly.
         $stream = @stream_socket_client(
             'tcp://' . $addressHost . ':' . $port,
             $errno,
@@ -139,7 +140,7 @@ final class ServiceAvailability
             return self::$probeCache[$key] = false;
         }
 
-        @fclose($stream);
+        fclose($stream);
 
         return self::$probeCache[$key] = true;
     }

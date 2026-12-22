@@ -970,6 +970,7 @@ final class CertificateValidator
                     return;
                 }
             } catch (QuicException) {
+                // Malformed or unverifiable OCSP signature falls through to authorization checks.
             }
         }
 
@@ -1118,6 +1119,7 @@ final class CertificateValidator
                 try {
                     $certificates[] = CertificateData::fromPem($pem);
                 } catch (QuicException) {
+                    // Malformed certificate in bundle is skipped while parsing the rest.
                 }
             }
 
@@ -1132,6 +1134,7 @@ final class CertificateValidator
             try {
                 return [CertificateData::fromDer($data)];
             } catch (QuicException) {
+                // Input is not a single DER certificate; try PKCS#7/CMS parsing.
             }
 
             $pkcs7Pem = "-----BEGIN PKCS7-----\n"
@@ -1143,6 +1146,7 @@ final class CertificateValidator
 
         $pems = [];
 
+        // Invalid key/certificate material is expected input; failure is reported via false.
         if (@\openssl_pkcs7_read($pkcs7Pem, $pems)) {
             foreach ($pems as $pem) {
                 if (!\is_string($pem)) {
@@ -1152,6 +1156,7 @@ final class CertificateValidator
                 try {
                     $certificates[] = CertificateData::fromPem($pem);
                 } catch (QuicException) {
+                    // Malformed certificate in bundle is skipped while parsing the rest.
                 }
             }
         }
@@ -1262,6 +1267,7 @@ final class CertificateValidator
         try {
             $this->revocationCache->put($key, $value, $ttl);
         } catch (\Throwable) {
+            // Revocation cache write is best-effort; validation must not depend on it.
         }
     }
 
@@ -1362,6 +1368,7 @@ final class CertificateValidator
             return false;
         }
 
+        // Invalid key/certificate material is expected input; failure is reported via false.
         $result = @\openssl_verify($data, $signature, $publicKey, $algorithm);
 
         if ($result === -1) {
@@ -1450,6 +1457,7 @@ final class CertificateValidator
                     continue;
                 }
 
+                // Invalid key/certificate material is expected input; failure is reported via false.
                 if (@\openssl_x509_verify($certificate->cert, $publicKey) === 1) {
                     return $candidate;
                 }
@@ -1497,10 +1505,10 @@ final class CertificateValidator
         $isIp = \filter_var($hostname, \FILTER_VALIDATE_IP) !== false;
 
         if ($isIp) {
-            $packedHost = @\inet_pton($hostname);
+            $packedHost = \inet_pton($hostname);
 
             foreach ($ips as $ip) {
-                $packedIp = @\inet_pton($ip);
+                $packedIp = \inet_pton($ip);
 
                 if ($packedHost !== false && $packedIp !== false && $packedHost === $packedIp) {
                     return true;

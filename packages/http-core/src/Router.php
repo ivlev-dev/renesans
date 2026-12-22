@@ -1338,6 +1338,7 @@ final class Router implements RequestHandlerInterface
 
         $regex = '~' . $regex . '$~D';
 
+        // Invalid caller-supplied pattern is expected; failure is reported via false.
         if (@\preg_match($regex, '') === false) {
             throw new InvalidArgumentException('Invalid route pattern: ' . $path);
         }

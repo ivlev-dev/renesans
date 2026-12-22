@@ -39,6 +39,7 @@ final class RequestLifecycleEvents
         try {
             $this->eventDispatcher->dispatch($event);
         } catch (Throwable) {
+            // Event listener failure must not break HTTP request processing.
         }
     }
 }

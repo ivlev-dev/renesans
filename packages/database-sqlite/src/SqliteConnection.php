@@ -72,13 +72,16 @@ final class SqliteConnection implements ConnectionInterface
             2 => ['pipe', 'w'],
         ];
         $pipes = [];
+        // Process/signal may already have exited or be unavailable; failure is handled by caller.
         $process = @\proc_open($command, $descriptors, $pipes);
 
         if (!\is_resource($process)) {
             throw new ConnectionException('Failed to start SQLite worker process');
         }
 
+        // Process/signal may already have exited or be unavailable; failure is handled by caller.
         if (!isset($pipes[0], $pipes[1], $pipes[2])) {
+            // Process/signal may already have exited or be unavailable; failure is handled by caller.
             @\proc_terminate($process);
             @\proc_close($process);
             throw new ConnectionException('Failed to open SQLite worker pipes');
@@ -229,17 +232,20 @@ final class SqliteConnection implements ConnectionInterface
             $frame = Protocol::encode([
                 'id' => ++$this->nextRequestId,
                 'op' => 'close',
+            // Stream I/O may fail or the peer may close concurrently; warnings suppressed, result handled explicitly.
             ]);
             @\fwrite($this->stdin, $frame);
-            @\fclose($this->stdin);
+            \fclose($this->stdin);
             $this->stdin = null;
         }
 
         $this->waitForExit();
 
         if (\is_resource($this->process)) {
+            // Process/signal may already have exited or be unavailable; failure is handled by caller.
             $status = @\proc_get_status($this->process);
 
+            // Process/signal may already have exited or be unavailable; failure is handled by caller.
             if ($status['running']) {
                 @\proc_terminate($this->process, 15);
             }
@@ -350,6 +356,7 @@ final class SqliteConnection implements ConnectionInterface
         $offset = 0;
 
         while ($offset < $length) {
+            // Stream I/O may fail or the peer may close concurrently; warnings suppressed, result handled explicitly.
             $written = @\fwrite($stdin, \substr($data, $offset));
 
             if ($written === false) {
@@ -386,6 +393,7 @@ final class SqliteConnection implements ConnectionInterface
                 return $parsed['message'];
             }
 
+            // Stream I/O may fail or the peer may close concurrently; warnings suppressed, result handled explicitly.
             $chunk = @\fread($this->stdout, 65_536);
 
             if ($chunk === false) {
@@ -417,7 +425,7 @@ final class SqliteConnection implements ConnectionInterface
         $coroutine = Coroutine::requireCurrent();
         $loop = $coroutine->getLoop();
         $remaining = \max(0.001, ($deadline - \hrtime(true)) / 1_000_000_000.0);
-        $state = new class {
+        $state = new class () {
             public bool $active = true;
             public ?StreamWatcher $watcher = null;
             public ?Timer $timer = null;
@@ -490,6 +498,7 @@ final class SqliteConnection implements ConnectionInterface
         $stdout = $this->stdout;
         if (Coroutine::getCurrent() !== null && \is_resource($stdout)) {
             while (true) {
+                // Process/signal may already have exited or be unavailable; failure is handled by caller.
                 $status = @\proc_get_status($process);
 
                 if ($status['running'] === false) {
@@ -507,6 +516,7 @@ final class SqliteConnection implements ConnectionInterface
                 }
 
                 while (\is_resource($stdout)) {
+                    // Stream I/O may fail or the peer may close concurrently; warnings suppressed, result handled explicitly.
                     $chunk = @\fread($stdout, 65_536);
 
                     if ($chunk === false || $chunk === '') {
@@ -517,6 +527,7 @@ final class SqliteConnection implements ConnectionInterface
         }
 
         while (\hrtime(true) < $deadline) {
+            // Process/signal may already have exited or be unavailable; failure is handled by caller.
             $status = @\proc_get_status($process);
 
             if ($status['running'] === false) {
@@ -533,13 +544,15 @@ final class SqliteConnection implements ConnectionInterface
         $this->transactionDepth = 0;
 
         if (\is_resource($this->stdin)) {
-            @\fclose($this->stdin);
+            \fclose($this->stdin);
             $this->stdin = null;
         }
 
         if (\is_resource($this->process)) {
+            // Process/signal may already have exited or be unavailable; failure is handled by caller.
             $status = @\proc_get_status($this->process);
 
+            // Process/signal may already have exited or be unavailable; failure is handled by caller.
             if ($status['running']) {
                 @\proc_terminate($this->process, 15);
             }
@@ -551,17 +564,18 @@ final class SqliteConnection implements ConnectionInterface
     private function cleanupResources(): void
     {
         if (\is_resource($this->stdin)) {
-            @\fclose($this->stdin);
+            \fclose($this->stdin);
         }
 
         if (\is_resource($this->stdout)) {
-            @\fclose($this->stdout);
+            \fclose($this->stdout);
         }
 
         if (\is_resource($this->stderr)) {
-            @\fclose($this->stderr);
+            \fclose($this->stderr);
         }
 
+        // Process/signal may already have exited or be unavailable; failure is handled by caller.
         if (\is_resource($this->process)) {
             @\proc_close($this->process);
         }
@@ -579,6 +593,7 @@ final class SqliteConnection implements ConnectionInterface
             return '';
         }
 
+        // Stream I/O may fail or the peer may close concurrently; warnings suppressed, result handled explicitly.
         $contents = @\stream_get_contents($this->stderr, self::STDERR_LIMIT);
 
         if (!\is_string($contents) || \trim($contents) === '') {

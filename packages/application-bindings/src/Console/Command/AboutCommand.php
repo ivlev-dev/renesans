@@ -179,6 +179,7 @@ final class AboutCommand extends AbstractCommand
                 return $version;
             }
         } catch (Throwable) {
+            // Composer metadata may be unavailable; fall back to the next version source.
         }
 
         try {
@@ -188,6 +189,7 @@ final class AboutCommand extends AbstractCommand
                 return $root['pretty_version'];
             }
         } catch (Throwable) {
+            // Composer metadata may be unavailable; fall back to the next version source.
         }
 
         try {
@@ -197,6 +199,7 @@ final class AboutCommand extends AbstractCommand
                 return $version;
             }
         } catch (Throwable) {
+            // Composer metadata may be unavailable; fall back to the next version source.
         }
 
         return 'unknown';
@@ -234,6 +237,7 @@ final class AboutCommand extends AbstractCommand
                     $version = $pretty;
                 }
             } catch (Throwable) {
+                // Composer metadata may be unavailable; fall back to the next version source.
             }
 
             $packages[$package] = $version;

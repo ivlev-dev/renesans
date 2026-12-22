@@ -837,6 +837,7 @@ final class Http2WebTransportAdapter implements StreamTransport, DatagramTranspo
         try {
             $this->connection->resetStream($streamId, $errorCode);
         } catch (Throwable) {
+            // Stream may already be closed; reset failure is ignored.
         }
     }
 

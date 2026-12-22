@@ -57,6 +57,7 @@ final class ValueSerializer
      */
     public function decode(string $raw): array
     {
+        // Cached payload may be corrupt or stale; failure is reported via false.
         $value = @unserialize($raw, ['allowed_classes' => array_values($this->allowedClasses)]);
 
         if ($value === false && $raw !== serialize(false)) {

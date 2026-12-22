@@ -101,6 +101,7 @@ final class AccessLogMiddleware implements MiddlewareInterface
         try {
             $this->logger->log($this->options->level, $message, $fields);
         } catch (Throwable) {
+            // Logging failure must not break HTTP request processing.
         }
     }
 

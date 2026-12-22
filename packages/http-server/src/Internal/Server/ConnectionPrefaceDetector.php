@@ -54,6 +54,7 @@ final class ConnectionPrefaceDetector
             $frame = GoAway::encode(0, ErrorCode::PROTOCOL_ERROR, 'Invalid HTTP/2 connection preface');
             $connection->write(FrameCodec::encode($frame));
         } catch (Throwable) {
+            // Best-effort protocol error notification; the connection is closed anyway.
         }
     }
 }

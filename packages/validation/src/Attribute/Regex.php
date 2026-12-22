@@ -16,6 +16,7 @@ final readonly class Regex implements ConstraintInterface
         public string $pattern,
         public ?string $message = null,
     ) {
+        // Invalid caller-supplied pattern is expected; failure is reported via false.
         if (@preg_match($pattern, '') === false) {
             throw new InvalidArgumentException('Invalid regular expression pattern: ' . $pattern);
         }

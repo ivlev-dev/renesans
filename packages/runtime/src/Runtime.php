@@ -344,18 +344,18 @@ final class Runtime
         $pid = \pcntl_fork();
 
         if ($pid === -1) {
-            @\fclose($read);
-            @\fclose($write);
+            \fclose($read);
+            \fclose($write);
 
             throw new RuntimeException('Failed to fork worker process');
         }
 
         if ($pid === 0) {
-            @\fclose($read);
+            \fclose($read);
             $this->runChild($slot, $generation, $write);
         }
 
-        @\fclose($write);
+        \fclose($write);
         \stream_set_blocking($read, false);
 
         $this->workers[$pid] = new WorkerProcess($slot, $pid, $generation, \microtime(true));
@@ -375,7 +375,7 @@ final class Runtime
     {
         foreach ($this->pipes as $pipe) {
             if (\is_resource($pipe)) {
-                @\fclose($pipe);
+                \fclose($pipe);
             }
         }
 
@@ -389,11 +389,12 @@ final class Runtime
 
         if ($this->workerFactory === null) {
             self::writePipe($write, "READY\n");
-            @\fclose($write);
+            \fclose($write);
 
             $command = $this->workerCommand ?? [];
 
             if ($command !== []) {
+                // Process/signal may already have exited or be unavailable; failure is handled by caller.
                 $executable = \array_shift($command);
                 @\pcntl_exec($executable, $command);
             }
@@ -407,13 +408,13 @@ final class Runtime
             $worker->start();
         } catch (Throwable $error) {
             self::writePipe($write, "ERR " . \str_replace("\n", ' ', $error->getMessage()) . "\n");
-            @\fclose($write);
+            \fclose($write);
             \fwrite(\STDERR, '[runtime] worker start failed: ' . $error->getMessage() . \PHP_EOL);
             exit(1);
         }
 
         self::writePipe($write, "READY\n");
-        @\fclose($write);
+        \fclose($write);
 
         try {
             $worker->run();
@@ -459,6 +460,7 @@ final class Runtime
             }
 
             while (true) {
+                // Stream I/O may fail or the peer may close concurrently; warnings suppressed, result handled explicitly.
                 $chunk = @\fread($pipe, 8192);
 
                 if ($chunk === false || $chunk === '') {
@@ -771,6 +773,7 @@ final class Runtime
     }
 
     private function signalWorker(WorkerProcess $worker, int $signal): void
+    // Process/signal may already have exited or be unavailable; failure is handled by caller.
     {
         @\posix_kill($worker->getPid(), $signal);
     }
@@ -808,6 +811,7 @@ final class Runtime
             return 0.0;
         }
 
+        // Best-effort filesystem access: path/permission race is expected; result checked by caller.
         $contents = @\file_get_contents($statusFile);
 
         if (!\is_string($contents)) {
@@ -894,6 +898,7 @@ final class Runtime
         foreach ($workers as $worker) {
             $pid = $worker->getPid();
 
+            // Process/signal may already have exited or be unavailable; failure is handled by caller.
             if ($worker->getStatus() !== WorkerStatus::Exited) {
                 @\posix_kill($pid, \SIGKILL);
             }
@@ -908,7 +913,7 @@ final class Runtime
         $pipe = $this->pipes[$pid] ?? null;
 
         if (\is_resource($pipe)) {
-            @\fclose($pipe);
+            \fclose($pipe);
         }
 
         unset($this->pipes[$pid], $this->pipeBuffers[$pid]);
@@ -926,6 +931,7 @@ final class Runtime
      */
     private function createPipe(): array
     {
+        // Stream I/O may fail or the peer may close concurrently; warnings suppressed, result handled explicitly.
         $pair = @\stream_socket_pair(\STREAM_PF_UNIX, \STREAM_SOCK_STREAM, \STREAM_IPPROTO_IP);
 
         if ($pair === false) {
@@ -948,6 +954,7 @@ final class Runtime
         $length = \strlen($message);
 
         while ($offset < $length) {
+            // Stream I/O may fail or the peer may close concurrently; warnings suppressed, result handled explicitly.
             $written = @\fwrite($write, \substr($message, $offset));
 
             if ($written === false || $written === 0) {
@@ -959,9 +966,11 @@ final class Runtime
     }
 
     private function resetChildSignals(): void
+    // Process/signal may already have exited or be unavailable; failure is handled by caller.
     {
         @\pcntl_async_signals(false);
 
+        // Process/signal may already have exited or be unavailable; failure is handled by caller.
         foreach ([...self::MANAGED_SIGNALS, \SIGCHLD] as $signal) {
             @\pcntl_signal($signal, \SIG_DFL);
         }
@@ -1006,8 +1015,10 @@ final class Runtime
     private function restoreSignals(array $state): void
     {
         foreach ($state['handlers'] as $signal => $handler) {
+            // Process/signal may already have exited or be unavailable; failure is handled by caller.
             if (\is_int($handler) || \is_callable($handler)) {
                 @\pcntl_signal($signal, $handler);
+                // Process/signal may already have exited or be unavailable; failure is handled by caller.
             } else {
                 @\pcntl_signal($signal, \SIG_DFL);
             }

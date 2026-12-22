@@ -221,9 +221,11 @@ final class ResponseDecoder
 
     private static function decodeGzip(string $body): ?string
     {
+        // Corrupt compressed payload is expected input; failure is reported via false.
         $result = @gzdecode($body);
 
         if ($result === false && strlen($body) > 10) {
+            // Corrupt compressed payload is expected input; failure is reported via false.
             $result = @gzinflate(substr($body, 10));
         }
 
@@ -232,9 +234,11 @@ final class ResponseDecoder
 
     private static function decodeDeflate(string $body): ?string
     {
+        // Corrupt compressed payload is expected input; failure is reported via false.
         $result = @gzuncompress($body);
 
         if ($result === false) {
+            // Corrupt compressed payload is expected input; failure is reported via false.
             $result = @gzinflate($body);
         }
 
@@ -247,6 +251,7 @@ final class ResponseDecoder
             return null;
         }
 
+        // Corrupt compressed payload is expected input; failure is reported via false.
         $result = @brotli_uncompress($body);
 
         return is_string($result) ? $result : null;
@@ -258,6 +263,7 @@ final class ResponseDecoder
             return null;
         }
 
+        // Corrupt compressed payload is expected input; failure is reported via false.
         $result = @zstd_uncompress($body);
 
         return is_string($result) ? $result : null;

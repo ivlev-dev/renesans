@@ -133,6 +133,7 @@ final class TcpServerWorker implements WorkerInterface
                     try {
                         $watcher->cancel();
                     } catch (Throwable) {
+                        // Best-effort shutdown: cancelling the signal watcher must not break loop stop.
                     }
 
                     $this->loop->stop();
@@ -160,6 +161,7 @@ final class TcpServerWorker implements WorkerInterface
             try {
                 $watcher->cancel();
             } catch (Throwable) {
+                // Best-effort shutdown: cancelling the signal watcher must not break loop stop.
             }
         }
     }

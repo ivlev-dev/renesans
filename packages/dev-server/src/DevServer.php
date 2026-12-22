@@ -75,7 +75,7 @@ final class DevServer
                     $opts->inheritEnv,
                 );
             }
-            : ($processFactory instanceof Closure ? $processFactory : Closure::fromCallable($processFactory));
+        : ($processFactory instanceof Closure ? $processFactory : Closure::fromCallable($processFactory));
 
         $this->watcher = $watcher;
     }
@@ -188,6 +188,7 @@ final class DevServer
                     $this->process->stop($this->options->stopTimeoutSeconds, $this->options->signal);
                     $this->process->close();
                 } catch (Throwable) {
+                    // Best-effort child process shutdown in finally; cleanup continues below.
                 }
 
                 $this->process = null;

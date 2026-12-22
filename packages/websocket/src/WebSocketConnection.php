@@ -222,6 +222,7 @@ final class WebSocketConnection
                     try {
                         $this->sendFrame(Opcode::Pong, $frame->payload);
                     } catch (ConnectionClosedException) {
+                        // Peer closed while sending automatic pong; ignore.
                     }
                 }
 
@@ -478,6 +479,7 @@ final class WebSocketConnection
             try {
                 $this->transport->write($frame);
             } catch (WebSocketException) {
+                // Best-effort close frame; the transport may already be closed.
             }
         } finally {
             $this->unlockQuietly();
@@ -519,6 +521,7 @@ final class WebSocketConnection
         try {
             $this->writeMutex->unlock();
         } catch (\LogicException) {
+            // Best-effort unlock; the mutex may already be released.
         }
     }
 

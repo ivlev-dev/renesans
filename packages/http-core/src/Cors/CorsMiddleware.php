@@ -81,6 +81,7 @@ final class CorsMiddleware implements MiddlewareInterface
             $quoted = \preg_quote($origin, '~');
             $pattern = '~^' . \str_replace('\*', '[^/]+', $quoted) . '$~iD';
 
+            // Invalid caller-supplied pattern is expected; failure is reported via false.
             if (@\preg_match($pattern, '') === false) {
                 throw new InvalidArgumentException('Invalid CORS origin pattern: ' . $origin);
             }

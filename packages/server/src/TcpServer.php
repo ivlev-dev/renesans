@@ -14,6 +14,7 @@ use Renesans\EventLoop\Timer;
 use Renesans\Server\Exception\ServerAlreadyRunningException;
 use Renesans\Server\Internal\TlsHandshake;
 use Renesans\Server\Exception\ServerException;
+
 use function Renesans\Coroutine\await;
 use function Renesans\Coroutine\timeout;
 
@@ -102,6 +103,7 @@ final class TcpServer
         $context = \stream_context_create($contextOptions);
         $errno = 0;
         $errstr = '';
+        // Stream I/O may fail or the peer may close concurrently; warnings suppressed, result handled explicitly.
         $server = @\stream_socket_server(
             $this->address,
             $errno,
@@ -122,7 +124,7 @@ final class TcpServer
         $bound = \stream_socket_get_name($server, false);
 
         if ($bound === false || $bound === '') {
-            @\fclose($server);
+            \fclose($server);
 
             throw new ServerException('Failed to determine bound server address');
         }
@@ -183,7 +185,7 @@ final class TcpServer
             $this->server = null;
 
             if (\is_resource($server)) {
-                @\fclose($server);
+                \fclose($server);
             }
         }
 
@@ -264,6 +266,7 @@ final class TcpServer
         }
 
         $this->validateTlsFiles($next);
+        // Stream I/O may fail or the peer may close concurrently; warnings suppressed, result handled explicitly.
         $result = @\stream_context_set_option($this->server, ['ssl' => self::buildSslOptions($next)]);
 
         if (!$result) {
@@ -291,7 +294,7 @@ final class TcpServer
             $this->acceptWatcher = null;
 
             if (\is_resource($this->server)) {
-                @\fclose($this->server);
+                \fclose($this->server);
             }
 
             $this->server = null;
@@ -317,6 +320,7 @@ final class TcpServer
 
         while (true) {
             $peerName = '';
+            // Stream I/O may fail or the peer may close concurrently; warnings suppressed, result handled explicitly.
             $stream = @\stream_socket_accept($server, 0, $peerName);
 
             if ($stream === false) {
@@ -324,7 +328,7 @@ final class TcpServer
             }
 
             if (\count($this->connections) + \count($this->pendingHandshakes) >= $this->options->maxConnections) {
-                @\fclose($stream);
+                \fclose($stream);
 
                 continue;
             }
@@ -366,6 +370,7 @@ final class TcpServer
         $method = $this->tlsCryptoMethod();
         $this->pendingHandshakes[$id] = new TlsHandshake($stream, $peerName, $localName);
 
+        // Stream I/O may fail or the peer may close concurrently; warnings suppressed, result handled explicitly.
         $result = @\stream_socket_enable_crypto($stream, true, $method);
 
         if ($result === true) {
@@ -411,6 +416,7 @@ final class TcpServer
             return;
         }
 
+        // Stream I/O may fail or the peer may close concurrently; warnings suppressed, result handled explicitly.
         $result = @\stream_socket_enable_crypto($stream, true, $this->tlsCryptoMethod());
 
         if ($result === true) {
@@ -470,7 +476,7 @@ final class TcpServer
         $stream = $handshake->stream;
 
         if (\is_resource($stream)) {
-            @\fclose($stream);
+            \fclose($stream);
         }
     }
 
@@ -503,6 +509,7 @@ final class TcpServer
      */
     private static function readTlsCryptoMetadata(mixed $stream): array
     {
+        // Stream I/O may fail or the peer may close concurrently; warnings suppressed, result handled explicitly.
         $meta = @\stream_get_meta_data($stream);
         $crypto = $meta['crypto'] ?? null;
 

@@ -595,6 +595,7 @@ final class RequestBuilder
                     $stream->rewind();
                 }
             } catch (Throwable) {
+                // Best-effort stream rewind/seek for readable test body.
             }
         }
 
@@ -607,6 +608,7 @@ final class RequestBuilder
             try {
                 $stream->rewind();
             } catch (Throwable) {
+                // Best-effort stream rewind/seek for readable test body.
             }
         }
 

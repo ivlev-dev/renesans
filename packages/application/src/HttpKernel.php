@@ -116,6 +116,7 @@ final class HttpKernel
                             try {
                                 $signalWatcher->cancel();
                             } catch (\Throwable) {
+                                // Best-effort shutdown: cancelled signal watcher must not mask shutdown.
                             }
 
                             $loop->stop();
@@ -134,6 +135,7 @@ final class HttpKernel
                     try {
                         $server->reloadTlsCertificates();
                     } catch (\Throwable) {
+                        // TLS reload failure is retried on the next signal; the event loop must stay alive.
                     }
                 },
             );
@@ -150,6 +152,7 @@ final class HttpKernel
                 try {
                     $signalWatcher->cancel();
                 } catch (\Throwable) {
+                    // Best-effort cleanup: cancelling signal watchers during shutdown must not throw.
                 }
             }
 

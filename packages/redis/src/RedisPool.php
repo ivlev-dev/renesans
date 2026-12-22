@@ -306,6 +306,7 @@ final class RedisPool
                 $connection->close();
             }
         } catch (\Throwable) {
+            // Best-effort connection close during pool cleanup.
         }
     }
 

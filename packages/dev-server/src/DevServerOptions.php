@@ -74,6 +74,7 @@ final readonly class DevServerOptions
                 $valid = $regexValidation[$pattern] ?? null;
 
                 if ($valid === null) {
+                    // Invalid caller-supplied pattern is expected; failure is reported via false.
                     $valid = @preg_match($pattern, '') !== false;
 
                     if (count($regexValidation) >= 256) {

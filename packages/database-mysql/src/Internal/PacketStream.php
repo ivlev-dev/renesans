@@ -60,6 +60,7 @@ final class PacketStream
         $context = stream_context_create($contextOptions);
         $errno = 0;
         $errstr = '';
+        // Stream I/O may fail or the peer may close concurrently; warnings suppressed, result handled explicitly.
         $stream = @stream_socket_client(
             $address,
             $errno,
@@ -79,11 +80,12 @@ final class PacketStream
             $deadline = hrtime(true) + (int) ($connectTimeout * 1_000_000_000);
             $instance->await(false, $deadline, 'MySQL connection timed out');
 
+            // Stream I/O may fail or the peer may close concurrently; warnings suppressed, result handled explicitly.
             if (@stream_socket_get_name($stream, true) === false) {
                 throw new ConnectionException('Failed to connect to ' . $address);
             }
         } catch (\Throwable $error) {
-            @fclose($stream);
+            fclose($stream);
 
             throw $error;
         }
@@ -96,6 +98,7 @@ final class PacketStream
         $stream = $this->requireStream();
 
         while (true) {
+            // Stream I/O may fail or the peer may close concurrently; warnings suppressed, result handled explicitly.
             $result = @\stream_socket_enable_crypto($stream, true, $config->cryptoMethod());
 
             if ($result === true) {
@@ -194,6 +197,7 @@ final class PacketStream
             $chunk = $offset === 0 && $total <= self::WRITE_CHUNK_SIZE
                 ? $data
                 : substr($data, $offset, self::WRITE_CHUNK_SIZE);
+            // Stream I/O may fail or the peer may close concurrently; warnings suppressed, result handled explicitly.
             $written = @fwrite($stream, $chunk);
 
             if ($written === false) {
@@ -276,7 +280,7 @@ final class PacketStream
         $this->stream = null;
 
         if (is_resource($stream)) {
-            @fclose($stream);
+            fclose($stream);
         }
     }
 
@@ -295,6 +299,7 @@ final class PacketStream
                 return false;
             }
 
+            // Stream I/O may fail or the peer may close concurrently; warnings suppressed, result handled explicitly.
             $chunk = @fread($stream, self::READ_CHUNK_SIZE);
 
             if ($chunk === false) {

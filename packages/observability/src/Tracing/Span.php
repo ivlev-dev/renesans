@@ -247,6 +247,7 @@ final class Span
         try {
             $onEnd($this);
         } catch (Throwable) {
+            // Span end callback failure must not break instrumentation.
         }
     }
 }

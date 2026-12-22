@@ -84,13 +84,13 @@ final class Url
         }
 
         if (filter_var($normalized, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) !== false) {
-            $packed = @inet_pton($normalized);
+            $packed = inet_pton($normalized);
 
             return $packed !== false && $packed[0] === "\x7f";
         }
 
         if (filter_var($normalized, FILTER_VALIDATE_IP, FILTER_FLAG_IPV6) !== false) {
-            $packed = @inet_pton($normalized);
+            $packed = inet_pton($normalized);
 
             if ($packed === false) {
                 return false;

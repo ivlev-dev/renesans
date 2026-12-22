@@ -273,6 +273,7 @@ final class SafeWebhookUrlPolicy implements WebhookUrlPolicyInterface, WebhookAd
     private static function systemResolve(string $hostname): array
     {
         $addresses = [];
+        // Unresolvable host is expected input; failure is reported via false/empty result.
         $records = @dns_get_record($hostname, DNS_A | DNS_AAAA);
 
         if (is_array($records)) {
@@ -292,6 +293,7 @@ final class SafeWebhookUrlPolicy implements WebhookUrlPolicyInterface, WebhookAd
         }
 
         if ($addresses === []) {
+            // Unresolvable host is expected input; failure is reported via false/empty result.
             $ipv4 = @gethostbynamel($hostname);
 
             if (is_array($ipv4)) {
@@ -306,7 +308,7 @@ final class SafeWebhookUrlPolicy implements WebhookUrlPolicyInterface, WebhookAd
 
     private static function assertPublicIp(string $ip): void
     {
-        $packed = @inet_pton($ip);
+        $packed = inet_pton($ip);
 
         if ($packed === false) {
             throw new WebhookUrlBlockedException('Webhook URL resolved to an invalid IP address');
@@ -340,7 +342,7 @@ final class SafeWebhookUrlPolicy implements WebhookUrlPolicyInterface, WebhookAd
 
         $network = substr($cidr, 0, $separator);
         $bits = (int) substr($cidr, $separator + 1);
-        $packedNetwork = @inet_pton($network);
+        $packedNetwork = inet_pton($network);
 
         if ($packedNetwork === false || strlen($packedNetwork) !== strlen($packed)) {
             return false;

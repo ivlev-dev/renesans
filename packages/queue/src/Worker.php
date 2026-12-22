@@ -405,6 +405,7 @@ class Worker
         try {
             ($this->onJobProcessed)($result);
         } catch (\Throwable) {
+            // Worker callback failure must not break the job processing loop.
         }
     }
 
@@ -417,6 +418,7 @@ class Worker
         try {
             ($this->onJobFailed)($result);
         } catch (\Throwable) {
+            // Worker callback failure must not break the job processing loop.
         }
     }
 }

@@ -60,6 +60,7 @@ final class LocalFilesystem implements FilesystemInterface
                 throw new InvalidConfigurationException('Root directory does not exist: ' . $root);
             }
 
+            // Best-effort filesystem access: path/permission race is expected; result checked by caller.
             if (!@mkdir($root, $directoryPermissions, true) && !is_dir($root)) {
                 throw new InvalidConfigurationException('Unable to create root directory: ' . $root);
             }
@@ -83,6 +84,7 @@ final class LocalFilesystem implements FilesystemInterface
             throw new UnableToReadFileException('Cannot read directory as file: ' . $path);
         }
 
+        // Best-effort filesystem access: path/permission race is expected; result checked by caller.
         $handle = @fopen($real, 'rb');
         if ($handle === false) {
             throw new UnableToReadFileException('Unable to open file for reading: ' . $path);
@@ -98,6 +100,7 @@ final class LocalFilesystem implements FilesystemInterface
             throw new UnableToReadFileException('Cannot read directory as file: ' . $path);
         }
 
+        // Best-effort filesystem access: path/permission race is expected; result checked by caller.
         $contents = @file_get_contents($real);
         if ($contents === false) {
             throw new UnableToReadFileException('Unable to read file: ' . $path);
@@ -113,12 +116,15 @@ final class LocalFilesystem implements FilesystemInterface
     {
         $target = $this->resolveForWrite($path);
         $mode = $this->resolveFileMode($options);
+        // Best-effort filesystem access: path/permission race is expected; result checked by caller.
         $temp = @tempnam(dirname($target), '.renesans-');
         if ($temp === false) {
             throw new UnableToWriteFileException('Unable to create temporary file for: ' . $path);
         }
 
+        // Best-effort filesystem access: path/permission race is expected; result checked by caller.
         $handle = @fopen($temp, 'wb');
+        // Best-effort filesystem access: path/permission race is expected; result checked by caller.
         if ($handle === false) {
             @unlink($temp);
             throw new UnableToWriteFileException('Unable to open temporary file for: ' . $path);
@@ -126,16 +132,19 @@ final class LocalFilesystem implements FilesystemInterface
 
         try {
             $this->writeToHandle($handle, $contents);
+            // Stream I/O may fail or the peer may close concurrently; warnings suppressed, result handled explicitly.
             if (!@fflush($handle)) {
                 throw new UnableToWriteFileException('Unable to flush temporary file for: ' . $path);
             }
             fclose($handle);
             $handle = null;
 
+            // Best-effort filesystem access: path/permission race is expected; result checked by caller.
             if (!@chmod($temp, $mode)) {
                 throw new UnableToWriteFileException('Unable to set permissions for: ' . $path);
             }
 
+            // Best-effort filesystem access: path/permission race is expected; result checked by caller.
             if (!@rename($temp, $target)) {
                 throw new UnableToWriteFileException('Unable to move temporary file into place: ' . $path);
             }
@@ -144,6 +153,7 @@ final class LocalFilesystem implements FilesystemInterface
             if (is_resource($handle)) {
                 fclose($handle);
             }
+            // Best-effort filesystem access: path/permission race is expected; result checked by caller.
             if (file_exists($temp)) {
                 @unlink($temp);
             }
@@ -171,6 +181,7 @@ final class LocalFilesystem implements FilesystemInterface
             throw new FileNotFoundException('Source file not found: ' . $sourcePath);
         }
 
+        // Best-effort filesystem access: path/permission race is expected; result checked by caller.
         $handle = @fopen($sourcePath, 'rb');
         if ($handle === false) {
             throw new UnableToReadFileException('Unable to open source file: ' . $sourcePath);
@@ -223,6 +234,7 @@ final class LocalFilesystem implements FilesystemInterface
             $full = $this->absolute($normalized);
 
             if (is_link($full)) {
+                // Best-effort filesystem access: path/permission race is expected; result checked by caller.
                 if (!@unlink($full)) {
                     throw new UnableToDeleteFileException('Unable to delete path: ' . $path);
                 }
@@ -251,6 +263,7 @@ final class LocalFilesystem implements FilesystemInterface
                 continue;
             }
 
+            // Best-effort filesystem access: path/permission race is expected; result checked by caller.
             if (!@unlink($real)) {
                 throw new UnableToDeleteFileException('Unable to delete file: ' . $path);
             }
@@ -272,6 +285,7 @@ final class LocalFilesystem implements FilesystemInterface
         }
 
         if (is_link($full)) {
+            // Best-effort filesystem access: path/permission race is expected; result checked by caller.
             if (!@unlink($full)) {
                 throw new UnableToDeleteFileException('Unable to delete symlink: ' . $directory);
             }
@@ -304,17 +318,20 @@ final class LocalFilesystem implements FilesystemInterface
 
             $pathname = $item->getPathname();
             if ($item->isLink() || !$item->isDir()) {
+                // Best-effort filesystem access: path/permission race is expected; result checked by caller.
                 if (!@unlink($pathname)) {
                     throw new UnableToDeleteFileException('Unable to delete path: ' . $pathname);
                 }
                 continue;
             }
 
+            // Best-effort filesystem access: path/permission race is expected; result checked by caller.
             if (!@rmdir($pathname)) {
                 throw new UnableToDeleteFileException('Unable to delete directory: ' . $pathname);
             }
         }
 
+        // Best-effort filesystem access: path/permission race is expected; result checked by caller.
         if (!@rmdir($real)) {
             throw new UnableToDeleteFileException('Unable to delete directory: ' . $directory);
         }
@@ -329,6 +346,7 @@ final class LocalFilesystem implements FilesystemInterface
             throw new UnableToReadFileException('Cannot get size of directory: ' . $path);
         }
 
+        // Best-effort filesystem access: path/permission race is expected; result checked by caller.
         $size = @filesize($real);
         if ($size === false) {
             throw new UnableToReadFileException('Unable to get file size: ' . $path);
@@ -340,6 +358,7 @@ final class LocalFilesystem implements FilesystemInterface
     public function lastModified(string $path): int
     {
         $real = $this->resolveExisting($path);
+        // Best-effort filesystem access: path/permission race is expected; result checked by caller.
         $modified = @filemtime($real);
         if ($modified === false) {
             throw new UnableToReadFileException('Unable to get last modified time: ' . $path);
@@ -355,6 +374,7 @@ final class LocalFilesystem implements FilesystemInterface
             return null;
         }
 
+        // Best-effort filesystem access: path/permission race is expected; result checked by caller.
         $stat = @stat($real);
         if ($stat === false) {
             $mime = $this->finfo()->file($real);
@@ -462,6 +482,7 @@ final class LocalFilesystem implements FilesystemInterface
             throw new UnableToWriteFileException('Path already exists and is not a directory: ' . $path);
         }
 
+        // Best-effort filesystem access: path/permission race is expected; result checked by caller.
         if (!@mkdir($full, $this->directoryPermissions, true) && !is_dir($full)) {
             throw new UnableToWriteFileException('Unable to create directory: ' . $path);
         }
@@ -479,6 +500,7 @@ final class LocalFilesystem implements FilesystemInterface
             throw new UnableToReadFileException('Cannot copy directory as file: ' . $source);
         }
 
+        // Best-effort filesystem access: path/permission race is expected; result checked by caller.
         $handle = @fopen($sourceReal, 'rb');
         if ($handle === false) {
             throw new UnableToReadFileException('Unable to open source file: ' . $source);
@@ -508,6 +530,7 @@ final class LocalFilesystem implements FilesystemInterface
         $parent = dirname($target);
 
         if (!is_dir($parent)) {
+            // Best-effort filesystem access: path/permission race is expected; result checked by caller.
             if (!@mkdir($parent, $this->directoryPermissions, true) && !is_dir($parent)) {
                 throw new UnableToWriteFileException('Unable to create destination directory: ' . $destination);
             }
@@ -531,6 +554,7 @@ final class LocalFilesystem implements FilesystemInterface
                 throw new InvalidPathException('Cannot move directory into itself: ' . $destination);
             }
 
+            // Best-effort filesystem access: path/permission race is expected; result checked by caller.
             if (!@rename($sourceReal, $target)) {
                 throw new UnableToWriteFileException('Unable to move directory: ' . $source);
             }
@@ -538,15 +562,18 @@ final class LocalFilesystem implements FilesystemInterface
             return;
         }
 
+        // Best-effort filesystem access: path/permission race is expected; result checked by caller.
         if (@rename($sourceReal, $target)) {
             return;
         }
 
         $this->copy($source, $destination, $options);
         try {
+            // Best-effort filesystem access: path/permission race is expected; result checked by caller.
             if (!@unlink($sourceReal)) {
                 throw new UnableToDeleteFileException('Unable to delete source file: ' . $source);
             }
+            // Best-effort filesystem access: path/permission race is expected; result checked by caller.
         } catch (Throwable $exception) {
             @unlink($target);
             throw $exception;
@@ -582,6 +609,7 @@ final class LocalFilesystem implements FilesystemInterface
         $realAncestor = $this->assertContainedAncestor($parent);
 
         if (!is_dir($parent)) {
+            // Best-effort filesystem access: path/permission race is expected; result checked by caller.
             if (!@mkdir($parent, $this->directoryPermissions, true) && !is_dir($parent)) {
                 throw new UnableToWriteFileException('Unable to create directory for file: ' . $path);
             }
@@ -689,6 +717,7 @@ final class LocalFilesystem implements FilesystemInterface
         $length = strlen($contents);
 
         while ($offset < $length) {
+            // Stream I/O may fail or the peer may close concurrently; warnings suppressed, result handled explicitly.
             $written = @fwrite($handle, $offset === 0 ? $contents : substr($contents, $offset));
             if ($written === false || $written === 0) {
                 throw new UnableToWriteFileException('Unable to write file contents');
@@ -738,6 +767,7 @@ final class LocalFilesystem implements FilesystemInterface
 
         $pathname = $entry->getPathname();
         $relative = PathNormalizer::normalize(substr($pathname, strlen($this->rootPrefix)));
+        // Best-effort filesystem access: path/permission race is expected; result checked by caller.
         $stat = @stat($pathname);
         $modified = $stat === false ? false : (int) $stat['mtime'];
         $permissions = $stat === false ? false : (int) $stat['mode'];

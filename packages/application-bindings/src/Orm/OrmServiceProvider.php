@@ -161,6 +161,7 @@ final class OrmServiceProvider implements ServiceProviderInterface
                         }
                     });
                 } catch (Throwable) {
+                    // Best-effort shutdown: pool close failure must not break app shutdown.
                 }
             }
 

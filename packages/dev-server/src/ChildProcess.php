@@ -72,6 +72,7 @@ final class ChildProcess implements ProcessInterface
         $processEnv = self::buildEnv($env, $inheritEnv);
 
         $pipes = [];
+        // Process/signal may already have exited or be unavailable; failure is handled by caller.
         $process = @proc_open($command, $descriptors, $pipes, $workingDirectory, $processEnv);
 
         if (!is_resource($process)) {
@@ -173,6 +174,7 @@ final class ChildProcess implements ProcessInterface
             return false;
         }
 
+        // Process/signal may already have exited or be unavailable; failure is handled by caller.
         return @proc_terminate($this->process, $signal);
     }
 
@@ -224,6 +226,7 @@ final class ChildProcess implements ProcessInterface
             $this->close();
 
             return $this->exitCode ?? -1;
+            // Process/signal may already have exited or be unavailable; failure is handled by caller.
         }
 
         @proc_terminate($process, $signal);
@@ -248,6 +251,7 @@ final class ChildProcess implements ProcessInterface
             $delay = min($delay * 2, 5000);
         }
 
+        // Process/signal may already have exited or be unavailable; failure is handled by caller.
         if ($this->running && is_resource($this->process)) {
             @proc_terminate($this->process, SIGKILL);
             $delay = 500;
@@ -283,6 +287,7 @@ final class ChildProcess implements ProcessInterface
 
         $this->pipes = [];
 
+        // Process/signal may already have exited or be unavailable; failure is handled by caller.
         if (is_resource($this->process)) {
             @proc_close($this->process);
         }
@@ -298,6 +303,7 @@ final class ChildProcess implements ProcessInterface
             return;
         }
 
+        // Process/signal may already have exited or be unavailable; failure is handled by caller.
         if ($this->running && is_resource($this->process)) {
             @proc_terminate($this->process, SIGKILL);
         }

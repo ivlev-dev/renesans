@@ -48,6 +48,7 @@ final class Protocol
         }
 
         $payload = \substr($frame, self::HEADER_SIZE);
+        // Cached payload may be corrupt or stale; failure is reported via false.
         $message = @\unserialize($payload, ['allowed_classes' => false]);
 
         if (!\is_array($message)) {
@@ -88,6 +89,7 @@ final class Protocol
         }
 
         $payload = \substr($buffer, self::HEADER_SIZE, $payloadLength);
+        // Cached payload may be corrupt or stale; failure is reported via false.
         $message = @\unserialize($payload, ['allowed_classes' => false]);
 
         if (!\is_array($message)) {
@@ -111,6 +113,7 @@ final class Protocol
         $offset = 0;
 
         while ($offset < $length) {
+            // Stream I/O may fail or the peer may close concurrently; warnings suppressed, result handled explicitly.
             $written = @\fwrite($stream, $offset === 0 ? $frame : \substr($frame, $offset));
 
             if ($written === false || $written === 0) {
@@ -153,6 +156,7 @@ final class Protocol
             return null;
         }
 
+        // Cached payload may be corrupt or stale; failure is reported via false.
         $message = @\unserialize($payload, ['allowed_classes' => false]);
 
         if (!\is_array($message)) {
@@ -171,6 +175,7 @@ final class Protocol
         $buffer = '';
 
         while (\strlen($buffer) < $length) {
+            // Stream I/O may fail or the peer may close concurrently; warnings suppressed, result handled explicitly.
             $chunk = @\fread($stream, max(1, $length - \strlen($buffer)));
 
             if ($chunk === false) {

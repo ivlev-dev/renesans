@@ -323,6 +323,7 @@ final class FeaturesServiceProvider implements ServiceProviderInterface
             try {
                 $client->close();
             } catch (Throwable) {
+                // Best-effort shutdown: closing the optional HTTP client must not break app shutdown.
             }
         });
 

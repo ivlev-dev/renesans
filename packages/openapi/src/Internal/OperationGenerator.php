@@ -499,6 +499,7 @@ final class OperationGenerator
                             $parameterData['schema'] = $schema;
                         }
                     } catch (Throwable) {
+                        // Unnormalizable default value is omitted from the generated schema.
                     }
                 }
 
@@ -1401,6 +1402,7 @@ final class OperationGenerator
             try {
                 $attributes[] = $attribute->newInstance();
             } catch (Throwable) {
+                // Invalid attribute is skipped; remaining attributes are still collected.
             }
         }
 

@@ -153,12 +153,14 @@ final class RevocationFetcher implements RevocationTransport
             return null;
         }
 
+        // Best-effort filesystem access: path/permission race is expected; result checked by caller.
         $size = @\filesize($path);
 
         if (\is_int($size) && $size > $this->maxResponseBytes) {
             return null;
         }
 
+        // Best-effort filesystem access: path/permission race is expected; result checked by caller.
         $handle = @\fopen($path, 'rb');
 
         if ($handle === false) {
@@ -328,6 +330,7 @@ final class RevocationFetcher implements RevocationTransport
         ]);
 
         \http_clear_last_response_headers();
+        // Best-effort filesystem access: path/permission race is expected; result checked by caller.
         $handle = @\fopen($pinnedUrl, 'rb', false, $context);
 
         if ($handle === false) {
@@ -408,7 +411,7 @@ final class RevocationFetcher implements RevocationTransport
             return $location;
         }
 
-        $base = @\parse_url($baseUrl);
+        $base = \parse_url($baseUrl);
 
         if (!\is_array($base) || !isset($base['scheme'], $base['host'])) {
             return null;

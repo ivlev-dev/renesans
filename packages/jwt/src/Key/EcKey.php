@@ -36,6 +36,7 @@ final class EcKey implements KeyInterface
                 $this->publicKey = $key;
             }
         } else {
+            // Invalid key/certificate material is expected input; failure is reported via false.
             $private = @openssl_pkey_get_private($key);
 
             if ($private !== false) {

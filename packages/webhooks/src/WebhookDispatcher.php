@@ -694,6 +694,7 @@ final class WebhookDispatcher
             try {
                 $body->close();
             } catch (Throwable) {
+                // Best-effort body close; the response body is diagnostic only.
             }
 
             return null;
@@ -710,6 +711,7 @@ final class WebhookDispatcher
                 try {
                     $body->rewind();
                 } catch (Throwable) {
+                    // Best-effort rewind before reading the diagnostic body.
                 }
             }
 
@@ -731,6 +733,7 @@ final class WebhookDispatcher
             try {
                 $body->close();
             } catch (Throwable) {
+                // Best-effort body close; the response body is diagnostic only.
             }
         }
 

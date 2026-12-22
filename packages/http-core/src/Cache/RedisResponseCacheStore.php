@@ -324,6 +324,7 @@ final class RedisResponseCacheStore implements ResponseCacheStoreInterface
             return [];
         }
 
+        // Cached payload may be corrupt or stale; failure is reported via false.
         $decoded = @unserialize($raw, ['allowed_classes' => [CacheEntry::class]]);
 
         if (!is_array($decoded)) {

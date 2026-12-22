@@ -95,6 +95,7 @@ abstract class AbstractGeneratorCommand extends AbstractCommand
                 return 1;
             }
 
+            // Best-effort filesystem access: path/permission race is expected; result checked by caller.
             if (!is_dir($directory) && !@mkdir($directory, 0777, true) && !is_dir($directory)) {
                 $output->writelnError(sprintf('Unable to create directory: %s', $directory));
 
@@ -103,6 +104,7 @@ abstract class AbstractGeneratorCommand extends AbstractCommand
 
             $code = $this->render($namespace, $shortClass);
 
+            // Best-effort filesystem access: path/permission race is expected; result checked by caller.
             if (@file_put_contents($file, $code) === false) {
                 $output->writelnError(sprintf('Unable to write file: %s', $file));
 

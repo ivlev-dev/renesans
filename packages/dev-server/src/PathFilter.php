@@ -91,6 +91,7 @@ final class PathFilter
             }
 
             if ($pattern[0] === '/' && ($lastSlash = strrpos($pattern, '/')) !== false && $lastSlash > 0) {
+                // Invalid caller-supplied pattern is expected; failure is reported via false.
                 if (@preg_match($pattern, '') === false) {
                     throw new InvalidArgumentException(sprintf('Invalid ignore regex pattern "%s"', $pattern));
                 }

@@ -112,6 +112,7 @@ final class PostgresConnection implements ConnectionInterface
             try {
                 $this->rollBack();
             } catch (\Throwable) {
+                // Best-effort rollback on failure; preserve and rethrow the original error.
             }
 
             throw $error;
@@ -257,9 +258,10 @@ final class PostgresConnection implements ConnectionInterface
                 $wire .= Protocol::closeStatement($statementName);
             }
 
+            // Stream I/O may fail or the peer may close concurrently; warnings suppressed, result handled explicitly.
             $wire .= Protocol::terminate();
             @\fwrite($stream, $wire);
-            @\fclose($stream);
+            \fclose($stream);
         }
     }
 
@@ -703,6 +705,7 @@ final class PostgresConnection implements ConnectionInterface
 
             $stream = $this->requireStream();
             $needed = $length - $available;
+            // Stream I/O may fail or the peer may close concurrently; warnings suppressed, result handled explicitly.
             $chunk = @\fread($stream, \max(8192, \min(65536, $needed)));
 
             if ($chunk === false) {
@@ -754,7 +757,9 @@ final class PostgresConnection implements ConnectionInterface
 
             $stream = $this->requireStream();
             $chunk = $offset === 0 && $total <= 65536
+                // Stream I/O may fail or the peer may close concurrently; warnings suppressed, result handled explicitly.
                 ? @\fwrite($stream, $data)
+                // Stream I/O may fail or the peer may close concurrently; warnings suppressed, result handled explicitly.
                 : @\fwrite($stream, \substr($data, $offset, 65536));
 
             if ($chunk === false) {

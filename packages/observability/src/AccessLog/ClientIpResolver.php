@@ -132,7 +132,7 @@ final class ClientIpResolver
             $this->packed = [];
         }
 
-        $binary = @inet_pton($ip);
+        $binary = inet_pton($ip);
         $this->packed[$ip] = $binary;
 
         return $binary;
@@ -150,7 +150,7 @@ final class ClientIpResolver
         }
 
         $ip = $parts[0];
-        $binary = @inet_pton($ip);
+        $binary = inet_pton($ip);
 
         if ($binary === false) {
             throw new InvalidArgumentException("Invalid trusted proxy IP address: '$proxy'");

@@ -101,6 +101,7 @@ final class ErrorResponseFactory
                     return $result;
                 }
             } catch (Throwable) {
+                // Custom error handler failure falls back to the default renderer.
             }
         }
 

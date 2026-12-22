@@ -225,6 +225,7 @@ final class HttpConnectionHandler
                 $this->options,
             );
         } catch (Throwable) {
+            // Best-effort error response; the connection is closing anyway.
         }
     }
 }

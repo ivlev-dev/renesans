@@ -311,7 +311,7 @@ final class Output
             return false;
         }
 
-        return @stream_isatty($stdout);
+        return is_resource($stdout) && stream_isatty($stdout);
     }
 
     /**

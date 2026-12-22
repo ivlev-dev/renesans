@@ -1028,6 +1028,7 @@ final class QuicConnection
                 $this->queuePacket(self::LEVEL_APPLICATION, [$frame]);
             }
         } catch (QuicException) {
+            // Connection is closing; failure to queue the close frame is ignored.
         }
 
         $this->closed = true;

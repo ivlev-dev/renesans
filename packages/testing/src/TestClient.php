@@ -700,6 +700,7 @@ class TestClient
             try {
                 $body->rewind();
             } catch (Throwable) {
+                // Best-effort stream rewind/seek for readable test body.
             }
         }
 

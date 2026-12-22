@@ -63,6 +63,7 @@ final class MaintenanceMode
         $this->enabled = true;
 
         if ($this->flagFile !== null && !is_file($this->flagFile)) {
+            // Best-effort filesystem access: path/permission race is expected; result checked by caller.
             $written = @file_put_contents($this->flagFile, '1');
 
             if ($written === false) {
@@ -76,6 +77,7 @@ final class MaintenanceMode
         $this->enabled = false;
 
         if ($this->flagFile !== null && is_file($this->flagFile)) {
+            // Best-effort filesystem access: path/permission race is expected; result checked by caller.
             if (!@unlink($this->flagFile)) {
                 throw new RuntimeException("Unable to remove maintenance flag file '{$this->flagFile}'");
             }

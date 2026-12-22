@@ -340,6 +340,7 @@ final class SmtpTransport implements TransportInterface
             $connection->writeLine('QUIT', 'QUIT');
             $connection->readResponse('QUIT');
         } catch (Throwable) {
+            // Best-effort SMTP QUIT during close; ignore transport errors.
         }
     }
 

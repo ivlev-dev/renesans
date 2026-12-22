@@ -86,6 +86,7 @@ final class WebhookHttpTransport implements ClientInterface, SafeWebhookHttpClie
         try {
             $this->ownedClient->close();
         } catch (Throwable) {
+            // Best-effort close of the internally owned HTTP client.
         }
     }
 

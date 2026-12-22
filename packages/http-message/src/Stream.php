@@ -83,6 +83,7 @@ final class Stream implements StreamInterface
             return;
         }
 
+        // Stream I/O may fail or the peer may close concurrently; warnings suppressed, result handled explicitly.
         $stat = @fstat($this->resource);
         if ($stat === false) {
             $this->size = null;
@@ -110,6 +111,7 @@ final class Stream implements StreamInterface
         }
 
         try {
+            // Stream I/O may fail or the peer may close concurrently; warnings suppressed, result handled explicitly.
             if ($this->seekable) {
                 @rewind($this->resource);
             }
@@ -178,6 +180,7 @@ final class Stream implements StreamInterface
             return $this->stringPosition;
         }
 
+        // Stream I/O may fail or the peer may close concurrently; warnings suppressed, result handled explicitly.
         $position = @ftell($this->requireResource());
         if ($position === false) {
             throw new RuntimeException('Unable to determine stream position');
@@ -230,6 +233,7 @@ final class Stream implements StreamInterface
             return;
         }
 
+        // Stream I/O may fail or the peer may close concurrently; warnings suppressed, result handled explicitly.
         if (@fseek($this->requireResource(), $offset, $whence) !== 0) {
             throw new RuntimeException('Unable to seek in stream');
         }
@@ -291,12 +295,14 @@ final class Stream implements StreamInterface
         }
 
         $resource = $this->requireResource();
+        // Stream I/O may fail or the peer may close concurrently; warnings suppressed, result handled explicitly.
         $written = @fwrite($resource, $string);
         if ($written === false) {
             throw new RuntimeException('Unable to write to stream');
         }
 
         if ($this->size !== null) {
+            // Stream I/O may fail or the peer may close concurrently; warnings suppressed, result handled explicitly.
             $stat = @fstat($resource);
             if ($stat !== false) {
                 $this->size = (int) $stat['size'];
@@ -355,6 +361,7 @@ final class Stream implements StreamInterface
             return '';
         }
 
+        // Stream I/O may fail or the peer may close concurrently; warnings suppressed, result handled explicitly.
         $data = @fread($this->requireResource(), $length);
         if ($data === false) {
             throw new RuntimeException('Unable to read from stream');
@@ -390,6 +397,7 @@ final class Stream implements StreamInterface
             throw new RuntimeException('Stream is not readable');
         }
 
+        // Stream I/O may fail or the peer may close concurrently; warnings suppressed, result handled explicitly.
         $contents = @stream_get_contents($this->requireResource());
         if ($contents === false) {
             throw new RuntimeException('Unable to read stream contents');

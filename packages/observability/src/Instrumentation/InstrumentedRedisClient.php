@@ -181,6 +181,7 @@ final class InstrumentedRedisClient
                 $errorCounter->inc();
             }
         } catch (Throwable) {
+            // Observability instrumentation must never break the wrapped operation.
         }
     }
 

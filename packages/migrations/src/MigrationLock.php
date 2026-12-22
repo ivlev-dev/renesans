@@ -75,20 +75,23 @@ final class MigrationLock implements MigrationLockInterface
         $directory = rtrim($this->lockDirectory ?? sys_get_temp_dir(), '/\\');
 
         if (!is_dir($directory)) {
+            // Best-effort filesystem access: path/permission race is expected; result checked by caller.
             if (!@mkdir($directory, 0777, true) && !is_dir($directory)) {
                 throw new MigrationException(sprintf("Unable to create migration lock directory '%s'", $directory));
             }
         }
 
         $file = $directory . '/renesans-migrations-' . sha1($key) . '.lock';
+        // Best-effort filesystem access: path/permission race is expected; result checked by caller.
         $handle = @fopen($file, 'c');
 
         if ($handle === false) {
             throw new MigrationException(sprintf("Unable to open migration lock file '%s'", $file));
         }
 
+        // Lock file race is possible; failure is handled via return value.
         if (!@flock($handle, \LOCK_EX)) {
-            @fclose($handle);
+            fclose($handle);
 
             throw new MigrationException(sprintf("Unable to acquire migration lock file '%s'", $file));
         }
@@ -141,9 +144,10 @@ final class MigrationLock implements MigrationLockInterface
 
         $handle = $this->handles[$key] ?? null;
 
+        // Lock file race is possible; failure is handled via return value.
         if (is_resource($handle)) {
             @flock($handle, \LOCK_UN);
-            @fclose($handle);
+            fclose($handle);
         }
 
         unset($this->handles[$key], $this->held[$key]);

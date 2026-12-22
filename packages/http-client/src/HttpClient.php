@@ -1090,6 +1090,7 @@ final class HttpClient implements ClientInterface
         try {
             await($coroutine->getFuture());
         } catch (\Throwable) {
+            // Cancellation rejection from the abandoned coroutine is expected.
         }
     }
 

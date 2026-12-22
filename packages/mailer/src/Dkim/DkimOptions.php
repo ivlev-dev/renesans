@@ -132,6 +132,7 @@ final readonly class DkimOptions
         }
 
         if (!str_contains($privateKey, '-----BEGIN') && is_file($privateKey) && is_readable($privateKey)) {
+            // Best-effort filesystem access: path/permission race is expected; result checked by caller.
             $contents = @file_get_contents($privateKey);
 
             if ($contents === false) {
@@ -141,6 +142,7 @@ final readonly class DkimOptions
             $privateKey = $contents;
         }
 
+        // Invalid key/certificate material is expected input; failure is reported via false.
         $key = @openssl_pkey_get_private($privateKey);
 
         if ($key === false) {

@@ -21,6 +21,7 @@ final class X25519OpenSsl
 
     public static function generate(): X25519KeyPair
     {
+        // Invalid key/certificate material is expected input; failure is reported via false.
         $privateKey = @\openssl_pkey_new(['private_key_type' => \OPENSSL_KEYTYPE_X25519]);
 
         if ($privateKey === false) {
@@ -45,6 +46,7 @@ final class X25519OpenSsl
         }
 
         $pem = self::derToPem('PRIVATE KEY', $prefix . $privateKeyBytes);
+        // Invalid key/certificate material is expected input; failure is reported via false.
         $privateKey = @\openssl_pkey_get_private($pem);
 
         if ($privateKey === false) {
@@ -69,12 +71,14 @@ final class X25519OpenSsl
         }
 
         $pem = self::derToPem('PUBLIC KEY', $prefix . $peerPublicKey);
+        // Invalid key/certificate material is expected input; failure is reported via false.
         $publicKey = @\openssl_pkey_get_public($pem);
 
         if ($publicKey === false) {
             throw new QuicException('Failed to import X25519 peer public key via OpenSSL');
         }
 
+        // Invalid key/certificate material is expected input; failure is reported via false.
         $shared = @\openssl_pkey_derive($publicKey, $privateKey, 32);
 
         if ($shared === false || \strlen($shared) !== 32) {

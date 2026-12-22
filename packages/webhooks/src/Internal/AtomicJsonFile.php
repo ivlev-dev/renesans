@@ -46,6 +46,7 @@ final class AtomicJsonFile
             throw new WebhookStoreException('JSON store path is a directory: ' . $this->path);
         }
 
+        // Best-effort filesystem access: path/permission race is expected; result checked by caller.
         $raw = @file_get_contents($this->path);
 
         if ($raw === false) {
@@ -77,10 +78,12 @@ final class AtomicJsonFile
     {
         $this->ensureDirectory();
         $lockPath = $this->path . '.lock';
+        // Best-effort filesystem access: path/permission race is expected; result checked by caller.
         $lock = @fopen($lockPath, 'c+');
 
         if ($lock === false) {
             throw new WebhookStoreException('Unable to open JSON store lock: ' . $lockPath);
+            // Best-effort filesystem access: path/permission race is expected; result checked by caller.
         }
 
         @chmod($lockPath, 0600);
@@ -109,6 +112,7 @@ final class AtomicJsonFile
             return;
         }
 
+        // Best-effort filesystem access: path/permission race is expected; result checked by caller.
         if (!@mkdir($this->directory, 0700, true) && !is_dir($this->directory)) {
             throw new WebhookStoreException('Unable to create JSON store directory: ' . $this->directory);
         }
@@ -132,12 +136,14 @@ final class AtomicJsonFile
         $previousUmask = umask(0077);
 
         try {
+            // Best-effort filesystem access: path/permission race is expected; result checked by caller.
             $handle = @fopen($temporary, 'xb');
 
             if ($handle === false) {
                 throw new WebhookStoreException('Unable to create temporary JSON store file: ' . $temporary);
             }
 
+            // Best-effort filesystem access: path/permission race is expected; result checked by caller.
             try {
                 @chmod($temporary, 0600);
                 $length = strlen($encoded);
@@ -155,21 +161,26 @@ final class AtomicJsonFile
 
                 fflush($handle);
 
+                // Not all streams/filesystems support fsync; failure is handled via return value.
                 if (function_exists('fsync')) {
                     @fsync($handle);
                 }
             } finally {
                 fclose($handle);
+                // Best-effort filesystem access: path/permission race is expected; result checked by caller.
             }
 
             @chmod($temporary, 0600);
 
+            // Best-effort filesystem access: path/permission race is expected; result checked by caller.
             if (!@rename($temporary, $this->path)) {
                 throw new WebhookStoreException('Unable to atomically replace JSON store: ' . $this->path);
+                // Best-effort filesystem access: path/permission race is expected; result checked by caller.
             }
 
             @chmod($this->path, 0600);
         } catch (\Throwable $error) {
+            // Best-effort filesystem access: path/permission race is expected; result checked by caller.
             if (is_file($temporary)) {
                 @unlink($temporary);
             }

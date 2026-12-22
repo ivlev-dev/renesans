@@ -76,7 +76,7 @@ final class IpMatcher
             return null;
         }
 
-        $normalized = @inet_ntop($binary);
+        $normalized = inet_ntop($binary);
 
         return $normalized === false ? null : $normalized;
     }
@@ -142,7 +142,7 @@ final class IpMatcher
             return null;
         }
 
-        $binary = @inet_pton($ip);
+        $binary = inet_pton($ip);
 
         if ($binary === false) {
             return null;

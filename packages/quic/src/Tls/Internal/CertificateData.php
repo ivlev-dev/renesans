@@ -86,6 +86,7 @@ final class CertificateData
 
     private static function parsePem(string $pem, string $der): self
     {
+        // Invalid key/certificate material is expected input; failure is reported via false.
         $cert = @\openssl_x509_read($pem);
 
         if ($cert === false) {
@@ -274,6 +275,7 @@ final class CertificateData
             return $this->publicKeyCache;
         }
 
+        // Invalid key/certificate material is expected input; failure is reported via false.
         $key = @\openssl_pkey_get_public($this->pem);
 
         if ($key === false) {

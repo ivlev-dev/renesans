@@ -283,6 +283,7 @@ class MailerTester
      */
     public function extractTokens(string $pattern = '/[A-Za-z0-9_\-]{32,}/', ?Message $message = null): array
     {
+        // Invalid caller-supplied pattern is expected; failure is reported via false.
         if (@preg_match($pattern, '') === false) {
             throw new InvalidArgumentException('Invalid token pattern: ' . $pattern);
         }

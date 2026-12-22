@@ -712,6 +712,7 @@ final class RoomManager
             try {
                 $hook($connection, $room, $participantId, $metadata);
             } catch (Throwable) {
+                // WebSocket hook/callback failure must not break event dispatch.
             }
         }
     }
@@ -722,6 +723,7 @@ final class RoomManager
             try {
                 $hook($connection, $payload, $error);
             } catch (Throwable) {
+                // WebSocket hook/callback failure must not break event dispatch.
             }
         }
     }

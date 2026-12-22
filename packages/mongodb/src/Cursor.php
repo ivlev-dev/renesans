@@ -121,6 +121,7 @@ final class Cursor implements \Iterator
                 'cursors' => [new Int64($cursorId)],
             ]);
         } catch (MongoException) {
+            // Best-effort killCursors; the server may already have closed the cursor.
         }
     }
 

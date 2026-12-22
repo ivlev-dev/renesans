@@ -29,8 +29,10 @@ final class CertificateVerifier
         $content = CertificateVerify::signingContent($transcriptHash, $server);
 
         if ($parameters['padding'] === 0) {
+            // Invalid key/certificate material is expected input; failure is reported via false.
             $result = @\openssl_verify($content, $verify->signature, $publicKey, $parameters['algorithm']);
         } else {
+            // Invalid key/certificate material is expected input; failure is reported via false.
             $result = @\openssl_verify(
                 $content,
                 $verify->signature,
@@ -58,6 +60,7 @@ final class CertificateVerifier
         }
 
         $pem = X509::pemFromDer($der);
+        // Invalid key/certificate material is expected input; failure is reported via false.
         $publicKey = @\openssl_pkey_get_public($pem);
 
         if ($publicKey === false) {

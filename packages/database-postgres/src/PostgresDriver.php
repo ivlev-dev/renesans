@@ -90,6 +90,7 @@ final class PostgresDriver implements DriverInterface
         $context = \stream_context_create($contextOptions);
         $errno = 0;
         $errstr = '';
+        // Stream I/O may fail or the peer may close concurrently; warnings suppressed, result handled explicitly.
         $stream = @\stream_socket_client(
             $address,
             $errno,
@@ -111,6 +112,7 @@ final class PostgresDriver implements DriverInterface
             $deadline = \hrtime(true) + (int) ($connectTimeout * 1_000_000_000);
             Io::await(false, $stream, $deadline, 'PostgreSQL connection timed out');
 
+            // Stream I/O may fail or the peer may close concurrently; warnings suppressed, result handled explicitly.
             if (@\stream_socket_get_name($stream, true) === false) {
                 throw new ConnectionException('Failed to connect to PostgreSQL at ' . $address);
             }
@@ -118,7 +120,7 @@ final class PostgresDriver implements DriverInterface
             TlsHandshake::negotiate($stream, $tls, $deadline);
         } catch (\Throwable $error) {
             if (\is_resource($stream)) {
-                @\fclose($stream);
+                \fclose($stream);
             }
 
             if ($error instanceof ConnectionException) {
@@ -141,7 +143,7 @@ final class PostgresDriver implements DriverInterface
             );
         } catch (\Throwable $error) {
             if (\is_resource($stream)) {
-                @\fclose($stream);
+                \fclose($stream);
             }
 
             throw $error;

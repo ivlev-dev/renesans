@@ -565,6 +565,7 @@ final class WebSocketHub
             try {
                 $hook($error, $channel, $message);
             } catch (Throwable) {
+                // WebSocket hook/callback failure must not break event dispatch.
             }
         }
     }

@@ -164,7 +164,7 @@ final class ClientIpKeyResolver implements RateLimitKeyResolverInterface
             $address = \trim($value);
         }
 
-        $binary = @\inet_pton($address);
+        $binary = \inet_pton($address);
 
         if ($binary === false) {
             throw new InvalidRateLimitException('Trusted proxy address must be a valid IP address or CIDR range');
@@ -236,7 +236,7 @@ final class ClientIpKeyResolver implements RateLimitKeyResolverInterface
             }
 
             $host = \substr($value, 1, $end - 1);
-            $binary = @\inet_pton($host);
+            $binary = \inet_pton($host);
 
             if ($binary === false || \strlen($binary) !== 16) {
                 return null;
@@ -257,7 +257,7 @@ final class ClientIpKeyResolver implements RateLimitKeyResolverInterface
             return self::binaryToString($binary);
         }
 
-        $binary = @\inet_pton($value);
+        $binary = \inet_pton($value);
 
         if ($binary !== false) {
             return self::binaryToString($binary);
@@ -276,7 +276,7 @@ final class ClientIpKeyResolver implements RateLimitKeyResolverInterface
             return null;
         }
 
-        $hostBinary = @\inet_pton($host);
+        $hostBinary = \inet_pton($host);
 
         if ($hostBinary === false || \strlen($hostBinary) !== 4) {
             return null;
@@ -313,7 +313,7 @@ final class ClientIpKeyResolver implements RateLimitKeyResolverInterface
 
     private static function toBinary(string $ip): ?string
     {
-        $binary = @\inet_pton(\trim($ip));
+        $binary = \inet_pton(\trim($ip));
 
         if ($binary === false) {
             return null;

@@ -56,6 +56,7 @@ final class Connection
 
         $this->stream = $stream;
         $this->timeouts = $timeouts;
+        // Stream I/O may fail or the peer may close concurrently; warnings suppressed, result handled explicitly.
         $meta = @stream_get_meta_data($this->stream);
         $crypto = $meta['crypto'] ?? null;
         if (is_array($crypto) && isset($crypto['alpn_protocol']) && $crypto['alpn_protocol'] !== '') {
@@ -122,6 +123,7 @@ final class Connection
         }
 
         $address = 'tcp://' . $connectHost . ':' . $origin->port;
+        // Stream I/O may fail or the peer may close concurrently; warnings suppressed, result handled explicitly.
         $stream = @stream_socket_client(
             $address,
             $errno,
@@ -141,6 +143,7 @@ final class Connection
             stream_set_blocking($stream, false);
             Io::await(false, $stream, $deadline, 'Connection timed out');
 
+            // Stream I/O may fail or the peer may close concurrently; warnings suppressed, result handled explicitly.
             if (@stream_socket_get_name($stream, true) === false) {
                 throw new TransportException('Failed to connect to ' . $origin->getKey());
             }
@@ -150,7 +153,7 @@ final class Connection
             }
         } catch (\Throwable $error) {
             if (is_resource($stream)) {
-                @fclose($stream);
+                fclose($stream);
             }
 
             throw $error;
@@ -223,6 +226,7 @@ final class Connection
             $chunk = ($offset === 0 && $total <= self::WRITE_CHUNK_SIZE)
                 ? $data
                 : substr($data, $offset, self::WRITE_CHUNK_SIZE);
+            // Stream I/O may fail or the peer may close concurrently; warnings suppressed, result handled explicitly.
             $written = @fwrite($stream, $chunk);
 
             if ($written === false) {
@@ -436,13 +440,14 @@ final class Connection
         $this->stream = null;
 
         if (is_resource($stream)) {
-            @fclose($stream);
+            fclose($stream);
         }
 
         if ($wake !== null) {
             try {
                 $wake();
             } catch (\Throwable) {
+                // Best-effort wake callback; failure must not break connection cleanup.
             }
         }
     }
@@ -587,6 +592,7 @@ final class Connection
             return;
         }
 
+        // Stream I/O may fail or the peer may close concurrently; warnings suppressed, result handled explicitly.
         $chunk = @fread($stream, self::READ_CHUNK_SIZE);
 
         if ($chunk === false) {
@@ -636,6 +642,7 @@ final class Connection
                 return false;
             }
 
+            // Stream I/O may fail or the peer may close concurrently; warnings suppressed, result handled explicitly.
             $chunk = @fread($stream, self::READ_CHUNK_SIZE);
 
             if ($chunk === false) {
@@ -680,6 +687,7 @@ final class Connection
     private static function enableTls(mixed $stream, ?int $deadline): void
     {
         while (true) {
+            // Stream I/O may fail or the peer may close concurrently; warnings suppressed, result handled explicitly.
             $result = @stream_socket_enable_crypto($stream, true, STREAM_CRYPTO_METHOD_TLS_CLIENT);
 
             if ($result === true) {

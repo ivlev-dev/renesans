@@ -75,6 +75,7 @@ final class CommandUtils
             $directory ??= $app->basePath('migrations');
         }
 
+        // Best-effort filesystem access: path/permission race is expected; result checked by caller.
         if (!is_dir($directory) && !@mkdir($directory, 0777, true) && !is_dir($directory)) {
             throw new MigrationException(sprintf("Unable to create migration directory '%s'", $directory));
         }
@@ -150,6 +151,7 @@ final class CommandUtils
             }
         }
 
+        // Best-effort filesystem access: path/permission race is expected; result checked by caller.
         if (!is_dir($directory) && !@mkdir($directory, 0777, true) && !is_dir($directory)) {
             throw new MigrationException(sprintf("Unable to create seeder directory '%s'", $directory));
         }
@@ -165,6 +167,7 @@ final class CommandUtils
             throw new MigrationException(sprintf("Seeder file already exists: %s (use --force to overwrite)", $path));
         }
 
+        // Best-effort filesystem access: path/permission race is expected; result checked by caller.
         if (@file_put_contents($path, $content) === false) {
             throw new MigrationException(sprintf("Unable to write seeder file '%s'", $path));
         }
@@ -199,6 +202,7 @@ final class CommandUtils
             $path = rtrim($directory, '/\\') . '/' . $base . '_' . $suffix . '.php';
         }
 
+        // Best-effort filesystem access: path/permission race is expected; result checked by caller.
         if (@file_put_contents($path, $content) === false) {
             throw new MigrationException(sprintf("Unable to write migration file '%s'", $path));
         }

@@ -27,6 +27,7 @@ final class CertificateSigner
             $key = self::$keyCache[$cacheKey] ?? null;
 
             if ($key === null) {
+                // Invalid key/certificate material is expected input; failure is reported via false.
                 $parsed = @\openssl_pkey_get_private($privateKey);
 
                 if ($parsed === false) {
@@ -47,8 +48,10 @@ final class CertificateSigner
         $content = CertificateVerify::signingContent($transcriptHash, $server);
 
         if ($parameters['padding'] === 0) {
+            // Invalid key/certificate material is expected input; failure is reported via false.
             $signed = @\openssl_sign($content, $signature, $key, $parameters['algorithm']);
         } else {
+            // Invalid key/certificate material is expected input; failure is reported via false.
             $signed = @\openssl_sign(
                 $content,
                 $signature,

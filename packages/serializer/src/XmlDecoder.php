@@ -66,6 +66,7 @@ final class XmlDecoder
         $this->depth = 0;
         $this->root = null;
 
+        // Malformed XML is reported via libxml; the parser return value is checked.
         if (@xml_parse($parser, $xml, true) !== 1) {
             $errorCode = xml_get_error_code($parser);
             $message = 'Malformed XML payload';

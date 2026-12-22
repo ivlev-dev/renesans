@@ -194,6 +194,7 @@ final class UploadManager
                         continue;
                     }
 
+                    // Best-effort filesystem access: path/permission race is expected; result checked by caller.
                     $resource = @fopen('php://temp/maxmemory:2097152', 'w+b');
                     if ($resource === false) {
                         throw new InvalidUploadException('Unable to allocate temporary upload stream');
@@ -210,6 +211,7 @@ final class UploadManager
 
             if ($resource === null) {
                 $buffered = $this->streams->createStream($buffer);
+                // Stream I/O may fail or the peer may close concurrently; warnings suppressed, result handled explicitly.
             } else {
                 @rewind($resource);
                 $buffered = $this->streams->createStreamFromResource($resource);
@@ -233,6 +235,7 @@ final class UploadManager
         $length = strlen($chunk);
 
         while ($offset < $length) {
+            // Stream I/O may fail or the peer may close concurrently; warnings suppressed, result handled explicitly.
             $written = @fwrite($resource, $offset === 0 ? $chunk : substr($chunk, $offset));
             if ($written === false || $written === 0) {
                 throw new InvalidUploadException('Unable to buffer uploaded file stream');

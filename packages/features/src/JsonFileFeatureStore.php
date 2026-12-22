@@ -60,6 +60,7 @@ final class JsonFileFeatureStore implements FeatureStoreInterface
         }
 
         $lockPath = $this->path . '.lock';
+        // Best-effort filesystem access: path/permission race is expected; result checked by caller.
         $lock = @fopen($lockPath, 'c');
         if ($lock === false) {
             throw $this->error('Unable to open feature store lock file: ' . $lockPath);
@@ -90,6 +91,7 @@ final class JsonFileFeatureStore implements FeatureStoreInterface
     {
         clearstatcache(true, $this->path);
 
+        // Best-effort filesystem access: path/permission race is expected; result checked by caller.
         $mtime = @filemtime($this->path);
         if ($mtime === false) {
             $this->cachedFlags = null;
@@ -98,6 +100,7 @@ final class JsonFileFeatureStore implements FeatureStoreInterface
             return [];
         }
 
+        // Best-effort filesystem access: path/permission race is expected; result checked by caller.
         $size = @filesize($this->path);
         $signature = $mtime . ':' . ($size === false ? -1 : $size);
 
@@ -105,6 +108,7 @@ final class JsonFileFeatureStore implements FeatureStoreInterface
             return $this->cachedFlags;
         }
 
+        // Best-effort filesystem access: path/permission race is expected; result checked by caller.
         $contents = @file_get_contents($this->path);
         if ($contents === false) {
             throw $this->error('Unable to read feature store file: ' . $this->path);
@@ -158,7 +162,9 @@ final class JsonFileFeatureStore implements FeatureStoreInterface
     {
         clearstatcache(true, $this->path);
 
+        // Best-effort filesystem access: path/permission race is expected; result checked by caller.
         $mtime = @filemtime($this->path);
+        // Best-effort filesystem access: path/permission race is expected; result checked by caller.
         $size = @filesize($this->path);
 
         $this->cachedFlags = $flags;
@@ -187,19 +193,23 @@ final class JsonFileFeatureStore implements FeatureStoreInterface
         }
 
         $directory = dirname($this->path);
+        // Best-effort filesystem access: path/permission race is expected; result checked by caller.
         $tempPath = @tempnam($directory, '.features-');
         if ($tempPath === false) {
             throw $this->error('Unable to create temporary feature store file');
         }
 
         try {
+            // Best-effort filesystem access: path/permission race is expected; result checked by caller.
             if (@file_put_contents($tempPath, $json . "\n") === false) {
                 throw $this->error('Unable to write temporary feature store file');
             }
+            // Best-effort filesystem access: path/permission race is expected; result checked by caller.
             if (!@rename($tempPath, $this->path)) {
                 throw $this->error('Unable to replace feature store file: ' . $this->path);
             }
         } finally {
+            // Best-effort filesystem access: path/permission race is expected; result checked by caller.
             if (is_file($tempPath)) {
                 @unlink($tempPath);
             }

@@ -263,6 +263,7 @@ final class TestResponse
             try {
                 $stream->rewind();
             } catch (\Throwable) {
+                // Best-effort stream rewind for readable test body.
             }
 
             return '';
@@ -276,6 +277,7 @@ final class TestResponse
             try {
                 $stream->rewind();
             } catch (\Throwable) {
+                // Best-effort stream rewind for readable test body.
             }
         }
 
@@ -284,6 +286,7 @@ final class TestResponse
         try {
             $stream->rewind();
         } catch (\Throwable) {
+            // Best-effort stream rewind for readable test body.
         }
 
         return $contents;

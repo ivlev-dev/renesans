@@ -114,6 +114,7 @@ final readonly class Attachment
             throw new MailerException('Attachment file is not readable: ' . $path);
         }
 
+        // Best-effort filesystem access: path/permission race is expected; result checked by caller.
         $contents = @file_get_contents($path);
 
         if ($contents === false) {
@@ -181,6 +182,7 @@ final readonly class Attachment
                 }
             }
         } catch (Throwable) {
+            // Fallback to content length when stream metadata cannot provide the size.
         }
 
         return strlen($this->content());

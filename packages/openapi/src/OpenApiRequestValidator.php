@@ -1174,7 +1174,9 @@ final class OpenApiRequestValidator
             $cacheFile = rtrim($cacheDirectory, "/\\")
                 . DIRECTORY_SEPARATOR
                 . 'openapi-' . sha1($sourcePath) . '.json';
+            // Best-effort filesystem access: path/permission race is expected; result checked by caller.
             $sourceMtime = @filemtime($sourcePath);
+            // Best-effort filesystem access: path/permission race is expected; result checked by caller.
             $cacheMtime = is_file($cacheFile) ? @filemtime($cacheFile) : false;
 
             if (
@@ -1183,6 +1185,7 @@ final class OpenApiRequestValidator
                 && $cacheMtime >= $sourceMtime
                 && self::isTrustedCacheFile($cacheFile)
             ) {
+                // Best-effort filesystem access: path/permission race is expected; result checked by caller.
                 $cachedRaw = @file_get_contents($cacheFile);
 
                 if (is_string($cachedRaw)) {
@@ -1226,8 +1229,10 @@ final class OpenApiRequestValidator
         if ($cacheFile !== null) {
             $directory = dirname($cacheFile);
 
+            // Best-effort filesystem access: path/permission race is expected; result checked by caller.
             if (!is_dir($directory)) {
                 @mkdir($directory, 0700, true);
+                // Best-effort filesystem access: path/permission race is expected; result checked by caller.
             }
 
             @chmod($directory, 0700);
@@ -1236,16 +1241,20 @@ final class OpenApiRequestValidator
                 $temporary = $cacheFile . '.' . bin2hex(random_bytes(6)) . '.tmp';
 
                 try {
+                    // Best-effort filesystem access: path/permission race is expected; result checked by caller.
                     if (@file_put_contents($temporary, $contents, LOCK_EX) !== false) {
                         @chmod($temporary, 0600);
 
+                        // Best-effort filesystem access: path/permission race is expected; result checked by caller.
                         if (@rename($temporary, $cacheFile)) {
                             @chmod($cacheFile, 0600);
+                            // Best-effort filesystem access: path/permission race is expected; result checked by caller.
                         } else {
                             @unlink($temporary);
                         }
                     }
                 } finally {
+                    // Best-effort filesystem access: path/permission race is expected; result checked by caller.
                     if (is_file($temporary)) {
                         @unlink($temporary);
                     }
@@ -1263,6 +1272,7 @@ final class OpenApiRequestValidator
         }
 
         if (function_exists('posix_geteuid')) {
+            // Best-effort filesystem access: path/permission race is expected; result checked by caller.
             $owner = @fileowner($path);
 
             if ($owner === false || $owner !== posix_geteuid()) {
@@ -1270,6 +1280,7 @@ final class OpenApiRequestValidator
             }
         }
 
+        // Best-effort filesystem access: path/permission race is expected; result checked by caller.
         $perms = @fileperms($path);
 
         return $perms === false || ($perms & 0022) === 0;

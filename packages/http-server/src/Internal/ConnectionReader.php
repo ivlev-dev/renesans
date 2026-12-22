@@ -482,6 +482,7 @@ final class ConnectionReader
 
         while ($offset < $length) {
             $chunk = $offset === 0 ? $data : \substr($data, $offset);
+            // Stream I/O may fail or the peer may close concurrently; warnings suppressed, result handled explicitly.
             $written = @\fwrite($target, $chunk);
 
             if ($written === false || $written === 0) {

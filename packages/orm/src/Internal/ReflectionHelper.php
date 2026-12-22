@@ -304,6 +304,7 @@ final class ReflectionHelper
                 try {
                     $property->setValue($target, $property->getValue($source));
                 } catch (Throwable) {
+                    // Property may be readonly or type-incompatible; skip it and copy the rest.
                 }
             }
         }

@@ -180,6 +180,7 @@ final class DatabaseTokenStore extends AbstractDatabaseStore implements TokenSto
                         self::decodeNullableInt($row['expires_at'] ?? null, 'expires_at');
                         continue;
                     } catch (InvalidArgumentException) {
+                        // Malformed expires_at makes the stored token unusable; skip it.
                     }
                 }
 

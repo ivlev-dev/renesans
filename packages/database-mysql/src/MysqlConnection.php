@@ -136,6 +136,7 @@ final class MysqlConnection implements ConnectionInterface
                 try {
                     $this->rollBack();
                 } catch (\Throwable) {
+                    // Best-effort rollback on failure; preserve and rethrow the original error.
                 }
             }
 
@@ -239,6 +240,7 @@ final class MysqlConnection implements ConnectionInterface
                 $sequence = 0;
                 $this->stream->writePacket(chr(Protocol::COM_QUIT), $sequence, null);
             } catch (\Throwable) {
+                // Best-effort COM_QUIT on close; ignore transport failures.
             }
         }
 
@@ -403,6 +405,7 @@ final class MysqlConnection implements ConnectionInterface
         try {
             $this->closeStatement($statementId, $deadline);
         } catch (\Throwable) {
+            // Best-effort statement cleanup in finally; do not mask the primary error.
         }
     }
 
@@ -652,6 +655,7 @@ final class MysqlConnection implements ConnectionInterface
         $publicKey = ord($payload[0]) === Protocol::AUTH_MORE_DATA ? substr($payload, 1) : $payload;
         $scrambled = Auth::xorWithSalt($password . "\x00", $salt);
         $encrypted = '';
+        // Invalid key/certificate material is expected input; failure is reported via false.
         $encryptedOk = @openssl_public_encrypt(
             $scrambled,
             $encrypted,

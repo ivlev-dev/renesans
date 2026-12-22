@@ -14,6 +14,7 @@ final class DkimSigner
 
     public function __construct(private readonly DkimOptions $options)
     {
+        // Invalid key/certificate material is expected input; failure is reported via false.
         $key = @openssl_pkey_get_private($options->privateKey);
 
         if ($key === false) {

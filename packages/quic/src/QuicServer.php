@@ -266,6 +266,7 @@ final class QuicServer
             try {
                 $outgoing = [...$outgoing, ...$connection->initiatePathChallenge()];
             } catch (QuicException) {
+                // Path challenge after migration is best-effort; loss recovery handles failures.
             }
         }
 

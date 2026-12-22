@@ -167,6 +167,7 @@ final class TracerProvider
             try {
                 $processor->onEnd($span);
             } catch (Throwable) {
+                // Processor failure must not break instrumentation.
             }
         }
     }
@@ -194,6 +195,7 @@ final class TracerProvider
             try {
                 $processor->shutdown();
             } catch (Throwable) {
+                // Processor shutdown failure must not break application shutdown.
             }
         }
     }

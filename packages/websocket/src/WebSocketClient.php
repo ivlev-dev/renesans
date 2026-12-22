@@ -81,6 +81,7 @@ final class WebSocketClient
         $errno = 0;
         $errstr = '';
         $context = \stream_context_create($isTls ? ['ssl' => self::sslOptions($host, $options)] : []);
+        // Stream I/O may fail or the peer may close concurrently; warnings suppressed, result handled explicitly.
         $stream = @\stream_socket_client(
             'tcp://' . $connectHost . ':' . $port,
             $errno,
@@ -111,6 +112,7 @@ final class WebSocketClient
             $responseHeaders = self::parseResponseHeaders($headerBlock);
             $selected = self::validateResponse($responseHeaders, $key, $offeredProtocols);
 
+            // Stream I/O may fail or the peer may close concurrently; warnings suppressed, result handled explicitly.
             $peerName = @\stream_socket_get_name($stream, true);
             $remoteAddress = \is_string($peerName) && $peerName !== '' ? $peerName : $hostHeader;
             $transport = new StreamTransport($stream, $remoteAddress);
@@ -126,13 +128,13 @@ final class WebSocketClient
             );
         } catch (HandshakeException $error) {
             if (\is_resource($stream)) {
-                @\fclose($stream);
+                \fclose($stream);
             }
 
             throw $error;
         } catch (\Throwable $error) {
             if (\is_resource($stream)) {
-                @\fclose($stream);
+                \fclose($stream);
             }
 
             throw new HandshakeException('WebSocket handshake failed: ' . $error->getMessage(), 0, $error);
@@ -246,6 +248,7 @@ final class WebSocketClient
                 throw new HandshakeException('Connection closed during TLS handshake');
             }
 
+            // Stream I/O may fail or the peer may close concurrently; warnings suppressed, result handled explicitly.
             $result = @\stream_socket_enable_crypto($stream, true, $method);
 
             if ($result === true) {
@@ -297,6 +300,7 @@ final class WebSocketClient
                 throw new HandshakeException('Connection closed during handshake');
             }
 
+            // Stream I/O may fail or the peer may close concurrently; warnings suppressed, result handled explicitly.
             $written = @\fwrite($stream, \substr($data, $offset, 65536));
 
             if ($written === false) {
@@ -346,6 +350,7 @@ final class WebSocketClient
                 throw new HandshakeException('Connection closed during handshake');
             }
 
+            // Stream I/O may fail or the peer may close concurrently; warnings suppressed, result handled explicitly.
             $chunk = @\fread($stream, 8192);
 
             if ($chunk === false) {

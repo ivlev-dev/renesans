@@ -139,7 +139,7 @@ final class IpAddress
             return null;
         }
 
-        $binary = @inet_pton($ip);
+        $binary = inet_pton($ip);
 
         if ($binary === false) {
             return null;
@@ -166,7 +166,7 @@ final class IpAddress
             return null;
         }
 
-        $binary = @inet_pton($ip);
+        $binary = inet_pton($ip);
 
         if ($binary === false) {
             return null;
@@ -202,7 +202,7 @@ final class IpAddress
             }
 
             $host = substr($value, 1, $end - 1);
-            $binary = @inet_pton($host);
+            $binary = inet_pton($host);
 
             if ($binary === false || strlen($binary) !== 16) {
                 return null;
@@ -229,7 +229,7 @@ final class IpAddress
             return $port === null ? null : ['ip' => $ip, 'port' => $port];
         }
 
-        $binary = @inet_pton($value);
+        $binary = inet_pton($value);
 
         if ($binary !== false) {
             $ip = self::binaryToString($binary);
@@ -242,7 +242,7 @@ final class IpAddress
         if ($colon !== false) {
             $host = substr($value, 0, $colon);
             $portPart = substr($value, $colon + 1);
-            $hostBinary = @inet_pton($host);
+            $hostBinary = inet_pton($host);
 
             if ($hostBinary === false || strlen($hostBinary) !== 4) {
                 return null;

@@ -27,6 +27,7 @@ final class RangeStream implements StreamInterface
 
         $this->resource = $resource;
 
+        // Stream I/O may fail or the peer may close concurrently; warnings suppressed, result handled explicitly.
         if (@\fseek($this->resource, $this->start) !== 0) {
             throw new RuntimeException('Unable to seek to range start');
         }
@@ -44,7 +45,7 @@ final class RangeStream implements StreamInterface
     public function close(): void
     {
         if (\is_resource($this->resource)) {
-            @\fclose($this->resource);
+            \fclose($this->resource);
         }
 
         $this->resource = null;
@@ -93,6 +94,7 @@ final class RangeStream implements StreamInterface
 
         $resource = $this->assertAttached();
 
+        // Stream I/O may fail or the peer may close concurrently; warnings suppressed, result handled explicitly.
         if (@\fseek($resource, $this->start + $target) !== 0) {
             throw new RuntimeException('Unable to seek in stream');
         }
@@ -138,6 +140,7 @@ final class RangeStream implements StreamInterface
             return '';
         }
 
+        // Stream I/O may fail or the peer may close concurrently; warnings suppressed, result handled explicitly.
         $data = @\fread($resource, $toRead);
 
         if ($data === false) {

@@ -20,6 +20,7 @@ final class SourceTypeResolver
             return ['parameters' => [], 'return' => null];
         }
 
+        // Best-effort filesystem access: path/permission race is expected; result checked by caller.
         $lines = @file($file);
         if ($lines === false) {
             return ['parameters' => [], 'return' => null];
@@ -129,6 +130,7 @@ final class SourceTypeResolver
             return null;
         }
 
+        // Best-effort filesystem access: path/permission race is expected; result checked by caller.
         $code = @file_get_contents($file);
         if ($code === false) {
             return null;

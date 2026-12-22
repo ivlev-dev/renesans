@@ -440,6 +440,7 @@ final class FakeHttpClient implements ClientInterface
                     $stream->rewind();
                 }
             } catch (Throwable) {
+                // Best-effort stream rewind/seek for readable test body.
             }
         }
     }

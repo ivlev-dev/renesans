@@ -285,6 +285,7 @@ LUA;
                     $userId = $decoded['userId'];
                 }
             } catch (\JsonException) {
+                // Malformed cached JSON is treated as a missing entry.
             }
 
             if ($userId !== null && $userId !== '') {

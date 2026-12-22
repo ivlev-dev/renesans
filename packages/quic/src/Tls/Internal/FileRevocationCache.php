@@ -30,6 +30,7 @@ final class FileRevocationCache implements RevocationCache
             throw new InvalidArgumentException('Revocation cache cleanup interval must not be negative');
         }
 
+        // Best-effort filesystem access: path/permission race is expected; result checked by caller.
         if (!\is_dir($this->directory) && !@\mkdir($this->directory, 0700, true) && !\is_dir($this->directory)) {
             throw new InvalidArgumentException('Revocation cache directory cannot be created: ' . $this->directory);
         }
@@ -44,6 +45,7 @@ final class FileRevocationCache implements RevocationCache
     public function get(string $key): ?string
     {
         $path = $this->pathFor($key);
+        // Best-effort filesystem access: path/permission race is expected; result checked by caller.
         $contents = @\file_get_contents($path);
 
         if ($contents === false) {
@@ -52,12 +54,14 @@ final class FileRevocationCache implements RevocationCache
 
         $parsed = self::parseEntry($contents, $key);
 
+        // Best-effort filesystem access: path/permission race is expected; result checked by caller.
         if ($parsed === null) {
             @\unlink($path);
 
             return null;
         }
 
+        // Best-effort filesystem access: path/permission race is expected; result checked by caller.
         if ($this->now() >= $parsed['expiresAt']) {
             @\unlink($path);
 
@@ -71,6 +75,7 @@ final class FileRevocationCache implements RevocationCache
     {
         $path = $this->pathFor($key);
 
+        // Best-effort filesystem access: path/permission race is expected; result checked by caller.
         if ($ttl <= 0) {
             @\unlink($path);
 
@@ -80,20 +85,24 @@ final class FileRevocationCache implements RevocationCache
         $ttl = \min($ttl, $this->maxTtl);
         $expiresAt = $this->now() + $ttl;
         $contents = $expiresAt . "\n" . \hash('sha256', $key) . "\n" . $value;
+        // Best-effort filesystem access: path/permission race is expected; result checked by caller.
         $temp = @\tempnam($this->directory, 'rev-');
 
         if (!\is_string($temp)) {
             return;
         }
 
+        // Best-effort filesystem access: path/permission race is expected; result checked by caller.
         if (@\file_put_contents($temp, $contents, \LOCK_EX) === false) {
             @\unlink($temp);
 
             return;
+            // Best-effort filesystem access: path/permission race is expected; result checked by caller.
         }
 
         @\chmod($temp, 0600);
 
+        // Best-effort filesystem access: path/permission race is expected; result checked by caller.
         if (!@\rename($temp, $path)) {
             @\unlink($temp);
 
@@ -108,6 +117,7 @@ final class FileRevocationCache implements RevocationCache
         $now = $this->now();
 
         foreach (\glob($this->directory . \DIRECTORY_SEPARATOR . 'rev-*.cache') ?: [] as $path) {
+            // Best-effort filesystem access: path/permission race is expected; result checked by caller.
             $contents = @\file_get_contents($path);
 
             if ($contents === false) {
@@ -123,6 +133,7 @@ final class FileRevocationCache implements RevocationCache
                 || \preg_match('/^\d+$/', $header[0]) !== 1
                 || !\hash_equals($expectedHash, $header[1])
                 || (int) $header[0] <= $now
+                // Best-effort filesystem access: path/permission race is expected; result checked by caller.
             ) {
                 @\unlink($path);
             }

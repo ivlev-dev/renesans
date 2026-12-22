@@ -121,6 +121,7 @@ final class Profiler implements ProfilerCollectorInterface
         try {
             $this->store->save($profile);
         } catch (Throwable) {
+            // Profiler collection is best-effort; it must never break the profiled operation.
         }
 
         return $profile;
@@ -141,6 +142,7 @@ final class Profiler implements ProfilerCollectorInterface
         try {
             $builder->addSql($sql, $durationMs, $status, $driver);
         } catch (Throwable) {
+            // Profiler collection is best-effort; it must never break the profiled operation.
         }
     }
 
@@ -166,6 +168,7 @@ final class Profiler implements ProfilerCollectorInterface
                 $outcome,
             );
         } catch (Throwable) {
+            // Profiler collection is best-effort; it must never break the profiled operation.
         }
     }
 
@@ -185,6 +188,7 @@ final class Profiler implements ProfilerCollectorInterface
         try {
             $builder->addQueueOperation($queue, $jobClass, $operation, $durationMs, $status);
         } catch (Throwable) {
+            // Profiler collection is best-effort; it must never break the profiled operation.
         }
     }
 
@@ -202,6 +206,7 @@ final class Profiler implements ProfilerCollectorInterface
         try {
             $builder->addLog($level, $message, $context);
         } catch (Throwable) {
+            // Profiler collection is best-effort; it must never break the profiled operation.
         }
     }
 
@@ -219,6 +224,7 @@ final class Profiler implements ProfilerCollectorInterface
         try {
             $builder->addTimeline($name, $durationMs, ProfileRedactor::maskContext($details));
         } catch (Throwable) {
+            // Profiler collection is best-effort; it must never break the profiled operation.
         }
     }
 

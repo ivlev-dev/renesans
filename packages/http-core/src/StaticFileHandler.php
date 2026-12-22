@@ -139,12 +139,14 @@ final class StaticFileHandler implements RequestHandlerInterface
         }
 
         $candidate = $relative === '' ? $this->rootDirectory : $this->joinRoot($relative);
+        // Best-effort filesystem access: path/permission race is expected; result checked by caller.
         $real = @\realpath($candidate);
 
         if ($real === false) {
             return $this->missing($request);
         }
 
+        // Best-effort filesystem access: path/permission race is expected; result checked by caller.
         $stat = @\stat($real);
 
         if ($stat === false) {
@@ -153,12 +155,14 @@ final class StaticFileHandler implements RequestHandlerInterface
 
         if (((int) $stat['mode'] & 0o170000) === 0o040000) {
             $indexCandidate = \rtrim($real, '/') . '/' . $this->indexFile;
+            // Best-effort filesystem access: path/permission race is expected; result checked by caller.
             $real = @\realpath($indexCandidate);
 
             if ($real === false) {
                 return $this->missing($request);
             }
 
+            // Best-effort filesystem access: path/permission race is expected; result checked by caller.
             $stat = @\stat($real);
 
             if ($stat === false) {
@@ -232,6 +236,7 @@ final class StaticFileHandler implements RequestHandlerInterface
 
             [$start, $end] = $range;
             $length = $end - $start + 1;
+            // Best-effort filesystem access: path/permission race is expected; result checked by caller.
             $resource = @\fopen($real, 'rb');
 
             if ($resource === false) {
@@ -249,6 +254,7 @@ final class StaticFileHandler implements RequestHandlerInterface
             );
         }
 
+        // Best-effort filesystem access: path/permission race is expected; result checked by caller.
         $resource = @\fopen($real, 'rb');
 
         if ($resource === false) {
@@ -292,6 +298,7 @@ final class StaticFileHandler implements RequestHandlerInterface
                 continue;
             }
 
+            // Best-effort filesystem access: path/permission race is expected; result checked by caller.
             $stat = @\stat($resolved);
 
             if ($stat === false) {
@@ -350,6 +357,7 @@ final class StaticFileHandler implements RequestHandlerInterface
             return $this->notModifiedResponse($etag, $lastModified, $precompressed['token']);
         }
 
+        // Best-effort filesystem access: path/permission race is expected; result checked by caller.
         $resource = @\fopen($precompressed['path'], 'rb');
 
         if ($resource === false) {

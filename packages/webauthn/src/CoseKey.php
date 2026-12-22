@@ -286,12 +286,14 @@ final class CoseKey
             return false;
         }
 
+        // Invalid key/certificate material is expected input; failure is reported via false.
         $key = $this->publicKey ?? @openssl_pkey_get_public($this->pem);
 
         if (!$key instanceof OpenSSLAsymmetricKey) {
             return false;
         }
 
+        // Invalid key/certificate material is expected input; failure is reported via false.
         $result = @openssl_verify($data, $signature, $key, $algorithm);
 
         return $result === 1;
@@ -345,6 +347,7 @@ final class CoseKey
             return $cached;
         }
 
+        // Invalid key/certificate material is expected input; failure is reported via false.
         $key = @openssl_pkey_get_public($pem);
 
         if (!$key instanceof OpenSSLAsymmetricKey) {
@@ -381,6 +384,7 @@ final class CoseKey
             return $cached;
         }
 
+        // Invalid key/certificate material is expected input; failure is reported via false.
         $key = @openssl_pkey_get_public($pem);
 
         if (!$key instanceof OpenSSLAsymmetricKey) {
@@ -411,6 +415,7 @@ final class CoseKey
             return $cached;
         }
 
+        // Invalid key/certificate material is expected input; failure is reported via false.
         $key = @openssl_pkey_get_public($pem);
 
         if (!$key instanceof OpenSSLAsymmetricKey) {

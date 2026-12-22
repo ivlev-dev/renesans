@@ -1509,6 +1509,7 @@ final class Http2Connection
 
                 $this->flushConnectionPending(false);
             } catch (\Throwable) {
+                // Best-effort flow-control flush; peer may have closed the connection.
             }
         }
 
@@ -1558,6 +1559,7 @@ final class Http2Connection
             $response = new Response($status, $headers, $body, '2.0');
             ($this->pushHandler)($request, $response);
         } catch (\Throwable) {
+            // Push callback failure must not abort connection processing.
         }
     }
 
@@ -1651,6 +1653,7 @@ final class Http2Connection
             try {
                 $this->flushConnectionPending(true);
             } catch (\Throwable) {
+                // Best-effort flush after stream release; peer may have closed.
             }
         }
 
@@ -1756,10 +1759,12 @@ final class Http2Connection
             );
             $this->connection->writeAll($data, hrtime(true) + 100_000_000);
         } catch (\Throwable) {
+            // Best-effort RST_STREAM write; peer may have closed the connection.
         } finally {
             try {
                 $this->writeMutex->unlock();
             } catch (\Throwable) {
+                // Best-effort unlock in finally; the connection is closing.
             }
         }
     }
@@ -1785,10 +1790,12 @@ final class Http2Connection
             $data = FrameCodec::encode($frame, $this->settingsState->peer()->maxFrameSize);
             $this->connection->writeAll($data, hrtime(true) + 100_000_000);
         } catch (\Throwable) {
+            // Best-effort GOAWAY write; peer may have closed the connection.
         } finally {
             try {
                 $this->writeMutex->unlock();
             } catch (\Throwable) {
+                // Best-effort unlock in finally; the connection is closing.
             }
         }
     }

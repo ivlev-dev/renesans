@@ -223,6 +223,7 @@ final class InstrumentedConnection implements ConnectionInterface
         try {
             $this->collector->recordSql($statement, $durationSeconds * 1000.0, $status, $system);
         } catch (Throwable) {
+            // Observability instrumentation must never break the wrapped operation.
         }
     }
 
@@ -275,6 +276,7 @@ final class InstrumentedConnection implements ConnectionInterface
                 $errorCounter->inc();
             }
         } catch (Throwable) {
+            // Observability instrumentation must never break the wrapped operation.
         }
     }
 

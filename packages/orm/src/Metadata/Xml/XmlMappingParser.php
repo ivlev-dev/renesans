@@ -88,6 +88,7 @@ final class XmlMappingParser
      */
     public function parseFile(string $file): array
     {
+        // Best-effort filesystem access: path/permission race is expected; result checked by caller.
         $content = @file_get_contents($file);
 
         if ($content === false) {

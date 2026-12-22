@@ -18,6 +18,7 @@ final class KeyPem
     {
         $output = '';
 
+        // Invalid key/certificate material is expected input; failure is reported via false.
         return @openssl_pkey_export($key, $output) ? $output : null;
     }
 
@@ -29,6 +30,7 @@ final class KeyPem
             throw new JwtException('Unable to extract public key');
         }
 
+        // Invalid key/certificate material is expected input; failure is reported via false.
         $loaded = @openssl_pkey_get_public($details['key']);
 
         if ($loaded === false) {
@@ -48,6 +50,7 @@ final class KeyPem
             return $key;
         }
 
+        // Invalid key/certificate material is expected input; failure is reported via false.
         $loaded = @openssl_pkey_get_private($key);
 
         if ($loaded === false) {
@@ -67,6 +70,7 @@ final class KeyPem
             return $key;
         }
 
+        // Invalid key/certificate material is expected input; failure is reported via false.
         $loaded = @openssl_pkey_get_public($key);
 
         if ($loaded === false) {

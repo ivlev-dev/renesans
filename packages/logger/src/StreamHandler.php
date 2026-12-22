@@ -109,6 +109,7 @@ final class StreamHandler implements HandlerInterface
         $stream = $this->resolveStream();
 
         try {
+            // Stream I/O may fail or the peer may close concurrently; warnings suppressed, result handled explicitly.
             $result = @fwrite($stream, $line);
         } catch (Throwable $error) {
             throw new LoggerException('Failed to write log record', 0, $error);
@@ -128,6 +129,7 @@ final class StreamHandler implements HandlerInterface
 
         while ($written < $length) {
             try {
+                // Stream I/O may fail or the peer may close concurrently; warnings suppressed, result handled explicitly.
                 $result = @fwrite($stream, substr($line, $written));
             } catch (Throwable $error) {
                 throw new LoggerException('Failed to write log record', 0, $error);
@@ -154,7 +156,7 @@ final class StreamHandler implements HandlerInterface
         }
 
         if (is_resource($this->stream)) {
-            @fclose($this->stream);
+            fclose($this->stream);
         }
 
         $this->stream = null;
@@ -184,6 +186,7 @@ final class StreamHandler implements HandlerInterface
         }
 
         try {
+            // Best-effort filesystem access: path/permission race is expected; result checked by caller.
             $handle = @fopen($this->path, 'a');
         } catch (Throwable $error) {
             throw new LoggerException("Unable to open log stream: {$this->path}", 0, $error);

@@ -53,7 +53,7 @@ final readonly class TrustedProxy
             $address = trim($cidr);
         }
 
-        $binary = @inet_pton($address);
+        $binary = inet_pton($address);
 
         if ($binary === false) {
             throw new InvalidProxyException('Invalid trusted proxy address.');

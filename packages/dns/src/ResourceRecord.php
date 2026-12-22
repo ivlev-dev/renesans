@@ -85,7 +85,7 @@ final class ResourceRecord
             throw new \InvalidArgumentException('A record data must be an IPv4 string');
         }
 
-        $packed = @\inet_pton($data);
+        $packed = \inet_pton($data);
 
         if ($packed === false || \strlen($packed) !== 4) {
             throw new \InvalidArgumentException('Invalid IPv4 address for A record');
@@ -106,7 +106,7 @@ final class ResourceRecord
             throw new \InvalidArgumentException('AAAA record data must be an IPv6 string');
         }
 
-        $packed = @\inet_pton($data);
+        $packed = \inet_pton($data);
 
         if ($packed === false || \strlen($packed) !== 16) {
             throw new \InvalidArgumentException('Invalid IPv6 address for AAAA record');

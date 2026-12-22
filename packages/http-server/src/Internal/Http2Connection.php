@@ -263,6 +263,7 @@ final class Http2Connection
         } catch (ProtocolException $error) {
             $this->sendGoAway(ErrorCode::PROTOCOL_ERROR, $error->getMessage());
         } catch (ConnectionClosedException) {
+            // Peer already closed the connection; no GOAWAY can be sent.
         } catch (Throwable) {
             $this->sendGoAway(ErrorCode::INTERNAL_ERROR, 'Internal server error');
         } finally {
@@ -317,10 +318,12 @@ final class Http2Connection
                     try {
                         $this->pushManager->maybeStartPushes($stream, $request);
                     } catch (Throwable) {
+                        // Push initiation failure must not abort the main response.
                     }
 
                     $this->sender->sendResponse($stream, $response, $request->getMethod(), $request);
                 } catch (Throwable) {
+                    // Request handler failures are isolated to this stream.
                 } finally {
                     $stream->responseDone = true;
                     $stream->bodyStream?->close();
@@ -584,6 +587,7 @@ final class Http2Connection
             try {
                 $this->sender->sendResponse($stream, $response, 'GET');
             } catch (Throwable) {
+                // Best-effort protocol error response; stream cleanup runs in finally.
             } finally {
                 $stream->responseDone = true;
                 $this->maybeCloseStream($stream);
@@ -626,6 +630,7 @@ final class Http2Connection
                     try {
                         $this->pushManager->maybeStartPushes($stream, $request);
                     } catch (Throwable) {
+                        // Push initiation failure must not abort the main response.
                     }
 
                     $this->sender->sendResponse($stream, $response, $head->method, $request);
@@ -642,9 +647,11 @@ final class Http2Connection
                                 $head->method,
                             );
                         } catch (Throwable) {
+                            // Best-effort error response; stream cleanup runs in finally.
                         }
                     }
                 } catch (Throwable) {
+                    // Request handler failures are isolated to this stream.
                 } finally {
                     $stream->responseDone = true;
                     $stream->bodyStream?->close();
@@ -778,6 +785,7 @@ final class Http2Connection
             $this->flushStreamCredit($stream, true);
             $this->flushConnectionCredit(true);
         } catch (Throwable) {
+            // Best-effort credit flush on stream teardown; peer may be gone.
         }
     }
 
@@ -881,6 +889,7 @@ final class Http2Connection
         try {
             $this->writer->writeWindowUpdate($streamId, $increment);
         } catch (Throwable) {
+            // Best-effort WINDOW_UPDATE; peer may have closed the connection.
         }
     }
 
@@ -1084,6 +1093,7 @@ final class Http2Connection
                             $head->method,
                         );
                     } catch (Throwable) {
+                        // Best-effort HttpException response; stream cleanup runs in finally.
                     }
                 }
             } catch (Throwable) {
@@ -1095,6 +1105,7 @@ final class Http2Connection
                             $head->method,
                         );
                     } catch (Throwable) {
+                        // Best-effort 500 response; stream cleanup runs in finally.
                     }
                 }
             } finally {
@@ -1174,6 +1185,7 @@ final class Http2Connection
             $debugData = \substr($debug, 0, 256);
             $this->writer->writeFrame(GoAway::encode($this->streams->getLastClientStreamId(), $code, $debugData));
         } catch (Throwable) {
+            // Best-effort GOAWAY; peer may have already closed the connection.
         }
     }
 
@@ -1206,6 +1218,7 @@ final class Http2Connection
             try {
                 $callback();
             } catch (Throwable) {
+                // Detached protocol task failures are contained; stream state is finalized in finally.
             } finally {
                 unset($this->tasks[$id]);
             }
@@ -1223,6 +1236,7 @@ final class Http2Connection
                 try {
                     await($task);
                 } catch (Throwable) {
+                    // Task may fail during shutdown; close must finish regardless.
                 }
             }
         }

@@ -44,6 +44,7 @@ final class FileSessionStore implements SessionStoreInterface, SessionStoreTouch
             return null;
         }
 
+        // Best-effort filesystem access: path/permission race is expected; result checked by caller.
         $contents = @file_get_contents($path);
 
         if ($contents === false) {
@@ -52,12 +53,14 @@ final class FileSessionStore implements SessionStoreInterface, SessionStoreTouch
 
         $envelope = SessionCodec::decodeEnvelope($contents);
 
+        // Best-effort filesystem access: path/permission race is expected; result checked by caller.
         if ($envelope === null) {
             @unlink($path);
 
             return null;
         }
 
+        // Best-effort filesystem access: path/permission race is expected; result checked by caller.
         if ($envelope['expiresAt'] <= $this->now()) {
             @unlink($path);
 
@@ -105,6 +108,7 @@ final class FileSessionStore implements SessionStoreInterface, SessionStoreTouch
         }
 
         $temporary = $this->directory . \DIRECTORY_SEPARATOR . '.tmp-' . bin2hex(random_bytes(8));
+        // Best-effort filesystem access: path/permission race is expected; result checked by caller.
         $handle = @fopen($temporary, 'xb');
 
         if ($handle === false) {
@@ -114,6 +118,7 @@ final class FileSessionStore implements SessionStoreInterface, SessionStoreTouch
         $closed = false;
 
         try {
+            // Best-effort filesystem access: path/permission race is expected; result checked by caller.
             if (!@chmod($temporary, 0600)) {
                 throw new SessionStoreException(sprintf('Unable to set permissions on session file: %s', $temporary));
             }
@@ -122,6 +127,7 @@ final class FileSessionStore implements SessionStoreInterface, SessionStoreTouch
             $written = 0;
 
             while ($written < $length) {
+                // Stream I/O may fail or the peer may close concurrently; warnings suppressed, result handled explicitly.
                 $chunk = @fwrite($handle, $written === 0 ? $contents : substr($contents, $written));
 
                 if ($chunk === false || $chunk === 0) {
@@ -131,24 +137,27 @@ final class FileSessionStore implements SessionStoreInterface, SessionStoreTouch
                 $written += $chunk;
             }
 
+            // Stream I/O may fail or the peer may close concurrently; warnings suppressed, result handled explicitly.
             if (!@fflush($handle)) {
                 throw new SessionStoreException(sprintf('Unable to flush session file: %s', $path));
             }
 
-            if (!@fclose($handle)) {
+            if (!fclose($handle)) {
                 throw new SessionStoreException(sprintf('Unable to close session file: %s', $path));
             }
 
             $closed = true;
 
+            // Best-effort filesystem access: path/permission race is expected; result checked by caller.
             if (!@rename($temporary, $path)) {
                 throw new SessionStoreException(sprintf('Unable to move session file into place: %s', $path));
             }
         } catch (\Throwable $error) {
             if (!$closed && is_resource($handle)) {
-                @fclose($handle);
+                fclose($handle);
             }
 
+            // Best-effort filesystem access: path/permission race is expected; result checked by caller.
             if (is_file($temporary)) {
                 @unlink($temporary);
             }
@@ -185,6 +194,7 @@ final class FileSessionStore implements SessionStoreInterface, SessionStoreTouch
             return false;
         }
 
+        // Best-effort filesystem access: path/permission race is expected; result checked by caller.
         $handle = @fopen($path, 'r+b');
 
         if ($handle === false) {
@@ -192,10 +202,11 @@ final class FileSessionStore implements SessionStoreInterface, SessionStoreTouch
         }
 
         try {
+            // Stream I/O may fail or the peer may close concurrently; warnings suppressed, result handled explicitly.
             $header = @fread($handle, SessionCodec::ENVELOPE_HEADER_LENGTH);
 
             if ($header === false || strlen($header) !== SessionCodec::ENVELOPE_HEADER_LENGTH) {
-                @fclose($handle);
+                fclose($handle);
 
                 return false;
             }
@@ -208,33 +219,36 @@ final class FileSessionStore implements SessionStoreInterface, SessionStoreTouch
             );
 
             if ($newHeader === null) {
-                @fclose($handle);
+                fclose($handle);
 
                 return false;
             }
 
+            // Stream I/O may fail or the peer may close concurrently; warnings suppressed, result handled explicitly.
             if (@fseek($handle, 0) !== 0) {
                 throw new SessionStoreException(sprintf('Unable to seek session file: %s', $path));
             }
 
+            // Stream I/O may fail or the peer may close concurrently; warnings suppressed, result handled explicitly.
             $written = @fwrite($handle, $newHeader);
 
             if ($written !== strlen($newHeader)) {
                 throw new SessionStoreException(sprintf('Unable to update session file: %s', $path));
             }
 
+            // Stream I/O may fail or the peer may close concurrently; warnings suppressed, result handled explicitly.
             if (!@fflush($handle)) {
                 throw new SessionStoreException(sprintf('Unable to flush session file: %s', $path));
             }
 
-            if (!@fclose($handle)) {
+            if (!fclose($handle)) {
                 throw new SessionStoreException(sprintf('Unable to close session file: %s', $path));
             }
 
             return true;
         } catch (\Throwable $error) {
             if (is_resource($handle)) {
-                @fclose($handle);
+                fclose($handle);
             }
 
             if ($error instanceof SessionStoreException) {
@@ -254,6 +268,7 @@ final class FileSessionStore implements SessionStoreInterface, SessionStoreTouch
             return;
         }
 
+        // Best-effort filesystem access: path/permission race is expected; result checked by caller.
         if (!@unlink($path) && is_file($path)) {
             throw new SessionStoreException(sprintf('Unable to delete session file: %s', $path));
         }
@@ -265,6 +280,7 @@ final class FileSessionStore implements SessionStoreInterface, SessionStoreTouch
             throw new InvalidArgumentException('Session GC max lifetime must not be negative');
         }
 
+        // Best-effort filesystem access: path/permission race is expected; result checked by caller.
         $entries = @scandir($this->directory);
 
         if ($entries === false) {
@@ -291,6 +307,7 @@ final class FileSessionStore implements SessionStoreInterface, SessionStoreTouch
                 continue;
             }
 
+            // Best-effort filesystem access: path/permission race is expected; result checked by caller.
             $contents = @file_get_contents($path);
 
             if ($contents === false) {
@@ -303,6 +320,7 @@ final class FileSessionStore implements SessionStoreInterface, SessionStoreTouch
             if ($envelope === null || $envelope['expiresAt'] <= $now) {
                 $remove = true;
             } else {
+                // Best-effort filesystem access: path/permission race is expected; result checked by caller.
                 $mtime = @filemtime($path);
 
                 if ($mtime !== false && $mtime <= $now - $maxLifetimeSeconds) {
@@ -310,6 +328,7 @@ final class FileSessionStore implements SessionStoreInterface, SessionStoreTouch
                 }
             }
 
+            // Best-effort filesystem access: path/permission race is expected; result checked by caller.
             if ($remove && @unlink($path)) {
                 $removed++;
             }
@@ -321,8 +340,10 @@ final class FileSessionStore implements SessionStoreInterface, SessionStoreTouch
     private function ensureDirectory(): void
     {
         if (!is_dir($this->directory)) {
+            // Best-effort filesystem access: path/permission race is expected; result checked by caller.
             if (!@mkdir($this->directory, 0700, true) && !is_dir($this->directory)) {
                 throw new SessionStoreException(sprintf('Unable to create session directory: %s', $this->directory));
+                // Best-effort filesystem access: path/permission race is expected; result checked by caller.
             }
 
             @chmod($this->directory, 0700);

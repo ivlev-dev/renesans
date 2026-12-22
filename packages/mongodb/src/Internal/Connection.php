@@ -58,6 +58,7 @@ final class Connection
             ? '[' . $host . ']'
             : $host;
         $address = 'tcp://' . $addressHost . ':' . $port;
+        // Stream I/O may fail or the peer may close concurrently; warnings suppressed, result handled explicitly.
         $stream = @\stream_socket_client(
             $address,
             $errno,
@@ -79,6 +80,7 @@ final class Connection
             \stream_set_blocking($stream, false);
             Io::await(false, $stream, $deadline, 'MongoDB connection timed out');
 
+            // Stream I/O may fail or the peer may close concurrently; warnings suppressed, result handled explicitly.
             if (@\stream_socket_get_name($stream, true) === false) {
                 throw new ConnectionException('Failed to connect to ' . $address);
             }
@@ -88,7 +90,7 @@ final class Connection
             }
         } catch (\Throwable $error) {
             if (\is_resource($stream)) {
-                @\fclose($stream);
+                \fclose($stream);
             }
 
             throw $error;
@@ -124,6 +126,7 @@ final class Connection
             $chunk = ($direct && $offset === 0)
                 ? $data
                 : \substr($data, $offset, self::WRITE_CHUNK_SIZE);
+            // Stream I/O may fail or the peer may close concurrently; warnings suppressed, result handled explicitly.
             $written = @\fwrite($stream, $chunk);
 
             if ($written === false) {
@@ -232,7 +235,7 @@ final class Connection
         $this->stream = null;
 
         if (\is_resource($stream)) {
-            @\fclose($stream);
+            \fclose($stream);
         }
     }
 
@@ -252,6 +255,7 @@ final class Connection
                 return false;
             }
 
+            // Stream I/O may fail or the peer may close concurrently; warnings suppressed, result handled explicitly.
             $chunk = @\fread($stream, self::READ_CHUNK_SIZE);
 
             if ($chunk === false) {

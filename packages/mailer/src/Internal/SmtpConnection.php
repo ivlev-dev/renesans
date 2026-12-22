@@ -48,6 +48,7 @@ final class SmtpConnection
         $address = 'tcp://' . $host . ':' . $options->port;
         $errno = 0;
         $errstr = '';
+        // Stream I/O may fail or the peer may close concurrently; warnings suppressed, result handled explicitly.
         $stream = @stream_socket_client(
             $address,
             $errno,
@@ -68,6 +69,7 @@ final class SmtpConnection
             stream_set_blocking($stream, false);
             SmtpIo::await(false, $stream, self::deadline($options), 'connect');
 
+            // Stream I/O may fail or the peer may close concurrently; warnings suppressed, result handled explicitly.
             if (@stream_socket_get_name($stream, true) === false) {
                 throw new TransportException('Failed to connect to SMTP server', 'connect');
             }
@@ -81,7 +83,7 @@ final class SmtpConnection
             return $connection;
         } catch (Throwable $error) {
             if (is_resource($stream)) {
-                @fclose($stream);
+                fclose($stream);
             }
 
             throw $error;
@@ -97,6 +99,7 @@ final class SmtpConnection
                 throw new TransportException('SMTP connection is closed', $stage);
             }
 
+            // Stream I/O may fail or the peer may close concurrently; warnings suppressed, result handled explicitly.
             $result = @stream_socket_enable_crypto($this->stream, true, STREAM_CRYPTO_METHOD_TLS_CLIENT);
 
             if ($result === true) {
@@ -144,6 +147,7 @@ final class SmtpConnection
             }
 
             $chunk = $offset === 0 && $total <= 65536 ? $data : substr($data, $offset, 65536);
+            // Stream I/O may fail or the peer may close concurrently; warnings suppressed, result handled explicitly.
             $written = @fwrite($this->stream, $chunk);
 
             if ($written === false) {
@@ -227,7 +231,7 @@ final class SmtpConnection
         $this->closed = true;
 
         if (is_resource($this->stream)) {
-            @fclose($this->stream);
+            fclose($this->stream);
         }
 
         $this->stream = null;
@@ -276,6 +280,7 @@ final class SmtpConnection
             throw new TransportException('SMTP connection is closed', $stage);
         }
 
+        // Stream I/O may fail or the peer may close concurrently; warnings suppressed, result handled explicitly.
         $chunk = @fread($this->stream, self::READ_CHUNK_SIZE);
 
         if ($chunk === false) {

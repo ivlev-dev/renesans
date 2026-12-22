@@ -237,6 +237,7 @@ final readonly class TestRequest
                     $stream->rewind();
                 }
             } catch (Throwable) {
+                // Best-effort stream rewind/seek for readable test body.
             }
         }
     }

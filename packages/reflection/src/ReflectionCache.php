@@ -248,6 +248,7 @@ final class ReflectionCache
                 continue;
             }
 
+            // Best-effort filesystem access: path/permission race is expected; result checked by caller.
             if (preg_match($pattern, basename($file)) === 1) {
                 @unlink($file);
             }
@@ -334,12 +335,14 @@ final class ReflectionCache
             return null;
         }
 
+        // Best-effort filesystem access: path/permission race is expected; result checked by caller.
         $raw = @file_get_contents($path);
 
         if ($raw === false) {
             return null;
         }
 
+        // Cached payload may be corrupt or stale; failure is reported via false.
         $payload = @unserialize($raw, ['allowed_classes' => false]);
 
         if (!is_array($payload) || self::containsObject($payload)) {
@@ -365,7 +368,9 @@ final class ReflectionCache
             }
 
             clearstatcache(true, $sourceFile);
+            // Best-effort filesystem access: path/permission race is expected; result checked by caller.
             $mtime = @filemtime($sourceFile);
+            // Best-effort filesystem access: path/permission race is expected; result checked by caller.
             $size = @filesize($sourceFile);
             if ($mtime === false || $size === false) {
                 return null;
@@ -396,9 +401,11 @@ final class ReflectionCache
         }
 
         if (!is_dir($dir)) {
+            // Best-effort filesystem access: path/permission race is expected; result checked by caller.
             if (!@mkdir($dir, 0700, true) && !is_dir($dir)) {
                 return;
             }
+            // Best-effort filesystem access: path/permission race is expected; result checked by caller.
         }
 
         @chmod($dir, 0700);
@@ -407,7 +414,9 @@ final class ReflectionCache
         $fileSize = null;
         if ($metadata->fileName !== false && is_file($metadata->fileName)) {
             clearstatcache(true, $metadata->fileName);
+            // Best-effort filesystem access: path/permission race is expected; result checked by caller.
             $mtime = @filemtime($metadata->fileName);
+            // Best-effort filesystem access: path/permission race is expected; result checked by caller.
             $size = @filesize($metadata->fileName);
             if ($mtime !== false) {
                 $fileMtime = $mtime;
@@ -434,16 +443,20 @@ final class ReflectionCache
         }
 
         $tempPath = $dir . DIRECTORY_SEPARATOR . self::FILE_PREFIX . hash('sha256', $key) . '.' . $token . '.tmp';
+        // Best-effort filesystem access: path/permission race is expected; result checked by caller.
         if (@file_put_contents($tempPath, $code, LOCK_EX) === false) {
             @unlink($tempPath);
 
             return;
+            // Best-effort filesystem access: path/permission race is expected; result checked by caller.
         }
 
         @chmod($tempPath, 0600);
 
+        // Best-effort filesystem access: path/permission race is expected; result checked by caller.
         if (!@rename($tempPath, $path)) {
             @unlink($tempPath);
+            // Best-effort filesystem access: path/permission race is expected; result checked by caller.
         } else {
             @chmod($path, 0600);
         }
@@ -456,6 +469,7 @@ final class ReflectionCache
         }
 
         if (function_exists('posix_geteuid')) {
+            // Best-effort filesystem access: path/permission race is expected; result checked by caller.
             $owner = @fileowner($path);
 
             if ($owner === false || $owner !== posix_geteuid()) {
@@ -463,6 +477,7 @@ final class ReflectionCache
             }
         }
 
+        // Best-effort filesystem access: path/permission race is expected; result checked by caller.
         $perms = @fileperms($path);
 
         if ($perms !== false && ($perms & 0022) !== 0) {

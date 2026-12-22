@@ -592,12 +592,14 @@ class WebAuthnManager
                 $pems[] = Der::certificatePem($der);
             }
 
+            // Invalid key/certificate material is expected input; failure is reported via false.
             $certificate = @openssl_x509_read($pems[0]);
 
             if (!$certificate instanceof OpenSSLCertificate) {
                 throw new UnsupportedAttestationException('Packed attestation leaf certificate is not valid X.509.');
             }
 
+            // Invalid key/certificate material is expected input; failure is reported via false.
             $leafKey = @openssl_pkey_get_public($certificate);
 
             if (!$leafKey instanceof OpenSSLAsymmetricKey) {
@@ -610,6 +612,7 @@ class WebAuthnManager
                 throw new UnsupportedAttestationException('This packed attestation algorithm is not supported with x5c.');
             }
 
+            // Invalid key/certificate material is expected input; failure is reported via false.
             if (@openssl_verify($signedData, $signature, $leafKey, $digest) !== 1) {
                 throw new UnsupportedAttestationException('Packed attestation signature verification with the leaf certificate failed.');
             }

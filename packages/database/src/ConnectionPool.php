@@ -94,6 +94,7 @@ final class ConnectionPool implements ConnectionInterface
                 try {
                     $this->rollBack();
                 } catch (\Throwable) {
+                    // Best-effort rollback after failure; preserve and rethrow the original error.
                 }
             }
 
@@ -511,6 +512,7 @@ final class ConnectionPool implements ConnectionInterface
                 $connection->close();
             }
         } catch (\Throwable) {
+            // Best-effort connection close during pool shutdown.
         }
     }
 

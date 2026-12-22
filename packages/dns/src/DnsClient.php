@@ -14,6 +14,7 @@ use Renesans\EventLoop\EventLoop;
 use Renesans\EventLoop\Loop;
 use Renesans\EventLoop\StreamWatcher;
 use Renesans\EventLoop\Timer;
+
 use function Renesans\Coroutine\await;
 use function Renesans\Coroutine\awaitReadable;
 use function Renesans\Coroutine\awaitWritable;
@@ -465,6 +466,7 @@ final class DnsClient
         }
 
         try {
+            // Stream I/O may fail or the peer may close concurrently; warnings suppressed, result handled explicitly.
             $written = @\fwrite($socket, $packet);
 
             if ($written === false || $written !== \strlen($packet)) {
@@ -499,6 +501,7 @@ final class DnsClient
 
         $errno = 0;
         $errstr = '';
+        // Stream I/O may fail or the peer may close concurrently; warnings suppressed, result handled explicitly.
         $socket = @\stream_socket_client('udp://' . $this->peer, $errno, $errstr);
 
         if (!\is_resource($socket)) {
@@ -514,6 +517,7 @@ final class DnsClient
     private function handleUdpReadable(mixed $stream, StreamWatcher $watcher): void
     {
         while (true) {
+            // Stream I/O may fail or the peer may close concurrently; warnings suppressed, result handled explicitly.
             $raw = @\stream_socket_recvfrom($stream, 65535);
 
             if (!\is_string($raw) || $raw === '') {
@@ -562,6 +566,7 @@ final class DnsClient
     {
         $errno = 0;
         $errstr = '';
+        // Stream I/O may fail or the peer may close concurrently; warnings suppressed, result handled explicitly.
         $socket = @\stream_socket_client('udp://' . $this->peer, $errno, $errstr);
 
         if (!\is_resource($socket)) {
@@ -570,6 +575,7 @@ final class DnsClient
 
         try {
             \stream_set_blocking($socket, false);
+            // Stream I/O may fail or the peer may close concurrently; warnings suppressed, result handled explicitly.
             $written = @\fwrite($socket, $packet);
 
             if ($written === false || $written !== \strlen($packet)) {
@@ -586,6 +592,7 @@ final class DnsClient
                 }
 
                 $this->awaitIo($socket, true, $remaining, 'DNS UDP response timed out');
+                // Stream I/O may fail or the peer may close concurrently; warnings suppressed, result handled explicitly.
                 $raw = @\stream_socket_recvfrom($socket, 65535);
 
                 if ($raw === false) {
@@ -615,6 +622,7 @@ final class DnsClient
     {
         $errno = 0;
         $errstr = '';
+        // Stream I/O may fail or the peer may close concurrently; warnings suppressed, result handled explicitly.
         $socket = @\stream_socket_client(
             'tcp://' . $this->peer,
             $errno,
@@ -638,6 +646,7 @@ final class DnsClient
 
             $this->awaitIo($socket, false, $remaining, 'DNS TCP connection timed out');
 
+            // Stream I/O may fail or the peer may close concurrently; warnings suppressed, result handled explicitly.
             if (@\stream_socket_get_name($socket, true) === false) {
                 throw new TransportException('DNS TCP connection failed');
             }
@@ -678,6 +687,7 @@ final class DnsClient
         $written = 0;
 
         while ($written < $total) {
+            // Stream I/O may fail or the peer may close concurrently; warnings suppressed, result handled explicitly.
             $chunk = @\fwrite($socket, \substr($data, $written));
 
             if ($chunk === false) {
@@ -711,6 +721,7 @@ final class DnsClient
         $buffer = '';
 
         while (\strlen($buffer) < $length) {
+            // Stream I/O may fail or the peer may close concurrently; warnings suppressed, result handled explicitly.
             $chunk = @\fread($socket, max(1, $length - \strlen($buffer)));
 
             if ($chunk === false) {
@@ -836,14 +847,14 @@ final class DnsClient
 
     private static function isIpv4(string $host): bool
     {
-        $packed = @\inet_pton($host);
+        $packed = \inet_pton($host);
 
         return $packed !== false && \strlen($packed) === 4;
     }
 
     private static function isIpv6(string $host): bool
     {
-        $packed = @\inet_pton($host);
+        $packed = \inet_pton($host);
 
         return $packed !== false && \strlen($packed) === 16;
     }

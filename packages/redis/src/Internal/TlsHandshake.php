@@ -34,6 +34,7 @@ final class TlsHandshake
                 throw new TlsException('Redis connection closed during TLS handshake');
             }
 
+            // Stream I/O may fail or the peer may close concurrently; warnings suppressed, result handled explicitly.
             $result = @\stream_socket_enable_crypto($stream, true, $config->cryptoMethod());
 
             if ($result === true) {

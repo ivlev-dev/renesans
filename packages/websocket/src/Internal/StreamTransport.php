@@ -55,6 +55,7 @@ final class StreamTransport implements Transport
                 return '';
             }
 
+            // Stream I/O may fail or the peer may close concurrently; warnings suppressed, result handled explicitly.
             $chunk = @\fread($stream, self::CHUNK_SIZE);
 
             if ($chunk === false) {
@@ -110,6 +111,7 @@ final class StreamTransport implements Transport
                 throw new ConnectionClosedException('Connection is closed');
             }
 
+            // Stream I/O may fail or the peer may close concurrently; warnings suppressed, result handled explicitly.
             $written = @\fwrite($stream, \substr($data, $offset, self::CHUNK_SIZE));
 
             if ($written === false) {
@@ -151,7 +153,7 @@ final class StreamTransport implements Transport
         $this->stream = null;
 
         if (\is_resource($stream)) {
-            @\fclose($stream);
+            \fclose($stream);
         }
     }
 

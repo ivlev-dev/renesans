@@ -304,6 +304,7 @@ final class Connection
                 throw new ConnectionClosedException('Connection is closed');
             }
 
+            // Stream I/O may fail or the peer may close concurrently; warnings suppressed, result handled explicitly.
             $written = @\fwrite($stream, $data);
 
             if ($written === false) {
@@ -356,6 +357,7 @@ final class Connection
                 $chunk = $offset === 0 && $total <= self::WRITE_CHUNK_SIZE
                     ? $data
                     : \substr($data, $offset, self::WRITE_CHUNK_SIZE);
+                // Stream I/O may fail or the peer may close concurrently; warnings suppressed, result handled explicitly.
                 $written = @\fwrite($stream, $chunk);
 
                 if ($written === false) {
@@ -382,6 +384,7 @@ final class Connection
             try {
                 $mutex->unlock();
             } catch (\LogicException) {
+                // Best-effort mutex unlock; the mutex may already be released.
             }
         }
     }
@@ -426,7 +429,7 @@ final class Connection
             $this->closeSource->cancel(new ConnectionClosedException('Connection is closed'));
         } finally {
             if (\is_resource($stream)) {
-                @\fclose($stream);
+                \fclose($stream);
             }
         }
     }
@@ -512,6 +515,7 @@ final class Connection
             return;
         }
 
+        // Stream I/O may fail or the peer may close concurrently; warnings suppressed, result handled explicitly.
         $chunk = @\fread($stream, $this->socketReadChunkSize);
 
         if ($chunk === false) {

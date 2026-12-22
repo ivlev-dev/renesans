@@ -25,7 +25,7 @@ final class FetchUrlPolicy
             return null;
         }
 
-        $parts = @\parse_url($url);
+        $parts = \parse_url($url);
 
         if (!\is_array($parts)) {
             return null;
@@ -168,7 +168,7 @@ final class FetchUrlPolicy
 
     public static function isBlockedIp(string $ip): bool
     {
-        $packed = @\inet_pton($ip);
+        $packed = \inet_pton($ip);
 
         if ($packed === false) {
             return true;
@@ -256,6 +256,7 @@ final class FetchUrlPolicy
 
         $addresses = [];
 
+        // Unresolvable host is expected input; failure is reported via false/empty result.
         $ipv4 = @\gethostbynamel($host);
 
         if (\is_array($ipv4)) {
@@ -266,6 +267,7 @@ final class FetchUrlPolicy
             }
         }
 
+        // Unresolvable host is expected input; failure is reported via false/empty result.
         $ipv6 = @\dns_get_record($host, \DNS_AAAA);
 
         if (\is_array($ipv6)) {
@@ -311,7 +313,7 @@ final class FetchUrlPolicy
     private static function parseIpLiteral(string $host): ?string
     {
         if (\str_contains($host, ':')) {
-            $packed = @\inet_pton($host);
+            $packed = \inet_pton($host);
 
             return $packed !== false && \strlen($packed) === 16 ? \inet_ntop($packed) ?: null : null;
         }

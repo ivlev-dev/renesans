@@ -63,6 +63,7 @@ final class UdpSocket
         ]);
         $errno = 0;
         $errstr = '';
+        // Stream I/O may fail or the peer may close concurrently; warnings suppressed, result handled explicitly.
         $socket = @\stream_socket_server(
             $this->address,
             $errno,
@@ -82,7 +83,7 @@ final class UdpSocket
         $bound = \stream_socket_get_name($socket, false);
 
         if ($bound === false || $bound === '') {
-            @\fclose($socket);
+            \fclose($socket);
 
             throw new ServerException('Failed to determine bound UDP address');
         }
@@ -104,7 +105,7 @@ final class UdpSocket
         $this->watcher = null;
 
         if (\is_resource($this->socket)) {
-            @\fclose($this->socket);
+            \fclose($this->socket);
         }
 
         $this->socket = null;
@@ -146,6 +147,7 @@ final class UdpSocket
             throw new LogicException('UDP socket is not started');
         }
 
+        // Stream I/O may fail or the peer may close concurrently; warnings suppressed, result handled explicitly.
         $sent = @\stream_socket_sendto($socket, $data, 0, $peer);
 
         if ($sent === false) {
@@ -163,6 +165,7 @@ final class UdpSocket
 
         while ($this->running) {
             $peer = '';
+            // Stream I/O may fail or the peer may close concurrently; warnings suppressed, result handled explicitly.
             $data = @\stream_socket_recvfrom($stream, 65535, 0, $peer);
 
             if ($data === false || $peer === '') {

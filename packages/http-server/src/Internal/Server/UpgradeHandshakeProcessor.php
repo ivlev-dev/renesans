@@ -144,6 +144,7 @@ final class UpgradeHandshakeProcessor
                             $connection,
                         );
                     } catch (Throwable) {
+                        // Best-effort upgrade error response; the connection is closing anyway.
                     }
                 }
 
@@ -163,6 +164,7 @@ final class UpgradeHandshakeProcessor
                     $connection,
                 );
             } catch (Throwable) {
+                // Best-effort upgrade error response; the connection is closing anyway.
             }
         }
     }

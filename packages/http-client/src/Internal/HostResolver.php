@@ -52,7 +52,7 @@ final class HostResolver
             return $this->validateAddress('127.0.0.1', $host);
         }
 
-        if (@inet_pton($unbracketed) !== false) {
+        if (inet_pton($unbracketed) !== false) {
             return $this->validateAddress($unbracketed, $host);
         }
 
@@ -185,7 +185,7 @@ final class HostResolver
                 continue;
             }
 
-            if (@inet_pton($record->data) !== false) {
+            if (inet_pton($record->data) !== false) {
                 return $record->data;
             }
         }
@@ -199,30 +199,32 @@ final class HostResolver
     private static function systemResolveAll(string $hostname): array
     {
         $addresses = [];
+        // Unresolvable host is expected input; failure is reported via false/empty result.
         $records = @dns_get_record($hostname, DNS_A | DNS_AAAA);
 
         if (is_array($records)) {
             foreach ($records as $record) {
                 $ip = $record['ip'] ?? null;
 
-                if (is_string($ip) && @inet_pton($ip) !== false) {
+                if (is_string($ip) && inet_pton($ip) !== false) {
                     $addresses[] = $ip;
                 }
 
                 $ipv6 = $record['ipv6'] ?? null;
 
-                if (is_string($ipv6) && @inet_pton($ipv6) !== false) {
+                if (is_string($ipv6) && inet_pton($ipv6) !== false) {
                     $addresses[] = $ipv6;
                 }
             }
         }
 
         if ($addresses === []) {
+            // Unresolvable host is expected input; failure is reported via false/empty result.
             $ipv4 = @gethostbynamel($hostname);
 
             if (is_array($ipv4)) {
                 foreach ($ipv4 as $ip) {
-                    if (@inet_pton($ip) !== false) {
+                    if (inet_pton($ip) !== false) {
                         $addresses[] = $ip;
                     }
                 }
@@ -265,6 +267,7 @@ final class HostResolver
      */
     private static function systemNameservers(): array
     {
+        // Best-effort filesystem access: path/permission race is expected; result checked by caller.
         $contents = @file_get_contents('/etc/resolv.conf');
 
         if (!is_string($contents) || $contents === '') {

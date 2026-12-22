@@ -227,6 +227,7 @@ final class InstrumentedQueueDriver implements QueueDriverInterface, FailedJobRe
 
                 $gauge->set((float) $size);
             } catch (Throwable) {
+                // Observability instrumentation must never break the wrapped operation.
             }
         }
 
@@ -248,6 +249,7 @@ final class InstrumentedQueueDriver implements QueueDriverInterface, FailedJobRe
 
                 $gauge->set(0.0);
             } catch (Throwable) {
+                // Observability instrumentation must never break the wrapped operation.
             }
         }
     }
@@ -333,6 +335,7 @@ final class InstrumentedQueueDriver implements QueueDriverInterface, FailedJobRe
                     'error_class' => $errorClass ?? ($error !== null ? $error::class : null),
                 ]);
             } catch (Throwable) {
+                // Observability instrumentation must never break the wrapped operation.
             }
         }
     }
@@ -351,6 +354,7 @@ final class InstrumentedQueueDriver implements QueueDriverInterface, FailedJobRe
         try {
             $this->collector->recordQueueOperation($queue, $jobClass, $operation, $durationMs, $status);
         } catch (Throwable) {
+            // Observability instrumentation must never break the wrapped operation.
         }
     }
 
@@ -410,6 +414,7 @@ final class InstrumentedQueueDriver implements QueueDriverInterface, FailedJobRe
                 $failedCounter->inc();
             }
         } catch (Throwable) {
+            // Observability instrumentation must never break the wrapped operation.
         }
     }
 
@@ -429,6 +434,7 @@ final class InstrumentedQueueDriver implements QueueDriverInterface, FailedJobRe
 
             $histogram->observe((float) ($now - $createdAt));
         } catch (Throwable) {
+            // Observability instrumentation must never break the wrapped operation.
         }
     }
 

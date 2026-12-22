@@ -48,6 +48,7 @@ final class StreamByteTransport implements ByteTransport
             return '';
         }
 
+        // Stream I/O may fail or the peer may close concurrently; warnings suppressed, result handled explicitly.
         $chunk = @\fread($this->stream, $this->readChunkSize);
 
         if ($chunk === false) {
@@ -73,6 +74,7 @@ final class StreamByteTransport implements ByteTransport
             return 0;
         }
 
+        // Stream I/O may fail or the peer may close concurrently; warnings suppressed, result handled explicitly.
         $written = @\fwrite($this->stream, $data);
 
         if ($written === false) {
@@ -106,9 +108,10 @@ final class StreamByteTransport implements ByteTransport
 
         $this->closed = true;
 
-        if ($this->stream !== null) {
-            @\fclose($this->stream);
-            $this->stream = null;
+        if (is_resource($this->stream)) {
+            \fclose($this->stream);
         }
+
+        $this->stream = null;
     }
 }

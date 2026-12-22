@@ -116,6 +116,7 @@ final class MakeEntityCommand extends AbstractCommand
                 return 1;
             }
 
+            // Best-effort filesystem access: path/permission race is expected; result checked by caller.
             if (!is_dir($directory) && !@mkdir($directory, 0777, true) && !is_dir($directory)) {
                 $output->writelnError("Unable to create directory: $directory");
 
@@ -150,6 +151,7 @@ class {$short}
 
 PHP;
 
+            // Best-effort filesystem access: path/permission race is expected; result checked by caller.
             if (@file_put_contents($file, $code) === false) {
                 $output->writelnError("Unable to write entity file: $file");
 

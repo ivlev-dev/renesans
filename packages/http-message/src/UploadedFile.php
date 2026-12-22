@@ -100,14 +100,18 @@ final class UploadedFile implements UploadedFileInterface
             }
 
             if (is_uploaded_file($this->source)) {
+                // Best-effort filesystem access: path/permission race is expected; result checked by caller.
                 if (!@move_uploaded_file($this->source, $targetPath)) {
                     throw new RuntimeException('Unable to move uploaded file to ' . $targetPath);
                 }
             } else {
+                // Best-effort filesystem access: path/permission race is expected; result checked by caller.
                 $moved = @rename($this->source, $targetPath);
                 if (!$moved) {
+                    // Best-effort filesystem access: path/permission race is expected; result checked by caller.
                     if (!@copy($this->source, $targetPath)) {
                         throw new RuntimeException('Unable to move uploaded file to ' . $targetPath);
+                        // Best-effort filesystem access: path/permission race is expected; result checked by caller.
                     }
                     @unlink($this->source);
                 }
@@ -128,6 +132,7 @@ final class UploadedFile implements UploadedFileInterface
             $stream->rewind();
         }
 
+        // Best-effort filesystem access: path/permission race is expected; result checked by caller.
         $target = @fopen($targetPath, 'wb');
         if ($target === false) {
             throw new RuntimeException('Unable to open target path for writing: ' . $targetPath);

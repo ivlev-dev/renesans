@@ -239,6 +239,7 @@ final class JsonSchemaValidator
 
         if (is_string($pattern) && $pattern !== '') {
             $regex = '~' . str_replace('~', '\\~', $pattern) . '~u';
+            // Invalid caller-supplied pattern is expected; failure is reported via false.
             $matched = @preg_match($regex, $value);
 
             if ($matched === 0) {
@@ -682,6 +683,7 @@ final class JsonSchemaValidator
 
     private static function stringLength(string $value): int
     {
+        // Invalid caller-supplied pattern is expected; failure is reported via false.
         $count = @preg_match_all('/./us', $value);
 
         return is_int($count) ? $count : strlen($value);

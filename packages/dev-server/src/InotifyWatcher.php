@@ -69,6 +69,7 @@ final class InotifyWatcher implements FileWatcherInterface
             }
 
             if ($pattern[0] === '/' && strrpos($pattern, '/') !== false && strrpos($pattern, '/') > 0) {
+                // Invalid caller-supplied pattern is expected; failure is reported via false.
                 if (@preg_match($pattern, '') === false) {
                     throw new InvalidArgumentException(sprintf('Invalid ignore regex pattern "%s"', $pattern));
                 }
@@ -107,6 +108,7 @@ final class InotifyWatcher implements FileWatcherInterface
         $this->roots = $resolvedRoots;
         $this->filter = new PathFilter($resolvedRoots, $ignorePatterns, $extensions);
 
+        // inotify watch may race with file removal; failure is handled by caller.
         $fd = @inotify_init();
 
         if (!is_resource($fd)) {
@@ -196,7 +198,7 @@ final class InotifyWatcher implements FileWatcherInterface
         $this->closed = true;
 
         if (is_resource($this->fd)) {
-            @fclose($this->fd);
+            fclose($this->fd);
         }
 
         $this->fd = null;
@@ -259,6 +261,7 @@ final class InotifyWatcher implements FileWatcherInterface
 
         if (!isset($this->watchIds[$dir])) {
             $fd = $this->requireFd();
+            // inotify watch may race with file removal; failure is handled by caller.
             $wd = @inotify_add_watch($fd, $dir, self::WATCH_MASK);
 
             if ($wd === false) {
@@ -273,6 +276,7 @@ final class InotifyWatcher implements FileWatcherInterface
             $this->watchIds[$dir] = $wd;
         }
 
+        // Best-effort filesystem access: path/permission race is expected; result checked by caller.
         $entries = @scandir($dir);
 
         if ($entries === false) {
@@ -305,6 +309,7 @@ final class InotifyWatcher implements FileWatcherInterface
         }
 
         $fd = $this->requireFd();
+        // inotify watch may race with file removal; failure is handled by caller.
         $wd = @inotify_add_watch($fd, $path, self::WATCH_MASK);
 
         if ($wd === false) {
@@ -325,6 +330,7 @@ final class InotifyWatcher implements FileWatcherInterface
 
         foreach ($this->watches as $wd => $entry) {
             if ($entry['path'] === $path || str_starts_with($entry['path'], $prefix)) {
+                // inotify watch may race with file removal; failure is handled by caller.
                 if (is_resource($this->fd)) {
                     @inotify_rm_watch($this->fd, $wd);
                 }
@@ -349,6 +355,7 @@ final class InotifyWatcher implements FileWatcherInterface
         $emitted = false;
 
         while (true) {
+            // inotify watch may race with file removal; failure is handled by caller.
             $rawEvents = @inotify_read($fd);
 
             if (!is_array($rawEvents) || $rawEvents === []) {
@@ -468,6 +475,7 @@ final class InotifyWatcher implements FileWatcherInterface
             $wd = $this->watchIds[$path] ?? null;
 
             if ($wd !== null) {
+                // inotify watch may race with file removal; failure is handled by caller.
                 if (is_resource($this->fd)) {
                     @inotify_rm_watch($this->fd, $wd);
                 }
@@ -510,6 +518,7 @@ final class InotifyWatcher implements FileWatcherInterface
         $write = null;
         $except = null;
 
+        // Stream I/O may fail or the peer may close concurrently; warnings suppressed, result handled explicitly.
         $result = @stream_select($read, $write, $except, $seconds, $microseconds);
 
         if ($result === false) {

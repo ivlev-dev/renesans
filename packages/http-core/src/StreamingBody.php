@@ -65,7 +65,7 @@ final class StreamingBody implements StreamInterface
         $this->delegate?->close();
 
         if (\is_resource($this->resource)) {
-            @\fclose($this->resource);
+            \fclose($this->resource);
         }
 
         $this->resource = null;
@@ -95,6 +95,7 @@ final class StreamingBody implements StreamInterface
             $meta = \stream_get_meta_data($this->resource);
 
             if ($meta['seekable']) {
+                // Stream I/O may fail or the peer may close concurrently; warnings suppressed, result handled explicitly.
                 $stat = @\fstat($this->resource);
 
                 if ($stat !== false) {
@@ -113,6 +114,7 @@ final class StreamingBody implements StreamInterface
         }
 
         if (\is_resource($this->resource)) {
+            // Stream I/O may fail or the peer may close concurrently; warnings suppressed, result handled explicitly.
             $position = @\ftell($this->resource);
 
             if ($position === false) {
@@ -225,6 +227,7 @@ final class StreamingBody implements StreamInterface
         }
 
         if (\is_resource($this->resource)) {
+            // Stream I/O may fail or the peer may close concurrently; warnings suppressed, result handled explicitly.
             $data = @\fread($this->resource, $length);
 
             if ($data === false) {

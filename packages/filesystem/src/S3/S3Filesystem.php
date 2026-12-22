@@ -128,6 +128,7 @@ final class S3Filesystem implements FilesystemInterface
             throw new FileNotFoundException('Source file not found: ' . $sourcePath);
         }
 
+        // Best-effort filesystem access: path/permission race is expected; result checked by caller.
         $contents = @file_get_contents($sourcePath);
         if ($contents === false) {
             throw new UnableToReadFileException('Unable to read source file: ' . $sourcePath);

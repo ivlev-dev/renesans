@@ -164,6 +164,7 @@ final class HtmlErrorRenderer implements ErrorRendererInterface
             return '';
         }
 
+        // Best-effort filesystem access: path/permission race is expected; result checked by caller.
         $lines = @file($realFile, \FILE_IGNORE_NEW_LINES);
         if ($lines === false || $lines === []) {
             return '';

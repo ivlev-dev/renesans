@@ -127,6 +127,7 @@ final class ValueCodec
                     throw new MetadataException('Corrupted base64 metadata value');
                 }
 
+                // Cached payload may be corrupt or stale; failure is reported via false.
                 $decoded = @unserialize($raw, ['allowed_classes' => array_values($allowedClasses)]);
                 if ($decoded === false && $raw !== serialize(false)) {
                     throw new MetadataException('Unable to unserialize metadata value');

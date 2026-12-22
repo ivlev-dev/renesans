@@ -85,6 +85,7 @@ final class XmlStreamDecoder extends AbstractStreamDecoder
 
             $tail = substr($window, -16);
 
+            // Malformed XML is reported via libxml; the parser return value is checked.
             if (@xml_parse($parser, $chunk, false) !== 1) {
                 throw $this->parseError($parser);
             }
@@ -98,6 +99,7 @@ final class XmlStreamDecoder extends AbstractStreamDecoder
             throw new MalformedPayloadException('XML stream must not be empty');
         }
 
+        // Malformed XML is reported via libxml; the parser return value is checked.
         if (@xml_parse($parser, '', true) !== 1) {
             throw $this->parseError($parser);
         }

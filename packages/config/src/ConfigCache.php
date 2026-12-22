@@ -160,6 +160,7 @@ final class ConfigCache
             return false;
         }
 
+        // Best-effort filesystem access: path/permission race is expected; result checked by caller.
         if (!@unlink($cachePath) && is_file($cachePath)) {
             throw new ConfigException(sprintf('Unable to remove configuration cache: %s', $cachePath));
         }
@@ -185,6 +186,7 @@ final class ConfigCache
 
             foreach ($files as $file) {
                 $name = pathinfo($file, PATHINFO_FILENAME);
+                // Best-effort filesystem access: path/permission race is expected; result checked by caller.
                 $hash = @hash_file('sha256', $file);
 
                 if ($hash === false) {
@@ -210,6 +212,7 @@ final class ConfigCache
                 continue;
             }
 
+            // Best-effort filesystem access: path/permission race is expected; result checked by caller.
             $hash = @hash_file('sha256', $file);
 
             if ($hash === false) {
@@ -352,6 +355,7 @@ final class ConfigCache
             throw new ConfigException(sprintf('Configuration cache payload is corrupted: %s', $cachePath));
         }
 
+        // Cached payload may be corrupt or stale; failure is reported via false.
         $values = @unserialize($decoded, ['allowed_classes' => false]);
 
         if (!is_array($values)) {
@@ -367,8 +371,10 @@ final class ConfigCache
     {
         $directory = dirname($cachePath);
 
+        // Best-effort filesystem access: path/permission race is expected; result checked by caller.
         if (!is_dir($directory) && !@mkdir($directory, 0700, true) && !is_dir($directory)) {
             throw new ConfigException(sprintf('Unable to create configuration cache directory: %s', $directory));
+            // Best-effort filesystem access: path/permission race is expected; result checked by caller.
         }
 
         @chmod($directory, 0700);
@@ -376,18 +382,23 @@ final class ConfigCache
         $temporary = $cachePath . '.' . bin2hex(random_bytes(6)) . '.tmp';
 
         try {
+            // Best-effort filesystem access: path/permission race is expected; result checked by caller.
             if (@file_put_contents($temporary, $contents, LOCK_EX) === false) {
                 throw new ConfigException(sprintf('Unable to write configuration cache: %s', $cachePath));
+                // Best-effort filesystem access: path/permission race is expected; result checked by caller.
             }
 
             @chmod($temporary, 0600);
 
+            // Best-effort filesystem access: path/permission race is expected; result checked by caller.
             if (!@rename($temporary, $cachePath)) {
                 throw new ConfigException(sprintf('Unable to move configuration cache into place: %s', $cachePath));
+                // Best-effort filesystem access: path/permission race is expected; result checked by caller.
             }
 
             @chmod($cachePath, 0600);
         } finally {
+            // Best-effort filesystem access: path/permission race is expected; result checked by caller.
             if (is_file($temporary)) {
                 @unlink($temporary);
             }

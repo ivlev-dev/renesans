@@ -257,7 +257,7 @@ final class DnsCodec
 
         switch ($record->type) {
             case 1:
-                $packed = \is_string($data) ? @\inet_pton($data) : false;
+                $packed = \is_string($data) ? \inet_pton($data) : false;
 
                 if ($packed === false || \strlen($packed) !== 4) {
                     throw new DnsException('Invalid A record data');
@@ -267,7 +267,7 @@ final class DnsCodec
                 return;
 
             case 28:
-                $packed = \is_string($data) ? @\inet_pton($data) : false;
+                $packed = \is_string($data) ? \inet_pton($data) : false;
 
                 if ($packed === false || \strlen($packed) !== 16) {
                     throw new DnsException('Invalid AAAA record data');

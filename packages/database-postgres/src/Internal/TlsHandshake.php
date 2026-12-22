@@ -47,6 +47,7 @@ final class TlsHandshake
     private static function enableCrypto(mixed $stream, TlsConfig $config, ?int $deadline): void
     {
         while (true) {
+            // Stream I/O may fail or the peer may close concurrently; warnings suppressed, result handled explicitly.
             $result = @\stream_socket_enable_crypto($stream, true, $config->cryptoMethod());
 
             if ($result === true) {
@@ -76,6 +77,7 @@ final class TlsHandshake
     private static function readByte(mixed $stream, ?int $deadline): string
     {
         while (true) {
+            // Stream I/O may fail or the peer may close concurrently; warnings suppressed, result handled explicitly.
             $chunk = @\fread($stream, 1);
 
             if ($chunk === false) {
@@ -104,6 +106,7 @@ final class TlsHandshake
         $offset = 0;
 
         while ($offset < $total) {
+            // Stream I/O may fail or the peer may close concurrently; warnings suppressed, result handled explicitly.
             $chunk = @\fwrite($stream, $offset === 0 ? $data : \substr($data, $offset));
 
             if ($chunk === false) {

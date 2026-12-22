@@ -60,6 +60,7 @@ final class Http2FrameWriter
             try {
                 $this->mutex->unlock();
             } catch (Throwable) {
+                // Best-effort unlock after write failure; the original error is rethrown.
             }
 
             throw $error;
@@ -68,6 +69,7 @@ final class Http2FrameWriter
         try {
             $this->mutex->unlock();
         } catch (Throwable) {
+            // Best-effort unlock; the write path has already completed.
         }
     }
 
@@ -255,6 +257,7 @@ final class Http2FrameWriter
                 $this->unlockHeaders();
             }
         } catch (Throwable) {
+            // Best-effort RST_STREAM; the stream may already be closed.
         }
     }
 

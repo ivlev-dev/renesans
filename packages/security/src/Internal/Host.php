@@ -71,7 +71,7 @@ final class Host
             }
 
             $address = substr($value, 1, $end - 1);
-            $binary = @inet_pton($address);
+            $binary = inet_pton($address);
 
             if ($binary === false || strlen($binary) !== 16) {
                 return null;
@@ -134,7 +134,7 @@ final class Host
             return null;
         }
 
-        $binary = @inet_pton($host);
+        $binary = inet_pton($host);
 
         if ($binary !== false) {
             if (strlen($binary) !== 4) {

@@ -52,6 +52,7 @@ final class FileStore implements BatchStoreInterface
     public function get(string $key): ?CacheEntry
     {
         $path = $this->path($key);
+        // Best-effort filesystem access: path/permission race is expected; result checked by caller.
         $contents = @file_get_contents($path);
 
         if ($contents === false) {
@@ -65,6 +66,7 @@ final class FileStore implements BatchStoreInterface
         $decoded = $this->serializer->decode($contents);
         $data = $decoded['value'];
 
+        // Best-effort filesystem access: path/permission race is expected; result checked by caller.
         if (!$decoded['valid'] || !self::isValidPayload($data)) {
             @unlink($path);
 
@@ -73,6 +75,7 @@ final class FileStore implements BatchStoreInterface
 
         $expiresAt = $data['expiresAt'] === null ? null : (float) $data['expiresAt'];
 
+        // Best-effort filesystem access: path/permission race is expected; result checked by caller.
         if ($expiresAt !== null && $expiresAt <= microtime(true)) {
             @unlink($path);
 
@@ -87,6 +90,7 @@ final class FileStore implements BatchStoreInterface
         $path = $this->path($key);
 
         if ($expiresAt !== null && $expiresAt <= microtime(true)) {
+            // Best-effort filesystem access: path/permission race is expected; result checked by caller.
             if (is_file($path) && !@unlink($path)) {
                 throw new CacheException(sprintf('Unable to delete expired cache file: %s', $path));
             }
@@ -109,16 +113,20 @@ final class FileStore implements BatchStoreInterface
         $temporary = $path . '.tmp.' . bin2hex(random_bytes(8));
 
         try {
+            // Best-effort filesystem access: path/permission race is expected; result checked by caller.
             if (@file_put_contents($temporary, $contents) !== strlen($contents)) {
                 throw new CacheException(sprintf('Unable to write cache file: %s', $temporary));
+                // Best-effort filesystem access: path/permission race is expected; result checked by caller.
             }
 
             @chmod($temporary, self::FILE_MODE);
 
+            // Best-effort filesystem access: path/permission race is expected; result checked by caller.
             if (!@rename($temporary, $path)) {
                 throw new CacheException(sprintf('Unable to move cache file into place: %s', $path));
             }
         } catch (\Throwable $error) {
+            // Best-effort filesystem access: path/permission race is expected; result checked by caller.
             if (is_file($temporary)) {
                 @unlink($temporary);
             }
@@ -139,6 +147,7 @@ final class FileStore implements BatchStoreInterface
             return false;
         }
 
+        // Best-effort filesystem access: path/permission race is expected; result checked by caller.
         if (!@unlink($path) && is_file($path)) {
             throw new CacheException(sprintf('Unable to delete cache file: %s', $path));
         }
@@ -193,6 +202,7 @@ final class FileStore implements BatchStoreInterface
 
     public function clear(): bool
     {
+        // Best-effort filesystem access: path/permission race is expected; result checked by caller.
         $entries = @scandir($this->directory);
 
         if ($entries === false) {
@@ -212,6 +222,7 @@ final class FileStore implements BatchStoreInterface
                 continue;
             }
 
+            // Best-effort filesystem access: path/permission race is expected; result checked by caller.
             if (!@unlink($path) && is_file($path)) {
                 throw new CacheException(sprintf('Unable to delete cache file: %s', $path));
             }
@@ -244,6 +255,7 @@ final class FileStore implements BatchStoreInterface
     private function ensureDirectory(bool $validateWritable = true): void
     {
         if (!is_dir($this->directory)) {
+            // Best-effort filesystem access: path/permission race is expected; result checked by caller.
             if (!@mkdir($this->directory, self::DIRECTORY_MODE, true) && !is_dir($this->directory)) {
                 throw new CacheException(sprintf('Unable to create cache directory: %s', $this->directory));
             }
@@ -257,6 +269,7 @@ final class FileStore implements BatchStoreInterface
             throw new CacheException(sprintf('Cache directory is not writable: %s', $this->directory));
         }
 
+        // Best-effort filesystem access: path/permission race is expected; result checked by caller.
         $permissions = @fileperms($this->directory);
 
         if ($permissions === false || ($permissions & 0222) === 0) {

@@ -53,11 +53,23 @@ final class CongestionController
         }
     }
 
+    public function onPacketsLost(int $bytes): void
+    {
+        if ($bytes > 0) {
+            $this->bytesInFlight = \max(0, $this->bytesInFlight - $bytes);
+        }
+    }
+
     public function onCongestionEvent(): void
     {
         $minimum = 2 * $this->maxDatagramSize;
         $this->slowStartThreshold = \max($this->congestionWindow / 2, (float) $minimum);
         $this->congestionWindow = $this->slowStartThreshold;
+    }
+
+    public function maxDatagramSize(): int
+    {
+        return $this->maxDatagramSize;
     }
 
     public function canSend(int $bytes): bool

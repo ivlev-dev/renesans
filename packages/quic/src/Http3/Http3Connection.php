@@ -661,7 +661,7 @@ final class Http3Connection
 
     public function handleStreamReset(int $streamId, int $errorCode, int $reliableSize = 0): void
     {
-        if (!$this->quic->isConnected()) {
+        if (!$this->acceptsApplicationData()) {
             return;
         }
 
@@ -670,7 +670,7 @@ final class Http3Connection
 
     public function handleStopSending(int $streamId, int $errorCode = 0): void
     {
-        if (!$this->quic->isConnected()) {
+        if (!$this->acceptsApplicationData()) {
             return;
         }
 
@@ -684,7 +684,7 @@ final class Http3Connection
      */
     public function pollStreamCancellations(): void
     {
-        if (!$this->quic->isConnected()) {
+        if (!$this->acceptsApplicationData()) {
             return;
         }
 
@@ -964,9 +964,19 @@ final class Http3Connection
         $this->quic->writeStream($this->controlStreamId, $controlPayload, false);
     }
 
+    /**
+     * Application/HTTP3 streams are accepted once the QUIC handshake is
+     * complete or when the server has authenticated and accepted a 0-RTT
+     * ticket (validated PSK/replay cache and early traffic keys).
+     */
+    private function acceptsApplicationData(): bool
+    {
+        return $this->quic->isConnected() || $this->quic->isEarlyDataAuthenticated();
+    }
+
     private function handleStreamData(int $streamId, string $data, bool $fin): void
     {
-        if (!$this->quic->isConnected()) {
+        if (!$this->acceptsApplicationData()) {
             return;
         }
 
@@ -1298,7 +1308,7 @@ final class Http3Connection
 
     private function processRequestStreamData(int $streamId, string $data, bool $fin): void
     {
-        if (!$this->ready || !$this->quic->isConnected()) {
+        if (!$this->ready || !$this->acceptsApplicationData()) {
             return;
         }
 
@@ -1363,7 +1373,7 @@ final class Http3Connection
     private function handleHeadersFrame(int $streamId, array $headers): void
     {
         if ($this->isServer) {
-            if (!$this->ready || !$this->quic->isConnected()) {
+            if (!$this->ready || !$this->acceptsApplicationData()) {
                 return;
             }
 
@@ -1532,7 +1542,7 @@ final class Http3Connection
 
     private function handleDatagram(string $payload): void
     {
-        if (!$this->quic->isConnected() || !$this->ready) {
+        if (!$this->acceptsApplicationData() || !$this->ready) {
             return;
         }
 

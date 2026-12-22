@@ -7,12 +7,34 @@ namespace Renesans\Quic\Tls\Internal;
 /**
  * SSRF-safe URL validation for certificate-derived CRL/OCSP/AIA fetch targets.
  *
- * By default only HTTPS URLs resolving exclusively to public unicast addresses
- * are accepted. Insecure schemes (http/file) and private/loopback/link-local
- * targets require explicit opt-in by the caller for local development/tests.
+ * By default only HTTPS URLs resolving exclusively to global unicast addresses
+ * are accepted. IPv4 and IPv6 special-purpose ranges (including IPv4-mapped /
+ * IPv4-translated / NAT64 / 6to4 / Teredo / documentation / ULA / link-local /
+ * site-local / multicast) are rejected. Insecure schemes (http/file) and
+ * private/loopback/link-local targets require explicit opt-in by the caller for
+ * local development/tests.
  */
 final class FetchUrlPolicy
 {
+    /**
+     * Special-purpose IPv6 ranges inside 2000::/3 (global unicast).
+     *
+     * Covers 2001::/23 (Teredo 2001::/32, benchmarking 2001:2::/48, ORCHID
+     * 2001:10::/28, ORCHIDv2 2001:20::/28, IETF protocol assignments and other
+     * reserved sub-ranges), documentation 2001:db8::/32 and 3fff::/20, 6to4
+     * 2002::/16, AS112 2620:4f:8000::/48, and SRv6 5f00::/16.
+     *
+     * @var list<string>
+     */
+    private const array BLOCKED_IPV6_CIDRS = [
+        '2001::/23',
+        '2001:db8::/32',
+        '2002::/16',
+        '2620:4f:8000::/48',
+        '3fff::/20',
+        '5f00::/16',
+    ];
+
     /**
      * @return array{scheme: string, host: string, port: int, path: string, query: string}|null
      */
@@ -182,41 +204,18 @@ final class FetchUrlPolicy
             return true;
         }
 
-        // IPv4-mapped (::ffff:0:0/96) and IPv4-compatible (::/96) IPv6 forms.
-        if (\substr($packed, 0, 10) === "\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00"
-            && (\substr($packed, 10, 2) === "\xff\xff" || \substr($packed, 10, 2) === "\x00\x00")) {
-            return self::isBlockedIpv4(\substr($packed, 12, 4));
-        }
-
-        // NAT64 well-known prefix 64:ff9b::/96 embeds an IPv4 address.
-        if (\substr($packed, 0, 12) === "\x00\x64\xff\x9b\x00\x00\x00\x00\x00\x00\x00\x00") {
-            return self::isBlockedIpv4(\substr($packed, 12, 4));
-        }
-
-        if ($packed === \str_repeat("\x00", 16)) {
+        // Allow only global unicast IPv6 (2000::/3). Everything else is
+        // special-purpose: ::/96, ::ffff:0:0/96 (IPv4-mapped),
+        // ::ffff:0:0:0/96 (IPv4-translated), 64:ff9b::/96 and 64:ff9b:1::/48
+        // (NAT64), 100::/64, fc00::/7, fe80::/10, fec0::/10, ff00::/8, 5f00::/16.
+        if ((\ord($packed[0]) & 0xE0) !== 0x20) {
             return true;
         }
 
-        if ((\ord($packed[0]) & 0xFE) === 0xFC) {
-            return true;
-        }
-
-        if (\ord($packed[0]) === 0xFE && (\ord($packed[1]) & 0xC0) === 0x80) {
-            return true;
-        }
-
-        if (\ord($packed[0]) === 0xFF) {
-            return true;
-        }
-
-        // Documentation range 2001:db8::/32.
-        if (\substr($packed, 0, 4) === "\x20\x01\x0d\xb8") {
-            return true;
-        }
-
-        // ORCHID / ORCHIDv2 ranges.
-        if (\substr($packed, 0, 4) === "\x20\x01\x00\x10" || \substr($packed, 0, 4) === "\x20\x01\x00\x20") {
-            return true;
+        foreach (self::BLOCKED_IPV6_CIDRS as $cidr) {
+            if (self::ipv6InCidr($packed, $cidr)) {
+                return true;
+            }
         }
 
         return false;
@@ -331,6 +330,37 @@ final class FetchUrlPolicy
         return \filter_var($host, \FILTER_VALIDATE_IP, \FILTER_FLAG_IPV4) !== false ? $host : null;
     }
 
+    private static function ipv6InCidr(string $packed, string $cidr): bool
+    {
+        $separator = \strpos($cidr, '/');
+
+        if ($separator === false) {
+            return true;
+        }
+
+        $network = @\inet_pton(\substr($cidr, 0, $separator));
+        $bits = (int) \substr($cidr, $separator + 1);
+
+        if ($network === false || \strlen($network) !== 16 || $bits < 0 || $bits > 128) {
+            return true;
+        }
+
+        $fullBytes = \intdiv($bits, 8);
+        $remainingBits = $bits % 8;
+
+        if ($fullBytes > 0 && \substr($packed, 0, $fullBytes) !== \substr($network, 0, $fullBytes)) {
+            return false;
+        }
+
+        if ($remainingBits === 0) {
+            return true;
+        }
+
+        $mask = (0xFF << (8 - $remainingBits)) & 0xFF;
+
+        return (\ord($packed[$fullBytes]) & $mask) === (\ord($network[$fullBytes]) & $mask);
+    }
+
     private static function isBlockedIpv4(string $packed): bool
     {
         $unpacked = \unpack('N', $packed);
@@ -349,7 +379,10 @@ final class FetchUrlPolicy
             ['172.16.0.0', 12],
             ['192.0.0.0', 24],
             ['192.0.2.0', 24],
+            ['192.31.196.0', 24],
+            ['192.88.99.0', 24],
             ['192.168.0.0', 16],
+            ['192.175.48.0', 24],
             ['198.18.0.0', 15],
             ['198.51.100.0', 24],
             ['203.0.113.0', 24],

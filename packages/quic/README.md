@@ -82,9 +82,12 @@ composer require renesans/quic
   leaf **и всех промежуточных CA** цепочки (trust anchor не проверяется); загрузка CRL/OCSP по CDP/
   FreshestCRL/AIA URI через опциональный callable или `Internal\RevocationFetcher`;
   URL из сертификата проходят политику `Internal\FetchUrlPolicy` до вызова fetcher:
-  по умолчанию только `https://` и только публичные unicast-адреса (private/loopback/
-  link-local/metadata IPv4/IPv6, IPv4-mapped IPv6, decimal/octal/hex формы блокируются),
-  редиректы по умолчанию запрещены (`maxRedirects: 0`), ответ ограничен по размеру,
+  по умолчанию только `https://` и только глобальный unicast (2000::/3 для IPv6); блокируются
+  private/loopback/link-local/metadata IPv4/IPv6, IPv4-mapped `::ffff:0:0/96`,
+  IPv4-translated `::ffff:0:0:0/96`, NAT64 `64:ff9b::/96` и local-use `64:ff9b:1::/48`,
+  6to4 `2002::/16`, Teredo `2001::/32`, ORCHID/ORCHIDv2, documentation `2001:db8::/32`/`3fff::/20`,
+  site-local `fec0::/10`, ULA/link-local/multicast, а также decimal/octal/hex формы;
+  проверяются все A/AAAA-ответы DNS и IP-пиннинг; редиректы по умолчанию запрещены (`maxRedirects: 0`), ответ ограничен по размеру,
   запросы rate-limit'ятся; `http://`/`file://` и приватные сети разрешаются только явным
   opt-in (`allowInsecureRevocationUrls: true` у валидатора; у `RevocationFetcher` —
   `allowInsecureSchemes`, `allowPrivateNetworks` или `RevocationFetcher::insecureForTests()`
@@ -164,6 +167,9 @@ composer require renesans/quic
     packet number space с 1-RTT, учёт 0-RTT в congestion/pacer/loss recovery (потерянный
     принятый 0-RTT STREAM переотправляется в 1-RTT), `QuicConnection::client(resumptionTicket: ...)`,
     `QuicConnection::server(ticketStore: ...)`, `isEarlyDataAccepted()`, `resumptionTicket()`.
+    HTTP/3 принимает аутентифицированные 0-RTT STREAM/запросы (`isEarlyDataAuthenticated()`,
+    буферизует потоки до SETTINGS и обрабатывает их без потери после handshake); pre-auth
+    Initial/Handshake STREAM по-прежнему не доставляются.
     Replay protection: `ServerTicketStore::consumeEarlyData()` через подключаемый
     `EarlyDataReplayCache` (`InMemoryEarlyDataReplayCache` по умолчанию — только для
     single-worker/тестов; `Internal\RedisEarlyDataReplayCache` через callable-контракт

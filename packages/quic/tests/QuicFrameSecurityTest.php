@@ -367,6 +367,104 @@ final class QuicFrameSecurityTest extends TestCase
         self::assertSame('/before-settings', $seen[0]->path);
     }
 
+    #[Test]
+    public function http3ProcessesAuthenticatedZeroRttRequestsAndBuffersUntilSettings(): void
+    {
+        [$privateKey, $certificatePem] = self::generateCertificate();
+        $store = new ServerTicketStore();
+        $ticket = $this->establishResumptionTicket($store, $privateKey, $certificatePem, 4096);
+
+        $client = QuicConnection::client(resumptionTicket: $ticket);
+        $server = QuicConnection::server($certificatePem, $privateKey, ticketStore: $store);
+        $http3 = new Http3Connection($server, true);
+        $seen = [];
+        $http3->onRequest(static function (Http3Request $request) use (&$seen): void {
+            $seen[] = $request;
+        });
+
+        $initial = $client->start();
+        $requestStreamId = $client->openBidirectionalStream();
+        $headersFrame = Http3FrameCodec::encodeFrame(Http3FrameType::HEADERS, QPack::encode([
+            [':method', 'GET'],
+            [':path', '/early-0rtt'],
+            [':authority', 'example.test'],
+            [':scheme', 'https'],
+        ]));
+        $client->writeStream($requestStreamId, $headersFrame, true);
+        $earlyRequestDatagrams = $client->flush();
+        self::assertNotEmpty($earlyRequestDatagrams);
+
+        $controlStreamId = $client->openUnidirectionalStream();
+        $client->writeStream(
+            $controlStreamId,
+            VarInt::encode(0x00) . Http3FrameCodec::encodeFrame(Http3FrameType::SETTINGS, Http3Settings::encode([])),
+            false,
+        );
+        $earlySettingsDatagrams = $client->flush();
+        self::assertNotEmpty($earlySettingsDatagrams);
+
+        $serverOutputs = [];
+
+        foreach ($initial as $datagram) {
+            $serverOutputs = [...$serverOutputs, ...$server->receiveDatagram($datagram)];
+        }
+
+        self::assertTrue($server->isEarlyDataAccepted());
+        self::assertTrue($server->isEarlyDataAuthenticated());
+        self::assertFalse($server->isConnected());
+
+        // Request stream arrives before SETTINGS: it must be buffered (0-RTT is authenticated).
+        foreach ($earlyRequestDatagrams as $datagram) {
+            $serverOutputs = [...$serverOutputs, ...$server->receiveDatagram($datagram)];
+        }
+
+        self::assertFalse($server->isConnected());
+        self::assertFalse($http3->isReady());
+        self::assertSame([], $seen);
+
+        // Control SETTINGS arrives in 0-RTT; the buffered request is processed, not dropped.
+        foreach ($earlySettingsDatagrams as $datagram) {
+            $serverOutputs = [...$serverOutputs, ...$server->receiveDatagram($datagram)];
+        }
+
+        self::assertFalse($server->isConnected());
+        self::assertTrue($http3->isReady());
+        self::assertCount(1, $seen);
+        self::assertSame('GET', $seen[0]->method);
+        self::assertSame('/early-0rtt', $seen[0]->path);
+        self::assertSame('example.test', $seen[0]->authority);
+
+        // Finish the handshake; the already delivered early request must not be duplicated/dropped.
+        $toClient = $serverOutputs;
+
+        for ($round = 0; $round < 50; $round++) {
+            if ($toClient === [] && $client->isConnected() && $server->isConnected()) {
+                break;
+            }
+
+            $toServer = [];
+
+            foreach ($toClient as $datagram) {
+                $toServer = [...$toServer, ...$client->receiveDatagram($datagram)];
+            }
+
+            $toClient = [];
+
+            foreach ($toServer as $datagram) {
+                $toClient = [...$toClient, ...$server->receiveDatagram($datagram)];
+            }
+
+            foreach ($client->flush() as $datagram) {
+                $toClient = [...$toClient, ...$server->receiveDatagram($datagram)];
+            }
+        }
+
+        self::assertTrue($client->isConnected());
+        self::assertTrue($server->isConnected());
+        self::assertCount(1, $seen);
+        self::assertSame('/early-0rtt', $seen[0]->path);
+    }
+
     private function establishResumptionTicket(
         ServerTicketStore $store,
         OpenSSLAsymmetricKey|string $privateKey,

@@ -1008,7 +1008,11 @@ final class QuicConnection
         return $this->flush();
     }
 
-    private function isEarlyDataAuthenticated(): bool
+    /**
+     * True when this server connection accepted and authenticated a 0-RTT
+     * ticket (validated ticket/replay state and derived early traffic keys).
+     */
+    public function isEarlyDataAuthenticated(): bool
     {
         return $this->crypto->isServerEarlyDataAuthenticated();
     }

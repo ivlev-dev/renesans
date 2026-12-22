@@ -47,6 +47,64 @@ final class Hkdf
         return \substr($output, 0, $length);
     }
 
+    /**
+     * Fast path for TLS 1.3 HKDF-Expand-Label with a fixed 32-byte context.
+     *
+     * @internal Protocol labels and lengths are trusted by the TLS key schedule.
+     */
+    public static function expandLabelSha256(string $secret, string $label, string $context): string
+    {
+        static $prefixCache = [];
+
+        $prefix = $prefixCache[$label] ?? null;
+
+        if ($prefix === null) {
+            $fullLabel = 'tls13 ' . $label;
+            $prefix = \pack('n', self::HASH_LENGTH)
+                . \pack('C', \strlen($fullLabel))
+                . $fullLabel
+                . "\x20";
+
+            if (\count($prefixCache) >= 64) {
+                $prefixCache = [];
+            }
+
+            $prefixCache[$label] = $prefix;
+        }
+
+        return \hash_hmac('sha256', $prefix . $context . "\x01", $secret, true);
+    }
+
+    /**
+     * Fast path for TLS 1.3 HKDF-Expand-Label with an empty context.
+     *
+     * @internal Protocol labels and lengths are trusted by the TLS key schedule.
+     */
+    public static function expandLabelEmpty(string $secret, string $label, int $length): string
+    {
+        static $infoCache = [];
+
+        $info = $infoCache[$label][$length] ?? null;
+
+        if ($info === null) {
+            $fullLabel = 'tls13 ' . $label;
+            $info = \pack('n', $length)
+                . \pack('C', \strlen($fullLabel))
+                . $fullLabel
+                . "\x00\x01";
+
+            if (\count($infoCache) >= 64) {
+                $infoCache = [];
+            }
+
+            $infoCache[$label][$length] = $info;
+        }
+
+        $block = \hash_hmac('sha256', $info, $secret, true);
+
+        return $length === self::HASH_LENGTH ? $block : \substr($block, 0, $length);
+    }
+
     public static function expandLabel(string $secret, string $label, string $context, int $length): string
     {
         static $labelCache = [];

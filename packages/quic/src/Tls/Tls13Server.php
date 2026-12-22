@@ -296,9 +296,11 @@ final class Tls13Server
             $acceptEarlyData = $this->ticketStore?->consumeEarlyData($selectedTicket) ?? false;
         }
 
+        $selectedEarlySecret = $selected['earlySecret'] ?? null;
+
         if ($acceptEarlyData && $selectedPsk !== null) {
-            $earlyTrafficSecret = Tls13KeySchedule::earlyTrafficSecret(
-                $selectedPsk,
+            $earlyTrafficSecret = Tls13KeySchedule::earlyTrafficSecretWithEarlySecret(
+                $selectedEarlySecret ?? Tls13KeySchedule::earlySecret($selectedPsk),
                 $this->transcript->hash(),
             );
             $this->earlyKeys = Tls13KeySchedule::packetKeys($earlyTrafficSecret);
@@ -308,7 +310,7 @@ final class Tls13Server
 
         $serverKey = X25519::generate();
         $sharedSecret = $serverKey->sharedSecret($clientKeyShare);
-        $earlySecret = Tls13KeySchedule::earlySecret($selectedPsk);
+        $earlySecret = $selectedEarlySecret ?? Tls13KeySchedule::earlySecret($selectedPsk);
         $handshakeSecret = Tls13KeySchedule::handshakeSecret($earlySecret, $sharedSecret);
 
         $serverHello = new ServerHello(
@@ -428,7 +430,7 @@ final class Tls13Server
     }
 
     /**
-     * @return array{psk: string, maxEarlyData: int, ticket: string}|null
+     * @return array{psk: string, maxEarlyData: int, ticket: string, earlySecret: string}|null
      */
     private function selectResumptionPsk(ClientHello $hello, HandshakeMessage $message): ?array
     {
@@ -457,7 +459,13 @@ final class Tls13Server
 
             $binder = $parsed['binders'][$index] ?? null;
 
-            if ($binder === null || !\hash_equals(Tls13KeySchedule::binder($entry['psk'], $truncated), $binder)) {
+            if ($binder === null) {
+                throw new QuicException('Invalid TLS 1.3 PSK binder');
+            }
+
+            $earlySecret = Tls13KeySchedule::earlySecret($entry['psk']);
+
+            if (!\hash_equals(Tls13KeySchedule::binderWithEarlySecret($earlySecret, $truncated), $binder)) {
                 throw new QuicException('Invalid TLS 1.3 PSK binder');
             }
 
@@ -465,6 +473,7 @@ final class Tls13Server
                 'psk' => $entry['psk'],
                 'maxEarlyData' => $entry['maxEarlyData'],
                 'ticket' => $identity['ticket'],
+                'earlySecret' => $earlySecret,
             ];
         }
 

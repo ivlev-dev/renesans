@@ -23,11 +23,14 @@ final class InMemoryEarlyDataReplayCache implements EarlyDataReplayCache
 
     public function claim(string $ticket, int $expiresAt): bool
     {
+        return $this->claimAt($ticket, $expiresAt, $this->now());
+    }
+
+    public function claimAt(string $ticket, int $expiresAt, int $now): bool
+    {
         if ($ticket === '') {
             throw new InvalidArgumentException('Session ticket must not be empty');
         }
-
-        $now = $this->now();
 
         if ($expiresAt <= $now) {
             return false;

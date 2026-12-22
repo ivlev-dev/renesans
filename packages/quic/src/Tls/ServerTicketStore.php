@@ -11,8 +11,8 @@ final class ServerTicketStore
 
     private readonly EarlyDataReplayCache $replayCache;
 
-    /** @var \Closure(): int */
-    private readonly \Closure $clock;
+    /** @var (\Closure(): int)|null */
+    private readonly ?\Closure $clock;
 
     /**
      * @param EarlyDataReplayCache|null $replayCache shared/distributed anti-replay backend for 0-RTT
@@ -22,8 +22,8 @@ final class ServerTicketStore
         ?EarlyDataReplayCache $replayCache = null,
         ?\Closure $clock = null,
     ) {
-        $this->clock = $clock ?? static fn (): int => \time();
-        $this->replayCache = $replayCache ?? new InMemoryEarlyDataReplayCache($this->clock);
+        $this->clock = $clock;
+        $this->replayCache = $replayCache ?? new InMemoryEarlyDataReplayCache($clock);
     }
 
     public function store(string $ticket, string $psk, int $lifetime, int $maxEarlyData = 0): void
@@ -91,7 +91,11 @@ final class ServerTicketStore
             return false;
         }
 
-        if (!$this->replayCache->claim($ticket, $entry['expiresAt'])) {
+        $claimed = $this->replayCache instanceof InMemoryEarlyDataReplayCache
+            ? $this->replayCache->claimAt($ticket, $entry['expiresAt'], $now)
+            : $this->replayCache->claim($ticket, $entry['expiresAt']);
+
+        if (!$claimed) {
             return false;
         }
 
@@ -102,6 +106,6 @@ final class ServerTicketStore
 
     private function now(): int
     {
-        return ($this->clock)();
+        return $this->clock !== null ? ($this->clock)() : \time();
     }
 }

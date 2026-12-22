@@ -22,8 +22,8 @@ final readonly class InitialSecrets
     public static function derive(ConnectionId $destinationConnectionId): self
     {
         $initialSecret = Hkdf::extract(self::INITIAL_SALT, $destinationConnectionId->bytes);
-        $clientSecret = Hkdf::expandLabel($initialSecret, 'client in', '', 32);
-        $serverSecret = Hkdf::expandLabel($initialSecret, 'server in', '', 32);
+        $clientSecret = Hkdf::expandLabelEmpty($initialSecret, 'client in', 32);
+        $serverSecret = Hkdf::expandLabelEmpty($initialSecret, 'server in', 32);
 
         return new self($clientSecret, $serverSecret);
     }
@@ -41,9 +41,9 @@ final readonly class InitialSecrets
     public static function keysFromSecret(string $secret): PacketKeys
     {
         return new PacketKeys(
-            Hkdf::expandLabel($secret, 'quic key', '', 16),
-            Hkdf::expandLabel($secret, 'quic iv', '', 12),
-            Hkdf::expandLabel($secret, 'quic hp', '', 16),
+            Hkdf::expandLabelEmpty($secret, 'quic key', 16),
+            Hkdf::expandLabelEmpty($secret, 'quic iv', 12),
+            Hkdf::expandLabelEmpty($secret, 'quic hp', 16),
         );
     }
 }

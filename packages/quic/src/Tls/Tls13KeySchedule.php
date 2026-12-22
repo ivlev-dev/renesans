@@ -56,7 +56,7 @@ final class Tls13KeySchedule
             throw new QuicException('TLS 1.3 transcript hash must be 32 bytes');
         }
 
-        return Hkdf::expandLabel($secret, $label, $transcriptHash, self::HASH_LENGTH);
+        return Hkdf::expandLabelSha256($secret, $label, $transcriptHash);
     }
 
     public static function handshakeSecret(string $earlySecret, string $sharedSecret): string
@@ -95,7 +95,7 @@ final class Tls13KeySchedule
 
     public static function finishedKey(string $trafficSecret): string
     {
-        return Hkdf::expandLabel($trafficSecret, 'finished', '', self::HASH_LENGTH);
+        return Hkdf::expandLabelEmpty($trafficSecret, 'finished', self::HASH_LENGTH);
     }
 
     public static function finishedVerifyData(string $trafficSecret, string $transcriptHash): string
@@ -129,7 +129,13 @@ final class Tls13KeySchedule
 
     public static function binder(string $psk, string $truncatedClientHello): string
     {
-        $finishedKey = Hkdf::expandLabel(self::binderKey($psk), 'finished', '', self::HASH_LENGTH);
+        return self::binderWithEarlySecret(self::earlySecret($psk), $truncatedClientHello);
+    }
+
+    public static function binderWithEarlySecret(string $earlySecret, string $truncatedClientHello): string
+    {
+        $binderKey = self::deriveSecret($earlySecret, 'res binder', self::emptyHash());
+        $finishedKey = Hkdf::expandLabel($binderKey, 'finished', '', self::HASH_LENGTH);
 
         return \hash_hmac(self::HASH_ALGORITHM, \hash(self::HASH_ALGORITHM, $truncatedClientHello, true), $finishedKey, true);
     }
@@ -139,17 +145,22 @@ final class Tls13KeySchedule
         return self::deriveSecret(self::earlySecret($psk), 'c e traffic', $clientHelloHash);
     }
 
+    public static function earlyTrafficSecretWithEarlySecret(string $earlySecret, string $clientHelloHash): string
+    {
+        return self::deriveSecret($earlySecret, 'c e traffic', $clientHelloHash);
+    }
+
     public static function nextTrafficSecret(string $trafficSecret): string
     {
-        return Hkdf::expandLabel($trafficSecret, 'traffic upd', '', self::HASH_LENGTH);
+        return Hkdf::expandLabelEmpty($trafficSecret, 'traffic upd', self::HASH_LENGTH);
     }
 
     public static function packetKeys(string $trafficSecret): PacketKeys
     {
         return new PacketKeys(
-            Hkdf::expandLabel($trafficSecret, 'quic key', '', 16),
-            Hkdf::expandLabel($trafficSecret, 'quic iv', '', 12),
-            Hkdf::expandLabel($trafficSecret, 'quic hp', '', 16),
+            Hkdf::expandLabelEmpty($trafficSecret, 'quic key', 16),
+            Hkdf::expandLabelEmpty($trafficSecret, 'quic iv', 12),
+            Hkdf::expandLabelEmpty($trafficSecret, 'quic hp', 16),
         );
     }
 }

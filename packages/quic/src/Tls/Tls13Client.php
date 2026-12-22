@@ -63,6 +63,8 @@ final class Tls13Client
 
     private bool $complete = false;
 
+    private ?string $earlySecret = null;
+
     public function __construct(
         private readonly ?string $alpn = 'h3',
         private readonly string $quicTransportParameters = '',
@@ -145,21 +147,28 @@ final class Tls13Client
             }
 
             $truncated = \substr($placeholderBytes, 0, $truncatedLength);
-            $binder = Tls13KeySchedule::binder($this->resumptionTicket->psk, $truncated);
-            $extensions[\count($extensions) - 1] = PreSharedKey::clientExtension($this->resumptionTicket->ticket, $binder);
+            $earlySecret = Tls13KeySchedule::earlySecret($this->resumptionTicket->psk);
+            $this->earlySecret = $earlySecret;
+            $binder = Tls13KeySchedule::binderWithEarlySecret($earlySecret, $truncated);
+            $finalBytes = $truncated
+                . \substr($placeholderBytes, $truncatedLength, 3)
+                . $binder;
+            $message = new HandshakeMessage(HandshakeType::CLIENT_HELLO, \substr($finalBytes, 4));
+        } else {
+            $hello = new ClientHello(
+                random: $random,
+                sessionId: $this->sessionId,
+                extensions: $extensions,
+            );
+            $message = $hello->toMessage();
         }
 
-        $hello = new ClientHello(
-            random: $random,
-            sessionId: $this->sessionId,
-            extensions: $extensions,
-        );
-        $message = $hello->toMessage();
         $this->transcript->update($message->encode());
 
         if ($this->earlyDataOffered && $this->resumptionTicket !== null) {
-            $earlyTrafficSecret = Tls13KeySchedule::earlyTrafficSecret(
-                $this->resumptionTicket->psk,
+            $earlySecret = $this->earlySecret ?? Tls13KeySchedule::earlySecret($this->resumptionTicket->psk);
+            $earlyTrafficSecret = Tls13KeySchedule::earlyTrafficSecretWithEarlySecret(
+                $earlySecret,
                 $this->transcript->hash(),
             );
             $this->earlyKeys = Tls13KeySchedule::packetKeys($earlyTrafficSecret);
@@ -411,7 +420,7 @@ final class Tls13Client
             }
 
             $this->resumed = true;
-            $earlySecret = Tls13KeySchedule::earlySecret($resumptionTicket->psk);
+            $earlySecret = $this->earlySecret ?? Tls13KeySchedule::earlySecret($resumptionTicket->psk);
         } else {
             $this->resumed = false;
             $earlySecret = Tls13KeySchedule::earlySecret();

@@ -412,11 +412,16 @@ $http3->onReady(static function () use ($http3, $client): void {
 Сервер поверх `TcpServer`/`Connection` (handler выполняется в корутине):
 
 ```php
+use Renesans\EventLoop\EventLoop;
+use Renesans\EventLoop\Loop;
 use Renesans\Http2\Settings;
 use Renesans\Quic\WebTransport\Http2\Http2WebTransportAdapter;
 use Renesans\Quic\WebTransport\Http2\Http2WebTransportServer;
 use Renesans\Server\Connection;
 use Renesans\Server\TcpServer;
+
+$loop = new EventLoop();
+Loop::set($loop);
 
 $wt = new Http2WebTransportServer(new Settings(maxConcurrentStreams: 64));
 $wt->onConnectRequest(function (int $streamId, array $headers, Http2WebTransportAdapter $adapter): void {
@@ -444,7 +449,9 @@ $tcp->onConnection(static function (Connection $connection) use ($wt): void {
 уходят в WebTransport handler):
 
 ```php
-$http = new HttpServer('127.0.0.1:0');
+use Renesans\Http\HttpServer;
+
+$http = new HttpServer('127.0.0.1:0', null, $loop);
 $http->onWebTransport(static function (Connection $connection, string $initialData) use ($wt): void {
     // $initialData — буфер после уже прочитанного HttpServer preface (может быть пустым).
     $wt->serve($connection, $initialData);

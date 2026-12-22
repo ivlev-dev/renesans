@@ -3,7 +3,7 @@
 Пакет: [`renesans/quic`](../../packages/quic/README.md), UDP-транспорт —
 [`renesans/server`](../../packages/server/README.md).
 
-Направление развития: собственный QUIC/HTTP-3 транспорт поверх UDP для будущего WebTransport.
+Направление развития: собственный QUIC/HTTP-3 транспорт поверх UDP для WebTransport.
 Реализованы QUIC v1 connection поверх UDP, TLS 1.3 1-RTT handshake с 0-RTT и PSK, RFC 5280 validation, HTTP/3 (QPACK dynamic/Huffman, GOAWAY/cancel), WebTransport-h3 (draft-17) с flow-control/blocked capsules и WebTransport over HTTP/2 по draft-ietf-webtrans-http2-16 (capsules на одном extended CONNECT stream, `WebTransportHttp2Settings`/`WebTransportInit`, `Http2WebTransportServer` поверх `Connection`/event loop и `HttpServer::onWebTransport()`); ограничения перечислены ниже.
 
 ## Что уже реализовано
@@ -148,8 +148,12 @@
   маппинг ошибок длин кадров на `FRAME_SIZE_ERROR`, 1xx-ответы (кроме `101` — он
   отклоняется) пропускаются до финального ответа, partial SETTINGS сохраняют прежние
   значения, `MAX_CONCURRENT_STREAMS=0` блокирует потоки. Лимиты сессии —
-  `MAX_TRACKED_STREAMS=1024`, `MAX_PENDING_INCOMING_STREAMS=256`,
-  `MAX_PENDING_RESETS=256` (переполнение → `Http3Exception`/reset).
+  `MAX_TRACKED_STREAMS=1024`, `MAX_PENDING_INCOMING_STREAMS=256` (переполнение →
+  `WebTransportHttp2ProtocolException`/`WT_ERROR`-reset; локальное открытие сверх
+  `MAX_TRACKED_STREAMS` → `Http3Exception`), `MAX_PENDING_DATAGRAMS=1024`/
+  `MAX_PENDING_DATAGRAM_BYTES=1 MiB`; у `Http2WebTransportStream` —
+  `MAX_PENDING_EVENTS=1024`/`MAX_PENDING_BYTES=1 MiB`; в адаптере — pending
+  CONNECT-запросов 256 / 1 MiB.
 - Событийный сервер WebTransport over HTTP/2 — `Http2WebTransportServer` поверх
   `Renesans\Server\Connection`/`EventLoop`: `serve(Connection $connection, string
   $initialData = '')` (в корутине до EOF/close), `attach()`, `pump()`,
@@ -175,6 +179,14 @@
   передаёт/проверяет заголовки и отклоняет запрос через `rejectSession()`/обработчик.
   Пример:
   ```php
+  use Renesans\Http\HttpServer;
+  use Renesans\Http2\Settings;
+  use Renesans\Quic\WebTransport\Http2\Http2WebTransportAdapter;
+  use Renesans\Quic\WebTransport\Http2\Http2WebTransportServer;
+  use Renesans\Server\Connection;
+
+  $serverSettings = new Settings(maxConcurrentStreams: 64);
+
   $wt = new Http2WebTransportServer($serverSettings);
   $wt->onConnectRequest(function (int $streamId, array $headers, Http2WebTransportAdapter $adapter): void {
       $session = $adapter->acceptSession($streamId);

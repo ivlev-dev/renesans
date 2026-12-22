@@ -964,7 +964,7 @@ php benchmarks/bin/check-thresholds.php --quick
 
 ## Пакеты
 
-Всего **59** пакетов (версия `0.1.0`); у каждого есть `packages/<name>/README.md` и тесты.
+Всего **60** пакетов (версия `0.1.0`); у каждого есть `packages/<name>/README.md` и тесты.
 Корневой `composer.json` подключает `packages/*` как path-репозитории, поэтому в монорепо они
 доступны по именам. Полный справочник — [`docs/reference/packages.md`](docs/reference/packages.md).
 

@@ -263,8 +263,11 @@ $decoded = PacketCodec::decode($datagram);
   HEADERS-привязкой (session/stream type), а не через WT_STREAM capsules
   draft-ietf-webtrans-http2-16 — не wire-совместимо с этим черновиком, но работает поверх
   абстракции `StreamTransport`/`Http2WebTransportSession`. Сервер-инициируемые HTTP/2-потоки
-  не поддерживаются (RFC 7540 не позволяет серверу открывать потоки вне PUSH_PROMISE;
-  `openStream()` на сервере бросает `Http3Exception`). PRIORITY/веса принимаются,
+  не поддерживаются (RFC 7540 не позволяет серверу открывать потоки вне PUSH_PROMISE:
+  `Http2WebTransportAdapter::openStream()` при серверной стороне и непустом `$sessionId`
+  бросает `Http3Exception`, при `$sessionId === 0` делегирует в
+  `Http2Connection::openStream()`, который на сервере бросает `Http2TransportException`).
+  PRIORITY/веса принимаются,
   валидируются и сохраняются, но полноценного приоритетного scheduler на HTTP/2-уровне нет.
   `Http2WebTransportAdapter` требует явного `pump()` на non-blocking транспорте; событийного
   адаптера `ByteTransport` к `Renesans\Server\Connection`/event loop нет (есть

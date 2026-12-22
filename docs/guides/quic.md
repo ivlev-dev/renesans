@@ -136,8 +136,10 @@
   WebTransport over HTTP/2 реализован как отдельные HTTP/2-потоки с HEADERS-привязкой
   (session/stream type), а не через WT_STREAM capsules draft-ietf-webtrans-http2-16, поэтому
   не wire-совместим с этим черновиком; сервер-инициируемые HTTP/2-потоки не поддерживаются
-  (`openStream()` на сервере бросает `Http3Exception`, RFC 7540 не позволяет серверу
-  открывать потоки вне PUSH_PROMISE); PRIORITY/веса принимаются, валидируются и сохраняются,
+  (`Http2WebTransportAdapter::openStream()` при серверной стороне и непустом `$sessionId`
+  бросает `Http3Exception`, при `$sessionId === 0` делегирует в
+  `Http2Connection::openStream()`, который на сервере бросает `Http2TransportException`;
+  RFC 7540 не позволяет серверу открывать потоки вне PUSH_PROMISE); PRIORITY/веса принимаются, валидируются и сохраняются,
   но полноценного приоритетного scheduler на HTTP/2-уровне нет; на non-blocking транспорте
   требуется явный `pump()`, событийного адаптера `ByteTransport` к
   `Renesans\Server\Connection`/event loop нет (есть `StreamByteTransport`); существующий

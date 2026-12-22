@@ -8,11 +8,9 @@ parameters:
 		- benchmarks/src
 	tmpDir: .phpstan.cache
 	excludePaths:
+		# Пакеты анализируются вместе с их тестами: paths -> packages покрывает
+		# и packages/<pkg>/src, и packages/<pkg>/tests.
 		- vendor
-		# Тесты пакетов дают 1485 ошибок в 400 файлах (PHPStan level 8); включать
-		# packages/*/tests нужно отдельным проходом после чистки тестов, чтобы не
-		# ломать CI и не конфликтовать с параллельными правками.
-		- packages/*/tests
 
 	ignoreErrors:
 		# ORM гидратирует generated-id через reflection; тип ?int корректен для сущности.

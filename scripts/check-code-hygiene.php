@@ -22,36 +22,6 @@ declare(strict_types=1);
 const MIN_JUSTIFICATION_LENGTH = 8;
 
 /**
- * Узкий allowlist для пакетов, которые обрабатываются в отдельной ветке и
- * временно не могут быть изменены в этой. Ключ — путь от корня репозитория.
- *
- * @var array<string, array{empty_catch: int, reason: string}>
- */
-$emptyCatchAllowlist = [
-    'packages/coroutine/src/TaskGroup.php' => [
-        'empty_catch' => 1,
-        'reason' => 'Пакет coroutine ведётся в параллельной ветке; обоснование будет добавлено там.',
-    ],
-    'packages/coroutine/src/Coroutine.php' => [
-        'empty_catch' => 1,
-        'reason' => 'Пакет coroutine ведётся в параллельной ветке; обоснование будет добавлено там.',
-    ],
-];
-
-/**
- * Allowlist для @-подавлений в пакетах параллельной ветки.
- * Ключ — путь от корня репозитория; значение — число допустимых вхождений и причина.
- *
- * @var array<string, array{count: int, reason: string}>
- */
-$suppressionAllowlist = [
-    'packages/event-loop/src/EventLoop.php' => [
-        'count' => 5,
-        'reason' => 'Пакет event-loop ведётся в параллельной ветке; подавления будут разобраны там.',
-    ],
-];
-
-/**
  * Allowlist для языкового eval(). Ключ — путь от корня репозитория.
  *
  * @var array<string, string>
@@ -117,8 +87,8 @@ foreach ($files as $path) {
     $tokens = token_get_all($code);
     $comments = collectComments($tokens);
 
-    checkEmptyCatches($tokens, $relativePath, $comments, $emptyCatchAllowlist, $errors);
-    checkErrorSuppressions($tokens, $relativePath, $comments, $suppressionAllowlist, $errors);
+    checkEmptyCatches($tokens, $relativePath, $comments, $errors);
+    checkErrorSuppressions($tokens, $relativePath, $comments, $errors);
     checkEval($tokens, $relativePath, $comments, $evalAllowlist, $errors);
     checkUnserialize($tokens, $relativePath, $errors);
 }
@@ -163,19 +133,15 @@ function collectComments(array $tokens): array
 /**
  * @param list<array{0:int,1:string,2:int}|string> $tokens
  * @param list<array{start:int,end:int,text:string}> $comments
- * @param array<string, array{empty_catch: int, reason: string}> $allowlist
  * @param list<string> $errors
  */
 function checkEmptyCatches(
     array $tokens,
     string $relativePath,
     array $comments,
-    array $allowlist,
     array &$errors,
 ): void {
     $count = count($tokens);
-    $found = 0;
-    $unjustified = [];
 
     for ($i = 0; $i < $count; $i++) {
         $token = $tokens[$i];
@@ -201,22 +167,10 @@ function checkEmptyCatches(
             continue;
         }
 
-        $found++;
-
         if (hasJustificationComment($comments, $line, $tokens, $bodyStart, $bodyEnd)) {
             continue;
         }
 
-        $unjustified[] = $line;
-    }
-
-    $allowed = $allowlist[$relativePath]['empty_catch'] ?? 0;
-
-    if ($allowed > 0) {
-        $unjustified = array_slice($unjustified, $allowed);
-    }
-
-    foreach ($unjustified as $line) {
         $errors[] = "{$relativePath}:{$line}: пустой catch без комментария-обоснования";
     }
 }
@@ -352,19 +306,14 @@ function isMeaningfulCommentText(string $comment): bool
 /**
  * @param list<array{0:int,1:string,2:int}|string> $tokens
  * @param list<array{start:int,end:int,text:string}> $comments
- * @param array<string, array{count: int, reason: string}> $allowlist
  * @param list<string> $errors
  */
 function checkErrorSuppressions(
     array $tokens,
     string $relativePath,
     array $comments,
-    array $allowlist,
     array &$errors,
 ): void {
-    $allowed = $allowlist[$relativePath]['count'] ?? 0;
-    $unjustified = 0;
-
     foreach ($tokens as $i => $token) {
         if ($token !== '@') {
             continue;
@@ -375,12 +324,6 @@ function checkErrorSuppressions(
         $target = is_array($nextToken) ? $nextToken[1] : (string) $nextToken;
 
         if (hasCommentOnOrAboveLine($comments, $line)) {
-            continue;
-        }
-
-        $unjustified++;
-
-        if ($unjustified <= $allowed) {
             continue;
         }
 

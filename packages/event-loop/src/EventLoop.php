@@ -822,6 +822,7 @@ final class EventLoop
         $didWork = false;
 
         while ($this->signalRead !== null && \is_resource($this->signalRead)) {
+            // Неблокирующий signal-pipe: EAGAIN/EINTR ожидаемы, ошибка означает отсутствие сигналов.
             $chunk = @\fread($this->signalRead, 8192);
 
             if ($chunk === false || $chunk === '') {
@@ -950,6 +951,7 @@ final class EventLoop
             return;
         }
 
+        // Подавляем warning платформы при отказе; результат false проверяется явно ниже.
         $pair = @\stream_socket_pair(\STREAM_PF_UNIX, \STREAM_SOCK_STREAM, \STREAM_IPPROTO_IP);
 
         if ($pair === false) {
@@ -964,6 +966,7 @@ final class EventLoop
         $this->signalPollWatcher = $this->context->add($handle, [Event::Read], null);
         $write = $this->signalWrite;
         $this->signalHandler = static function (int $signal) use ($write): void {
+            // В обработчике сигнала warning недопустим: при переполнении pipe запись пропускается.
             @\fwrite($write, \chr($signal & 0xFF));
         };
     }
@@ -981,10 +984,12 @@ final class EventLoop
         }
 
         if ($this->signalRead !== null && \is_resource($this->signalRead)) {
+            // При остановке loop дескриптор может быть уже закрыт — warning не нужен.
             @\fclose($this->signalRead);
         }
 
         if ($this->signalWrite !== null && \is_resource($this->signalWrite)) {
+            // При остановке loop дескриптор может быть уже закрыт — warning не нужен.
             @\fclose($this->signalWrite);
         }
 

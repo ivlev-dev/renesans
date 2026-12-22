@@ -214,6 +214,7 @@ final class TaskGroup
             try {
                 $entry['coroutine']->cancel();
             } catch (\Throwable) {
+                // Отмена дочерней корутины не должна прерывать остановку группы.
             }
         }
     }

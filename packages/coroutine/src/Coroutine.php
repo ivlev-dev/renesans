@@ -234,6 +234,7 @@ final class Coroutine
                 try {
                     $onCancel();
                 } catch (\Throwable) {
+                    // Исключение в onCancel не должно ломать процесс отмены корутины.
                 }
             }
 

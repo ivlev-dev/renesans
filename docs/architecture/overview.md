@@ -62,12 +62,12 @@ BC-алиас в `renesans/rate-limit`), `renesans/auth-storage` больше н
 | Транспорт и протоколы | `server`, `http-message`, `http2`, `http` (метапакет), `http-core`, `http-server`, `http-client`, `websocket`, `quic`, `webhooks`, `dns` | TCP/TLS и UDP, PSR-7/17, HTTP/2 framing/HPACK + общий `Connection\*`, прикладной HTTP-слой и HTTP-сервер/клиент, WebSocket, QUIC/TLS1.3/HTTP3/WebTransport, исходящие вебхуки, DNS |
 | Хранилища | `database`, `database-postgres`, `database-mysql`, `database-sqlite`, `mongodb`, `mongodb-odm`, `redis`, `cache`, `migrations` | Пул соединений, драйверы БД, ORM/ODM, Redis-клиент, PSR-6/16, миграции |
 | Прикладные сервисы | `http-client`-базированные `qdrant`, `manticore`, `mailer`, `filesystem`, `scheduler`, `queue`, `events`, `state-machine`, `validation`, `serializer`, `translation`, `features`, `encryption` | Поиск, почта, файлы, планировщик/очереди, события, валидация, сериализация, i18n, флаги, шифрование |
-| Безопасность и auth | `password`, `jwt`, `cookie`, `session`, `csrf`, `auth`, `auth-contracts`, `auth-rbac`, `auth-audit`, `auth-passkeys`, `auth-storage`, `auth-storage-auth`, `auth-storage-oauth2-server`, `auth-storage-oauth2-client`, `auth-storage-oidc`, `auth-storage-webauthn`, `auth-storage-two-factor`, `auth-storage-rate-limit`, `oauth2-server`, `oauth2-client`, `oidc`, `webauthn`, `two-factor`, `rate-limit`, `security` | Пароли, JWT, cookies/сессии/CSRF, guards/контракты/`Gate` и RBAC/API-токены, аудит, passkeys, OAuth2/OIDC, WebAuthn, 2FA, лимиты, security-заголовки, SQL-адаптеры |
+| Безопасность и auth | `password`, `jwt`, `cookie`, `session`, `csrf`, `auth`, `auth-contracts`, `auth-rbac`, `auth-audit`, `auth-passkeys`, `auth-storage`, `auth-storage-auth`, `auth-storage-oauth2-server`, `auth-storage-oauth2-client`, `auth-storage-oidc`, `auth-storage-webauthn`, `auth-storage-two-factor`, `auth-storage-rate-limit`, `oauth2-server`, `oauth2-client`, `oidc`, `webauthn`, `two-factor`, `rate-limit`, `security`, `network-policy` | Пароли, JWT, cookies/сессии/CSRF, guards/контракты/`Gate` и RBAC/API-токены, аудит, passkeys, OAuth2/OIDC, WebAuthn, 2FA, лимиты, security-заголовки, общая SSRF/IP-политика `IpAddressPolicy`, SQL-адаптеры |
 | Прочее | `webdav`, `dev-server`, `testing`, `testing-phpunit`, `observability`, `openapi` | WebDAV Class 2, dev-супервизор, тестовые хелперы/фабрики, PHPUnit-хелперы, метрики/трассировка/health/профайлер, OpenAPI 3.1 |
 
 Полная таблица с namespace и ссылками на README — в [справочнике пакетов](../reference/packages.md).
-У всех **75** пакетов есть собственный `README.md` с примерами и описанием публичного API; справочник
-пакетов и эта страница синхронизированы с актуальным составом `packages/*` (у 74 пакетов есть
+У всех **76** пакетов есть собственный `README.md` с примерами и описанием публичного API; справочник
+пакетов и эта страница синхронизированы с актуальным составом `packages/*` (у 75 пакетов есть
 `src/`, `renesans/http` — метапакет совместимости для `http-core` + `http-server`).
 
 Сквозные возможности поверх пакетов: `renesans/observability` (health/readiness, Prometheus,
@@ -159,7 +159,7 @@ sequenceDiagram
   `HttpServer::onWebTransport()`).
   `CertificateValidator` покрывает name constraints (DNS/IP/email/URI/DirName), политики
   с anyPolicy/mappings/constraints, CRL/delta CRL, direct/delegated OCSP, OCSP POST/AIA-загрузку
-  и TTL-кэш отзыва (`FetchUrlPolicy` допускает только global unicast, проверяет все A/AAAA и
+  и TTL-кэш отзыва (`FetchUrlPolicy` на общем `NetworkPolicy\IpAddressPolicy` допускает только global unicast, проверяет все A/AAAA и
   пиннит IP); поддержан 0-RTT с подключаемым replay cache и учётом в congestion/loss
   (HTTP/3 принимает аутентифицированные 0-RTT потоки через `isEarlyDataAuthenticated()`,
   pre-auth Initial/Handshake отклоняются), Retry/Stateless Reset hardening, метриками
@@ -178,12 +178,18 @@ sequenceDiagram
   `allowedOrigins=['*']` с `allowCredentials=true` (`InvalidArgumentException`); OIDC требует HTTPS
   для issuer/endpoints (`allowedEndpointHosts`, `allowInsecureHttp` только для loopback/dev),
   оборачивает HTTP-клиент без редиректов с IP-фильтром `EndpointAddressPolicy` (global unicast),
-  отклоняет `3xx`/произвольные PSR-18-клиенты и перевалидирует discovery-кеш;
-  WebSocket Hub fail-closed (`allowAnonymous: false`); webhooks привязывают `webhookId` к подписи,
-  отклоняют редиректы/небезопасные PSR-18-клиенты и пиннят IP; PostgreSQL/MySQL/Redis/MongoDB
-  включают TLS с проверкой для удалённых хостов; Qdrant/Manticore/S3 требуют HTTPS по умолчанию;
-  `ConfigCache` хранит JSON (`format: 2`) без `include`/`require`, отклоняет symlink/чужих
-  владельцев/широкие права и игнорирует старые PHP-кэши; `ReflectionCache`/OpenAPI-кэш пишутся
+  требует от произвольного PSR-18-клиента одновременно `NonRedirectingHttpClientInterface` и
+  `AddressFilteringHttpClientInterface` (`withAddressFilter()`), отклоняет marker-only/`3xx` и
+  перевалидирует discovery-кеш под текущие опции через `PolicyAwareDiscoveryCacheInterface`
+  (отравленные записи удаляются); WebSocket Hub fail-closed (`allowAnonymous: false`); webhooks
+  привязывают `webhookId` к подписи, отклоняют редиректы/небезопасные PSR-18-клиенты и пиннят IP;
+  общий SSRF-блоклист `Renesans\NetworkPolicy\IpAddressPolicy` (`renesans/network-policy`)
+  используется `FetchUrlPolicy`/`EndpointAddressPolicy`/`SafeWebhookUrlPolicy`;
+  PostgreSQL/MySQL/Redis/MongoDB включают TLS с проверкой для удалённых хостов; Qdrant/Manticore/S3
+  требуют HTTPS по умолчанию; `ConfigCache` хранит JSON (`format: 2`) без `include`/`require`,
+  отклоняет symlink/чужих владельцев/широкие права, требует `ext-posix` (без него fail-closed,
+  явный небезопасный opt-in `allowInsecureMissingPosixFallback(true)`) и игнорирует старые
+  PHP-кэши; `ReflectionCache`/OpenAPI-кэш пишутся
   `0700`/`0600` без исполнения/небезопасного `unserialize`; `LineFormatter` экранирует
   CR/LF/control-символы; password reset/email verification выполняют одинаковую последовательность
   операций хранилища для известных и неизвестных пользователей.
@@ -194,7 +200,8 @@ sequenceDiagram
   frame types по encryption level (`PROTOCOL_VIOLATION`) и доставляет application callbacks только
   после handshake/валидации 0-RTT; HTTP/3 `onRequest` — только после ready, при этом
   аутентифицированные 0-RTT потоки принимаются (`isEarlyDataAuthenticated()`), а pre-auth
-  Initial/Handshake — нет. `FetchUrlPolicy` пропускает только HTTPS и global unicast (IPv4
+  Initial/Handshake — нет. `FetchUrlPolicy` на общем `Renesans\NetworkPolicy\IpAddressPolicy`
+  пропускает только HTTPS и global unicast (IPv4
   special-purpose ranges и IPv6 вне `2000::/3`, IPv4-mapped/translated, NAT64, 6to4, Teredo,
   ULA/link-local/site-local/multicast блокируются; все A/AAAA проверяются, IP пиннится). Для
   0-RTT в multi-worker используйте `ServerTicketStore::forMultiWorker()`/`requireSharedReplayCache`.
@@ -245,6 +252,9 @@ sequenceDiagram
 | `MetadataFactory` | 1470→807 | `XmlMappingLoader` | 958→119 |
 | `RateLimitServiceProvider` | 1470→31 | `ObservabilityServiceProvider` | 1335→36 |
 | `MailerServiceProvider` | 1156→72 | `FeaturesServiceProvider` | 705→59 |
+
+Провайдеры RateLimit/Observability/Mailer/Features декомпозированы на 28 внутренних helper-классов
+(`Internal\*`: 7/9/6/6 соответственно), публичные FQCN сохранены.
 
 Длинные методы также разбиты на внутренние шаги: `OperationGenerator::buildOperation` 365→95,
 `RequestObjectValidator::validate` 232→44, `ResponseSerializer::send` 217→110,

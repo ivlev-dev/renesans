@@ -63,7 +63,9 @@
   - `CertificateValidator`: hostname по умолчанию сверяется **только по SAN** (CN fallback —
     только явный legacy `allowCommonNameFallback: true`); неподдерживаемые critical-расширения
     отклоняются; CRL/delta CRL/OCSP проверяются для leaf **и всех промежуточных CA** цепочки;
-    URL отзыва/AIA проходят `FetchUrlPolicy` (HTTPS-only и только global unicast по умолчанию:
+    URL отзыва/AIA проходят `FetchUrlPolicy` (построена на общем
+    `Renesans\NetworkPolicy\IpAddressPolicy` из `renesans/network-policy`, как и SSRF-политики
+    OIDC/webhooks; HTTPS-only и только global unicast по умолчанию:
     special-purpose IPv4 ranges, включая `192.31.196.0/24`, `192.88.99.0/24`, `192.175.48.0/24`,
     private/loopback/link-local/metadata/CGNAT/multicast, а также IPv6 вне `2000::/3` —
     ULA/link-local/site-local/multicast, IPv4-mapped `::ffff:0:0/96`, IPv4-translated

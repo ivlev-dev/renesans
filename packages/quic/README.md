@@ -81,7 +81,9 @@ composer require renesans/quic
   `id-kp-OCSPSigning`, responderID, CertID issuer hashes, сроки); отзыв проверяется для
   leaf **и всех промежуточных CA** цепочки (trust anchor не проверяется); загрузка CRL/OCSP по CDP/
   FreshestCRL/AIA URI через опциональный callable или `Internal\RevocationFetcher`;
-  URL из сертификата проходят политику `Internal\FetchUrlPolicy` до вызова fetcher:
+  URL из сертификата проходят политику `Internal\FetchUrlPolicy` (построена на общем
+  `Renesans\NetworkPolicy\IpAddressPolicy` из `renesans/network-policy`, том же блоклисте, что
+  `EndpointAddressPolicy` OIDC и `SafeWebhookUrlPolicy`) до вызова fetcher:
   по умолчанию только `https://` и только глобальный unicast (2000::/3 для IPv6); блокируются
   private/loopback/link-local/metadata IPv4/IPv6, IPv4-mapped `::ffff:0:0/96`,
   IPv4-translated `::ffff:0:0:0/96`, NAT64 `64:ff9b::/96` и local-use `64:ff9b:1::/48`,

@@ -37,8 +37,9 @@ make cs-fix
 ```
 
 PHPStan level 8, strict types, no baseline; analyzed paths: `src`, `packages` (currently
-`packages/*/tests` excluded — documented debt of ~1485 errors in ~400 files in `phpstan.neon`,
-to be enabled after test cleanup), `skeleton/src`, root `tests`, `benchmarks/src`. Style is checked
+`packages/*/tests` excluded in `phpstan.neon` — the package tests have been brought to level 8
+and will be enabled in a separate follow-up), `skeleton/src`, root `tests`, `benchmarks/src`.
+Style is checked
 with PHP-CS-Fixer (`@PSR12` config `.php-cs-fixer.dist.php`); CI runs a whole-project
 `php-cs-fixer fix --dry-run --diff`, not only skeleton/benchmarks. All code must use
 `declare(strict_types=1)`.
@@ -225,8 +226,9 @@ Validate `docs/mkdocs.yml` YAML and relative links separately before committing 
 - External service integration tests are skipped locally when services are down (use
   `RENESANS_TEST_REQUIRE_SERVICES=1` to fail instead); CI runs them with Docker services. Run
   `make test` locally with `make up` to cover drivers/stores.
-- `packages/*/tests` are currently excluded from PHPStan (documented debt); CI runs PHPStan on the
-  remaining paths only.
+- `packages/*/tests` are currently excluded from PHPStan in `phpstan.neon` (the tests were
+  brought to level 8; the exclusion will be removed in a separate follow-up enabling them); CI
+  runs PHPStan on the remaining paths only.
 - Benchmark thresholds depend on machine/environment; local runs are informational, CI compares
   quick reports against `benchmarks/thresholds.json` (`quick_min_ops_per_sec` for `latest.json`/
   `servers-latest.json`, JIT parity with `opcache.jit=tracing`/`128M`); `run-packages.php --only=`

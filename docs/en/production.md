@@ -112,7 +112,9 @@ Prometheus scraping and OTLP/HTTP export (`POST <endpoint>/v1/traces`) in stagin
 - Caches/secrets: `ConfigCache`/`ReflectionCache`/OpenAPI cache use `0700`/`0600`; `ConfigCache`
   stores JSON (`format: 2`), is never included/executed as PHP, rejects symlinks/foreign owners/
   broad permissions, ignores legacy PHP caches (rebuild with `config:cache`) and invalidates on
-  `.env` changes; Reflection never executes cache as PHP; `LineFormatter` escapes CR/LF/control
+  `.env` changes; owner verification requires `ext-posix` (without it the cache fails closed;
+  the unsafe `allowInsecureMissingPosixFallback(true)` opt-in is non-POSIX/development only).
+  Reflection never executes cache as PHP; `LineFormatter` escapes CR/LF/control
   characters. `APP_KEY` (>=32 chars) is required for 2FA TOTP secret encryption.
 - Files: `LocalFilesystem` (atomic writes, symlink/root protection, signed URLs via `UrlSigner`) and
   `S3Filesystem` (S3/MinIO, SigV4, presigned GET up to 7 days, `UploadManager` limits/types/name
@@ -138,12 +140,15 @@ Prometheus scraping and OTLP/HTTP export (`POST <endpoint>/v1/traces`) in stagin
   the default and `plain` is rejected unless `allowPlainPkce: true`**; rotate refresh tokens with
   reuse detection; use Redis/SQL stores in production (`auth-storage-*` adapters). OIDC requires
   HTTPS for issuer/endpoints, `allowedEndpointHosts` for non-issuer hosts, and a non-redirecting/
-  IP-pinning HTTP client (no `allowUnsafeRedirectingClient` in production).
+  IP-pinning HTTP client (no `allowUnsafeRedirectingClient` in production) implementing both
+  `NonRedirectingHttpClientInterface` and `AddressFilteringHttpClientInterface`, with
+  policy-aware discovery cache (`PolicyAwareDiscoveryCacheInterface`).
 - 2FA/passkeys: `APP_KEY` >=32 chars for TOTP secret encryption at rest (fail-closed without it;
   re-run `AuthSchema` migration for `auth_remember_token_consumed`, old base64 secrets require
   re-enrollment); WebSocket Hub stays fail-closed (`allowAnonymous: false`); CORS never combines
   wildcard origins with credentials; webhooks use `webhookId`-bound signatures, replay store,
-  `SafeWebhookUrlPolicy` + IP pinning and a safe non-redirecting PSR-18 client.
+  `SafeWebhookUrlPolicy` (shared `NetworkPolicy\IpAddressPolicy`) + IP pinning and a safe
+  non-redirecting PSR-18 client.
 - QUIC: `QuicServer` defaults (Retry, rate-limit, connection limits), SAN-only certificate
   validation with HTTPS-only revocation fetcher; multi-worker 0-RTT requires
   `ServerTicketStore::forMultiWorker()`/`requireSharedReplayCache: true` (in-memory only for a

@@ -28,7 +28,8 @@ Volumes: `postgres_data`, `mysql_data`, `mongo_data`, `redis_data`, `qdrant_data
 - системные пакеты: git, build-essential, autoconf, libicu-dev, libzip-dev, libpng/libjpeg/libwebp/freetype, libmagickwand-dev и др.;
 - расширения: `zip`, `intl`, `exif`, `gd` (freetype/jpeg/webp), `mbstring`, `pcntl`, PIE-установка
   `inotify`, `imagick`, `zstd`, `brotli`, `pcov` (для coverage, по умолчанию выключен), а также
-  встроенные `curl`, `posix`, `openssl`;
+  встроенные `curl`, `posix`, `openssl` (`ext-posix` нужен для проверки владельца `ConfigCache`;
+  без него кэш конфигурации fail-closed);
 - Composer 2 (`/usr/bin/composer`), PIE (`/usr/bin/pie`);
 - `docker/php/php.ini` копируется в `/usr/local/etc/php/conf.d/99-renesans.ini`;
 - пользователь `app` с UID/GID из build-args `USER_ID`/`GROUP_ID` (по умолчанию 1000).

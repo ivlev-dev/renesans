@@ -8,7 +8,7 @@
 - **Production runtime:** only the built-in [`renesans/runtime`](packages/runtime/README.md) — no
   PHP-FPM/RoadRunner adapters
 - **Versioning:** Semantic Versioning; current package line `0.1.0`, unreleased changes in
-  `[Unreleased]` ([CHANGELOG.md](CHANGELOG.md)); **75 packages**
+  `[Unreleased]` ([CHANGELOG.md](CHANGELOG.md)); **76 packages**
 
 Russian documentation: [README.md](README.md) · [docs/index.md](docs/index.md).
 
@@ -38,6 +38,10 @@ Russian documentation: [README.md](README.md) · [docs/index.md](docs/index.md).
   require HTTPS by default. `ConfigCache`/`ReflectionCache`/OpenAPI caches use `0700`/`0600`;
   `ConfigCache` stores JSON (`format: 2`) and is never included/required as PHP (symlink/foreign
   owner/broad permissions rejected, legacy PHP caches ignored/rebuild with `config:cache`);
+  owner verification requires `ext-posix` — without it the cache fails closed (`store()`/
+  `compile()`/`load()` throw `ConfigException`, `isFresh()` is `false`, `loadIfFresh()` is `null`)
+  unless the explicit unsafe opt-in `ConfigCache::allowInsecureMissingPosixFallback(true)` is set
+  (falls back to `getmyuid()`, development/non-POSIX only);
   `ReflectionCache`/OpenAPI use `allowed_classes=false`/JSON without PHP execution; all check
   `.env`/config freshness.
 - **Auth & security** — Argon2id passwords, sessions/cookies/CSRF, session/JWT/API guards,
@@ -48,16 +52,23 @@ Russian documentation: [README.md](README.md) · [docs/index.md](docs/index.md).
   one `deleteByTokenHash()` sequence for known/unknown users), OAuth2 server/client (PAR,
   device grant, DPoP, JAR/JARM), OIDC RP/provider (HTTPS-only issuer/endpoints,
   `allowedEndpointHosts`, non-redirecting/IP-pinning transport via
-  `NonRedirectingHttpClientInterface`/`EndpointAddressPolicy`, all `3xx` rejected, discovery-cache
-  revalidation), WebAuthn/passkeys (`renesans/auth-passkeys`, `Renesans\Auth\Passkeys\*`),
+  `NonRedirectingHttpClientInterface` + `AddressFilteringHttpClientInterface`/`withAddressFilter()`
+  and `EndpointAddressPolicy`, all `3xx` rejected, marker-only clients rejected unless
+  `allowUnsafeRedirectingClient` is set, policy-aware discovery cache
+  `PolicyAwareDiscoveryCacheInterface`/`getForPolicy()` revalidated against current options with
+  poisoned entries deleted), WebAuthn/passkeys (`renesans/auth-passkeys`,
+  `Renesans\Auth\Passkeys\*`),
   TOTP/HOTP 2FA (secrets
   encrypted at rest via callbacks/AAD, fail-closed without `APP_KEY`), rate limiting
   (`Renesans\RateLimit\ClientIpRateLimitKeyResolver`), auth audit (`renesans/auth-audit`),
   SQL adapters split into `renesans/auth-storage-*` (BC aliases for old FQCN), security
-  headers/CSP and trusted proxies. CORS rejects wildcard origins + credentials; WebSocket Hub is
-  fail-closed (`allowAnonymous: false`); webhooks bind `webhookId` to the HMAC signature, require
-  replay store/safe PSR-18 client (`SafeWebhookHttpClientInterface`/`HttpClient` with pinning,
-  redirects rejected), and JWT validation pins `alg`/`typ`.
+  headers/CSP and trusted proxies. Shared SSRF/IP policy lives in `renesans/network-policy`
+  (`Renesans\NetworkPolicy\IpAddressPolicy`, global unicast allowlist) and is used by QUIC
+  `FetchUrlPolicy`, OIDC `EndpointAddressPolicy` and `SafeWebhookUrlPolicy`. CORS rejects wildcard
+  origins + credentials; WebSocket Hub is fail-closed (`allowAnonymous: false`); webhooks bind
+  `webhookId` to the HMAC signature, require replay store/safe PSR-18 client
+  (`SafeWebhookHttpClientInterface`/`HttpClient` with pinning, redirects rejected), and JWT
+  validation pins `alg`/`typ`.
 - **Platform** — Application/DI/Config/Console/Logger, `renesans/application-bindings` (all
   ServiceProviders `Renesans\Bindings\<Domain>`, `ConsoleKernel`, commands), events dispatcher,
   mailer (MIME/SMTP/TLS/DKIM), translation/pluralization, feature flags, XChaCha20-Poly1305
@@ -66,6 +77,7 @@ Russian documentation: [README.md](README.md) · [docs/index.md](docs/index.md).
   inotify, multi-worker production runtime (`WorkerInterface`, `Renesans\Application\Runtime\*`
   adapters). Dependency layer baseline is empty: `application-bindings` is the only integration
   package depending on `application`/`console`, and Redis is optional (`suggest`) in 13 packages.
+  Shared SSRF address policy is provided by `renesans/network-policy` (`IpAddressPolicy`).
 
 ## Requirements
 
@@ -150,8 +162,9 @@ coroutine `Loop::get()` returns its own loop); keep `Loop::set()`/`reset()` for 
 fallback. CI runs
 `composer validate --strict`, `deps:check`, `composer audit --locked`, `php -l`, PHPUnit + PCOV
 and `scripts/check-coverage.php --min-total=20 --min-critical=10` (critical packages: http, quic,
-jwt, auth, security), skeleton tests, PHPStan level 8 (currently excludes `packages/*/tests` —
-documented debt of ~1485 errors in ~400 files), code-hygiene check, API drift check, PHP-CS-Fixer
+jwt, auth, security), skeleton tests, PHPStan level 8 (package tests have been brought to level 8;
+the `packages/*/tests` exclusion remains in `phpstan.neon` until a separate follow-up enables it),
+code-hygiene check, API drift check, PHP-CS-Fixer
 whole-project dry-run, MkDocs `build --strict`, and `thresholds-check`. Benchmarks: `run-packages.php
 --only=...` writes partial `packages-<only>-latest.json` without overwriting the full report;
 `run-micro.php --self-test` checks even/odd median; QUIC quick uses 3 rounds vs 5 full;
@@ -172,8 +185,11 @@ See [docs/en/testing.md](docs/en/testing.md) and CI workflow `.github/workflows/
 - **OIDC:** HTTPS-only issuer/endpoints; `http://` only for loopback with explicit
   `allowInsecureHttp: true` (dev); endpoint hosts must match the issuer host or be listed in
   `allowedEndpointHosts`; the HTTP transport disables redirects, pins resolved addresses to global
-  unicast (loopback only with `allowInsecureHttp`), rejects arbitrary PSR-18 clients and all `3xx`
-  responses, and revalidates cached/injected metadata.
+  unicast (loopback only with `allowInsecureHttp`), rejects arbitrary PSR-18 clients unless they
+  implement both `NonRedirectingHttpClientInterface` and `AddressFilteringHttpClientInterface`
+  (`withAddressFilter()` applies `EndpointAddressPolicy`), rejects all `3xx` responses, and
+  revalidates cached/injected metadata under the caller's current policy (poisoned entries are
+  deleted; `PolicyAwareDiscoveryCacheInterface::getForPolicy()` is used by `DiscoveryClient`).
 - **Skeleton:** `SecurityHeadersMiddleware` is enabled and `/health`, `/health/live`,
   `/health/ready` are wired; `APP_KEY` (>=32 chars) is required for 2FA encryption; production
   defaults to `MAIL_MAILER=smtp` (never `log` for production).

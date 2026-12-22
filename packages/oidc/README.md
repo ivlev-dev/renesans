@@ -56,7 +56,9 @@ new OidcClient(
 
 Discovery выполняется через `GET ${issuer}/.well-known/openid-configuration` (`DiscoveryClient` / `OidcDiscovery`). Поддерживаются:
 
-- `DiscoveryCacheInterface`, `InMemoryDiscoveryCache` и `RedisDiscoveryCache` (TTL, инъекция часов);
+- `DiscoveryCacheInterface`, `InMemoryDiscoveryCache` и `RedisDiscoveryCache` (TTL, инъекция часов;
+  оба кеша policy-aware через `PolicyAwareDiscoveryCacheInterface::getForPolicy()`, а прямой
+  `get()` валидирует запись под безопасную политику);
 - проверка точного `issuer` и обязательных полей (`authorization_endpoint`, `token_endpoint`, `jwks_uri`, `response_types_supported` с `code`, `subject_types_supported`, `id_token_signing_alg_values_supported`);
 - HTTPS обязателен для `issuer` и всех endpoint-ов (`authorization`, `token`, `jwks`, `userinfo`, `revocation`, `end_session`, `introspection`, PAR, device), а endpoint-ы не могут содержать userinfo/fragment. Исключение для локальной разработки/тестов — явный флаг `OidcOptions(allowInsecureHttp: true)` (или параметр `DiscoveryClient`), который разрешает `http://` **только** для loopback-хостов (`localhost`, `*.localhost`, `127.0.0.0/8`, `::1`); для remote `http://` флаг не помогает;
 - хосты endpoint-ов должны совпадать с хостом `issuer` либо входить в явный allowlist `OidcOptions(allowedEndpointHosts: ['api.example.com', '*.cdn.example.com'])` (также параметр `ProviderMetadata::fromArray()` / `DiscoveryClient`); иначе discovery/metadata отклоняются с `DiscoveryException`;

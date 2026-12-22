@@ -211,21 +211,32 @@ URL. При неизвестном `kid` выполняется одно при�
 (`OidcOptions`, `ProviderMetadata::fromArray()`, `OidcProviderOptions`, `DiscoveryClient`);
 несовпадение — ошибка discovery/конфигурации.
 
-**SSRF/redirect-политика:** `renesans/oidc` требует `renesans/http-client`. `OidcClient`,
-`DiscoveryClient`, `TokenClient` и `JwksFetcher` оборачивают `Renesans\Http\Client\HttpClient` в
-собственную копию с `followRedirects=false`/`maxRedirects=0` и `addressFilter`
-(`EndpointAddressPolicy`), разрешающим только global unicast (loopback — только при
-`allowInsecureHttp: true`). Произвольный PSR-18 клиент отклоняется с `InvalidArgumentException`,
-если он не реализует маркер `Renesans\Oidc\Client\NonRedirectingHttpClientInterface`; явный
-dev opt-in — `allowUnsafeRedirectingClient: true` (только для разработки/тестов). Любые ответы
-`3xx` от discovery, token, JWKS и UserInfo endpoint-ов отклоняются без перехода по `Location` и
-без повторной отправки `client_secret`/`code`/токенов.
+**SSRF/redirect-политика:** `renesans/oidc` требует `renesans/http-client` (и
+`renesans/network-policy`). `OidcClient`, `DiscoveryClient`, `TokenClient` и `JwksFetcher`
+оборачивают `Renesans\Http\Client\HttpClient` в собственную копию с
+`followRedirects=false`/`maxRedirects=0` и `addressFilter` (`EndpointAddressPolicy` на общем
+`Renesans\NetworkPolicy\IpAddressPolicy`), разрешающим только global unicast (loopback — только
+при `allowInsecureHttp: true`). Произвольный PSR-18 клиент отклоняется с
+`InvalidArgumentException`, если он не реализует одновременно
+`Renesans\Oidc\Client\NonRedirectingHttpClientInterface` и
+`Renesans\Oidc\Client\AddressFilteringHttpClientInterface`: в него через `withAddressFilter()`
+передаётся фильтр `EndpointAddressPolicy`, а возвращённый клиент также обязан оставаться
+non-redirecting; одного маркера `NonRedirectingHttpClientInterface` недостаточно. Явный dev
+opt-in — `allowUnsafeRedirectingClient: true` (только для разработки/тестов). Любые ответы `3xx`
+от discovery, token, JWKS и UserInfo endpoint-ов отклоняются без перехода по `Location` и без
+повторной отправки `client_secret`/`code`/токенов.
 
 **Кэш и перевалидация metadata:** `DiscoveryClient` перепроверяет cached/injected
 `ProviderMetadata` под запрошенный `issuer` и текущие опции (`allowedEndpointHosts`,
 `allowInsecureHttp`); несовпадение инвалидирует запись кеша (`delete()`) и запускает свежий
-discovery. `InMemoryDiscoveryCache`/`RedisDiscoveryCache` также отклоняют записи, чей `issuer`
-не совпадает с запрошенным ключом.
+discovery. `InMemoryDiscoveryCache`/`RedisDiscoveryCache` реализуют
+`PolicyAwareDiscoveryCacheInterface::getForPolicy($issuer, $allowedEndpointHosts, $allowInsecureHttp, ?$now)`;
+`DiscoveryClient` передаёт им текущие опции. Сохранённые в записи `allowed_endpoint_hosts`/
+`allow_insecure_http` не считаются доверенными: несовпадающая/отравленная запись удаляется и
+возвращается `null`. Прямой `get()` по умолчанию валидирует запись под безопасную политику
+(endpoints только на хосте issuer, без `http://`); при прямом использовании кеша с
+`allowedEndpointHosts`/`allowInsecureHttp` вызывайте `getForPolicy()` с актуальной политикой, а
+не полагайтесь на `get()`.
 
 ## OIDC provider
 

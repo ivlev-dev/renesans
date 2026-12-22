@@ -129,8 +129,9 @@ ServiceProvider'ы живут в [`renesans/application-bindings`](../../package
 поставляют только предметные классы/интерфейсы; консольные команды (`about`, `route:list`,
 `make:*`, `migrate*`, `queue:*`, `schedule:*`) также поставляются `application-bindings`.
 Крупные провайдеры (`RateLimitServiceProvider`, `ObservabilityServiceProvider`,
-`MailerServiceProvider`, `FeaturesServiceProvider`) декомпозированы на внутренние билдеры/
-регистраторы/фабрики (`Internal\*`), публичные FQCN и контракты сохранены. Для всех перенесённых
+`MailerServiceProvider`, `FeaturesServiceProvider`) декомпозированы на 28 внутренних
+билдеров/регистраторов/фабрик (`Internal\*`: RateLimit — 7, Observability — 9, Mailer — 6,
+Features — 6), публичные FQCN и контракты сохранены. Для всех перенесённых
 ServiceProvider'ов в `application-bindings` сохранены BC-алиасы старых FQCN (`autoload.files`);
 команды и `ConsoleKernel` алиасов не имеют.
 - `Renesans\Bindings\Observability\ObservabilityServiceProvider` умеет оборачивать

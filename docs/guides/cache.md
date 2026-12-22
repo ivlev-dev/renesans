@@ -165,7 +165,9 @@ docker compose exec -T php ./vendor/bin/phpstan analyse --memory-limit=1G packag
   `include`/`require`, отклоняет symlink, чужих владельцев и доступ group/others, проверяет
   свежесть `config/*.php` **и** `.env`/`.env.local` (изменение окружения инвалидирует кэш),
   игнорирует старые PHP-кэши и запрещает объекты/замыкания/ресурсы, декодируя payload с
-  `allowed_classes=false` без объектов; `ReflectionCache` (`renesans/reflection`) использует
+  `allowed_classes=false` без объектов; проверка владельца требует `ext-posix` — без него кэш
+  fail-closed (явный небезопасный opt-in `allowInsecureMissingPosixFallback(true)` использует
+  `getmyuid()`); `ReflectionCache` (`renesans/reflection`) использует
   `unserialize(..., ['allowed_classes' => false])`, никогда не исполняет кэш как PHP, пишет
   `0700`/`0600` и проверяет владельца/права; `OpenApiRequestValidator` кэширует документ в
   JSON-файл (`openapi-<sha1>.json`, `0700`/`0600`) без исполнения PHP-кода.

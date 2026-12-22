@@ -164,8 +164,24 @@ docker compose exec -T php ./vendor/bin/phpunit --testsuite Security
 docker compose exec -T php ./vendor/bin/phpstan analyse --memory-limit=1G packages/security
 ```
 
+Тесты пакета самодостаточны: `renesans/rate-limit` подключён в `require-dev` `packages/security`
+(как `cookie`/`jwt`/`webauthn`), поэтому `packages/security/tests` запускаются без установки
+интеграционных пакетов.
+
 ## Расширенная безопасность (сводка)
 
+- **Общая SSRF/IP-политика:** пакет `renesans/network-policy` (`Renesans\NetworkPolicy\IpAddressPolicy`,
+  `isBlocked()`/`isPublicUnicast()`/`isLoopback()`/`blockedRange()`) — единый блоклист для всех
+  исходящих URL: разрешён только global unicast (IPv6 `2000::/3`), блокируются IPv4
+  special-purpose ranges (включая `0/8`, `10/8`, `100.64/10`, `127/8`, `169.254/16`, `172.16/12`,
+  `192.0.0/24`, `192.0.2/24`, `192.31.196/24`, `192.88.99/24`, `192.168/16`, `192.175.48/24`,
+  `198.18/15`, `198.51.100/24`, `203.0.113/24`, `224/4`, `240/4`, `255.255.255.255/32`) и IPv6
+  special-purpose/mapped/transition ranges (всё вне `2000::/3`, IPv4-mapped `::ffff:0:0/96` и
+  translated `::ffff:0:0:0/96`, NAT64 `64:ff9b::/96`/`64:ff9b:1::/48`, `100::/64`, ULA
+  `fc00::/7`, link-local `fe80::/10`, site-local `fec0::/10`, multicast `ff00::/8`, Teredo/
+  benchmarking/ORCHID `2001::/23`, documentation `2001:db8::/32`/`3fff::/20`, 6to4 `2002::/16`,
+  `2620:4f:8000::/48`, `5f00::/16`). На нём построены `FetchUrlPolicy` (QUIC revocation/AIA),
+  `EndpointAddressPolicy` (OIDC) и `SafeWebhookUrlPolicy` (webhooks).
 - **TLS БД/Redis/MongoDB:** PostgreSQL/MySQL при неуказанном `sslmode` используют `verify-full` для
   удалённых хостов и `disable` для loopback/Unix-сокета; `sslmode=disable`/`allowInsecure=true`
   (или `allow_insecure`) — только явный dev opt-out. Redis/MongoDB по умолчанию включают TLS для
@@ -178,10 +194,15 @@ docker compose exec -T php ./vendor/bin/phpstan analyse --memory-limit=1G packag
   issuer либо `allowedEndpointHosts`; `allowInsecureHttp` допускает HTTP только для loopback/dev.
   OIDC-клиент требует `renesans/http-client` и оборачивает `HttpClient` с
   `followRedirects=false`/`maxRedirects=0` и IP-фильтром `EndpointAddressPolicy` (только global
-  unicast); произвольный PSR-18 клиент отклоняется без
-  `NonRedirectingHttpClientInterface`/dev-флага `allowUnsafeRedirectingClient`, все `3xx`
-  отклоняются, cached/injected metadata перевалидируется под issuer и текущие опции (при
-  несовпадении запись кеша удаляется). WebSocket Hub по умолчанию fail-closed
+  unicast на общем `IpAddressPolicy`); произвольный PSR-18 клиент обязан реализовать и
+  `NonRedirectingHttpClientInterface`, и `AddressFilteringHttpClientInterface`
+  (`withAddressFilter()` получает фильтр `EndpointAddressPolicy`), иначе отклоняется без
+  dev-флага `allowUnsafeRedirectingClient` (marker-only недостаточно); все `3xx`
+  отклоняются, cached/injected metadata перевалидируется под issuer и текущие опции
+  (`PolicyAwareDiscoveryCacheInterface::getForPolicy()`; сохранённые в записи политики
+  игнорируются, при несовпадении запись кеша удаляется; прямой `get()` по умолчанию валидирует
+  под безопасную политику — endpoints только на хосте issuer, без `http://`). WebSocket Hub по
+  умолчанию fail-closed
   (`HubOptions::allowAnonymous = false`, `join()` без authorizer отклоняется); `Origin`
   проверяется до `101`.
 - **JWT/OAuth2:** `exp` обязателен по умолчанию (`requireExpiration=true`), `alg` и `typ` пиннятся
@@ -205,7 +226,12 @@ docker compose exec -T php ./vendor/bin/phpstan analyse --memory-limit=1G packag
 - **Кэши и секреты:** `ConfigCache`/`ReflectionCache`/OpenAPI-кэш создают каталоги `0700`, файлы
   `0600`; `ConfigCache` проверяет свежесть `.env`/`config/*.php`, хранит JSON (`format: 2`) без
   `include`/`require`, отклоняет symlink/чужих владельцев/доступ group-others и использует
-  `allowed_classes=false` (старые PHP-кэши не исполняются и игнорируются); `ReflectionCache` не
+  `allowed_classes=false` (старые PHP-кэши не исполняются и игнорируются). Проверка владельца
+  требует `ext-posix` (`posix_geteuid()`); без расширения кэш отключён fail-closed
+  (`store()`/`compile()`/`load()` — `ConfigException`, `isFresh()` — `false`, `loadIfFresh()` —
+  `null`), а явный небезопасный opt-in `ConfigCache::allowInsecureMissingPosixFallback(true)`
+  использует более слабый `getmyuid()` + POSIX mode bits из `lstat()` (только для не-POSIX
+  платформ/тестов, не для production). `ReflectionCache` не
   исполняет кэш как PHP; OpenAPI-кэш — JSON без исполнения кода; `Cache`/`FileStore`/`RedisStore`
   разрешают объекты только через явный allowlist.
   `LineFormatter` экранирует CR/LF и управляющие символы, чтобы значения из запроса не подделывали
@@ -213,11 +239,11 @@ docker compose exec -T php ./vendor/bin/phpstan analyse --memory-limit=1G packag
   `LogTransport` не пишет тело письма по умолчанию; `RedisOptions`/`MongoClientOptions`
   редактируют пароли в `__debugInfo()`; `.env.example` без рабочих паролей, Docker Compose
   требует явные значения.
-- **Webhooks:** `SafeWebhookUrlPolicy` (SSRF, fail-closed), HMAC-SHA256 подпись привязана к
-  `{webhookId}.{timestamp}.{raw_body}`, формат `v1=<hex>`, legacy-подпись без ID только по
-  `allowLegacySignatures: true`; `WebhookConsumerVerifier` с `WebhookReplayStoreInterface`;
-  редиректы и `3xx` отклоняются; PSR-18 клиент оборачивается в non-redirecting/pinning
-  (`HttpClient` с `addressFilter`), произвольный клиент требуется пометить
+- **Webhooks:** `SafeWebhookUrlPolicy` (SSRF на общем `NetworkPolicy\IpAddressPolicy`, fail-closed),
+  HMAC-SHA256 подпись привязана к `{webhookId}.{timestamp}.{raw_body}`, формат `v1=<hex>`,
+  legacy-подпись без ID только по `allowLegacySignatures: true`; `WebhookConsumerVerifier` с
+  `WebhookReplayStoreInterface`; редиректы и `3xx` отклоняются; PSR-18 клиент оборачивается в
+  non-redirecting/pinning (`HttpClient` с `addressFilter`), произвольный клиент требуется пометить
   `SafeWebhookHttpClientInterface` или явно разрешить `allowUnsafeRedirectingClient: true`
   (только dev); см. `webhooks.md`.
 - **QUIC/HTTP-3/WebTransport:** `QuicServer` по умолчанию `requireRetry=true`, per-IP token-bucket
@@ -226,7 +252,8 @@ docker compose exec -T php ./vendor/bin/phpstan analyse --memory-limit=1G packag
   с `addressValidated=false` и соблюдает 3× anti-amplification до валидации; frame types
   проверяются по encryption level (`PROTOCOL_VIOLATION`), application callbacks 0-RTT — только
   после проверки ticket/replay-cache, HTTP/3 `onRequest` — только после ready. Revocation/AIA
-  fetcher использует `FetchUrlPolicy` (HTTPS-only и только global unicast по умолчанию,
+  fetcher использует `FetchUrlPolicy` на общем `Renesans\NetworkPolicy\IpAddressPolicy`
+  (HTTPS-only и только global unicast по умолчанию,
   private/http/file — только явным opt-in, редиректы запрещены (`maxRedirects: 0`), rate-limit,
   проверка всех A/AAAA и IP pinning; блокируются IPv4-mapped/translated, NAT64, 6to4, Teredo,
   ULA/link-local/site-local/multicast и special IPv4 ranges), SAN-only hostname
@@ -247,9 +274,12 @@ docker compose exec -T php ./vendor/bin/phpstan analyse --memory-limit=1G packag
 
 ## Security-ревью
 
-По итогам внутреннего security-ревью закрыто **21/21** замечаний (19 первоначальных и два
-последующих N-01/N-02) с регрессионными тестами, включая ужесточение QUIC `FetchUrlPolicy`
-(IPv6/IPv4 special-purpose), OIDC non-redirecting/IP-pinning транспорта и перевалидации
-discovery-кеша, безопасного JSON-кэша конфигурации и timing-выравнивания password reset/email
-verification. Это не гарантирует отсутствие других уязвимостей; о проблемах сообщайте приватно
-через [`SECURITY.md`](../../SECURITY.md).
+По итогам внутреннего security-ревью закрыто **21/21** замечаний с регрессионными тестами;
+финальные остаточные пункты N-03..N-07 закрыты в sec-residual: общий SSRF-блоклист
+`renesans/network-policy` для QUIC/OIDC/webhooks, обязательный
+`AddressFilteringHttpClientInterface` для custom OIDC-клиентов, policy-aware discovery-кеш
+(`PolicyAwareDiscoveryCacheInterface`/`getForPolicy()`, безопасный `get()` и удаление отравленных
+записей), fail-closed `ConfigCache` без `ext-posix` (с явным небезопасным opt-in), а также
+ужесточение `FetchUrlPolicy` (IPv6/IPv4 special-purpose) и timing-выравнивание password
+reset/email verification. Это не гарантирует отсутствие других уязвимостей; о проблемах
+сообщайте приватно через [`SECURITY.md`](../../SECURITY.md).

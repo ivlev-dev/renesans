@@ -39,10 +39,11 @@ docker compose exec -T php ./vendor/bin/phpstan analyse --memory-limit=1G packag
 ```
 
 Уровень 8, baseline отсутствует; анализируются `src`, `packages` (кроме `packages/*/tests`),
-`skeleton/src`, корневые `tests` и `benchmarks/src`. В CI PHPStan запускается с текущим
-исключением `packages/*/tests` (это технический долг: ~1485 ошибок в ~400 файлах тестов
-пакетов; исключение задокументировано в `phpstan.neon` и будет снято отдельным проходом после
-чистки тестов). Код должен соответствовать `strict_types=1`, PSR-12 и строгой типизации.
+`skeleton/src`, корневые `tests` и `benchmarks/src`. Тесты пакетов приведены к PHPStan level 8
+(отдельные проходы по http/websocket/quic/dns и остальным пакетам), но в `phpstan.neon` пока
+сохранено исключение `packages/*/tests`: тесты будут включены в анализ отдельным follow-up после
+снятия исключения (до этого CI PHPStan проверяет остальные пути). Код должен соответствовать
+`strict_types=1`, PSR-12 и строгой типизации.
 
 Стиль проверяется PHP-CS-Fixer (конфигурация [`.php-cs-fixer.dist.php`](../../.php-cs-fixer.dist.php),
 `@PSR12`): `composer cs` — проверка всего репозитория, `composer cs:fix` (или `make cs-fix` в Docker)
@@ -283,7 +284,8 @@ php benchmarks/bin/check-thresholds.php --quick
   `php scripts/check-coverage.php --coverage=coverage.xml --min-total=20 --min-critical=10`
   (критичные пакеты: `http`, `quic`, `jwt`, `auth`, `security` — минимум 10% строк каждый), затем
   PHPUnit `-c skeleton/phpunit.xml`;
-- `static-analysis` — PHPStan level 8 (`phpstan.neon`, исключение `packages/*/tests`), проверка
+- `static-analysis` — PHPStan level 8 (`phpstan.neon`, исключение `packages/*/tests` пока
+  сохранено: тесты уже приведены к level 8 и будут включены отдельным follow-up), проверка
   гигиены кода (`scripts/check-code-hygiene.php`: обоснованные пустой `catch`/`@`, `eval` вне
   allowlist, `unserialize` с `allowed_classes`), drift API reference
   (`generate-api-reference.php` → `docs/reference/api` без изменений) и PHP-CS-Fixer

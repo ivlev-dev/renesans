@@ -8,7 +8,7 @@
 composer require renesans/security
 ```
 
-Требования: PHP 8.6, `psr/http-message`, `psr/http-server-handler`, `psr/http-server-middleware`, `renesans/http-message`. Для fuzz-тестов пакет также подключает `renesans/cookie`, `renesans/jwt`, `renesans/webauthn`. `ClientIpRateLimitKeyResolver` перенесён в [`renesans/rate-limit`](../rate-limit/README.md) (`Renesans\RateLimit\ClientIpRateLimitKeyResolver`), поэтому `security` не зависит от `rate-limit`.
+Требования: PHP 8.6, `psr/http-message`, `psr/http-server-handler`, `psr/http-server-middleware`, `renesans/http-message`. Для тестов пакет подключает через `require-dev` `renesans/rate-limit` (а также `renesans/cookie`, `renesans/jwt`, `renesans/webauthn`), поэтому тесты пакета самодостаточны и запускаются без установки интеграционных пакетов в runtime. `ClientIpRateLimitKeyResolver` перенесён в [`renesans/rate-limit`](../rate-limit/README.md) (`Renesans\RateLimit\ClientIpRateLimitKeyResolver`), поэтому `security` не зависит от `rate-limit`.
 
 ## Быстрый старт
 

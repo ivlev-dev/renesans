@@ -218,9 +218,10 @@ $app = new Application(__DIR__, new Config([
 
 ### Актуальные security-дефолты и миграции
 
-- **75 пакетов** (добавлены `application-bindings`, `auth-audit`, `auth-passkeys`,
+- **76 пакетов** (добавлены `application-bindings`, `auth-audit`, `auth-passkeys`,
   `auth-contracts`, `auth-rbac`, `auth-storage-auth`/`-oauth2-server`/`-oauth2-client`/`-oidc`/
-  `-webauthn`/`-two-factor`/`-rate-limit`, `http-core`, `http-server`, `testing-phpunit`);
+  `-webauthn`/`-two-factor`/`-rate-limit`, `http-core`, `http-server`, `testing-phpunit`,
+  `network-policy`);
   `renesans/http` — метапакет совместимости, `auth-contracts`/`auth-rbac` выделены из `auth`
   (BC-алиасы сохранены); ServiceProvider'ы, `ConsoleKernel` и прикладные команды
   перенесены в `renesans/application-bindings` (`Renesans\Bindings\<Domain>`), baseline слоёв
@@ -237,18 +238,21 @@ $app = new Application(__DIR__, new Config([
   frame-level enforcement по encryption level, 3× anti-amplification до `addressValidated`,
   HTTP/3 `onRequest` после ready (аутентифицированные 0-RTT потоки принимаются, pre-auth
   Initial/Handshake не доставляются); `FetchUrlPolicy` для revocation/AIA — HTTPS-only и только
-  global unicast по умолчанию (IPv4 special-purpose ranges, IPv6 вне `2000::/3`, IPv4-mapped/
-  translated, NAT64, 6to4, Teredo, ULA/link-local/site-local/multicast блокируются; проверяются
-  все A/AAAA и IP pinning), private/file/http только явным opt-in, редиректы (`maxRedirects: 0`)
-  и rate-limit; SAN-only hostname (`allowCommonNameFallback` legacy opt-in), critical extensions,
-  отзыв leaf+intermediates; для 0-RTT в multi-worker —
+  global unicast на общем `NetworkPolicy\IpAddressPolicy` (IPv4 special-purpose ranges, IPv6 вне
+  `2000::/3`, IPv4-mapped/translated, NAT64, 6to4, Teredo, ULA/link-local/site-local/multicast
+  блокируются; проверяются все A/AAAA и IP pinning), private/file/http только явным opt-in,
+  редиректы (`maxRedirects: 0`) и rate-limit; SAN-only hostname (`allowCommonNameFallback` legacy
+  opt-in), critical extensions, отзыв leaf+intermediates; для 0-RTT в multi-worker —
   `ServerTicketStore::forMultiWorker()`/`requireSharedReplayCache`.
 - **Web/auth:** CORS `allowedOrigins=['*']` + `allowCredentials=true` → `InvalidArgumentException`;
   OIDC HTTPS-only issuer/endpoints (`allowedEndpointHosts`, `allowInsecureHttp` только loopback/dev),
-  non-redirecting HTTP-транспорт с IP-фильтром `EndpointAddressPolicy` (только global unicast),
-  отклонение произвольных PSR-18 клиентов без `NonRedirectingHttpClientInterface`/
-  `allowUnsafeRedirectingClient` и всех `3xx`, перевалидация cached/injected discovery metadata;
-  WebSocket Hub fail-closed (`allowAnonymous: false`); webhooks привязывают `webhookId` к HMAC-подписи,
+  non-redirecting HTTP-транспорт с IP-фильтром `EndpointAddressPolicy` (только global unicast на
+  общем `IpAddressPolicy`), отклонение произвольных PSR-18 клиентов без
+  `NonRedirectingHttpClientInterface` + `AddressFilteringHttpClientInterface` (`withAddressFilter()`)
+  или `allowUnsafeRedirectingClient`, всех `3xx`, перевалидация cached/injected discovery metadata
+  через `PolicyAwareDiscoveryCacheInterface`/`getForPolicy()` под текущие опции (отравленные
+  записи удаляются); WebSocket Hub fail-closed (`allowAnonymous: false`); webhooks привязывают
+  `webhookId` к HMAC-подписи,
   требуют replay-store/safe PSR-18 клиент/`HttpClient` с pinning (`SafeWebhookHttpClientInterface`,
   `allowLegacySignatures`/`allowUnsafeRedirectingClient` только opt-in), редиректы/`3xx` отклоняются;
   JWT пиннит `alg`/`typ`; password reset/email verification anti-enumeration: одинаковая
@@ -262,6 +266,8 @@ $app = new Application(__DIR__, new Config([
   Qdrant/Manticore/S3 — HTTPS по умолчанию; `ConfigCache`/`ReflectionCache`/OpenAPI-кэш —
   `0700`/`0600`; `ConfigCache` хранит JSON (`format: 2`, без `include`/`require`, проверка
   владельца/прав/symlink, старые PHP-кэши игнорируются) и инвалидируется по `.env`/конфигам,
+  требует `ext-posix` (без него fail-closed; явный небезопасный opt-in
+  `allowInsecureMissingPosixFallback(true)` — только для не-POSIX/разработки),
   ReflectionCache не исполняет PHP, OpenAPI кэширует JSON; `LineFormatter` экранирует
   CR/LF/control; `SwaggerUiHandler` фиксирован на `swagger-ui-dist@5.36.0` с SRI.
 - **Тесты/CI/бенчмарки:** `ServiceAvailability` + `RENESANS_TEST_REQUIRE_SERVICES`/

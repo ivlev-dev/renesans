@@ -131,7 +131,8 @@ php scripts/check-code-hygiene.php          # пустой catch/@ с обосн
 `allowed_classes => true`; возвращает `0` при отсутствии нарушений и `1` при их наличии.
 
 CI `docs` собирает MkDocs в strict-режиме (`mkdocs build --strict --config-file docs/mkdocs.yml`),
-`static-analysis` запускает PHPStan level 8 (без `packages/*/tests`), проверку гигиены кода, API-drift и PHP-CS-Fixer
+`static-analysis` запускает PHPStan level 8 (без `packages/*/tests`: тесты приведены к level 8,
+исключение снимается отдельным follow-up), проверку гигиены кода, API-drift и PHP-CS-Fixer
 для всего проекта, `tests` — PHPUnit + coverage-гейт + skeleton-тесты.
 
 ## Бенчмарки и пороги

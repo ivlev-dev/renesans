@@ -1,13 +1,14 @@
 # Справочник пакетов
 
-Актуальный список **75** пакетов по `packages/*/README.md` (все версии `0.1.0`, лицензия MIT).
+Актуальный список **76** пакетов по `packages/*/README.md` (все версии `0.1.0`, лицензия MIT).
 Каждый пакет подключён в корневом `composer.json` через path-репозиторий `packages/*` и
-содержит `README.md` и `composer.json`; у 74 пакетов есть `src/`, а `renesans/http` — метапакет
+содержит `README.md` и `composer.json`; у 75 пакетов есть `src/`, а `renesans/http` — метапакет
 совместимости без исходников (устанавливает `http-core` и `http-server`). Тесты лежат в
 `packages/*/tests` (часть наборов выделенных пакетов остаётся в родительских пакетах, например
 HTTP-тесты — в `packages/http/tests`). Сгенерированный
 по исходникам справочник публичных классов/методов/свойств/констант — в
-[API Reference](api/index.md) (`php scripts/generate-api-reference.php`, `make docs-api`).
+[API Reference](api/index.md) (`php scripts/generate-api-reference.php`, `make docs-api`);
+страницы API формируются для 75 пакетов с `src/`.
 
 | Пакет | Namespace | Назначение | Документация |
 |-------|-----------|------------|--------------|
@@ -27,7 +28,7 @@ HTTP-тесты — в `packages/http/tests`). Сгенерированный
 | `renesans/auth-storage-two-factor` | `Renesans\AuthStorage\TwoFactor` | SQL-хранилища 2FA; TOTP-секреты шифруются callbacks `encrypt`/`decrypt` (AAD), без них fail-closed | [README](../../packages/auth-storage-two-factor/README.md) |
 | `renesans/auth-storage-webauthn` | `Renesans\AuthStorage\WebAuthn` | SQL-хранилища WebAuthn: challenges и credentials | [README](../../packages/auth-storage-webauthn/README.md) |
 | `renesans/cache` | `Renesans\Cache` | PSR-6/PSR-16 кэш: Memory/File/Redis stores, безопасная сериализация с allowlist, батчи, `TagAwareCacheItemPool`, single-flight `getOrSet()` | [README](../../packages/cache/README.md) |
-| `renesans/config` | `Renesans\Config` | Конфигурация с dot-нотацией, `Env`, `Dotenv`, безопасный `ConfigCache`: JSON (`format: 2`) без исполнения PHP, строгие `0700`/`0600`/владелец/symlink, env-freshness, без сериализации объектов; `ext-posix` опционален | [README](../../packages/config/README.md) |
+| `renesans/config` | `Renesans\Config` | Конфигурация с dot-нотацией, `Env`, `Dotenv`, безопасный `ConfigCache`: JSON (`format: 2`) без исполнения PHP, строгие `0700`/`0600`/владелец/symlink, env-freshness, без сериализации объектов; требует `ext-posix` (`posix_geteuid()`), без него fail-closed; явный небезопасный opt-in `allowInsecureMissingPosixFallback(true)` (`getmyuid()`) | [README](../../packages/config/README.md) |
 | `renesans/console` | `Renesans\Console` | Команды, аргументы/опции, ANSI-вывод, таблицы, прогресс-бар, интерактивный ввод; `ConsoleKernel` и Application-команды — в `application-bindings`; без `ext-pcntl` | [README](../../packages/console/README.md) |
 | `renesans/cookie` | `Renesans\Cookie` | `Cookie`, formatter/parser, `CookieJar`, `CookieMiddleware`, HMAC-подпись `CookieSigner` с ротацией | [README](../../packages/cookie/README.md) |
 | `renesans/coroutine` | `Renesans\Coroutine` | Fiber-корутины: `async`/`go`/`await`, `Future`/`Deferred`, каналы, мьютексы, `TaskGroup`, отмена | [README](../../packages/coroutine/README.md) |
@@ -57,22 +58,23 @@ HTTP-тесты — в `packages/http/tests`). Сгенерированный
 | `renesans/migrations` | `Renesans\Migrations` | Миграции: `migrate`, `fresh/reset/refresh/install`, rollback/status/diff/dry-run, сиды (`db:seed`/`migrate:seed`/`make:seeder`), блокировки, `Migrator`/`SchemaWiper` | [README](../../packages/migrations/README.md) |
 | `renesans/mongodb` | `Renesans\MongoDb` | Асинхронный MongoDB-драйвер без ext-mongodb: BSON, OP_MSG, SCRAM-SHA-256, TLS (по умолчанию для удалённых хостов), CRUD, курсоры | [README](../../packages/mongodb/README.md) |
 | `renesans/mongodb-odm` | `Renesans\MongoDb\Odm` | ODM: атрибуты `Document`/`Id`/`Field`/`Reference`, `DocumentManager`, identity map, flush/changeset | [README](../../packages/mongodb-odm/README.md) |
+| `renesans/network-policy` | `Renesans\NetworkPolicy` | Общая SSRF/IP-политика `IpAddressPolicy` (только global unicast; IPv4/IPv6 special-purpose, IPv4-mapped/translated, NAT64, 6to4, Teredo, ULA/link-local/site-local/multicast); используется `quic`, `oidc`, `webhooks` | [README](../../packages/network-policy/README.md) |
 | `renesans/oauth2-client` | `Renesans\OAuth2\Client` | PSR-18 OAuth2-клиент: authorization code + PKCE/state, refresh с ротацией, client credentials, revoke/introspect | [README](../../packages/oauth2-client/README.md) |
 | `renesans/oauth2-server` | `Renesans\OAuth2\Server` | OAuth2 authorization server: code+PKCE (S256 по умолчанию), refresh rotation, client credentials, device grant, PAR, DPoP, DPoP/JAR/JARM, revocation, introspection, Bearer middleware, discovery | [README](../../packages/oauth2-server/README.md) |
 | `renesans/observability` | `Renesans\Observability` | Health/readiness, метрики Prometheus, W3C tracing/OTLP, access log, инструментация БД/Redis/очередей/HTTP-клиента, dev-профайлер/debug toolbar | [README](../../packages/observability/README.md) |
-| `renesans/oidc` | `Renesans\Oidc` | OpenID Connect: relying party (`OidcClient`, HTTPS-only issuer/endpoints, allowlist хостов, non-redirecting/IP-pinning HTTP-транспорт `NonRedirectingHttpClientInterface`/`EndpointAddressPolicy`, перевалидация discovery-кеша) и provider (`OidcProvider`), фильтрация claims по scope; требует `renesans/http-client` | [README](../../packages/oidc/README.md) |
+| `renesans/oidc` | `Renesans\Oidc` | OpenID Connect: relying party (`OidcClient`, HTTPS-only issuer/endpoints, allowlist хостов, non-redirecting/IP-pinning HTTP-транспорт `NonRedirectingHttpClientInterface` + `AddressFilteringHttpClientInterface`/`withAddressFilter()`/`EndpointAddressPolicy`, policy-aware discovery-кеш `PolicyAwareDiscoveryCacheInterface`) и provider (`OidcProvider`), фильтрация claims по scope; требует `renesans/http-client` и `renesans/network-policy` | [README](../../packages/oidc/README.md) |
 | `renesans/openapi` | `Renesans\OpenApi` | Генерация OpenAPI 3.1 из маршрутов/DTO/атрибутов, `OpenApiValidator`, Swagger UI `5.36.0` с SRI, JSON-кэш документа, runtime-валидация запросов/ответов | [README](../../packages/openapi/README.md) |
 | `renesans/orm` | `Renesans\Orm` | DataMapper ORM: атрибуты/XML, `#[Embedded]`, батч-загрузка N+1, multi-row INSERT, QueryBuilder SELECT/UPDATE/DELETE, критерии, пагинация, репозитории, soft delete | [README](../../packages/orm/README.md) |
 | `renesans/password` | `Renesans\Password` | Argon2id/bcrypt хеширование, `PasswordPolicy`, rehash, dummy-проверка, проверка доступности алгоритмов (Argon2i пропускается, если недоступен) | [README](../../packages/password/README.md) |
 | `renesans/qdrant` | `Renesans\Qdrant` | Клиент Qdrant поверх `renesans/http-client`: коллекции, точки, поиск, scroll, payload; HTTPS по умолчанию | [README](../../packages/qdrant/README.md) |
 | `renesans/queue` | `Renesans\Queue` | Очереди: InMemory/Redis/Database драйверы, `Worker` (retry/backoff/visibility/DLQ/graceful stop), handlers, `QueueManager`; CLI-команды — в `application-bindings` | [README](../../packages/queue/README.md) |
-| `renesans/quic` | `Renesans\Quic` | QUIC v1/tls 1.3, HTTP/3 (QPACK, GOAWAY/cancel, аутентифицированные 0-RTT потоки `isEarlyDataAuthenticated()`), WebTransport-h3 draft-17 и WebTransport over HTTP/2 draft-16; security defaults Retry/anti-amplification/rate-limit/лимиты, SSRF-политика revocation fetcher (global unicast, все A/AAAA, IP pinning), 0-RTT replay-cache | [README](../../packages/quic/README.md) |
+| `renesans/quic` | `Renesans\Quic` | QUIC v1/tls 1.3, HTTP/3 (QPACK, GOAWAY/cancel, аутентифицированные 0-RTT потоки `isEarlyDataAuthenticated()`), WebTransport-h3 draft-17 и WebTransport over HTTP/2 draft-16; security defaults Retry/anti-amplification/rate-limit/лимиты, SSRF-политика revocation fetcher (общий `NetworkPolicy\IpAddressPolicy`: global unicast, все A/AAAA, IP pinning), 0-RTT replay-cache | [README](../../packages/quic/README.md) |
 | `renesans/rate-limit` | `Renesans\RateLimit` | Fixed/Sliding/TokenBucket, InMemory/Redis (`EVALSHA`)/SQL хранилища, PSR-15 middleware, `ClientIpRateLimitKeyResolver` (доверенные прокси; BC-алиас `Renesans\Security\ClientIpRateLimitKeyResolver`) | [README](../../packages/rate-limit/README.md) |
 | `renesans/redis` | `Renesans\Redis` | Корутиновый RESP2/RESP3-клиент: пул, pipeline, MULTI/EXEC, pub/sub, Lua, инкрементальный декодер, TLS по умолчанию для удалённых хостов, ACL/AUTH | [README](../../packages/redis/README.md) |
 | `renesans/reflection` | `Renesans\Reflection` | `ReflectionCache` и метаданные классов/методов/свойств/параметров/атрибутов, безопасный `ValueCodec`; файловый кэш `0700`/`0600` без исполнения PHP | [README](../../packages/reflection/README.md) |
 | `renesans/runtime` | `Renesans\Runtime` | Production process manager: `WorkerInterface`, воркеры, graceful shutdown, rolling reload, memory limit, TLS reload; без зависимостей на HTTP/TCP-серверы | [README](../../packages/runtime/README.md) |
 | `renesans/scheduler` | `Renesans\Scheduler` | Планировщик cron (5 полей, таймзоны/DST), `runDue()`, `work()` (сон до due-минуты), `withoutOverlapping`, InMemory/Redis stores; CLI-команды — в `application-bindings` | [README](../../packages/scheduler/README.md) |
-| `renesans/security` | `Renesans\Security` | Security headers/CSP/Permissions Policy/HSTS, `TrustedProxies`/`ClientIpResolver`, fuzz/conformance-хелперы; не зависит от rate-limit | [README](../../packages/security/README.md) |
+| `renesans/security` | `Renesans\Security` | Security headers/CSP/Permissions Policy/HSTS, `TrustedProxies`/`ClientIpResolver`, fuzz/conformance-хелперы; не зависит от rate-limit (dev-зависимость `renesans/rate-limit` для самостоятельных тестов) | [README](../../packages/security/README.md) |
 | `renesans/serializer` | `Renesans\Serializer` | Типизированная сериализация JSON/XML, атрибуты, `RequestMapper`, потоковые декодеры NDJSON/JSON/XML | [README](../../packages/serializer/README.md) |
 | `renesans/server` | `Renesans\Server` | Корутиновый TCP/TLS-сервер: `TcpServer`, `Connection`, `ServerOptions`, `TlsOptions`, ALPN, таймауты; корректное ожидание записи/закрытия | [README](../../packages/server/README.md) |
 | `renesans/session` | `Renesans\Session` | Сессии: `SessionManager`/`Session`, TTL/idle/absolute, flash, запись только при изменениях + `SessionStoreTouchInterface`, InMemory/File/Redis stores | [README](../../packages/session/README.md) |
@@ -84,7 +86,7 @@ HTTP-тесты — в `packages/http/tests`). Сгенерированный
 | `renesans/validation` | `Renesans\Validation` | Валидация по атрибутам: `Required`/`Length`/`Range`/`Email`/`Regex`/`Each`/`Valid`/группы, `Confirmed`/`Same`/`Different`/`RequiredIf`/`Nullable`/`In`/`NotIn`, `Exists`/`Unique` через `DatabasePresenceChecker`, файловые правила, переводы, `ValidationFactory` | [README](../../packages/validation/README.md) |
 | `renesans/webauthn` | `Renesans\WebAuthn` | WebAuthn/FIDO2/passkeys: CBOR/COSE, регистрация/аутентификация, attestation, stores, clone detection | [README](../../packages/webauthn/README.md) |
 | `renesans/webdav` | `Renesans\WebDav` | WebDAV Class 2: `DavServer`, PSR-15, методы RFC 4918, подключаемые backend/property/lock хранилища | [README](../../packages/webdav/README.md) |
-| `renesans/webhooks` | `Renesans\Webhooks` | Исходящие вебхуки: `WebhookEndpoint`/stores, HMAC-SHA256 подпись с привязкой `webhookId` и legacy opt-in, `WebhookConsumerVerifier` с replay store, `SafeWebhookUrlPolicy` (SSRF), IP pinning/`addressFilter`, `SafeWebhookHttpClientInterface`, retries/DLQ/queue | [README](../../packages/webhooks/README.md) |
+| `renesans/webhooks` | `Renesans\Webhooks` | Исходящие вебхуки: `WebhookEndpoint`/stores, HMAC-SHA256 подпись с привязкой `webhookId` и legacy opt-in, `WebhookConsumerVerifier` с replay store, `SafeWebhookUrlPolicy` (SSRF на общем `NetworkPolicy\IpAddressPolicy`), IP pinning/`addressFilter`, `SafeWebhookHttpClientInterface`, retries/DLQ/queue | [README](../../packages/webhooks/README.md) |
 | `renesans/websocket` | `Renesans\WebSocket` | WebSocket-сервер/клиент RFC 6455 (`ws`/`wss`, TLS, Origin/аутентификация до `101`), hub комнат/presence/broadcast (fail-closed `allowAnonymous=false`), pub/sub-мост | [README](../../packages/websocket/README.md) |
 
 ## Правила использования

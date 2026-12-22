@@ -102,8 +102,12 @@ closures/resources/objects are rejected at compile time with the offending confi
 is invalidated when any `config/*.php` **or `.env`/`.env.local`** changes (SHA-256 hashes are
 stored in the envelope). Legacy PHP caches (format 1) are never executed and are ignored
 (`load()` throws `ConfigException`, `isFresh()` returns `false`, `loadIfFresh()` returns `null`) —
-rebuild them with `config:cache`. `ext-posix` is optional (`suggest`): `posix_geteuid()` is used
-when available, otherwise a `getmyuid()` fallback applies. The skeleton bootstrap uses
+rebuild them with `config:cache`. Owner verification requires `ext-posix`
+(`posix_geteuid()`): without it the cache fails closed (`store()`/`compile()`/`load()` throw
+`ConfigException`, `isFresh()` returns `false`, `loadIfFresh()` returns `null`) unless the
+explicit unsafe opt-in `ConfigCache::allowInsecureMissingPosixFallback(true)` is enabled, which
+falls back to `getmyuid()` plus POSIX mode bits from `lstat()` (weaker; development/non-POSIX
+only, not recommended in production). The skeleton bootstrap uses
 `ConfigCache::loadIfFresh()`. Commands `config:cache`/`config:clear` are provided by the skeleton;
 `APP_KEY` is read from the environment and intentionally never stored in the config cache.
 

@@ -349,7 +349,9 @@ MIME-заголовки и логи `LogTransport`.
 - OAuth2 — confidential-клиенты, PKCE для public (`S256` по умолчанию, `plain` только явно),
   ротация refresh-токенов, SQL/Redis-хранилища, при необходимости device grant/PAR/DPoP/JAR/JARM;
   OIDC — HTTPS-only issuer/endpoints, `allowedEndpointHosts` и non-redirecting/IP-pinning клиент
-  (без `allowUnsafeRedirectingClient`; см. [OAuth2/OIDC](../guides/oauth2-oidc.md));
+  с `AddressFilteringHttpClientInterface` + policy-aware discovery-кешем
+  `allowUnsafeRedirectingClient` — не для production;
+  см. [OAuth2/OIDC](../guides/oauth2-oidc.md));
 - rate limiting на login/API через `RedisRateLimitStore` или `DatabaseRateLimitStore` (SQL-адаптер
   `renesans/auth-storage-rate-limit`);
 - Redis/БД для сессий, кэша, auth-хранилищ (`auth-storage-*`), очередей и блокировок
@@ -360,12 +362,15 @@ MIME-заголовки и логи `LogTransport`.
   требуют re-enrollment;
 - CORS: не комбинируйте `allowedOrigins: ['*']` с `allowCredentials: true` (fail-fast);
   WebSocket Hub держите fail-closed (`allowAnonymous: false` по умолчанию);
-- webhooks: HTTPS, `SafeWebhookUrlPolicy` без `allowPrivate`, IP pinning (`addressFilter`),
+- webhooks: HTTPS, `SafeWebhookUrlPolicy` (общая `NetworkPolicy\IpAddressPolicy`) без
+  `allowPrivate`, IP pinning (`addressFilter`),
   safe PSR-18 клиент (`SafeWebhookHttpClientInterface`/`HttpClient`), ротация секретов, replay store,
   мониторинг DLQ; `allowLegacySignatures`/`allowUnsafeRedirectingClient` — только временно/dev;
 - кэши `ConfigCache`/`ReflectionCache`/OpenAPI — `0700`/`0600` на хосте/volume, без общего
   доступа; `ConfigCache` хранит JSON (`format: 2`), не исполняет кэш как PHP, отклоняет symlink и
-  игнорирует старые PHP-кэши (пересоберите `config:cache`); `SwaggerUiHandler` использует
+  игнорирует старые PHP-кэши (пересоберите `config:cache`); для `ConfigCache` установите
+  `ext-posix` (без него кэш fail-closed; небезопасный opt-in
+  `allowInsecureMissingPosixFallback(true)` — только для не-POSIX/разработки); `SwaggerUiHandler` использует
   зафиксированный `swagger-ui-dist@5.36.0` с SRI; Qdrant/Manticore/S3 — HTTPS (без
   `allowInsecureHttp`);
 - `SecurityHeadersMiddleware` (CSP/nonce, HSTS, Permissions-Policy), `TrustedProxies`/`ClientIpResolver`

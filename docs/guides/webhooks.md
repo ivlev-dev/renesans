@@ -76,9 +76,15 @@ Payload: `{"id":"<webhook-id>","event":"order.paid","created_at":1700000000,"dat
 
 ## SSRF-политика
 
-`SafeWebhookUrlPolicy` по умолчанию блокирует loopback/private/reserved/link-local/metadata
-IPv4 и IPv6 (`127/8`, `10/8`, `172.16/12`, `192.168/16`, `169.254.169.254`, `100.64/10`,
-`::1`, `fc00::/7`, `fe80::/10`, `::ffff:127.0.0.1`, `2001:db8::/32` и др.), имена
+`SafeWebhookUrlPolicy` основана на общем блоклисте
+`Renesans\NetworkPolicy\IpAddressPolicy` (`renesans/network-policy`, используется также QUIC и
+OIDC) и по умолчанию блокирует loopback/private/reserved/link-local/metadata
+IPv4 и IPv6: IPv4 special-purpose ranges (`0/8`, `10/8`, `100.64/10`, `127/8`, `169.254/16`,
+`172.16/12`, `192.0.0/24`, `192.0.2/24`, `192.31.196/24`, `192.88.99/24`, `192.168/16`,
+`192.175.48/24`, `198.18/15`, `198.51.100/24`, `203.0.113/24`, `224/4`, `240/4`,
+`255.255.255.255/32`) и IPv6 вне `2000::/3` (включая `::1`, `fc00::/7`, `fe80::/10`, `fec0::/10`,
+`ff00::/8`, IPv4-mapped/translated, NAT64, 6to4, Teredo; внутри `2000::/3` — `2001::/23`,
+`2001:db8::/32`, `2002::/16`, `2620:4f:8000::/48`, `3fff::/20`, `5f00::/16`), имена
 `localhost`, `*.localhost`, `*.local`, `metadata.google.internal`, а для доменов резолвит A/AAAA
 и блокирует URL при любом приватном/служебном адресе или ошибке DNS.
 

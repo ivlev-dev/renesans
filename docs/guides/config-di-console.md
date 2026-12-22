@@ -163,8 +163,13 @@ $app->shutdown();
 - Старые PHP-кэши (формат 1) не исполняются и игнорируются: `load()` бросает
   `ConfigException`, `isFresh()` возвращает `false`, `loadIfFresh()` — `null`; пересоберите кэш
   командой `config:cache` (удалить — `config:clear`).
-- `ext-posix` опционален (`suggest`): при наличии используется `posix_geteuid()`, без расширения
-  применяется безопасный fallback `getmyuid()`.
+- `ext-posix` требуется для проверки владельца (`posix_geteuid()`). Без расширения кэш отключён
+  fail-closed: `store()`/`compile()`/`load()` бросают `ConfigException` с объяснением,
+  `isFresh()` возвращает `false`, `loadIfFresh()` — `null` (приложение просто загружает
+  конфигурацию из исходников). Для не-POSIX платформ есть явный небезопасный opt-in
+  `ConfigCache::allowInsecureMissingPosixFallback(true)` — тогда используется `getmyuid()` и POSIX
+  mode bits из `lstat()` (слабее, чем `posix_geteuid()`, и на не-POSIX ФС режимы могут быть
+  синтетическими); в production не рекомендуется — устанавливайте `ext-posix`.
 
 ```php
 <?php
@@ -305,8 +310,10 @@ exit((new ConsoleKernel($app))->run());
 Встроенные команды: `list`, `help`. Глобальные опции: `--help`, `--quiet`, `--verbose`,
 `--no-interaction`, `--ansi`, `--no-ansi`. Коды возврата: `0` успех, `2` неизвестная команда или
 невалидный ввод, `1` исключение команды. `Application`/`Console` не требуют `ext-pcntl`, а
-`ConfigCache` хранит JSON-кэш (`0700`/`0600`, без исполнения PHP) и инвалидируется при изменении
-`config/*.php` или `.env`/`.env.local`; `LineFormatter` экранирует CR/LF и управляющие символы.
+`ConfigCache` хранит JSON-кэш (`0700`/`0600`, без исполнения PHP), инвалидируется при изменении
+`config/*.php` или `.env`/`.env.local` и без `ext-posix` работает fail-closed (явный небезопасный
+opt-in `allowInsecureMissingPosixFallback(true)` — только для не-POSIX/разработки); `LineFormatter`
+экранирует CR/LF и управляющие символы.
 Подробнее — в
 [`packages/console/README.md`](../../packages/console/README.md) и
 [`packages/application-bindings/README.md`](../../packages/application-bindings/README.md).

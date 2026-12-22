@@ -15,9 +15,10 @@ an OpenAPI 3.1 generator, observability, a dev supervisor and a production proce
   for production deployment; PHP-FPM/RoadRunner adapters are intentionally not provided.
 - **Versioning:** [Semantic Versioning](https://semver.org/); current package line is `0.1.0`,
   unreleased changes are in `[Unreleased]` (see [CHANGELOG.md](../../CHANGELOG.md)). Package
-  manifests omit `version`; versions are resolved by Composer. There are **75 packages** including
+  manifests omit `version`; versions are resolved by Composer. There are **76 packages** including
   `renesans/application-bindings`, `auth-contracts`, `auth-rbac`, `auth-audit`, `auth-passkeys`,
-  `auth-storage-*` adapters, `http-core`/`http-server` and `testing-phpunit`.
+  `auth-storage-*` adapters, `http-core`/`http-server`, `testing-phpunit` and `network-policy`
+  (shared SSRF `IpAddressPolicy`).
 - **Requirements:** PHP 8.6 CLI NTS with `openssl`, `sodium`, `sqlite3`, `inotify` and other
   extensions listed in [`docker/php/Dockerfile`](../../docker/php/Dockerfile); Docker and Docker
   Compose v2 for the bundled development environment. `pcntl` is optional (`suggest`) for

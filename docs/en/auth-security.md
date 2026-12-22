@@ -138,12 +138,18 @@ are revoked, not physically deleted.
   **Non-redirecting transport:** `renesans/oidc` requires `renesans/http-client`; `OidcClient`,
   `DiscoveryClient`, `TokenClient` and `JwksFetcher` wrap `HttpClient` with
   `followRedirects=false`/`maxRedirects=0` and the `EndpointAddressPolicy` address filter (global
-  unicast only; loopback only with `allowInsecureHttp`), reject arbitrary PSR-18 clients unless
-  they implement `NonRedirectingHttpClientInterface` or the explicit dev opt-in
+  unicast only; loopback only with `allowInsecureHttp`, backed by `renesans/network-policy`),
+  reject arbitrary PSR-18 clients unless they implement both `NonRedirectingHttpClientInterface`
+  and `AddressFilteringHttpClientInterface` (`withAddressFilter()` receives the
+  `EndpointAddressPolicy` filter; marker-only clients are rejected) or the explicit dev opt-in
   `allowUnsafeRedirectingClient: true` is set, and reject every `3xx` response without following
   `Location` or resending client secrets/codes/tokens. Cached or injected `ProviderMetadata` is
   revalidated against the requested issuer and current options; mismatches invalidate the cache
-  entry and trigger fresh discovery.
+  entry (and delete poisoned records) and trigger fresh discovery. Policy-aware caches
+  (`PolicyAwareDiscoveryCacheInterface::getForPolicy()`, implemented by `InMemoryDiscoveryCache`
+  and `RedisDiscoveryCache`) ignore policy fields stored in the entry, validate under the caller's
+  current options, and treat direct `get()` as the safe default policy (endpoints on the issuer
+  host only, no `http://`).
 
 ### Rate limiting
 
@@ -200,7 +206,11 @@ CSRF on unsafe methods, HTTPS with HSTS on the edge, explicit trusted proxies.
   with disabled redirects and `addressFilter` IP pinning, and rejects arbitrary PSR-18 clients
   unless they implement `SafeWebhookHttpClientInterface` or `allowUnsafeRedirectingClient: true`
   is explicitly enabled (development only). `SafeWebhookUrlPolicy` remains fail-closed for
-  private/loopback/metadata addresses.
+  private/loopback/metadata addresses and builds on the shared
+  `Renesans\NetworkPolicy\IpAddressPolicy` (`renesans/network-policy`), which is also used by
+  OIDC `EndpointAddressPolicy` and QUIC `FetchUrlPolicy` (global unicast allowlist; IPv4/IPv6
+  special-purpose, IPv4-mapped/translated, NAT64, 6to4, Teredo, ULA/link-local/site-local/
+  multicast blocked).
 - **TLS/storage:** PostgreSQL/MySQL default to `verify-full` for remote hosts and `disable` for
   loopback/Unix sockets (`sslmode=disable`/`allowInsecure=true` are explicit dev opt-outs);
   Redis/MongoDB enable verified TLS for remote hosts by default (`tls: false` dev opt-out);
@@ -208,7 +218,12 @@ CSRF on unsafe methods, HTTPS with HSTS on the edge, explicit trusted proxies.
 - **Logs/caches:** `LineFormatter` escapes CR/LF and control characters; `ConfigCache` is
   a JSON data cache (`format: 2`, never included/required as PHP, symlink and foreign/group-readable
   files rejected, old PHP caches ignored/rebuild), `ReflectionCache` and the OpenAPI cache use
-  `0700`/`0600` (no unsafe `unserialize`/PHP execution for reflection/OpenAPI).
+  `0700`/`0600` (no unsafe `unserialize`/PHP execution for reflection/OpenAPI). Owner verification
+  in `ConfigCache` requires `ext-posix` (`posix_geteuid()`): without it the cache fails closed
+  (`store()`/`compile()`/`load()` throw `ConfigException`, `isFresh()` returns `false`,
+  `loadIfFresh()` returns `null`). The explicit unsafe dev opt-in
+  `ConfigCache::allowInsecureMissingPosixFallback(true)` falls back to `getmyuid()` plus POSIX mode
+  bits from `lstat()` (weaker; not recommended in production).
 - **Swagger UI:** pinned to `swagger-ui-dist@5.36.0` with SRI (`integrity` +
   `crossorigin="anonymous"`).
 - **QUIC:** see [Russian QUIC guide](../guides/quic.md); `QuicServer` defaults to `requireRetry=true`,
@@ -216,17 +231,21 @@ CSRF on unsafe methods, HTTPS with HSTS on the edge, explicit trusted proxies.
   after validation; server connections start `addressValidated=false` with 3× anti-amplification,
   frame-level enforcement, HTTP/3 callbacks after ready (authenticated 0-RTT streams accepted via
   `QuicConnection::isEarlyDataAuthenticated()`, pre-auth Initial/Handshake rejected);
-  revocation/AIA fetcher allows global unicast only (all A/AAAA validated, IP pinning; IPv4-mapped/
+  revocation/AIA fetcher allows global unicast only via the shared
+  `Renesans\NetworkPolicy\IpAddressPolicy` (all A/AAAA validated, IP pinning; IPv4-mapped/
   translated, NAT64, 6to4, Teredo, ULA/link-local/site-local/multicast and special IPv4 ranges
   rejected) with SAN-only hostname validation; use `ServerTicketStore::forMultiWorker()`/
   `requireSharedReplayCache: true` for multi-worker 0-RTT.
 
 ## Security review
 
-An internal security review closed **21/21** findings (19 initial plus follow-ups N-01/N-02) with
-regression tests, including QUIC `FetchUrlPolicy` IPv6/IPv4 special-purpose hardening, the OIDC
-non-redirecting/IP-pinning transport and discovery-cache revalidation, the JSON-only `ConfigCache`
-and password-reset/email-verification timing alignment. This is not a guarantee that no other
+An internal security review closed **21/21** findings with regression tests; final residual items
+N-03..N-07 were closed in sec-residual: the shared `renesans/network-policy` SSRF blocklist used
+by QUIC/OIDC/webhooks, mandatory `AddressFilteringHttpClientInterface` for custom OIDC clients,
+policy-aware discovery caches (`PolicyAwareDiscoveryCacheInterface`/`getForPolicy()`, safe default
+`get()`, poisoned records deleted), fail-closed `ConfigCache` without `ext-posix` (with explicit
+unsafe opt-in), QUIC `FetchUrlPolicy` IPv6/IPv4 special-purpose hardening, and password-reset/
+email-verification timing alignment. This is not a guarantee that no other
 vulnerabilities exist; report issues privately via [`SECURITY.md`](../../SECURITY.md).
 
 ## Limitations

@@ -4,7 +4,7 @@
 
 [← API Reference](index.md)
 
-Namespace: `Renesans\Auth`, `Renesans\Auth\Rbac`. Публичных типов: 64.
+Namespace: `Renesans\Auth`. Публичных типов: 50.
 
 ## `Renesans\Auth\ApiToken`
 
@@ -43,11 +43,11 @@ Namespace: `Renesans\Auth`, `Renesans\Auth\Rbac`. Публичных типов:
 **Properties**
 
 - `public readonly Renesans\Auth\ApiToken $token`
-- `public readonly Renesans\Auth\UserInterface $user`
+- `public readonly Renesans\Auth\Contracts\UserInterface $user`
 
 **Methods**
 
-- `public function __construct(Renesans\Auth\UserInterface $user, Renesans\Auth\ApiToken $token)`
+- `public function __construct(Renesans\Auth\Contracts\UserInterface $user, Renesans\Auth\ApiToken $token)`
 - `public function permissions(): array`
 - `public function userId(): string`
 
@@ -55,7 +55,7 @@ Namespace: `Renesans\Auth`, `Renesans\Auth\Rbac`. Публичных типов:
 
 **final class** · namespace `Renesans\Auth`
 
-- Наследует: `Renesans\Auth\AuthException`
+- Наследует: `Renesans\Auth\Contracts\AuthException`
 - Реализует: `Stringable`, `Throwable`
 
 _Публичных членов, объявленных в этом типе, нет._
@@ -69,13 +69,13 @@ _Публичных членов, объявленных в этом типе, �
 **Methods**
 
 - `public function __construct(Renesans\Auth\ApiTokenManager $manager, Renesans\Auth\UserProviderInterface $provider, bool $allowBearer = true, bool $allowApiKey = true, string $apiKeyHeader = 'X-API-Key')`
-- `public function authenticate(Psr\Http\Message\ServerRequestInterface $request): ?Renesans\Auth\UserInterface`
+- `public function authenticate(Psr\Http\Message\ServerRequestInterface $request): ?Renesans\Auth\Contracts\UserInterface`
 - `public function authenticateResult(Psr\Http\Message\ServerRequestInterface $request): ?Renesans\Auth\ApiTokenAuthenticationResult`
-- `public function authenticateToken(string $plainToken, ?int $now = null): ?Renesans\Auth\UserInterface`
+- `public function authenticateToken(string $plainToken, ?int $now = null): ?Renesans\Auth\Contracts\UserInterface`
 - `public function authenticateTokenResult(string $plainToken, ?int $now = null): ?Renesans\Auth\ApiTokenAuthenticationResult`
 - `public function hasToken(Psr\Http\Message\ServerRequestInterface $request): bool`
 - `public function issueToken(string $userId, string $name, ?array $permissions = null, ?int $expiresAt = null, array $metadata = []): Renesans\Auth\IssuedApiToken`
-- `public function login(Psr\Http\Message\ServerRequestInterface $request, Renesans\Auth\UserInterface $user): void`
+- `public function login(Psr\Http\Message\ServerRequestInterface $request, Renesans\Auth\Contracts\UserInterface $user): void`
 - `public function logout(Psr\Http\Message\ServerRequestInterface $request): void`
 - `public function tokensFromRequest(Psr\Http\Message\ServerRequestInterface $request): array`
 
@@ -133,15 +133,15 @@ _Публичных членов, объявленных в этом типе, �
 
 **Properties**
 
-- `public readonly ?Renesans\Auth\UserInterface $user`
+- `public readonly ?Renesans\Auth\Contracts\UserInterface $user`
 - `public readonly ?array $apiTokenPermissions`
-- `public readonly Renesans\Auth\Gate $gate`
+- `public readonly Renesans\Auth\Rbac\Gate $gate`
 - `public readonly bool $viaRemember`
 - `public readonly string $guard`
 
 **Methods**
 
-- `public function __construct(?Renesans\Auth\UserInterface $user, string $guard, Renesans\Auth\Gate $gate, bool $viaRemember = false, ?array $apiTokenPermissions = null)`
+- `public function __construct(?Renesans\Auth\Contracts\UserInterface $user, string $guard, Renesans\Auth\Rbac\Gate $gate, bool $viaRemember = false, ?array $apiTokenPermissions = null)`
 - `public function apiTokenPermissions(): ?array`
 - `public function authorize(string $ability, mixed ...$arguments): void`
 - `public function can(string $ability, mixed ...$arguments): bool`
@@ -152,17 +152,8 @@ _Публичных членов, объявленных в этом типе, �
 - `public function id(): ?string`
 - `public function isApiToken(): bool`
 - `public function isAuthenticated(): bool`
-- `public function user(): ?Renesans\Auth\UserInterface`
+- `public function user(): ?Renesans\Auth\Contracts\UserInterface`
 - `public function viaRemember(): bool`
-
-## `Renesans\Auth\AuthException`
-
-**class** · namespace `Renesans\Auth`
-
-- Наследует: `RuntimeException`
-- Реализует: `Stringable`, `Throwable`
-
-_Публичных членов, объявленных в этом типе, нет._
 
 ## `Renesans\Auth\AuthManager`
 
@@ -170,10 +161,10 @@ _Публичных членов, объявленных в этом типе, �
 
 **Methods**
 
-- `public function __construct(Renesans\Auth\SessionGuard $sessionGuard, Renesans\Auth\PasswordAuthenticator $authenticator, ?Renesans\Auth\JwtGuard $jwtGuard = null, ?Renesans\Auth\RememberMeManager $rememberMe = null, ?Renesans\Auth\Gate $gate = null, ?Renesans\Auth\ApiTokenGuard $apiTokenGuard = null, ?Renesans\Auth\GuardRegistry $guards = null, Renesans\Auth\Rbac\AccessControlRegistryInterface|Renesans\Auth\Rbac\AccessControl|null $accessControl = null, Renesans\Auth\Audit\AuditLogInterface|Renesans\Auth\Audit\AuditTrail|null $audit = null)`
+- `public function __construct(Renesans\Auth\SessionGuard $sessionGuard, Renesans\Auth\PasswordAuthenticator $authenticator, ?Renesans\Auth\JwtGuard $jwtGuard = null, ?Renesans\Auth\RememberMeManager $rememberMe = null, ?Renesans\Auth\Rbac\Gate $gate = null, ?Renesans\Auth\ApiTokenGuard $apiTokenGuard = null, ?Renesans\Auth\GuardRegistry $guards = null, Renesans\Auth\Rbac\AccessControlRegistryInterface|Renesans\Auth\Rbac\AccessControl|null $accessControl = null, Renesans\Auth\Audit\AuditLogInterface|Renesans\Auth\Audit\AuditTrail|null $audit = null)`
 - `public function accessControl(): ?Renesans\Auth\Rbac\AccessControl`
 - `public function apiTokenGuard(): ?Renesans\Auth\ApiTokenGuard`
-- `public function attempt(Psr\Http\Message\ServerRequestInterface $request, array $credentials, bool $remember = false): ?Renesans\Auth\UserInterface`
+- `public function attempt(Psr\Http\Message\ServerRequestInterface $request, array $credentials, bool $remember = false): ?Renesans\Auth\Contracts\UserInterface`
 - `public function auditTrail(): Renesans\Auth\Audit\AuditTrail`
 - `public function authenticate(Psr\Http\Message\ServerRequestInterface $request, ?string $guard = null): Renesans\Auth\AuthContext`
 - `public function authenticateChain(Psr\Http\Message\ServerRequestInterface $request, array $guardNames): Renesans\Auth\AuthContext`
@@ -182,15 +173,15 @@ _Публичных членов, объявленных в этом типе, �
 - `public function can(Psr\Http\Message\ServerRequestInterface $request, string $ability, mixed ...$arguments): bool`
 - `public function check(Psr\Http\Message\ServerRequestInterface $request): bool`
 - `public function context(Psr\Http\Message\ServerRequestInterface $request): Renesans\Auth\AuthContext`
-- `public function gate(): Renesans\Auth\Gate`
+- `public function gate(): Renesans\Auth\Rbac\Gate`
 - `public function guard(string $name): Renesans\Auth\GuardInterface`
 - `public function guards(): Renesans\Auth\GuardRegistry`
 - `public function guest(Psr\Http\Message\ServerRequestInterface $request): bool`
 - `public function id(Psr\Http\Message\ServerRequestInterface $request): ?string`
-- `public function login(Psr\Http\Message\ServerRequestInterface $request, Renesans\Auth\UserInterface $user, bool $remember = false, string $method = 'session'): void`
+- `public function login(Psr\Http\Message\ServerRequestInterface $request, Renesans\Auth\Contracts\UserInterface $user, bool $remember = false, string $method = 'session'): void`
 - `public function logout(Psr\Http\Message\ServerRequestInterface $request): void`
 - `public function queueCookie(Psr\Http\Message\ServerRequestInterface $request, Renesans\Cookie\Cookie $cookie): void`
-- `public function user(Psr\Http\Message\ServerRequestInterface $request): ?Renesans\Auth\UserInterface`
+- `public function user(Psr\Http\Message\ServerRequestInterface $request): ?Renesans\Auth\Contracts\UserInterface`
 
 ## `Renesans\Auth\AuthMiddleware`
 
@@ -208,31 +199,18 @@ _Публичных членов, объявленных в этом типе, �
 
 **final class** · namespace `Renesans\Auth`
 
-- Наследует: `Renesans\Auth\AuthException`
+- Наследует: `Renesans\Auth\Contracts\AuthException`
 - Реализует: `Stringable`, `Throwable`
 
 **Methods**
 
 - `public function __construct(string $message = 'Authentication failed.', int $code = 401, ?Throwable $previous = null)`
 
-## `Renesans\Auth\AuthorizationException`
-
-**final class** · namespace `Renesans\Auth`
-
-- Наследует: `Renesans\Auth\AuthException`
-- Реализует: `Stringable`, `Throwable`
-
-**Methods**
-
-- `public function __construct(?string $ability = null, ?Renesans\Auth\UserInterface $user = null, string $message = '')`
-- `public function getAbility(): ?string`
-- `public function getUser(): ?Renesans\Auth\UserInterface`
-
 ## `Renesans\Auth\EmailVerificationException`
 
 **class** · namespace `Renesans\Auth`
 
-- Наследует: `Renesans\Auth\AuthException`
+- Наследует: `Renesans\Auth\Contracts\AuthException`
 - Реализует: `Stringable`, `Throwable`
 
 _Публичных членов, объявленных в этом типе, нет._
@@ -250,7 +228,7 @@ _Публичных членов, объявленных в этом типе, �
 - `public function request(string $userId): Renesans\Auth\EmailVerificationResult`
 - `public function revokeForUser(string $userId): void`
 - `public function validateToken(string $plainToken): ?string`
-- `public function verify(string $plainToken): ?Renesans\Auth\UserInterface`
+- `public function verify(string $plainToken): ?Renesans\Auth\Contracts\UserInterface`
 
 ## `Renesans\Auth\EmailVerificationOptions`
 
@@ -310,30 +288,11 @@ _Публичных членов, объявленных в этом типе, �
 - `public function __construct(string $userId, string $tokenHash, int $expiresAt, int $createdAt = 0)`
 - `public function isExpired(int $now): bool`
 
-## `Renesans\Auth\Gate`
-
-**final class** · namespace `Renesans\Auth`
-
-**Methods**
-
-- `public function __construct(Renesans\Auth\Rbac\AccessControlRegistryInterface|Renesans\Auth\Rbac\AccessControl|null $accessControl = null)`
-- `public function accessControl(): ?Renesans\Auth\Rbac\AccessControl`
-- `public function allows(?Renesans\Auth\UserInterface $user, string $ability, mixed ...$arguments): bool`
-- `public function allowsPermission(?Renesans\Auth\UserInterface $user, string $permission): bool`
-- `public function allowsRole(?Renesans\Auth\UserInterface $user, string $role): bool`
-- `public function allowsWithPermissions(?Renesans\Auth\UserInterface $user, ?array $apiTokenPermissions, string $ability, mixed ...$arguments): bool`
-- `public function authorize(?Renesans\Auth\UserInterface $user, string $ability, mixed ...$arguments): void`
-- `public function authorizeWithPermissions(?Renesans\Auth\UserInterface $user, ?array $apiTokenPermissions, string $ability, mixed ...$arguments): void`
-- `public function define(string $ability, callable $callback): Renesans\Auth\Gate`
-- `public function denies(?Renesans\Auth\UserInterface $user, string $ability, mixed ...$arguments): bool`
-- `public function policy(string $modelClass, callable|object $policy): Renesans\Auth\Gate`
-- `public function useAccessControl(Renesans\Auth\Rbac\AccessControlRegistryInterface|Renesans\Auth\Rbac\AccessControl|null $accessControl): Renesans\Auth\Gate`
-
 ## `Renesans\Auth\GenericUser`
 
 **final readonly class** · namespace `Renesans\Auth`
 
-- Реализует: `Renesans\Auth\UserInterface`
+- Реализует: `Renesans\Auth\Contracts\UserInterface`
 
 **Methods**
 
@@ -358,8 +317,8 @@ _Публичных членов, объявленных в этом типе, �
 
 **Methods**
 
-- `public function authenticate(Psr\Http\Message\ServerRequestInterface $request): ?Renesans\Auth\UserInterface`
-- `public function login(Psr\Http\Message\ServerRequestInterface $request, Renesans\Auth\UserInterface $user): void`
+- `public function authenticate(Psr\Http\Message\ServerRequestInterface $request): ?Renesans\Auth\Contracts\UserInterface`
+- `public function login(Psr\Http\Message\ServerRequestInterface $request, Renesans\Auth\Contracts\UserInterface $user): void`
 - `public function logout(Psr\Http\Message\ServerRequestInterface $request): void`
 
 ## `Renesans\Auth\GuardRegistry`
@@ -456,11 +415,11 @@ _Публичных членов, объявленных в этом типе, �
 
 **Methods**
 
-- `public function add(Renesans\Auth\UserInterface $user, array $credentials = []): void`
+- `public function add(Renesans\Auth\Contracts\UserInterface $user, array $credentials = []): void`
 - `public function count(): int`
-- `public function retrieveByCredentials(array $credentials): ?Renesans\Auth\UserInterface`
-- `public function retrieveById(string $id): ?Renesans\Auth\UserInterface`
-- `public function updatePassword(Renesans\Auth\UserInterface $user, string $newPasswordHash): void`
+- `public function retrieveByCredentials(array $credentials): ?Renesans\Auth\Contracts\UserInterface`
+- `public function retrieveById(string $id): ?Renesans\Auth\Contracts\UserInterface`
+- `public function updatePassword(Renesans\Auth\Contracts\UserInterface $user, string $newPasswordHash): void`
 - `public function users(): array`
 
 ## `Renesans\Auth\IssuedApiToken`
@@ -490,12 +449,12 @@ _Публичных членов, объявленных в этом типе, �
 **Methods**
 
 - `public function __construct(Renesans\Auth\UserProviderInterface $provider, Renesans\Jwt\JwtManager $jwt, string $principalClaim = 'sub', ?Closure $clock = null)`
-- `public function authenticate(Psr\Http\Message\ServerRequestInterface $request): ?Renesans\Auth\UserInterface`
-- `public function authenticateToken(string $token): ?Renesans\Auth\UserInterface`
+- `public function authenticate(Psr\Http\Message\ServerRequestInterface $request): ?Renesans\Auth\Contracts\UserInterface`
+- `public function authenticateToken(string $token): ?Renesans\Auth\Contracts\UserInterface`
 - `public static function bearerToken(Psr\Http\Message\ServerRequestInterface $request): ?string`
 - `public static function hasBearer(Psr\Http\Message\ServerRequestInterface $request): bool`
-- `public function issueToken(Renesans\Auth\UserInterface $user, ?int $ttl = 3600, array $extraClaims = []): string`
-- `public function login(Psr\Http\Message\ServerRequestInterface $request, Renesans\Auth\UserInterface $user): void`
+- `public function issueToken(Renesans\Auth\Contracts\UserInterface $user, ?int $ttl = 3600, array $extraClaims = []): string`
+- `public function login(Psr\Http\Message\ServerRequestInterface $request, Renesans\Auth\Contracts\UserInterface $user): void`
 - `public function logout(Psr\Http\Message\ServerRequestInterface $request): void`
 - `public function now(): int`
 - `public function principalClaim(): string`
@@ -507,13 +466,13 @@ _Публичных членов, объявленных в этом типе, �
 **Methods**
 
 - `public function __construct(Renesans\Auth\UserProviderInterface $provider, Renesans\Password\PasswordHasher $hasher, Renesans\Auth\Audit\AuditLogInterface|Renesans\Auth\Audit\AuditTrail|null $audit = null)`
-- `public function validate(array $credentials): ?Renesans\Auth\UserInterface`
+- `public function validate(array $credentials): ?Renesans\Auth\Contracts\UserInterface`
 
 ## `Renesans\Auth\PasswordResetException`
 
 **class** · namespace `Renesans\Auth`
 
-- Наследует: `Renesans\Auth\AuthException`
+- Наследует: `Renesans\Auth\Contracts\AuthException`
 - Реализует: `Stringable`, `Throwable`
 
 _Публичных членов, объявленных в этом типе, нет._
@@ -529,7 +488,7 @@ _Публичных членов, объявленных в этом типе, �
 - `public function now(): int`
 - `public function options(): Renesans\Auth\PasswordResetOptions`
 - `public function request(string $userId): Renesans\Auth\PasswordResetTokenResult`
-- `public function resetPassword(string $plainToken, string $newPassword): ?Renesans\Auth\UserInterface`
+- `public function resetPassword(string $plainToken, string $newPassword): ?Renesans\Auth\Contracts\UserInterface`
 - `public function revokeForUser(string $userId): void`
 - `public function validateToken(string $plainToken): ?string`
 
@@ -590,201 +549,6 @@ _Публичных членов, объявленных в этом типе, �
 - `public function expiresAt(): int`
 - `public function token(): Renesans\Auth\PasswordResetToken`
 - `public function userId(): string`
-
-## `Renesans\Auth\Rbac\AccessControl`
-
-**final class** · namespace `Renesans\Auth\Rbac`
-
-**Methods**
-
-- `public function __construct(Renesans\Auth\Rbac\AccessControlRegistryInterface $registry)`
-- `public function allowsPermission(array $roles, array $directPermissions, string $permission): bool`
-- `public function allowsPermissionForUser(Renesans\Auth\UserInterface $user, string $permission): bool`
-- `public function allowsRole(array $roles, string $role): bool`
-- `public function allowsRoleForUser(Renesans\Auth\UserInterface $user, string $role): bool`
-- `public function effectivePermissions(array $roles, array $directPermissions = []): array`
-- `public function effectiveRoles(array $roles): array`
-- `public function invalidateCache(): void`
-- `public function registry(): Renesans\Auth\Rbac\AccessControlRegistryInterface`
-
-## `Renesans\Auth\Rbac\AccessControlRegistryInterface`
-
-**interface** · namespace `Renesans\Auth\Rbac`
-
-**Methods**
-
-- `public function hasRole(string $role): bool`
-- `public function implicationsOf(string $permission): array`
-- `public function parentsOf(string $role): array`
-- `public function permissions(): array`
-- `public function permissionsOf(string $role): array`
-- `public function roles(): array`
-
-## `Renesans\Auth\Rbac\ConnectionAccessControlExecutor`
-
-**final class** · namespace `Renesans\Auth\Rbac`
-
-Adapter that exposes a Renesans\\Database\\ConnectionInterface compatible connection through the minimal RbacSqlExecutorInterface contract. The connection is duck-typed on purpose: renesans/auth does not declare renesans/database as a required dependency. The expected object provides query(), execute(), transaction() and getDriverName() methods.
-
-- Реализует: `Renesans\Auth\Rbac\RbacSqlExecutorInterface`
-
-**Methods**
-
-- `public function __construct(object $connection)`
-- `public function driverName(): string`
-- `public function execute(string $sql, array $params = []): int`
-- `public function select(string $sql, array $params = []): array`
-- `public function transaction(callable $callback): mixed`
-
-## `Renesans\Auth\Rbac\DatabaseAccessControlRegistry`
-
-**final class** · namespace `Renesans\Auth\Rbac`
-
-- Реализует: `Renesans\Auth\Rbac\AccessControlRegistryInterface`, `Renesans\Auth\Rbac\MutableAccessControlRegistryInterface`, `Renesans\Auth\Rbac\RevisionAwareAccessControlRegistryInterface`
-
-**Methods**
-
-- `public function __construct(Renesans\Auth\Rbac\RbacSqlExecutorInterface $executor, string $tablePrefix = '', Renesans\Auth\Audit\AuditLogInterface|Renesans\Auth\Audit\AuditTrail|null $audit = null, ?Closure $clock = null)`
-- `public function addPermissionToRole(string $role, string $permission): void`
-- `public function addRole(string $role, array $parents = [], array $permissions = []): void`
-- `public function addRoleParent(string $role, string $parent): void`
-- `public function assignRole(string $userId, string $role): void`
-- `public function childrenOf(string $role): array`
-- `public function createPermission(string $permission, ?string $description = null): void`
-- `public function createRole(string $role, ?string $description = null, array $parents = [], array $permissions = []): void`
-- `public function deletePermission(string $permission): void`
-- `public function deleteRole(string $role): void`
-- `public function driverName(): string`
-- `public function ensureSchema(): void`
-- `public function getPermission(string $permission): ?array`
-- `public function getPermissions(): array`
-- `public function getRole(string $role): ?array`
-- `public function getRoles(): array`
-- `public function grantRolePermission(string $role, string $permission): void`
-- `public function hasPermission(string $permission): bool`
-- `public function hasRole(string $role): bool`
-- `public function implicationsOf(string $permission): array`
-- `public function invalidateCache(): void`
-- `public function parentsOf(string $role): array`
-- `public function permissions(): array`
-- `public function permissionsOf(string $role): array`
-- `public function removePermissionFromRole(string $role, string $permission): void`
-- `public function removeRole(string $role): void`
-- `public function removeRoleParent(string $role, string $parent): void`
-- `public function revision(): int`
-- `public function revokeRole(string $userId, string $role): void`
-- `public function revokeRolePermission(string $role, string $permission): void`
-- `public function roles(): array`
-- `public function rolesForUser(string $userId): array`
-- `public function schemaSql(?string $driver = null): array`
-- `public function setPermissionImplications(string $permission, array $implies): void`
-- `public function setRoleParents(string $role, array $parents): void`
-- `public function setRolePermissions(string $role, array $permissions): void`
-- `public function tablePrefix(): string`
-- `public function tables(): array`
-- `public function updateRole(string $role, ?string $description = null, ?array $parents = null, ?array $permissions = null): void`
-- `public function userHasRole(string $userId, string $role): bool`
-- `public function usersForRole(string $role): array`
-
-## `Renesans\Auth\Rbac\InMemoryAccessControlRegistry`
-
-**final class** · namespace `Renesans\Auth\Rbac`
-
-- Реализует: `Renesans\Auth\Rbac\AccessControlRegistryInterface`, `Renesans\Auth\Rbac\MutableAccessControlRegistryInterface`, `Renesans\Auth\Rbac\RevisionAwareAccessControlRegistryInterface`
-
-**Methods**
-
-- `public function __construct(array $config = [], Renesans\Auth\Audit\AuditLogInterface|Renesans\Auth\Audit\AuditTrail|null $audit = null, ?Closure $clock = null)`
-- `public function addRole(string $role, array $parents = [], array $permissions = []): void`
-- `public static function fromConfig(array $config, Renesans\Auth\Audit\AuditLogInterface|Renesans\Auth\Audit\AuditTrail|null $audit = null, ?Closure $clock = null): Renesans\Auth\Rbac\InMemoryAccessControlRegistry`
-- `public function grantRolePermission(string $role, string $permission): void`
-- `public function hasRole(string $role): bool`
-- `public function implicationsOf(string $permission): array`
-- `public function invalidateCache(): void`
-- `public function parentsOf(string $role): array`
-- `public function permissions(): array`
-- `public function permissionsOf(string $role): array`
-- `public function removeRole(string $role): void`
-- `public function revision(): int`
-- `public function revokeRolePermission(string $role, string $permission): void`
-- `public function roles(): array`
-- `public function setPermissionImplications(string $permission, array $implies): void`
-- `public function setRoleParents(string $role, array $parents): void`
-- `public function setRolePermissions(string $role, array $permissions): void`
-
-## `Renesans\Auth\Rbac\MutableAccessControlRegistryInterface`
-
-**interface** · namespace `Renesans\Auth\Rbac`
-
-- Расширяет интерфейсы: `Renesans\Auth\Rbac\AccessControlRegistryInterface`
-
-**Methods**
-
-- `public function addRole(string $role, array $parents = [], array $permissions = []): void`
-- `public function grantRolePermission(string $role, string $permission): void`
-- `public function invalidateCache(): void`
-- `public function removeRole(string $role): void`
-- `public function revokeRolePermission(string $role, string $permission): void`
-- `public function setPermissionImplications(string $permission, array $implies): void`
-- `public function setRoleParents(string $role, array $parents): void`
-- `public function setRolePermissions(string $role, array $permissions): void`
-
-## `Renesans\Auth\Rbac\PermissionMatcher`
-
-**final class** · namespace `Renesans\Auth\Rbac`
-
-**Methods**
-
-- `public static function matches(string $granted, string $required): bool` — Matches a required permission against a granted permission pattern. Supports the global wildcard "\*" and partial "\*" wildcards such as "posts.\*" or "posts.\*.read".
-- `public static function matchesLegacy(string $granted, string $required): bool` — Legacy exact matching with only the global "\*" wildcard.
-
-## `Renesans\Auth\Rbac\RbacSchema`
-
-**final class** · namespace `Renesans\Auth\Rbac`
-
-**Cases / Constants**
-
-- `public const array ALL = [0 => 'rbac_roles', 1 => 'rbac_permissions', 2 => 'rbac_role_permissions', 3 => 'rbac_role_parents', 4 => 'rbac_permission_implications', 5 => 'rbac_user_roles', 6 => 'rbac_meta']`
-- `public const string META = 'rbac_meta'`
-- `public const string PERMISSIONS = 'rbac_permissions'`
-- `public const string PERMISSION_IMPLICATIONS = 'rbac_permission_implications'`
-- `public const string ROLES = 'rbac_roles'`
-- `public const string ROLE_PARENTS = 'rbac_role_parents'`
-- `public const string ROLE_PERMISSIONS = 'rbac_role_permissions'`
-- `public const string USER_ROLES = 'rbac_user_roles'`
-
-**Methods**
-
-- `public function __construct(string $tablePrefix = '')`
-- `public function downSql(string $driver): array`
-- `public static function normalizeDriver(string $driver): string`
-- `public function statements(string $driver): array`
-- `public function table(string $logicalName): string`
-- `public function tablePrefix(): string`
-- `public function tables(): array`
-- `public function upSql(string $driver): array`
-- `public static function validateName(string $name): void`
-
-## `Renesans\Auth\Rbac\RbacSqlExecutorInterface`
-
-**interface** · namespace `Renesans\Auth\Rbac`
-
-**Methods**
-
-- `public function driverName(): string`
-- `public function execute(string $sql, array $params = []): int`
-- `public function select(string $sql, array $params = []): array`
-- `public function transaction(callable $callback): mixed`
-
-## `Renesans\Auth\Rbac\RevisionAwareAccessControlRegistryInterface`
-
-**interface** · namespace `Renesans\Auth\Rbac`
-
-- Расширяет интерфейсы: `Renesans\Auth\Rbac\AccessControlRegistryInterface`
-
-**Methods**
-
-- `public function revision(): int`
 
 ## `Renesans\Auth\RedisApiTokenStore`
 
@@ -862,14 +626,14 @@ Adapter that exposes a Renesans\\Database\\ConnectionInterface compatible connec
 
 **Properties**
 
-- `public readonly ?Renesans\Auth\UserInterface $user`
+- `public readonly ?Renesans\Auth\Contracts\UserInterface $user`
 - `public readonly ?Renesans\Cookie\Cookie $cookie`
 - `public readonly ?Renesans\Cookie\Cookie $forgetCookie`
 - `public readonly bool $viaRemember`
 
 **Methods**
 
-- `public function __construct(?Renesans\Auth\UserInterface $user = null, ?Renesans\Cookie\Cookie $cookie = null, ?Renesans\Cookie\Cookie $forgetCookie = null, bool $viaRemember = false)`
+- `public function __construct(?Renesans\Auth\Contracts\UserInterface $user = null, ?Renesans\Cookie\Cookie $cookie = null, ?Renesans\Cookie\Cookie $forgetCookie = null, bool $viaRemember = false)`
 - `public static function empty(): Renesans\Auth\RememberAuthenticationResult`
 - `public function isAuthenticated(): bool`
 
@@ -882,10 +646,10 @@ Adapter that exposes a Renesans\\Database\\ConnectionInterface compatible connec
 **Methods**
 
 - `public function __construct(Renesans\Auth\RememberMeManager $rememberMe, Renesans\Auth\SessionGuard $sessionGuard, string $contextGuard = 'session')`
-- `public function authenticate(Psr\Http\Message\ServerRequestInterface $request): ?Renesans\Auth\UserInterface`
+- `public function authenticate(Psr\Http\Message\ServerRequestInterface $request): ?Renesans\Auth\Contracts\UserInterface`
 - `public function authenticateResult(Psr\Http\Message\ServerRequestInterface $request): Renesans\Auth\RememberAuthenticationResult`
 - `public function contextGuard(): string`
-- `public function login(Psr\Http\Message\ServerRequestInterface $request, Renesans\Auth\UserInterface $user): void`
+- `public function login(Psr\Http\Message\ServerRequestInterface $request, Renesans\Auth\Contracts\UserInterface $user): void`
 - `public function logout(Psr\Http\Message\ServerRequestInterface $request): void`
 - `public function rememberMe(): Renesans\Auth\RememberMeManager`
 - `public function sessionGuard(): Renesans\Auth\SessionGuard`
@@ -901,8 +665,8 @@ Adapter that exposes a Renesans\\Database\\ConnectionInterface compatible connec
 - `public function clearForUser(string $userId): void`
 - `public function forgetCookie(): Renesans\Cookie\Cookie`
 - `public function getOptions(): Renesans\Auth\RememberMeOptions`
-- `public function issueCookie(Renesans\Auth\UserInterface $user): Renesans\Cookie\Cookie`
-- `public function login(Psr\Http\Message\ServerRequestInterface $request, Renesans\Auth\UserInterface $user): Renesans\Cookie\Cookie`
+- `public function issueCookie(Renesans\Auth\Contracts\UserInterface $user): Renesans\Cookie\Cookie`
+- `public function login(Psr\Http\Message\ServerRequestInterface $request, Renesans\Auth\Contracts\UserInterface $user): Renesans\Cookie\Cookie`
 - `public function logout(Psr\Http\Message\ServerRequestInterface $request): ?Renesans\Cookie\Cookie`
 - `public function now(): int`
 
@@ -1021,23 +785,11 @@ Adapter that exposes a Renesans\\Database\\ConnectionInterface compatible connec
 **Methods**
 
 - `public function __construct(Renesans\Auth\UserProviderInterface $provider, string $sessionKey = 'auth.user_id')`
-- `public function authenticate(Psr\Http\Message\ServerRequestInterface $request): ?Renesans\Auth\UserInterface`
+- `public function authenticate(Psr\Http\Message\ServerRequestInterface $request): ?Renesans\Auth\Contracts\UserInterface`
 - `public function id(Psr\Http\Message\ServerRequestInterface $request): ?string`
-- `public function login(Psr\Http\Message\ServerRequestInterface $request, Renesans\Auth\UserInterface $user): void`
+- `public function login(Psr\Http\Message\ServerRequestInterface $request, Renesans\Auth\Contracts\UserInterface $user): void`
 - `public function logout(Psr\Http\Message\ServerRequestInterface $request): void`
 - `public function sessionKey(): string`
-
-## `Renesans\Auth\UserInterface`
-
-**interface** · namespace `Renesans\Auth`
-
-**Methods**
-
-- `public function getAuthIdentifier(): string`
-- `public function getAuthPassword(): ?string`
-- `public function getPermissions(): array`
-- `public function getRoles(): array`
-- `public function withPassword(string $passwordHash): static`
 
 ## `Renesans\Auth\UserProviderInterface`
 
@@ -1045,7 +797,7 @@ Adapter that exposes a Renesans\\Database\\ConnectionInterface compatible connec
 
 **Methods**
 
-- `public function retrieveByCredentials(array $credentials): ?Renesans\Auth\UserInterface`
-- `public function retrieveById(string $id): ?Renesans\Auth\UserInterface`
-- `public function updatePassword(Renesans\Auth\UserInterface $user, string $newPasswordHash): void`
+- `public function retrieveByCredentials(array $credentials): ?Renesans\Auth\Contracts\UserInterface`
+- `public function retrieveById(string $id): ?Renesans\Auth\Contracts\UserInterface`
+- `public function updatePassword(Renesans\Auth\Contracts\UserInterface $user, string $newPasswordHash): void`
 

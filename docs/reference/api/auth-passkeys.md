@@ -36,7 +36,7 @@ _Публичных членов, объявленных в этом типе, �
 
 **final class** · namespace `Renesans\Auth\Passkeys`
 
-- Наследует: `Renesans\Auth\AuthException`
+- Наследует: `Renesans\Auth\Contracts\AuthException`
 - Реализует: `Stringable`, `Throwable`
 
 _Публичных членов, объявленных в этом типе, нет._

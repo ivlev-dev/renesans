@@ -3,14 +3,16 @@
 > Сгенерировано `scripts/generate-api-reference.php`. Не редактируйте вручную.
 > Обновить: `php scripts/generate-api-reference.php` (или `make docs-api`).
 
-Публичный API пакетов `renesans/*` (Namespace `Renesans\...`). Внутренние типы (namespace `...\Internal` и PHPDoc `@internal`) исключены. Всего пакетов: **71**, публичных типов: **1482**.
+Публичный API пакетов `renesans/*` (Namespace `Renesans\...`). Внутренние типы (namespace `...\Internal` и PHPDoc `@internal`) исключены. Всего пакетов: **74**, публичных типов: **1483**.
 
 | Пакет | Публичных типов | Страница |
 |-------|----------------:|----------|
 | `renesans/application-bindings` | 52 | [application-bindings.md](application-bindings.md) |
 | `renesans/application` | 14 | [application.md](application.md) |
 | `renesans/auth-audit` | 12 | [auth-audit.md](auth-audit.md) |
+| `renesans/auth-contracts` | 3 | [auth-contracts.md](auth-contracts.md) |
 | `renesans/auth-passkeys` | 4 | [auth-passkeys.md](auth-passkeys.md) |
+| `renesans/auth-rbac` | 11 | [auth-rbac.md](auth-rbac.md) |
 | `renesans/auth-storage-auth` | 4 | [auth-storage-auth.md](auth-storage-auth.md) |
 | `renesans/auth-storage-oauth2-client` | 2 | [auth-storage-oauth2-client.md](auth-storage-oauth2-client.md) |
 | `renesans/auth-storage-oauth2-server` | 4 | [auth-storage-oauth2-server.md](auth-storage-oauth2-server.md) |
@@ -19,7 +21,7 @@
 | `renesans/auth-storage-two-factor` | 3 | [auth-storage-two-factor.md](auth-storage-two-factor.md) |
 | `renesans/auth-storage-webauthn` | 2 | [auth-storage-webauthn.md](auth-storage-webauthn.md) |
 | `renesans/auth-storage` | 4 | [auth-storage.md](auth-storage.md) |
-| `renesans/auth` | 64 | [auth.md](auth.md) |
+| `renesans/auth` | 50 | [auth.md](auth.md) |
 | `renesans/cache` | 13 | [cache.md](cache.md) |
 | `renesans/config` | 6 | [config.md](config.md) |
 | `renesans/console` | 17 | [console.md](console.md) |
@@ -39,8 +41,9 @@
 | `renesans/features` | 16 | [features.md](features.md) |
 | `renesans/filesystem` | 24 | [filesystem.md](filesystem.md) |
 | `renesans/http-client` | 7 | [http-client.md](http-client.md) |
+| `renesans/http-core` | 72 | [http-core.md](http-core.md) |
 | `renesans/http-message` | 13 | [http-message.md](http-message.md) |
-| `renesans/http` | 77 | [http.md](http.md) |
+| `renesans/http-server` | 5 | [http-server.md](http-server.md) |
 | `renesans/http2` | 42 | [http2.md](http2.md) |
 | `renesans/jwt` | 27 | [jwt.md](jwt.md) |
 | `renesans/logger` | 7 | [logger.md](logger.md) |
@@ -67,7 +70,7 @@
 | `renesans/security` | 22 | [security.md](security.md) |
 | `renesans/serializer` | 23 | [serializer.md](serializer.md) |
 | `renesans/server` | 11 | [server.md](server.md) |
-| `renesans/session` | 13 | [session.md](session.md) |
+| `renesans/session` | 14 | [session.md](session.md) |
 | `renesans/state-machine` | 9 | [state-machine.md](state-machine.md) |
 | `renesans/testing-phpunit` | 4 | [testing-phpunit.md](testing-phpunit.md) |
 | `renesans/testing` | 16 | [testing.md](testing.md) |

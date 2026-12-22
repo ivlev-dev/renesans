@@ -56,7 +56,7 @@ _Публичных членов, объявленных в этом типе, �
 
 - `public static function defer(callable $callback, mixed ...$args): void`
 - `public static function delay(Time\Duration|int|float $delay, callable $callback, mixed ...$args): Renesans\EventLoop\Timer`
-- `public static function get(): Renesans\EventLoop\EventLoop`
+- `public static function get(): Renesans\EventLoop\EventLoop` — Returns the loop bound to the current execution context (scoped callback or coroutine Fiber), falling back to the process-wide default loop. The default loop is a convenience for non-coroutine entry points; prefer {@see self::scoped()} or coroutine-local loops when running independent scenarios in the same process.
 - `public static function isRunning(): bool`
 - `public static function onReadable(mixed $stream, callable $callback, bool $oneShot = false): Renesans\EventLoop\StreamWatcher`
 - `public static function onSignal(array|int $signals, callable $callback): Renesans\EventLoop\SignalWatcher`
@@ -67,6 +67,7 @@ _Публичных членов, объявленных в этом типе, �
 - `public static function reset(): void`
 - `public static function run(): void`
 - `public static function runOnce(?Time\Duration $timeout = null): bool`
+- `public static function scoped(Renesans\EventLoop\EventLoop $loop, callable $callback, mixed ...$args): mixed` — Runs the callback with an explicit loop bound to the current context. Nested calls override the outer loop and restore it afterwards, including when the callback throws or suspends inside a Fiber/coroutine. Other Fibers keep their own loop.
 - `public static function set(Renesans\EventLoop\EventLoop $loop): void`
 - `public static function stop(): void`
 

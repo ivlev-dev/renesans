@@ -4,13 +4,13 @@
 
 [← API Reference](index.md)
 
-Namespace: `Renesans\Session`. Публичных типов: 13.
+Namespace: `Renesans\Session`. Публичных типов: 14.
 
 ## `Renesans\Session\FileSessionStore`
 
 **final class** · namespace `Renesans\Session`
 
-- Реализует: `Renesans\Session\SessionStoreInterface`, `Renesans\Session\SessionStoreTouchInterface`
+- Реализует: `Renesans\Session\SessionStoreClockInterface`, `Renesans\Session\SessionStoreInterface`, `Renesans\Session\SessionStoreTouchInterface`
 
 **Methods**
 
@@ -19,13 +19,15 @@ Namespace: `Renesans\Session`. Публичных типов: 13.
 - `public function gc(int $maxLifetimeSeconds): int`
 - `public function read(string $id): ?array`
 - `public function touch(string $id, int $ttlSeconds, ?int $lastActivityAt = null): bool`
+- `public function touchAt(string $id, int $ttlSeconds, ?int $lastActivityAt, int $now): bool`
 - `public function write(string $id, array $data, int $ttlSeconds): void`
+- `public function writeAt(string $id, array $data, int $ttlSeconds, int $now): void`
 
 ## `Renesans\Session\InMemorySessionStore`
 
 **final class** · namespace `Renesans\Session`
 
-- Реализует: `Renesans\Session\SessionStoreInterface`, `Renesans\Session\SessionStoreTouchInterface`
+- Реализует: `Renesans\Session\SessionStoreClockInterface`, `Renesans\Session\SessionStoreInterface`, `Renesans\Session\SessionStoreTouchInterface`
 
 **Methods**
 
@@ -36,7 +38,9 @@ Namespace: `Renesans\Session`. Публичных типов: 13.
 - `public function gc(int $maxLifetimeSeconds): int`
 - `public function read(string $id): ?array`
 - `public function touch(string $id, int $ttlSeconds, ?int $lastActivityAt = null): bool`
+- `public function touchAt(string $id, int $ttlSeconds, ?int $lastActivityAt, int $now): bool`
 - `public function write(string $id, array $data, int $ttlSeconds): void`
+- `public function writeAt(string $id, array $data, int $ttlSeconds, int $now): void`
 
 ## `Renesans\Session\InvalidSessionException`
 
@@ -51,7 +55,7 @@ _Публичных членов, объявленных в этом типе, �
 
 **final class** · namespace `Renesans\Session`
 
-- Реализует: `Renesans\Session\SessionStoreInterface`, `Renesans\Session\SessionStoreTouchInterface`
+- Реализует: `Renesans\Session\SessionStoreClockInterface`, `Renesans\Session\SessionStoreInterface`, `Renesans\Session\SessionStoreTouchInterface`
 
 **Methods**
 
@@ -60,7 +64,9 @@ _Публичных членов, объявленных в этом типе, �
 - `public function gc(int $maxLifetimeSeconds): int`
 - `public function read(string $id): ?array`
 - `public function touch(string $id, int $ttlSeconds, ?int $lastActivityAt = null): bool`
+- `public function touchAt(string $id, int $ttlSeconds, ?int $lastActivityAt, int $now): bool`
 - `public function write(string $id, array $data, int $ttlSeconds): void`
+- `public function writeAt(string $id, array $data, int $ttlSeconds, int $now): void`
 
 ## `Renesans\Session\Session`
 
@@ -186,6 +192,17 @@ _Публичных членов, объявленных в этом типе, �
 
 - `public function __construct(string $cookieName = 'renesans_session', int $cookieLifetime = 0, int $idleTimeout = 1800, int $absoluteTimeout = 86400, bool $secure = true, bool $httpOnly = true, Renesans\Cookie\SameSite $sameSite = Renesans\Cookie\SameSite::Lax, string $path = '/', ?string $domain = null, bool $partitioned = false, ?Renesans\Cookie\CookieSigner $signer = null, int $gcProbability = 2, int $idBytes = 32)`
 - `public static function default(): Renesans\Session\SessionOptions`
+
+## `Renesans\Session\SessionStoreClockInterface`
+
+**interface** · namespace `Renesans\Session`
+
+Optional store capability that lets SessionManager reuse the request timestamp instead of querying the clock a second time during write/touch.
+
+**Methods**
+
+- `public function touchAt(string $id, int $ttlSeconds, ?int $lastActivityAt, int $now): bool`
+- `public function writeAt(string $id, array $data, int $ttlSeconds, int $now): void`
 
 ## `Renesans\Session\SessionStoreException`
 

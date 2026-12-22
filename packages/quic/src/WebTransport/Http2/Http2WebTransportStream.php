@@ -59,6 +59,8 @@ final class Http2WebTransportStream
 
     private bool $removedFromSession = false;
 
+    private bool $openedOnTransport = false;
+
     public function __construct(
         private readonly Http2WebTransportSession $session,
         public readonly int $streamId,
@@ -436,6 +438,23 @@ final class Http2WebTransportStream
     public function isRemovedFromSession(): bool
     {
         return $this->removedFromSession;
+    }
+
+    /**
+     * @internal True once a WT_STREAM or WT_STREAM_FIN capsule carrying this
+     *           stream ID (including an empty opening WT_STREAM) was sent.
+     */
+    public function isOpenedOnTransport(): bool
+    {
+        return $this->openedOnTransport;
+    }
+
+    /**
+     * @internal
+     */
+    public function markOpenedOnTransport(): void
+    {
+        $this->openedOnTransport = true;
     }
 
     private function maybeNotifyClosed(): void

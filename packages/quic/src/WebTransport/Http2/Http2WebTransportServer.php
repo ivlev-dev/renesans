@@ -71,6 +71,9 @@ final class Http2WebTransportServer
 
     private readonly int $maxContinuationFrames;
 
+    /** @var array<int, int> */
+    private readonly array $extraSettings;
+
     /**
      * @param Settings|null $localSettings HTTP/2 SETTINGS advertised by the server
      * @param int $maxSessions Maximum concurrent WebTransport sessions per connection
@@ -81,6 +84,11 @@ final class Http2WebTransportServer
      * @param (callable(ByteTransport, bool): Http2Connection)|null $connectionFactory
      *        Optional hook to construct Http2Connection with transport-specific
      *        extensions (for example additional SETTINGS parameters).
+     * @param array<int, int> $extraSettings Optional overrides for the advertised
+     *        WebTransport SETTINGS (initial flow-control limits and support flags).
+     *        By default the server advertises WT_ENABLED,
+     *        ENABLE_CONNECT_PROTOCOL and the standard initial WebTransport limits
+     *        matching Http2WebTransportSession defaults.
      */
     public function __construct(
         private readonly ?Settings $localSettings = null,
@@ -90,6 +98,7 @@ final class Http2WebTransportServer
         int $maxHeaderCount = 512,
         int $maxContinuationFrames = 64,
         ?callable $connectionFactory = null,
+        array $extraSettings = [],
     ) {
         if ($maxSessions < 1) {
             throw new InvalidArgumentException('Max sessions must be at least 1');
@@ -117,6 +126,7 @@ final class Http2WebTransportServer
         $this->maxHeaderCount = $maxHeaderCount;
         $this->maxContinuationFrames = $maxContinuationFrames;
         $this->connectionFactory = $connectionFactory === null ? null : \Closure::fromCallable($connectionFactory);
+        $this->extraSettings = $extraSettings;
     }
 
     /**
@@ -322,7 +332,7 @@ final class Http2WebTransportServer
             $this->maxHeaderBytes,
             $this->maxHeaderCount,
             $this->maxContinuationFrames,
-            extraSettings: WebTransportHttp2Settings::webTransportServerExtras(),
+            extraSettings: WebTransportHttp2Settings::webTransportServerExtras($this->extraSettings),
         );
     }
 }

@@ -399,7 +399,12 @@ final class WebTransportHttp2HttpServerTest extends TestCase
         $this->httpServer = $httpServer;
 
         $stream = $this->connectTlsClient($httpServer->getAddress(), 'h2');
-        $connection = new Http2Connection(new StreamByteTransport($stream), false, $clientSettings);
+        $connection = new Http2Connection(
+            new StreamByteTransport($stream),
+            false,
+            $clientSettings,
+            extraSettings: WebTransportHttp2Settings::webTransportClientExtras(),
+        );
         $clientAdapter = new Http2WebTransportAdapter($connection);
         $this->driveUntilSettings([$clientAdapter]);
 
@@ -483,7 +488,12 @@ final class WebTransportHttp2HttpServerTest extends TestCase
         \stream_set_blocking($stream, false);
         $this->clients[] = $stream;
 
-        $connection = new Http2Connection(new StreamByteTransport($stream), false, $clientSettings);
+        $connection = new Http2Connection(
+            new StreamByteTransport($stream),
+            false,
+            $clientSettings,
+            extraSettings: WebTransportHttp2Settings::webTransportClientExtras(),
+        );
 
         return [
             'stream' => $stream,

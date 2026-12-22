@@ -962,6 +962,10 @@ final class Http2WebTransportSession
             throw new Http3Exception('WebTransport session is closed');
         }
 
+        if (\strlen($payload) > CapsuleCodec::MAX_CAPSULE_SIZE) {
+            throw new Http3Exception('WebTransport datagram exceeds maximum capsule size');
+        }
+
         if (!$this->transport instanceof DatagramTransport) {
             throw new Http3Exception('Transport does not support WebTransport datagrams');
         }
@@ -1011,6 +1015,7 @@ final class Http2WebTransportSession
         $this->sentStreamDataBlocked[$streamId] = $limit;
 
         try {
+            $this->ensureLocalStreamOpened($stream);
             $this->sendCapsule(
                 WebTransportCapsule::STREAM_DATA_BLOCKED,
                 VarInt::encode($streamId) . VarInt::encode($limit),
@@ -1164,6 +1169,7 @@ final class Http2WebTransportSession
         }
 
         $stream->grantReceiveLimit($maxStreamData);
+        $this->ensureLocalStreamOpened($stream);
         $this->sendCapsule(
             WebTransportCapsule::MAX_STREAM_DATA,
             VarInt::encode($streamId) . VarInt::encode($maxStreamData),
@@ -1225,18 +1231,25 @@ final class Http2WebTransportSession
         $streamIdBytes = VarInt::encode($streamId);
         $length = \strlen($data);
         $offset = 0;
+        $markedOpened = false;
 
         while ($offset < $length) {
             $chunk = \substr($data, $offset, self::MAX_STREAM_DATA_CAPSULE_CHUNK);
             $offset += \strlen($chunk);
             $type = ($fin && $offset >= $length) ? WebTransportCapsule::STREAM_FIN : WebTransportCapsule::STREAM;
             $this->sendCapsule($type, $streamIdBytes . $chunk);
+
+            if (!$markedOpened) {
+                $this->markLocalStreamOpened($streamId);
+                $markedOpened = true;
+            }
         }
     }
 
     public function sendStreamFinCapsule(int $streamId): void
     {
         $this->sendCapsule(WebTransportCapsule::STREAM_FIN, VarInt::encode($streamId));
+        $this->markLocalStreamOpened($streamId);
     }
 
     public function sendResetStreamCapsule(int $streamId, int $errorCode, int $reliableSize): void
@@ -1247,6 +1260,7 @@ final class Http2WebTransportSession
             throw new Http3Exception('WebTransport reliable size out of range');
         }
 
+        $this->ensureLocalStreamOpenedById($streamId);
         $this->sendCapsule(
             WebTransportCapsule::RESET_STREAM,
             VarInt::encode($streamId) . VarInt::encode($errorCode) . VarInt::encode($reliableSize),
@@ -1256,10 +1270,39 @@ final class Http2WebTransportSession
     public function sendStopSendingCapsule(int $streamId, int $errorCode): void
     {
         $this->assertApplicationErrorCode($errorCode);
+        $this->ensureLocalStreamOpenedById($streamId);
         $this->sendCapsule(
             WebTransportCapsule::STOP_SENDING,
             VarInt::encode($streamId) . VarInt::encode($errorCode),
         );
+    }
+
+    private function ensureLocalStreamOpened(Http2WebTransportStream $stream): void
+    {
+        if (!$stream->localInitiated || $stream->isOpenedOnTransport()) {
+            return;
+        }
+
+        $this->sendCapsule(WebTransportCapsule::STREAM, VarInt::encode($stream->id()));
+        $stream->markOpenedOnTransport();
+    }
+
+    private function ensureLocalStreamOpenedById(int $streamId): void
+    {
+        $stream = $this->streams[$streamId] ?? null;
+
+        if ($stream !== null) {
+            $this->ensureLocalStreamOpened($stream);
+        }
+    }
+
+    private function markLocalStreamOpened(int $streamId): void
+    {
+        $stream = $this->streams[$streamId] ?? null;
+
+        if ($stream !== null && $stream->localInitiated) {
+            $stream->markOpenedOnTransport();
+        }
     }
 
     public function releaseTransportCredit(int $bytes): void

@@ -46,12 +46,7 @@ final class Http2WebTransportAdapter implements StreamTransport, DatagramTranspo
     private array $connectRequests = [];
 
     /**
-     * @var array<int, array{
-     *     initLimits: array<string, int>,
-     *     floorsMaxData: ?int,
-     *     floorsMaxStreamsBidi: ?int,
-     *     floorsMaxStreamsUni: ?int
-     * }>
+     * @var array<int, array{initLimits: array<string, int>}>
      */
     private array $clientOpenMeta = [];
 
@@ -175,40 +170,26 @@ final class Http2WebTransportAdapter implements StreamTransport, DatagramTranspo
         $peerExtras = $this->connection->peerExtraSettings();
         $ownAcked = $this->connection->ackedLocalExtraSettings();
 
-        $sendMaxData = \max($peerExtras[WebTransportHttp2Settings::WT_INITIAL_MAX_DATA] ?? 0, $initialMaxData ?? 0);
-        $sendMaxStreamsBidi = \max(
-            $peerExtras[WebTransportHttp2Settings::WT_INITIAL_MAX_STREAMS_BIDI] ?? 0,
-            $initialMaxStreamsBidi ?? 0,
+        $sendMaxData = self::reconcileSendLimit(
+            $peerExtras[WebTransportHttp2Settings::WT_INITIAL_MAX_DATA] ?? 0,
+            $initialMaxData,
+            'initialMaxData',
         );
-        $sendMaxStreamsUni = \max(
+        $sendMaxStreamsBidi = self::reconcileSendLimit(
+            $peerExtras[WebTransportHttp2Settings::WT_INITIAL_MAX_STREAMS_BIDI] ?? 0,
+            $initialMaxStreamsBidi,
+            'initialMaxStreamsBidi',
+        );
+        $sendMaxStreamsUni = self::reconcileSendLimit(
             $peerExtras[WebTransportHttp2Settings::WT_INITIAL_MAX_STREAMS_UNI] ?? 0,
-            $initialMaxStreamsUni ?? 0,
+            $initialMaxStreamsUni,
+            'initialMaxStreamsUni',
         );
         $sendUni = $peerExtras[WebTransportHttp2Settings::WT_INITIAL_MAX_STREAM_DATA_UNI] ?? 0;
         $sendLocalBidi = $peerExtras[WebTransportHttp2Settings::WT_INITIAL_MAX_STREAM_DATA_BIDI_REMOTE] ?? 0;
         $sendRemoteBidi = $peerExtras[WebTransportHttp2Settings::WT_INITIAL_MAX_STREAM_DATA_BIDI_LOCAL] ?? 0;
 
-        $recvMaxData = \max($ownAcked[WebTransportHttp2Settings::WT_INITIAL_MAX_DATA] ?? 0, $initialMaxData ?? 0);
-        $recvMaxStreamsBidi = \max(
-            $ownAcked[WebTransportHttp2Settings::WT_INITIAL_MAX_STREAMS_BIDI] ?? 0,
-            $initialMaxStreamsBidi ?? 0,
-        );
-        $recvMaxStreamsUni = \max(
-            $ownAcked[WebTransportHttp2Settings::WT_INITIAL_MAX_STREAMS_UNI] ?? 0,
-            $initialMaxStreamsUni ?? 0,
-        );
-        $recvUni = \max(
-            $ownAcked[WebTransportHttp2Settings::WT_INITIAL_MAX_STREAM_DATA_UNI] ?? 0,
-            $initLimits['u'] ?? 0,
-        );
-        $recvLocalBidi = \max(
-            $ownAcked[WebTransportHttp2Settings::WT_INITIAL_MAX_STREAM_DATA_BIDI_LOCAL] ?? 0,
-            $initLimits['bl'] ?? 0,
-        );
-        $recvRemoteBidi = \max(
-            $ownAcked[WebTransportHttp2Settings::WT_INITIAL_MAX_STREAM_DATA_BIDI_REMOTE] ?? 0,
-            $initLimits['br'] ?? 0,
-        );
+        $recv = self::receiveLimitsFromAdvertisement($ownAcked, $initLimits);
 
         $session = Http2WebTransportSession::openClient(
             $this,
@@ -219,22 +200,19 @@ final class Http2WebTransportAdapter implements StreamTransport, DatagramTranspo
             $sendMaxStreamsBidi,
             $sendMaxStreamsUni,
             null,
-            $recvMaxData,
-            $recvMaxStreamsBidi,
-            $recvMaxStreamsUni,
+            $recv['maxData'],
+            $recv['maxStreamsBidi'],
+            $recv['maxStreamsUni'],
             $sendUni,
             $sendLocalBidi,
             $sendRemoteBidi,
-            $recvUni,
-            $recvLocalBidi,
-            $recvRemoteBidi,
+            $recv['streamDataUni'],
+            $recv['streamDataLocalBidi'],
+            $recv['streamDataRemoteBidi'],
         );
 
         $this->clientOpenMeta[$session->sessionId] = [
             'initLimits' => $initLimits,
-            'floorsMaxData' => $initialMaxData,
-            'floorsMaxStreamsBidi' => $initialMaxStreamsBidi,
-            'floorsMaxStreamsUni' => $initialMaxStreamsUni,
         ];
 
         return $session;
@@ -274,14 +252,20 @@ final class Http2WebTransportAdapter implements StreamTransport, DatagramTranspo
         $peerExtras = $this->connection->peerExtraSettings();
         $localAcked = $meta['localAcked'];
 
-        $sendMaxData = \max($peerExtras[WebTransportHttp2Settings::WT_INITIAL_MAX_DATA] ?? 0, $initialMaxData ?? 0);
-        $sendMaxStreamsBidi = \max(
-            $peerExtras[WebTransportHttp2Settings::WT_INITIAL_MAX_STREAMS_BIDI] ?? 0,
-            $initialMaxStreamsBidi ?? 0,
+        $sendMaxData = self::reconcileSendLimit(
+            $peerExtras[WebTransportHttp2Settings::WT_INITIAL_MAX_DATA] ?? 0,
+            $initialMaxData,
+            'initialMaxData',
         );
-        $sendMaxStreamsUni = \max(
+        $sendMaxStreamsBidi = self::reconcileSendLimit(
+            $peerExtras[WebTransportHttp2Settings::WT_INITIAL_MAX_STREAMS_BIDI] ?? 0,
+            $initialMaxStreamsBidi,
+            'initialMaxStreamsBidi',
+        );
+        $sendMaxStreamsUni = self::reconcileSendLimit(
             $peerExtras[WebTransportHttp2Settings::WT_INITIAL_MAX_STREAMS_UNI] ?? 0,
-            $initialMaxStreamsUni ?? 0,
+            $initialMaxStreamsUni,
+            'initialMaxStreamsUni',
         );
         $sendUni = \max(
             $peerExtras[WebTransportHttp2Settings::WT_INITIAL_MAX_STREAM_DATA_UNI] ?? 0,
@@ -296,27 +280,7 @@ final class Http2WebTransportAdapter implements StreamTransport, DatagramTranspo
             $meta['initLimits']['bl'] ?? 0,
         );
 
-        $recvMaxData = \max($localAcked[WebTransportHttp2Settings::WT_INITIAL_MAX_DATA] ?? 0, $initialMaxData ?? 0);
-        $recvMaxStreamsBidi = \max(
-            $localAcked[WebTransportHttp2Settings::WT_INITIAL_MAX_STREAMS_BIDI] ?? 0,
-            $initialMaxStreamsBidi ?? 0,
-        );
-        $recvMaxStreamsUni = \max(
-            $localAcked[WebTransportHttp2Settings::WT_INITIAL_MAX_STREAMS_UNI] ?? 0,
-            $initialMaxStreamsUni ?? 0,
-        );
-        $recvUni = \max(
-            $localAcked[WebTransportHttp2Settings::WT_INITIAL_MAX_STREAM_DATA_UNI] ?? 0,
-            $responseInit['u'] ?? 0,
-        );
-        $recvLocalBidi = \max(
-            $localAcked[WebTransportHttp2Settings::WT_INITIAL_MAX_STREAM_DATA_BIDI_LOCAL] ?? 0,
-            $responseInit['bl'] ?? 0,
-        );
-        $recvRemoteBidi = \max(
-            $localAcked[WebTransportHttp2Settings::WT_INITIAL_MAX_STREAM_DATA_BIDI_REMOTE] ?? 0,
-            $responseInit['br'] ?? 0,
-        );
+        $recv = self::receiveLimitsFromAdvertisement($localAcked, $responseInit);
 
         unset($this->pendingConnectRequests[$streamId], $this->connectRequests[$streamId]);
 
@@ -329,15 +293,15 @@ final class Http2WebTransportAdapter implements StreamTransport, DatagramTranspo
             $sendMaxData,
             $sendMaxStreamsBidi,
             $sendMaxStreamsUni,
-            $recvMaxData,
-            $recvMaxStreamsBidi,
-            $recvMaxStreamsUni,
+            $recv['maxData'],
+            $recv['maxStreamsBidi'],
+            $recv['maxStreamsUni'],
             $sendUni,
             $sendLocalBidi,
             $sendRemoteBidi,
-            $recvUni,
-            $recvLocalBidi,
-            $recvRemoteBidi,
+            $recv['streamDataUni'],
+            $recv['streamDataLocalBidi'],
+            $recv['streamDataRemoteBidi'],
         );
 
         if ($meta['pendingData'] !== '') {
@@ -475,6 +439,10 @@ final class Http2WebTransportAdapter implements StreamTransport, DatagramTranspo
 
     public function sendDatagram(int $sessionId, string $payload): void
     {
+        if (\strlen($payload) > CapsuleCodec::MAX_CAPSULE_SIZE) {
+            throw new Http3Exception('WebTransport datagram exceeds maximum capsule size');
+        }
+
         $capsule = CapsuleCodec::encode(new Capsule(WebTransportCapsule::DATAGRAM, $payload));
         $this->connection->sendData($sessionId, $capsule, false);
     }
@@ -658,6 +626,15 @@ final class Http2WebTransportAdapter implements StreamTransport, DatagramTranspo
                 $session->markRemoteClosed(0, '', true);
             }
 
+            if ($session->isClosed()) {
+                // A WT_CLOSE_SESSION capsule (or a synchronous local close)
+                // terminated the session while this DATA frame was being
+                // processed. All bytes of this frame are discarded, so return
+                // full HTTP/2 flow-control credit instead of leaving them in
+                // unackedReceiveBytes after onClosed already ran.
+                return $length;
+            }
+
             return $consumed;
         }
 
@@ -757,41 +734,68 @@ final class Http2WebTransportAdapter implements StreamTransport, DatagramTranspo
 
         $ownAcked = $this->connection->ackedLocalExtraSettings();
         $initLimits = $meta['initLimits'];
-        $recvMaxData = \max(
-            $ownAcked[WebTransportHttp2Settings::WT_INITIAL_MAX_DATA] ?? 0,
-            $meta['floorsMaxData'] ?? 0,
-        );
-        $recvMaxStreamsBidi = \max(
-            $ownAcked[WebTransportHttp2Settings::WT_INITIAL_MAX_STREAMS_BIDI] ?? 0,
-            $meta['floorsMaxStreamsBidi'] ?? 0,
-        );
-        $recvMaxStreamsUni = \max(
-            $ownAcked[WebTransportHttp2Settings::WT_INITIAL_MAX_STREAMS_UNI] ?? 0,
-            $meta['floorsMaxStreamsUni'] ?? 0,
-        );
-        $recvUni = \max(
-            $ownAcked[WebTransportHttp2Settings::WT_INITIAL_MAX_STREAM_DATA_UNI] ?? 0,
-            $initLimits['u'] ?? 0,
-        );
-        $recvLocalBidi = \max(
-            $ownAcked[WebTransportHttp2Settings::WT_INITIAL_MAX_STREAM_DATA_BIDI_LOCAL] ?? 0,
-            $initLimits['bl'] ?? 0,
-        );
-        $recvRemoteBidi = \max(
-            $ownAcked[WebTransportHttp2Settings::WT_INITIAL_MAX_STREAM_DATA_BIDI_REMOTE] ?? 0,
-            $initLimits['br'] ?? 0,
-        );
+        $recv = self::receiveLimitsFromAdvertisement($ownAcked, $initLimits);
 
         $session->applyReceiveLimits(
-            $recvMaxData,
-            $recvMaxStreamsBidi,
-            $recvMaxStreamsUni,
-            $recvUni,
-            $recvLocalBidi,
-            $recvRemoteBidi,
+            $recv['maxData'],
+            $recv['maxStreamsBidi'],
+            $recv['maxStreamsUni'],
+            $recv['streamDataUni'],
+            $recv['streamDataLocalBidi'],
+            $recv['streamDataRemoteBidi'],
         );
 
         unset($this->clientOpenMeta[$streamId]);
+    }
+
+    /**
+     * API arguments may only lower a send limit below what the peer actually
+     * advertised; they never raise it past the peer's SETTINGS/WebTransport-Init.
+     */
+    private static function reconcileSendLimit(int $advertised, ?int $requested, string $name): int
+    {
+        if ($requested !== null && $requested < 0) {
+            throw new Http3Exception($name . ' must not be negative');
+        }
+
+        if ($requested === null) {
+            return $advertised;
+        }
+
+        return \min($advertised, $requested);
+    }
+
+    /**
+     * @param array<int, int> $localExtras
+     * @param array<string, int> $initLimits
+     * @return array{
+     *     maxData: int,
+     *     maxStreamsBidi: int,
+     *     maxStreamsUni: int,
+     *     streamDataUni: int,
+     *     streamDataLocalBidi: int,
+     *     streamDataRemoteBidi: int
+     * }
+     */
+    private static function receiveLimitsFromAdvertisement(array $localExtras, array $initLimits): array
+    {
+        return [
+            'maxData' => $localExtras[WebTransportHttp2Settings::WT_INITIAL_MAX_DATA] ?? 0,
+            'maxStreamsBidi' => $localExtras[WebTransportHttp2Settings::WT_INITIAL_MAX_STREAMS_BIDI] ?? 0,
+            'maxStreamsUni' => $localExtras[WebTransportHttp2Settings::WT_INITIAL_MAX_STREAMS_UNI] ?? 0,
+            'streamDataUni' => \max(
+                $localExtras[WebTransportHttp2Settings::WT_INITIAL_MAX_STREAM_DATA_UNI] ?? 0,
+                $initLimits['u'] ?? 0,
+            ),
+            'streamDataLocalBidi' => \max(
+                $localExtras[WebTransportHttp2Settings::WT_INITIAL_MAX_STREAM_DATA_BIDI_LOCAL] ?? 0,
+                $initLimits['bl'] ?? 0,
+            ),
+            'streamDataRemoteBidi' => \max(
+                $localExtras[WebTransportHttp2Settings::WT_INITIAL_MAX_STREAM_DATA_BIDI_REMOTE] ?? 0,
+                $initLimits['br'] ?? 0,
+            ),
+        ];
     }
 
     /**

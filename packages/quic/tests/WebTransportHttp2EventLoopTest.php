@@ -227,7 +227,12 @@ final class WebTransportHttp2EventLoopTest extends TestCase
                 self::assertTrue($isServer);
                 $factoryCalls++;
 
-                return new Http2Connection($transport, $isServer, $factorySettings);
+                return new Http2Connection(
+                    $transport,
+                    $isServer,
+                    $factorySettings,
+                    extraSettings: WebTransportHttp2Settings::webTransportServerExtras(),
+                );
             },
         );
         $this->wtServer = $wtServer;
@@ -391,7 +396,12 @@ final class WebTransportHttp2EventLoopTest extends TestCase
         \stream_set_blocking($stream, false);
         $this->clients[] = $stream;
 
-        $connection = new Http2Connection(new StreamByteTransport($stream), false, $clientSettings);
+        $connection = new Http2Connection(
+            new StreamByteTransport($stream),
+            false,
+            $clientSettings,
+            extraSettings: WebTransportHttp2Settings::webTransportClientExtras(),
+        );
 
         return [
             'stream' => $stream,

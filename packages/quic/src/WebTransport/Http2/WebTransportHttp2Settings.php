@@ -93,12 +93,47 @@ final class WebTransportHttp2Settings
     }
 
     /**
+     * Initial WebTransport limits advertised by default through HTTP/2
+     * SETTINGS. They match the Http2WebTransportSession defaults.
+     *
+     * @return array<int, int>
+     */
+    public static function defaultInitialLimits(): array
+    {
+        return [
+            self::WT_INITIAL_MAX_DATA => 1_048_576,
+            self::WT_INITIAL_MAX_STREAM_DATA_UNI => 1_048_576,
+            self::WT_INITIAL_MAX_STREAM_DATA_BIDI_LOCAL => 1_048_576,
+            self::WT_INITIAL_MAX_STREAM_DATA_BIDI_REMOTE => 1_048_576,
+            self::WT_INITIAL_MAX_STREAMS_UNI => 100,
+            self::WT_INITIAL_MAX_STREAMS_BIDI => 100,
+        ];
+    }
+
+    /**
      * @param array<int, int> $overrides
      * @return array<int, int>
      */
     public static function webTransportServerExtras(array $overrides = []): array
     {
         return \array_replace(
+            self::defaultInitialLimits(),
+            [
+                self::ENABLE_CONNECT_PROTOCOL => 1,
+                self::WT_ENABLED => 1,
+            ],
+            $overrides,
+        );
+    }
+
+    /**
+     * @param array<int, int> $overrides
+     * @return array<int, int>
+     */
+    public static function webTransportClientExtras(array $overrides = []): array
+    {
+        return \array_replace(
+            self::defaultInitialLimits(),
             [
                 self::ENABLE_CONNECT_PROTOCOL => 1,
                 self::WT_ENABLED => 1,

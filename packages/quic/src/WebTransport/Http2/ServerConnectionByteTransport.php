@@ -78,16 +78,14 @@ final class ServerConnectionByteTransport implements ByteTransport
             return '';
         }
 
-        if ($this->connection->isReadEof()) {
-            $this->eof = true;
-
-            return '';
-        }
-
+        // Always call Connection::read(): even when the readable watcher has
+        // already observed EOF, Connection may still hold bytes in its
+        // internal readBuffer from earlier partial reads.
         try {
             $chunk = $this->connection->read($this->readChunkSize, 0.0);
         } catch (ConnectionClosedException) {
             $this->closed = true;
+            $this->eof = true;
 
             return '';
         } catch (TimeoutException) {
@@ -95,9 +93,9 @@ final class ServerConnectionByteTransport implements ByteTransport
         }
 
         if ($chunk === '') {
-            // Connection::read() returns an empty string from its normal path
-            // only once the read side has reached EOF.
-            $this->eof = true;
+            if ($this->connection->isReadEof()) {
+                $this->eof = true;
+            }
 
             return '';
         }
@@ -130,15 +128,11 @@ final class ServerConnectionByteTransport implements ByteTransport
 
     public function isEof(): bool
     {
-        if ($this->eof) {
-            return true;
-        }
-
         if ($this->initialBuffer !== '') {
             return false;
         }
 
-        return $this->connection->isReadEof();
+        return $this->eof;
     }
 
     public function isClosed(): bool

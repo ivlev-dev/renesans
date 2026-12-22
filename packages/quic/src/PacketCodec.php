@@ -48,8 +48,23 @@ final class PacketCodec
      */
     public static function header(Packet $packet, ?int $payloadLength = null): PacketHeader
     {
+        $packetNumberLength = match (true) {
+            $packet instanceof InitialPacket,
+            $packet instanceof ZeroRttPacket,
+            $packet instanceof HandshakePacket,
+            $packet instanceof ShortPacket => $packet->packetNumberLength,
+            default => throw new InvalidArgumentException('Packet type has no protected header'),
+        };
+
+        $bytes = self::headerBytes($packet, $payloadLength);
+
+        return new PacketHeader($bytes, \strlen($bytes) - $packetNumberLength, $packetNumberLength);
+    }
+
+    public static function headerBytes(Packet $packet, ?int $payloadLength = null): string
+    {
         return match (true) {
-            $packet instanceof InitialPacket => self::longHeader(
+            $packet instanceof InitialPacket => self::longHeaderBytes(
                 LongPacketType::Initial,
                 $packet->version,
                 $packet->destinationConnectionId,
@@ -59,7 +74,7 @@ final class PacketCodec
                 $packet->packetNumberLength,
                 $payloadLength ?? \strlen($packet->payload),
             ),
-            $packet instanceof ZeroRttPacket => self::longHeader(
+            $packet instanceof ZeroRttPacket => self::longHeaderBytes(
                 LongPacketType::ZeroRtt,
                 $packet->version,
                 $packet->destinationConnectionId,
@@ -69,7 +84,7 @@ final class PacketCodec
                 $packet->packetNumberLength,
                 $payloadLength ?? \strlen($packet->payload),
             ),
-            $packet instanceof HandshakePacket => self::longHeader(
+            $packet instanceof HandshakePacket => self::longHeaderBytes(
                 LongPacketType::Handshake,
                 $packet->version,
                 $packet->destinationConnectionId,
@@ -79,7 +94,7 @@ final class PacketCodec
                 $packet->packetNumberLength,
                 $payloadLength ?? \strlen($packet->payload),
             ),
-            $packet instanceof ShortPacket => self::shortHeader($packet),
+            $packet instanceof ShortPacket => self::shortHeaderBytes($packet),
             default => throw new InvalidArgumentException('Packet type has no protected header'),
         };
     }
@@ -120,7 +135,7 @@ final class PacketCodec
         return $packets;
     }
 
-    private static function longHeader(
+    public static function longHeaderBytes(
         LongPacketType $type,
         int $version,
         ConnectionId $destinationConnectionId,
@@ -129,7 +144,7 @@ final class PacketCodec
         int $packetNumber,
         int $packetNumberLength,
         int $payloadLength,
-    ): PacketHeader {
+    ): string {
         self::assertVersion($version);
 
         if ($packetNumberLength < 1 || $packetNumberLength > 4) {
@@ -141,39 +156,83 @@ final class PacketCodec
         }
 
         $firstByte = 0xC0 | ($type->value << 4) | ($packetNumberLength - 1);
-        $prefix = \pack('CN', $firstByte, $version)
-            . \pack('C', $destinationConnectionId->length()) . $destinationConnectionId->bytes
-            . \pack('C', $sourceConnectionId->length()) . $sourceConnectionId->bytes;
+        $destinationBytes = $destinationConnectionId->bytes;
+        $sourceBytes = $sourceConnectionId->bytes;
+        $bytes = \pack('CN', $firstByte, $version)
+            . \pack('C', \strlen($destinationBytes)) . $destinationBytes
+            . \pack('C', \strlen($sourceBytes)) . $sourceBytes;
 
         if ($token !== null) {
-            $prefix .= VarInt::encode(\strlen($token)) . $token;
+            $tokenLength = \strlen($token);
+
+            if ($tokenLength <= 0x3F) {
+                $bytes .= \chr($tokenLength) . $token;
+            } elseif ($tokenLength <= 0x3FFF) {
+                $bytes .= \pack('n', 0x4000 | $tokenLength) . $token;
+            } else {
+                $bytes .= VarInt::encode($tokenLength) . $token;
+            }
         }
 
         $lengthField = $packetNumberLength + $payloadLength;
-        $prefix .= VarInt::encode($lengthField);
-        $packetNumberOffset = \strlen($prefix);
-        $bytes = $prefix . PacketNumber::encodeWithLength($packetNumber, $packetNumberLength);
 
-        return new PacketHeader($bytes, $packetNumberOffset, $packetNumberLength);
+        if ($lengthField <= 0x3F) {
+            $bytes .= \chr($lengthField);
+        } elseif ($lengthField <= 0x3FFF) {
+            $bytes .= \pack('n', 0x4000 | $lengthField);
+        } elseif ($lengthField <= 0x3FFF_FFFF) {
+            $bytes .= \pack('N', 0x8000_0000 | $lengthField);
+        } else {
+            $bytes .= VarInt::encode($lengthField);
+        }
+
+        return $bytes . self::packetNumberBytes($packetNumber, $packetNumberLength);
     }
 
-    private static function shortHeader(ShortPacket $packet): PacketHeader
+    private static function shortHeaderBytes(ShortPacket $packet): string
     {
-        if ($packet->packetNumberLength < 1 || $packet->packetNumberLength > 4) {
+        return self::shortHeaderBytesFor(
+            $packet->destinationConnectionId,
+            $packet->packetNumber,
+            $packet->packetNumberLength,
+            $packet->spinBit,
+            $packet->keyPhase,
+            $packet->reserved,
+        );
+    }
+
+    public static function shortHeaderBytesFor(
+        ConnectionId $destinationConnectionId,
+        int $packetNumber,
+        int $packetNumberLength,
+        bool $spinBit = false,
+        bool $keyPhase = false,
+        int $reserved = 0,
+    ): string {
+        if ($packetNumberLength < 1 || $packetNumberLength > 4) {
             throw new InvalidArgumentException('Packet number length must be between 1 and 4 bytes');
         }
 
         $firstByte = 0x40
-            | ($packet->spinBit ? 0x20 : 0)
-            | (($packet->reserved & 0x03) << 3)
-            | ($packet->keyPhase ? 0x04 : 0)
-            | ($packet->packetNumberLength - 1);
+            | ($spinBit ? 0x20 : 0)
+            | (($reserved & 0x03) << 3)
+            | ($keyPhase ? 0x04 : 0)
+            | ($packetNumberLength - 1);
 
-        $prefix = \pack('C', $firstByte) . $packet->destinationConnectionId->bytes;
-        $packetNumberOffset = \strlen($prefix);
-        $bytes = $prefix . PacketNumber::encodeWithLength($packet->packetNumber, $packet->packetNumberLength);
+        return \pack('C', $firstByte)
+            . $destinationConnectionId->bytes
+            . self::packetNumberBytes($packetNumber, $packetNumberLength);
+    }
 
-        return new PacketHeader($bytes, $packetNumberOffset, $packet->packetNumberLength);
+    private static function packetNumberBytes(int $packetNumber, int $packetNumberLength): string
+    {
+        if ($packetNumber < 0 || $packetNumber > PacketNumber::MAX) {
+            throw new InvalidArgumentException('Packet number must be between 0 and 2^62 - 1');
+        }
+
+        $packed = \pack('N', $packetNumber & 0xFFFF_FFFF);
+
+        return $packetNumberLength === 4 ? $packed : \substr($packed, -$packetNumberLength);
     }
 
     private static function payloadOf(Packet $packet): string
@@ -364,7 +423,9 @@ final class PacketCodec
 
     private static function readConnectionId(string $datagram, int &$position): ConnectionId
     {
-        if ($position >= \strlen($datagram)) {
+        $total = \strlen($datagram);
+
+        if ($position >= $total) {
             throw new QuicException('Truncated QUIC connection ID length');
         }
 
@@ -374,7 +435,7 @@ final class PacketCodec
             throw new QuicException('QUIC connection ID exceeds 20 bytes');
         }
 
-        if ($position + $length > \strlen($datagram)) {
+        if ($position + $length > $total) {
             throw new QuicException('Truncated QUIC connection ID');
         }
 
@@ -398,7 +459,7 @@ final class PacketCodec
     private static function readUint32(string $datagram, int $position): int
     {
         /** @var array{1: int} $unpacked */
-        $unpacked = \unpack('N', \substr($datagram, $position, 4)) ?: [1 => 0];
+        $unpacked = \unpack('N', $datagram, $position);
 
         return $unpacked[1];
     }

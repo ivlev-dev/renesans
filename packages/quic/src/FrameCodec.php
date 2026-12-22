@@ -39,53 +39,53 @@ final class FrameCodec
     public static function encode(Frame $frame): string
     {
         return match (true) {
-            $frame instanceof PaddingFrame => \str_repeat("\0", $frame->length),
-            $frame instanceof PingFrame => "\x01",
+            $frame instanceof CryptoFrame => "\x06"
+                . VarInt::encode($frame->offset)
+                . VarInt::encode(\strlen($frame->data))
+                . $frame->data,
+            $frame instanceof StreamFrame => self::encodeStream($frame),
             $frame instanceof AckFrame => self::encodeAck($frame),
-            $frame instanceof ResetStreamFrame => VarInt::encode(0x04)
+            $frame instanceof PaddingFrame => \str_repeat("\0", $frame->length),
+            $frame instanceof DatagramFrame => self::encodeDatagram($frame),
+            $frame instanceof PingFrame => "\x01",
+            $frame instanceof MaxDataFrame => "\x10" . VarInt::encode($frame->maxData),
+            $frame instanceof MaxStreamDataFrame => "\x11"
+                . VarInt::encode($frame->streamId)
+                . VarInt::encode($frame->maxStreamData),
+            $frame instanceof MaxStreamsFrame => ($frame->bidirectional ? "\x12" : "\x13")
+                . VarInt::encode($frame->maxStreams),
+            $frame instanceof HandshakeDoneFrame => "\x1e",
+            $frame instanceof ResetStreamFrame => "\x04"
                 . VarInt::encode($frame->streamId)
                 . VarInt::encode($frame->errorCode)
                 . VarInt::encode($frame->finalSize),
-            $frame instanceof ResetStreamAtFrame => VarInt::encode(0x24)
+            $frame instanceof ResetStreamAtFrame => "\x24"
                 . VarInt::encode($frame->streamId)
                 . VarInt::encode($frame->errorCode)
                 . VarInt::encode($frame->finalSize)
                 . VarInt::encode($frame->reliableSize),
-            $frame instanceof StopSendingFrame => VarInt::encode(0x05)
+            $frame instanceof StopSendingFrame => "\x05"
                 . VarInt::encode($frame->streamId)
                 . VarInt::encode($frame->errorCode),
-            $frame instanceof CryptoFrame => VarInt::encode(0x06)
-                . VarInt::encode($frame->offset)
-                . VarInt::encode(\strlen($frame->data))
-                . $frame->data,
-            $frame instanceof NewTokenFrame => VarInt::encode(0x07)
+            $frame instanceof NewTokenFrame => "\x07"
                 . VarInt::encode(\strlen($frame->token))
                 . $frame->token,
-            $frame instanceof StreamFrame => self::encodeStream($frame),
-            $frame instanceof MaxDataFrame => VarInt::encode(0x10) . VarInt::encode($frame->maxData),
-            $frame instanceof MaxStreamDataFrame => VarInt::encode(0x11)
-                . VarInt::encode($frame->streamId)
-                . VarInt::encode($frame->maxStreamData),
-            $frame instanceof MaxStreamsFrame => VarInt::encode($frame->bidirectional ? 0x12 : 0x13)
-                . VarInt::encode($frame->maxStreams),
-            $frame instanceof DataBlockedFrame => VarInt::encode(0x14) . VarInt::encode($frame->limit),
-            $frame instanceof StreamDataBlockedFrame => VarInt::encode(0x15)
+            $frame instanceof DataBlockedFrame => "\x14" . VarInt::encode($frame->limit),
+            $frame instanceof StreamDataBlockedFrame => "\x15"
                 . VarInt::encode($frame->streamId)
                 . VarInt::encode($frame->limit),
-            $frame instanceof StreamsBlockedFrame => VarInt::encode($frame->bidirectional ? 0x16 : 0x17)
+            $frame instanceof StreamsBlockedFrame => ($frame->bidirectional ? "\x16" : "\x17")
                 . VarInt::encode($frame->limit),
-            $frame instanceof NewConnectionIdFrame => VarInt::encode(0x18)
+            $frame instanceof NewConnectionIdFrame => "\x18"
                 . VarInt::encode($frame->sequenceNumber)
                 . VarInt::encode($frame->retirePriorTo)
                 . \pack('C', $frame->connectionId->length())
                 . $frame->connectionId->bytes
                 . $frame->statelessResetToken,
-            $frame instanceof RetireConnectionIdFrame => VarInt::encode(0x19) . VarInt::encode($frame->sequenceNumber),
-            $frame instanceof PathChallengeFrame => VarInt::encode(0x1A) . $frame->data,
-            $frame instanceof PathResponseFrame => VarInt::encode(0x1B) . $frame->data,
+            $frame instanceof RetireConnectionIdFrame => "\x19" . VarInt::encode($frame->sequenceNumber),
+            $frame instanceof PathChallengeFrame => "\x1a" . $frame->data,
+            $frame instanceof PathResponseFrame => "\x1b" . $frame->data,
             $frame instanceof ConnectionCloseFrame => self::encodeConnectionClose($frame),
-            $frame instanceof HandshakeDoneFrame => VarInt::encode(0x1E),
-            $frame instanceof DatagramFrame => self::encodeDatagram($frame),
             default => throw new InvalidArgumentException('Unsupported QUIC frame type'),
         };
     }
@@ -180,7 +180,7 @@ final class FrameCodec
 
     private static function encodeAck(AckFrame $frame): string
     {
-        $bytes = VarInt::encode($frame->ecn === null ? 0x02 : 0x03)
+        $bytes = ($frame->ecn === null ? "\x02" : "\x03")
             . VarInt::encode($frame->largestAcknowledged)
             . VarInt::encode($frame->ackDelay)
             . VarInt::encode(\count($frame->ackRanges))
@@ -201,7 +201,7 @@ final class FrameCodec
 
     private static function encodeStream(StreamFrame $frame): string
     {
-        $bytes = VarInt::encode($frame->frameType()) . VarInt::encode($frame->streamId);
+        $bytes = \pack('C', $frame->frameType()) . VarInt::encode($frame->streamId);
 
         if ($frame->offset > 0) {
             $bytes .= VarInt::encode($frame->offset);
@@ -217,10 +217,10 @@ final class FrameCodec
     private static function encodeDatagram(DatagramFrame $frame): string
     {
         if (!$frame->lengthPresent) {
-            return VarInt::encode(0x30) . $frame->data;
+            return "\x30" . $frame->data;
         }
 
-        return VarInt::encode(0x31) . VarInt::encode(\strlen($frame->data)) . $frame->data;
+        return "\x31" . VarInt::encode(\strlen($frame->data)) . $frame->data;
     }
 
     private static function decodeDatagram(string $payload, int &$offset): DatagramFrame
@@ -232,7 +232,7 @@ final class FrameCodec
 
     private static function encodeConnectionClose(ConnectionCloseFrame $frame): string
     {
-        $bytes = VarInt::encode($frame->application ? 0x1D : 0x1C) . VarInt::encode($frame->errorCode);
+        $bytes = ($frame->application ? "\x1d" : "\x1c") . VarInt::encode($frame->errorCode);
 
         if (!$frame->application) {
             $bytes .= VarInt::encode($frame->frameType);

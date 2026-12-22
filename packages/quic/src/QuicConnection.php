@@ -88,6 +88,10 @@ final class QuicConnection
 
     private ?InitialSecrets $initialSecrets = null;
 
+    private ?PacketKeys $initialClientKeys = null;
+
+    private ?PacketKeys $initialServerKeys = null;
+
     private ?Tls13Client $tlsClient = null;
 
     private ?Tls13Server $tlsServer = null;
@@ -136,6 +140,8 @@ final class QuicConnection
 
     private string $retrySecret = '';
 
+    private bool $retrySecretInitialized = false;
+
     private string $retryPeerAddress = '';
 
     private int $retryTokenTtl = self::DEFAULT_RETRY_TOKEN_TTL;
@@ -143,7 +149,7 @@ final class QuicConnection
     private ?string $statelessResetSecret = null;
 
     /** @var \Closure(): int */
-    private \Closure $clock;
+    private ?\Closure $clock = null;
 
     private ?string $issuedRetryToken = null;
 
@@ -219,6 +225,9 @@ final class QuicConnection
 
     /** @var list<string> */
     private array $outgoingDatagrams = [];
+
+    /** @var array<int, string|null> */
+    private array $ackPayloadCache = [];
 
     /** @var array<int, int> */
     private array $nextPacketNumber = [
@@ -334,7 +343,6 @@ final class QuicConnection
     {
         $this->congestion = new CongestionController();
         $this->pacer = new Pacer(10.0 * $this->congestion->maxDatagramSize());
-        $this->clock = static fn (): int => \time();
     }
 
     public static function client(
@@ -354,9 +362,10 @@ final class QuicConnection
         $connection = new self(self::ROLE_CLIENT);
         $connection->alpn = $alpn;
         $connection->resumptionTicket = $resumptionTicket;
-        $connection->localConnectionId = new ConnectionId(\random_bytes(8));
+        $connectionIds = \random_bytes(16);
+        $connection->localConnectionId = new ConnectionId(\substr($connectionIds, 0, 8));
         $connection->localConnectionIds[0] = $connection->localConnectionId;
-        $connection->originalDestinationId = new ConnectionId(\random_bytes(8));
+        $connection->originalDestinationId = new ConnectionId(\substr($connectionIds, 8, 8));
         $connection->initialDestinationId = $connection->originalDestinationId;
         $connection->initialSecrets = InitialSecrets::derive($connection->originalDestinationId);
         $parameters ??= TransportParameters::defaults($connection->localConnectionId);
@@ -420,7 +429,10 @@ final class QuicConnection
         $connection->serverSignatureScheme = $signatureScheme;
         $connection->configuredTransportParameters = $parameters;
         $connection->requireRetry = $requireRetry;
-        $connection->retrySecret = $retrySecret ?? \random_bytes(32);
+        if ($retrySecret !== null) {
+            $connection->retrySecret = $retrySecret;
+            $connection->retrySecretInitialized = true;
+        }
         $connection->retryPeerAddress = $retryPeerAddress ?? '';
         $connection->retryTokenTtl = $retryTokenTtl;
         $connection->statelessResetSecret = $statelessResetSecret;
@@ -496,8 +508,13 @@ final class QuicConnection
         $isLong = ($first & 0x80) !== 0;
 
         if ($isLong) {
-            $headerInfo = self::parseLongHeaderIds($datagram);
-            $version = $headerInfo['version'];
+            if (\strlen($datagram) < 7) {
+                throw new QuicException('Truncated QUIC long header');
+            }
+
+            /** @var array{1: int} $unpackedVersion */
+            $unpackedVersion = \unpack('N', $datagram, 1);
+            $version = $unpackedVersion[1];
 
             if ($version === 0) {
                 throw new QuicException('QUIC Version Negotiation received');
@@ -505,6 +522,7 @@ final class QuicConnection
 
             if ($version !== PacketCodec::VERSION_1) {
                 if ($this->role === self::ROLE_SERVER && $this->tlsServer === null) {
+                    $headerInfo = self::parseLongHeaderIds($datagram);
                     $negotiation = new VersionNegotiationPacket(
                         $headerInfo['source'],
                         $headerInfo['destination'],
@@ -530,14 +548,16 @@ final class QuicConnection
 
             if ($type === LongPacketType::Initial) {
                 if ($this->role === self::ROLE_SERVER) {
+                    $headerInfo = self::parseLongHeaderIds($datagram);
+
                     if (!$this->acceptServerInitialOrRetry($datagram, $headerInfo)) {
                         return $this->flush();
                     }
 
-                    $this->initializeServerFromClientInitial($datagram);
-                    $keys = $this->initialSecrets()->clientKeys();
+                    $this->initializeServerFromClientInitial($headerInfo);
+                    $keys = $this->initialClientKeys();
                 } else {
-                    $keys = $this->initialSecrets()->serverKeys();
+                    $keys = $this->initialServerKeys();
                 }
 
                 $level = self::LEVEL_INITIAL;
@@ -607,6 +627,7 @@ final class QuicConnection
 
             $this->receivedPacketNumbers[$numberSpace][$packet->packetNumber] = true;
             $this->packetsReceived++;
+            unset($this->ackPayloadCache[$level]);
 
             if ($packet->packetNumber > $this->largestReceived[$numberSpace]) {
                 $this->largestReceived[$numberSpace] = $packet->packetNumber;
@@ -618,11 +639,10 @@ final class QuicConnection
         }
 
         $frames = FrameCodec::decodeAll($payload);
-        $ackEliciting = self::framesAreAckEliciting($frames);
 
-        if ($ackEliciting
-            && ($level === self::LEVEL_APPLICATION
-                || ($level === self::LEVEL_EARLY && $this->handshakeComplete))) {
+        if (($level === self::LEVEL_APPLICATION
+                || ($level === self::LEVEL_EARLY && $this->handshakeComplete))
+            && self::framesAreAckEliciting($frames)) {
             $this->ackPending = true;
 
             if ($this->ackDeadline === null && $now !== null) {
@@ -1358,6 +1378,9 @@ final class QuicConnection
 
             return;
         }
+        if ($frame instanceof PaddingFrame) {
+            return;
+        }
         if ($frame instanceof CryptoFrame) {
             if (!isset($this->receiveCrypto[$level])) {
                 $this->receiveCrypto[$level] = ['buffer' => '', 'pending' => []];
@@ -1379,6 +1402,18 @@ final class QuicConnection
             }
 
             $this->handleStreamFrame($frame);
+
+            return;
+        }
+
+        if ($frame instanceof DatagramFrame) {
+            if ($level === self::LEVEL_EARLY) {
+                $this->recordEarlyDataReceived(\strlen($frame->data));
+            }
+
+            foreach ($this->datagramCallbacks as $callback) {
+                $callback($frame->data);
+            }
 
             return;
         }
@@ -1483,18 +1518,6 @@ final class QuicConnection
             if ($this->pendingPathChallenge !== null && \hash_equals($this->pendingPathChallenge, $frame->data)) {
                 $this->pathValidated = true;
                 $this->pendingPathChallenge = null;
-            }
-
-            return;
-        }
-
-        if ($frame instanceof DatagramFrame) {
-            if ($level === self::LEVEL_EARLY) {
-                $this->recordEarlyDataReceived(\strlen($frame->data));
-            }
-
-            foreach ($this->datagramCallbacks as $callback) {
-                $callback($frame->data);
             }
 
             return;
@@ -1894,19 +1917,13 @@ final class QuicConnection
             $this->pendingMaxStreamData = [];
         }
 
+        if ($this->role === self::ROLE_CLIENT && $level === self::LEVEL_INITIAL) {
+            $payload = $this->padClientInitialPayload($payload);
+        }
+
         $packetNumber = $this->nextPacketNumber[$numberSpace]++;
         $keys = $this->localKeys($level);
         $protected = $this->protectPacket($level, $packetNumber, $payload, $keys);
-
-        if ($this->role === self::ROLE_CLIENT && $level === self::LEVEL_INITIAL) {
-            $attempts = 0;
-
-            while (\strlen($protected) < 1200 && $attempts < 8) {
-                $payload .= \str_repeat("\0", 1200 - \strlen($protected));
-                $protected = $this->protectPacket($level, $packetNumber, $payload, $keys);
-                $attempts++;
-            }
-        }
 
         if ($this->role === self::ROLE_SERVER && !$this->addressValidated
             && $this->bytesSent + \strlen($protected) > 3 * $this->bytesReceived) {
@@ -2098,73 +2115,99 @@ final class QuicConnection
     private function protectPacket(int $level, int $packetNumber, string $payload, PacketKeys $keys): string
     {
         $local = $this->localConnectionId();
+        $payloadLength = \strlen($payload) + 16;
 
         if ($level === self::LEVEL_INITIAL) {
             $destination = $this->role === self::ROLE_CLIENT
                 ? $this->initialDestinationId()
                 : $this->requirePeerConnectionId();
             $token = $this->role === self::ROLE_CLIENT ? $this->initialToken : '';
-
-            return PacketCipher::protect(
-                new InitialPacket(
-                    PacketCodec::VERSION_1,
-                    $destination,
-                    $local,
-                    $token,
-                    $packetNumber,
-                    $payload,
-                    4,
-                ),
-                $keys,
+            $headerBytes = PacketCodec::longHeaderBytes(
+                LongPacketType::Initial,
+                PacketCodec::VERSION_1,
+                $destination,
+                $local,
+                $token,
+                $packetNumber,
+                4,
+                $payloadLength,
             );
+
+            return PacketCipher::protectRaw($headerBytes, $payload, $packetNumber, 4, true, $keys);
         }
 
         if ($level === self::LEVEL_HANDSHAKE) {
-            return PacketCipher::protect(
-                new HandshakePacket(
-                    PacketCodec::VERSION_1,
-                    $this->requirePeerConnectionId(),
-                    $local,
-                    $packetNumber,
-                    $payload,
-                    4,
-                ),
-                $keys,
+            $headerBytes = PacketCodec::longHeaderBytes(
+                LongPacketType::Handshake,
+                PacketCodec::VERSION_1,
+                $this->requirePeerConnectionId(),
+                $local,
+                null,
+                $packetNumber,
+                4,
+                $payloadLength,
             );
+
+            return PacketCipher::protectRaw($headerBytes, $payload, $packetNumber, 4, true, $keys);
         }
 
         if ($level === self::LEVEL_EARLY) {
-            return PacketCipher::protect(
-                new ZeroRttPacket(
-                    PacketCodec::VERSION_1,
-                    $this->peerConnectionId ?? $this->initialDestinationId(),
-                    $local,
-                    $packetNumber,
-                    $payload,
-                    4,
-                ),
-                $keys,
+            $headerBytes = PacketCodec::longHeaderBytes(
+                LongPacketType::ZeroRtt,
+                PacketCodec::VERSION_1,
+                $this->peerConnectionId ?? $this->initialDestinationId(),
+                $local,
+                null,
+                $packetNumber,
+                4,
+                $payloadLength,
             );
+
+            return PacketCipher::protectRaw($headerBytes, $payload, $packetNumber, 4, true, $keys);
         }
 
-        return PacketCipher::protect(
-            new ShortPacket(
-                $this->requirePeerConnectionId(),
-                $packetNumber,
-                $payload,
-                4,
-                keyPhase: $this->applicationKeyPhase,
-            ),
-            $keys,
+        $headerBytes = PacketCodec::shortHeaderBytesFor(
+            $this->requirePeerConnectionId(),
+            $packetNumber,
+            4,
+            false,
+            $this->applicationKeyPhase,
+            0,
         );
+
+        return PacketCipher::protectRaw($headerBytes, $payload, $packetNumber, 4, false, $keys);
+    }
+
+    private function padClientInitialPayload(string $payload): string
+    {
+        $destination = $this->initialDestinationId();
+        $local = $this->localConnectionId();
+        $token = $this->initialToken;
+        $fixedLength = 1 + 4 + 1 + $destination->length() + 1 + $local->length()
+            + \strlen(VarInt::encode(\strlen($token))) + \strlen($token) + 4;
+        $payloadLength = \strlen($payload);
+
+        for ($attempt = 0; $attempt < 8; $attempt++) {
+            $lengthFieldLength = \strlen(VarInt::encode(4 + $payloadLength + 16));
+            $total = $fixedLength + $lengthFieldLength + $payloadLength + 16;
+
+            if ($total >= 1200) {
+                break;
+            }
+
+            $payload .= \str_repeat("\0", 1200 - $total);
+            $payloadLength = \strlen($payload);
+        }
+
+        return $payload;
     }
 
     private function localKeys(int $level): PacketKeys
     {
         if ($level === self::LEVEL_INITIAL) {
             return $this->role === self::ROLE_CLIENT
-                ? $this->initialSecrets()->clientKeys()
-                : $this->initialSecrets()->serverKeys();
+                ? $this->initialClientKeys()
+                : $this->initialServerKeys();
         }
 
         if ($level === self::LEVEL_HANDSHAKE) {
@@ -2221,20 +2264,24 @@ final class QuicConnection
             : $this->tlsServer?->applicationSecrets();
     }
 
-    private function initializeServerFromClientInitial(string $datagram): void
+    /**
+     * @param array{version: int, destination: ConnectionId, source: ConnectionId} $headerInfo
+     */
+    private function initializeServerFromClientInitial(array $headerInfo): void
     {
         if ($this->tlsServer !== null) {
             return;
         }
 
-        $ids = self::parseLongHeaderIds($datagram);
-        $clientSource = $ids['source'];
+        $clientSource = $headerInfo['source'];
         $originalDestination = $this->retryValidated && $this->originalDestinationId !== null
             ? $this->originalDestinationId
-            : $ids['destination'];
+            : $headerInfo['destination'];
         $this->originalDestinationId = $originalDestination;
         $this->peerConnectionId = $clientSource;
-        $this->initialSecrets = InitialSecrets::derive($ids['destination']);
+        $this->initialSecrets = InitialSecrets::derive($headerInfo['destination']);
+        $this->initialClientKeys = null;
+        $this->initialServerKeys = null;
         $parameters = clone ($this->configuredTransportParameters
             ?? TransportParameters::defaults($this->localConnectionId()));
         $parameters->initialSourceConnectionId = $this->localConnectionId();
@@ -2324,19 +2371,24 @@ final class QuicConnection
 
     private function buildAckPayload(int $level): ?string
     {
+        if (\array_key_exists($level, $this->ackPayloadCache)) {
+            return $this->ackPayloadCache[$level];
+        }
+
         $largest = $this->largestReceived[$level];
 
         if ($largest < 0) {
-            return null;
+            return $this->ackPayloadCache[$level] = null;
         }
 
         if (\count($this->receivedPacketNumbers[$level]) === $largest + 1) {
-            return "\x02" . VarInt::encode($largest) . "\x00\x00" . VarInt::encode($largest);
+            return $this->ackPayloadCache[$level] = "\x02"
+                . VarInt::encode($largest) . "\x00\x00" . VarInt::encode($largest);
         }
 
         $ack = $this->buildAckFrame($level);
 
-        return $ack === null ? null : FrameCodec::encode($ack);
+        return $this->ackPayloadCache[$level] = $ack === null ? null : FrameCodec::encode($ack);
     }
 
     private function buildAckFrame(int $level): ?AckFrame
@@ -2436,7 +2488,7 @@ final class QuicConnection
         }
 
         /** @var array{1: int} $unpacked */
-        $unpacked = \unpack('N', \substr($datagram, 1, 4)) ?: [1 => 0];
+        $unpacked = \unpack('N', $datagram, 1) ?: [1 => 0];
         $version = $unpacked[1];
         $offset = 5;
         $destinationLength = \ord($datagram[$offset++]);
@@ -2486,9 +2538,12 @@ final class QuicConnection
         $this->peerConnectionId = $packet->sourceConnectionId;
         $this->initialToken = $packet->retryToken;
         $this->initialSecrets = InitialSecrets::derive($packet->sourceConnectionId);
+        $this->initialClientKeys = null;
+        $this->initialServerKeys = null;
         $this->nextPacketNumber[self::LEVEL_INITIAL] = 0;
         $this->receivedPacketNumbers[self::LEVEL_INITIAL] = [];
         $this->largestReceived[self::LEVEL_INITIAL] = -1;
+        unset($this->ackPayloadCache[self::LEVEL_INITIAL]);
         $this->receiveCrypto[self::LEVEL_INITIAL] = ['buffer' => '', 'pending' => []];
         $this->sendCryptoOffsets[self::LEVEL_INITIAL] = 0;
         $clientHello = $this->clientHelloData;
@@ -2565,13 +2620,13 @@ final class QuicConnection
     private function createRetryToken(ConnectionId $originalDestination): string
     {
         $payload = "\x01"
-            . \pack('N', ($this->clock)())
+            . \pack('N', $this->currentTimestamp())
             . \pack('C', $originalDestination->length())
             . $originalDestination->bytes;
         $mac = \hash_hmac(
             'sha256',
             $payload . "\x00" . $this->retryPeerAddress,
-            $this->retrySecret,
+            $this->retrySecret(),
             true,
         );
 
@@ -2612,7 +2667,7 @@ final class QuicConnection
         $expectedMac = \hash_hmac(
             'sha256',
             $payload . "\x00" . $this->retryPeerAddress,
-            $this->retrySecret,
+            $this->retrySecret(),
             true,
         );
 
@@ -2628,7 +2683,7 @@ final class QuicConnection
 
     private function isRetryTokenFresh(int $timestamp): bool
     {
-        $age = ($this->clock)() - $timestamp;
+        $age = $this->currentTimestamp() - $timestamp;
 
         return $age >= -5 && $age <= $this->retryTokenTtl;
     }
@@ -3050,6 +3105,31 @@ final class QuicConnection
         }
 
         return $this->initialSecrets;
+    }
+
+    private function initialClientKeys(): PacketKeys
+    {
+        return $this->initialClientKeys ??= $this->initialSecrets()->clientKeys();
+    }
+
+    private function initialServerKeys(): PacketKeys
+    {
+        return $this->initialServerKeys ??= $this->initialSecrets()->serverKeys();
+    }
+
+    private function currentTimestamp(): int
+    {
+        return $this->clock !== null ? ($this->clock)() : \time();
+    }
+
+    private function retrySecret(): string
+    {
+        if (!$this->retrySecretInitialized) {
+            $this->retrySecret = \random_bytes(32);
+            $this->retrySecretInitialized = true;
+        }
+
+        return $this->retrySecret;
     }
 
     private function originalDestinationId(): ConnectionId

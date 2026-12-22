@@ -15,14 +15,14 @@ use Renesans\Quic\WebTransport\WebTransportSession;
  */
 final class Http3Connection
 {
-    private const string KIND_PENDING = 'pending';
-    private const string KIND_CONTROL = 'control';
-    private const string KIND_REQUEST = 'request';
-    private const string KIND_WT = 'wt';
-    private const string KIND_IGNORED = 'ignored';
-    private const string KIND_QPACK_ENCODER = 'qpack_encoder';
-    private const string KIND_QPACK_DECODER = 'qpack_decoder';
-    private const string KIND_PUSH = 'push';
+    private const int KIND_PENDING = 0;
+    private const int KIND_CONTROL = 1;
+    private const int KIND_REQUEST = 2;
+    private const int KIND_WT = 3;
+    private const int KIND_IGNORED = 4;
+    private const int KIND_QPACK_ENCODER = 5;
+    private const int KIND_QPACK_DECODER = 6;
+    private const int KIND_PUSH = 7;
 
     public const int DEFAULT_MAX_PUSH_ID = 100;
 
@@ -40,7 +40,7 @@ final class Http3Connection
     /** @var array<int, int> */
     private array $peerSettings = [];
 
-    /** @var array<int, string> */
+    /** @var array<int, int> */
     private array $streamKinds = [];
 
     /** @var array<int, string> */
@@ -83,6 +83,8 @@ final class Http3Connection
     private array $capsuleDecoders = [];
 
     private ?WebTransportSession $pendingClientWtSession = null;
+
+    private ?bool $webTransportSupported = null;
 
     private ?QPackEncoder $qpackEncoder = null;
 
@@ -891,15 +893,30 @@ final class Http3Connection
 
     public function supportsWebTransport(): bool
     {
+        if ($this->webTransportSupported === true) {
+            return true;
+        }
+
+        if (!$this->ready) {
+            return false;
+        }
+
+        if (($this->peerSettings[Http3Setting::ENABLE_CONNECT_PROTOCOL] ?? 0) !== 1
+            || ($this->peerSettings[Http3Setting::H3_DATAGRAM] ?? 0) !== 1
+            || ($this->peerSettings[Http3Setting::WT_ENABLED] ?? 0) !== 1
+        ) {
+            return false;
+        }
+
         $transport = $this->quic->peerTransportParameters();
 
-        return $this->ready
-            && ($this->peerSettings[Http3Setting::ENABLE_CONNECT_PROTOCOL] ?? 0) === 1
-            && ($this->peerSettings[Http3Setting::H3_DATAGRAM] ?? 0) === 1
-            && ($this->peerSettings[Http3Setting::WT_ENABLED] ?? 0) === 1
-            && $transport !== null
-            && $transport->maxDatagramFrameSize !== null
-            && $transport->maxDatagramFrameSize > 0;
+        if ($transport === null || $transport->maxDatagramFrameSize === null || $transport->maxDatagramFrameSize <= 0) {
+            return false;
+        }
+
+        $this->webTransportSupported = true;
+
+        return true;
     }
 
     public function openBidirectionalStream(): int
@@ -948,7 +965,17 @@ final class Http3Connection
             throw new Http3Exception('WebTransport datagrams are not negotiated');
         }
 
-        $this->quic->sendDatagram(VarInt::encode(\intdiv($sessionId, 4)) . $payload);
+        $quarterStreamId = \intdiv($sessionId, 4);
+
+        if ($quarterStreamId >= 0 && $quarterStreamId < 64) {
+            $prefix = \chr($quarterStreamId);
+        } elseif ($quarterStreamId >= 0 && $quarterStreamId < 16_384) {
+            $prefix = \chr((0x40 | ($quarterStreamId >> 8)) & 0xFF) . \chr($quarterStreamId & 0xFF);
+        } else {
+            $prefix = VarInt::encode($quarterStreamId);
+        }
+
+        $this->quic->sendDatagram($prefix . $payload);
     }
 
     public function sendWebTransportCapsule(int $sessionId, int $type, string $value): void
@@ -996,57 +1023,46 @@ final class Http3Connection
     {
         $kind = $this->streamKinds[$streamId] ?? self::KIND_PENDING;
 
-        if ($kind === self::KIND_PENDING) {
-            $this->streamKinds[$streamId] = self::KIND_PENDING;
-            $this->streamBuffers[$streamId] = ($this->streamBuffers[$streamId] ?? '') . $data;
-            $this->streamFins[$streamId] = ($this->streamFins[$streamId] ?? false) || $fin;
-            $this->classifyRemoteStream($streamId);
+        switch ($kind) {
+            case self::KIND_PENDING:
+                $this->streamKinds[$streamId] = self::KIND_PENDING;
+                $this->streamBuffers[$streamId] = ($this->streamBuffers[$streamId] ?? '') . $data;
+                $this->streamFins[$streamId] = ($this->streamFins[$streamId] ?? false) || $fin;
+                $this->classifyRemoteStream($streamId);
 
-            return;
-        }
+                return;
+            case self::KIND_IGNORED:
+                return;
+            case self::KIND_WT:
+                $this->routeWebTransportData($streamId, $data, $fin);
 
-        if ($kind === self::KIND_IGNORED) {
-            return;
-        }
+                return;
+            case self::KIND_CONTROL:
+                $this->processControlData($streamId, $data);
 
-        if ($kind === self::KIND_WT) {
-            $this->routeWebTransportData($streamId, $data, $fin);
+                return;
+            case self::KIND_QPACK_ENCODER:
+                $this->processQpackEncoderData($data);
 
-            return;
-        }
+                return;
+            case self::KIND_QPACK_DECODER:
+                $this->qpackEncoder()->feedDecoderStream($data);
 
-        if ($kind === self::KIND_CONTROL) {
-            $this->processControlData($streamId, $data);
+                return;
+            case self::KIND_PUSH:
+                $pushId = $this->pushStreams[$streamId] ?? null;
 
-            return;
-        }
+                if ($pushId === null) {
+                    throw new Http3Exception('Unknown HTTP/3 push stream');
+                }
 
-        if ($kind === self::KIND_QPACK_ENCODER) {
-            $this->processQpackEncoderData($data);
+                $this->processPushStreamData($streamId, $pushId, $data, $fin);
 
-            return;
-        }
+                return;
+            case self::KIND_REQUEST:
+                $this->processRequestStreamData($streamId, $data, $fin);
 
-        if ($kind === self::KIND_QPACK_DECODER) {
-            $this->qpackEncoder()->feedDecoderStream($data);
-
-            return;
-        }
-
-        if ($kind === self::KIND_PUSH) {
-            $pushId = $this->pushStreams[$streamId] ?? null;
-
-            if ($pushId === null) {
-                throw new Http3Exception('Unknown HTTP/3 push stream');
-            }
-
-            $this->processPushStreamData($streamId, $pushId, $data, $fin);
-
-            return;
-        }
-
-        if ($kind === self::KIND_REQUEST) {
-            $this->processRequestStreamData($streamId, $data, $fin);
+                return;
         }
     }
 
@@ -1142,9 +1158,10 @@ final class Http3Connection
 
                 $this->streamKinds[$streamId] = self::KIND_WT;
                 $this->streamSessions[$streamId] = $sessionId;
-                $remaining = \substr($buffer, $consumed + $consumedSession);
+                $headerLength = $consumed + $consumedSession;
+                $remaining = $headerLength >= \strlen($buffer) ? '' : \substr($buffer, $headerLength);
                 unset($this->streamBuffers[$streamId], $this->streamFins[$streamId]);
-                $this->openAndRouteWebTransportStream($streamId, $sessionId, false, $remaining, $fin);
+                $this->openAndRouteWebTransportStream($streamId, $sessionId, false, $remaining, $fin, $headerLength);
 
                 return;
             }
@@ -1165,9 +1182,10 @@ final class Http3Connection
 
             $this->streamKinds[$streamId] = self::KIND_WT;
             $this->streamSessions[$streamId] = $sessionId;
-            $remaining = \substr($buffer, $consumed + $consumedSession);
+            $headerLength = $consumed + $consumedSession;
+            $remaining = $headerLength >= \strlen($buffer) ? '' : \substr($buffer, $headerLength);
             unset($this->streamBuffers[$streamId], $this->streamFins[$streamId]);
-            $this->openAndRouteWebTransportStream($streamId, $sessionId, true, $remaining, $fin);
+            $this->openAndRouteWebTransportStream($streamId, $sessionId, true, $remaining, $fin, $headerLength);
 
             return;
         }
@@ -1188,6 +1206,7 @@ final class Http3Connection
         bool $bidirectional,
         string $data,
         bool $fin,
+        int $headerLength,
     ): void {
         $session = $this->webTransportSessions[$sessionId] ?? null;
 
@@ -1203,7 +1222,7 @@ final class Http3Connection
             return;
         }
 
-        $session->acceptRemoteStream($streamId, $bidirectional, $data, $fin);
+        $session->acceptRemoteStream($streamId, $bidirectional, $data, $fin, $headerLength);
     }
 
     private function routeWebTransportData(int $streamId, string $data, bool $fin): void
@@ -1246,6 +1265,7 @@ final class Http3Connection
             if ($frame->type === Http3FrameType::SETTINGS) {
                 $this->peerSettings = Http3Settings::decode($frame->payload);
                 $this->ready = true;
+                $this->webTransportSupported = null;
 
                 if ($this->qpackEncoder !== null) {
                     $this->qpackEncoder->setMaxTableCapacity(
@@ -1379,30 +1399,62 @@ final class Http3Connection
                 return;
             }
 
-            $pseudo = [];
+            $method = null;
+            $path = null;
+            $authority = null;
+            $scheme = null;
+            $protocol = null;
             $regular = [];
 
             foreach ($headers as $pair) {
-                if (\str_starts_with($pair[0], ':')) {
-                    $pseudo[$pair[0]] = $pair[1];
+                $name = $pair[0];
+
+                if ($name !== '' && $name[0] === ':') {
+                    switch ($name) {
+                        case ':method':
+                            $method = $pair[1];
+                            break;
+                        case ':path':
+                            $path = $pair[1];
+                            break;
+                        case ':authority':
+                            $authority = $pair[1];
+                            break;
+                        case ':scheme':
+                            $scheme = $pair[1];
+                            break;
+                        case ':protocol':
+                            $protocol = $pair[1];
+                            break;
+                    }
                 } else {
                     $regular[] = $pair;
                 }
             }
 
-            foreach ([':method', ':path', ':authority', ':scheme'] as $required) {
-                if (!isset($pseudo[$required])) {
-                    throw new Http3Exception('Missing HTTP/3 pseudo-header: ' . $required);
-                }
+            if ($method === null) {
+                throw new Http3Exception('Missing HTTP/3 pseudo-header: :method');
+            }
+
+            if ($path === null) {
+                throw new Http3Exception('Missing HTTP/3 pseudo-header: :path');
+            }
+
+            if ($authority === null) {
+                throw new Http3Exception('Missing HTTP/3 pseudo-header: :authority');
+            }
+
+            if ($scheme === null) {
+                throw new Http3Exception('Missing HTTP/3 pseudo-header: :scheme');
             }
 
             $request = new Http3Request(
                 $streamId,
-                $pseudo[':method'],
-                $pseudo[':path'],
-                $pseudo[':authority'],
-                $pseudo[':scheme'],
-                $pseudo[':protocol'] ?? null,
+                $method,
+                $path,
+                $authority,
+                $scheme,
+                $protocol,
                 $regular,
                 priority: $this->recordPriorityFromHeaders($streamId, $regular),
             );
@@ -1415,18 +1467,22 @@ final class Http3Connection
             return;
         }
 
-        $pseudo = [];
+        $status = null;
         $regular = [];
 
         foreach ($headers as $pair) {
-            if (\str_starts_with($pair[0], ':')) {
-                $pseudo[$pair[0]] = $pair[1];
+            $name = $pair[0];
+
+            if ($name !== '' && $name[0] === ':') {
+                if ($name === ':status') {
+                    $status = (int) $pair[1];
+                }
             } else {
                 $regular[] = $pair;
             }
         }
 
-        $status = isset($pseudo[':status']) ? (int) $pseudo[':status'] : 0;
+        $status ??= 0;
 
         if ($status < 100) {
             throw new Http3Exception('HTTP/3 response has no valid :status');
@@ -1504,16 +1560,27 @@ final class Http3Connection
 
     private function handleDatagram(string $payload): void
     {
-        $offset = 0;
+        $length = \strlen($payload);
 
-        try {
-            $quarterStreamId = VarInt::decode($payload, $offset);
-        } catch (QuicException) {
+        if ($length === 0) {
             return;
         }
 
+        $first = \ord($payload[0]);
+        $width = 1 << ($first >> 6);
+
+        if ($width > $length) {
+            return;
+        }
+
+        $quarterStreamId = $first & 0x3F;
+
+        for ($index = 1; $index < $width; $index++) {
+            $quarterStreamId = ($quarterStreamId << 8) | \ord($payload[$index]);
+        }
+
         $sessionId = $quarterStreamId * 4;
-        $applicationPayload = \substr($payload, $offset);
+        $applicationPayload = $width === $length ? '' : \substr($payload, $width);
         $session = $this->webTransportSessions[$sessionId] ?? null;
 
         if ($session === null) {
@@ -1934,9 +2001,11 @@ final class Http3Connection
      */
     private function priorityFromPairs(array $pairs): ?Http3Priority
     {
-        foreach ($pairs as [$name, $value]) {
-            if (\strtolower($name) === 'priority') {
-                return Http3Priority::parse($value);
+        foreach ($pairs as $pair) {
+            $name = $pair[0];
+
+            if ($name === 'priority' || (\strlen($name) === 8 && \strcasecmp($name, 'priority') === 0)) {
+                return Http3Priority::parse($pair[1]);
             }
         }
 
@@ -2042,6 +2111,10 @@ final class Http3Connection
      */
     private function normalizeHeaders(array $headers): array
     {
+        if ($headers === []) {
+            return [];
+        }
+
         $result = [];
 
         if (\array_is_list($headers)) {

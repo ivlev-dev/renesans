@@ -131,11 +131,13 @@ final class WebTransportStream
             throw new Http3Exception('Cannot write to a peer-initiated unidirectional WebTransport stream');
         }
 
-        if ($data !== '') {
-            $this->session?->beforeSendData(\strlen($data));
+        $length = \strlen($data);
+
+        if ($length !== 0) {
+            $this->session?->beforeSendData($length);
         }
 
-        $this->bytesWritten += \strlen($data);
+        $this->bytesWritten += $length;
         $this->http3->writeStream($this->streamId, $data, $fin);
     }
 

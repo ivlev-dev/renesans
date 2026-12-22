@@ -93,6 +93,10 @@ final class WebTransportSession
 
     private ?CapsuleDecoder $capsuleDecoder = null;
 
+    private ?string $bidiStreamHeader = null;
+
+    private ?string $uniStreamHeader = null;
+
     public function __construct(
         private readonly Http3Connection $http3,
         public readonly int $sessionId,
@@ -337,7 +341,7 @@ final class WebTransportSession
             throw new Http3Exception('WebTransport bidirectional stream limit exceeded');
         }
 
-        $header = VarInt::encode(0x41) . VarInt::encode($this->sessionId);
+        $header = $this->bidiStreamHeader ??= VarInt::encode(0x41) . VarInt::encode($this->sessionId);
         $streamId = $this->http3->openBidirectionalStream();
         $this->bidiStreamsOpened++;
         $this->http3->registerWebTransportStream($this->sessionId, $streamId);
@@ -358,7 +362,7 @@ final class WebTransportSession
             throw new Http3Exception('WebTransport unidirectional stream limit exceeded');
         }
 
-        $header = VarInt::encode(0x54) . VarInt::encode($this->sessionId);
+        $header = $this->uniStreamHeader ??= VarInt::encode(0x54) . VarInt::encode($this->sessionId);
         $streamId = $this->http3->openUnidirectionalStream();
         $this->uniStreamsOpened++;
         $this->http3->registerWebTransportStream($this->sessionId, $streamId);
@@ -434,13 +438,23 @@ final class WebTransportSession
         }
     }
 
-    public function acceptRemoteStream(int $streamId, bool $bidirectional, string $data, bool $fin): void
-    {
+    public function acceptRemoteStream(
+        int $streamId,
+        bool $bidirectional,
+        string $data,
+        bool $fin,
+        ?int $headerLength = null,
+    ): void {
         if ($this->closed) {
             throw new Http3Exception('WebTransport session is closed');
         }
 
-        $headerLength = \strlen((($bidirectional ? VarInt::encode(0x41) : VarInt::encode(0x54))) . VarInt::encode($this->sessionId));
+        if ($headerLength === null) {
+            $header = $bidirectional
+                ? ($this->bidiStreamHeader ??= VarInt::encode(0x41) . VarInt::encode($this->sessionId))
+                : ($this->uniStreamHeader ??= VarInt::encode(0x54) . VarInt::encode($this->sessionId));
+            $headerLength = \strlen($header);
+        }
         $stream = new WebTransportStream(
             $this->http3,
             $streamId,
@@ -453,7 +467,7 @@ final class WebTransportSession
         $this->streams[$streamId] = $stream;
         $this->http3->registerWebTransportStream($this->sessionId, $streamId);
 
-        if (isset($this->pendingResets[$streamId])) {
+        if ($this->pendingResets !== [] && isset($this->pendingResets[$streamId])) {
             [$errorCode, $reliableSize] = $this->pendingResets[$streamId];
             unset($this->pendingResets[$streamId]);
             $stream->markReset($errorCode, $reliableSize);

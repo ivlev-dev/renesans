@@ -35,6 +35,8 @@ final class ResponseSerializationTest extends HttpTestCase
                     new UnboundedStream('manual-chunked'),
                 ),
                 '/head' => new Response(200, ['X-Head' => '1'], 'hello world'),
+                '/head-stream' => new Response(200, ['X-Head' => '1'], new UnboundedStream('never-send')),
+                '/informational' => new Response(103, ['Link' => '</style.css>; rel=preload'], 'ignored'),
                 '/cookies' => new Response(
                     200,
                     ['Set-Cookie' => ['a=1; Path=/', 'b=2; Path=/'], 'X-Multi' => ['one', 'two'], 'Date' => 'Mon, 01 Jan 2024 00:00:00 GMT'],
@@ -142,6 +144,47 @@ final class ResponseSerializationTest extends HttpTestCase
             $client->write("GET /auto HTTP/1.1\r\nHost: $host\r\n\r\n");
             $second = $client->readResponse();
             $this->assertSame('hello', $second->body);
+        });
+    }
+
+    #[Test]
+    public function headResponseWithUnknownBodySizeHasNoFramingHeaders(): void
+    {
+        $server = $this->createResponseServer();
+
+        $this->inCoroutine(function () use ($server): void {
+            $client = $this->connect($server->getAddress());
+            $host = $server->getHost() . ':' . $server->getPort();
+            $client->write("HEAD /head-stream HTTP/1.1\r\nHost: $host\r\n\r\n");
+            $response = $client->readResponse(true);
+            $this->assertSame(200, $response->status);
+            $this->assertSame('1', $response->getHeader('X-Head'));
+            $this->assertFalse($response->hasHeader('Content-Length'));
+            $this->assertFalse($response->hasHeader('Transfer-Encoding'));
+
+            $client->write("GET /auto HTTP/1.1\r\nHost: $host\r\n\r\n");
+            $this->assertSame('hello', $client->readResponse()->body);
+        });
+    }
+
+    #[Test]
+    public function informationalResponseHasNoBodyAndKeepsConnectionFraming(): void
+    {
+        $server = $this->createResponseServer();
+
+        $this->inCoroutine(function () use ($server): void {
+            $client = $this->connect($server->getAddress());
+            $host = $server->getHost() . ':' . $server->getPort();
+            $client->write("GET /informational HTTP/1.1\r\nHost: $host\r\n\r\n");
+            $informational = $client->readResponse();
+            $this->assertSame(103, $informational->status);
+            $this->assertFalse($informational->hasHeader('Content-Length'));
+            $this->assertFalse($informational->hasHeader('Transfer-Encoding'));
+            $this->assertSame('</style.css>; rel=preload', $informational->getHeader('Link'));
+            $this->assertSame('', $informational->body);
+
+            $client->write("GET /auto HTTP/1.1\r\nHost: $host\r\n\r\n");
+            $this->assertSame('hello', $client->readResponse()->body);
         });
     }
 

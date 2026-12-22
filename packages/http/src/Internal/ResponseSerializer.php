@@ -45,71 +45,189 @@ final class ResponseSerializer
         }
 
         $reason = self::sanitizeReasonPhrase($reason);
-
         $responseVersion = $response->getProtocolVersion() === '1.0' ? '1.0' : '1.1';
         $requestIsHttp10 = $requestProtocolVersion === '1.0';
         $isHead = \strcasecmp($requestMethod, 'HEAD') === 0;
         $bodyAllowed = !($status >= 100 && $status < 200) && $status !== 204 && $status !== 304;
         $requestClose = \in_array('close', $requestConnectionTokens, true);
-
-        if ($response instanceof Response) {
-            $headerMap = $response->getHeaderMap();
-        } elseif (\method_exists($response, 'getHeaderMap')) {
-            /** @var array<string, array{name: string, values: list<string>}> $headerMap */
-            $headerMap = $response->getHeaderMap();
-        } else {
-            $headerMap = [];
-
-            foreach ($response->getHeaders() as $name => $values) {
-                $headerMap[\strtolower($name)] = ['name' => $name, 'values' => $values];
-            }
-        }
-
+        $headerMap = self::headerMap($response);
         $hasContentLength = isset($headerMap['content-length']);
         $hasTransferEncoding = isset($headerMap['transfer-encoding']);
         $body = $response->getBody();
         $bodySize = $body->getSize();
 
         if (
-            $bodyAllowed
+            $bodySize !== null
+            && $bodySize <= self::CHUNK_SIZE
+            && self::isSmallResponseEligible(
+                $bodyAllowed,
+                $isHead,
+                $hasTransferEncoding,
+                $requestIsHttp10,
+                $responseVersion,
+                $requestClose,
+                $headerMap,
+            )
+        ) {
+            $head = self::smallResponseHead(
+                $responseVersion,
+                $status,
+                $reason,
+                $headerMap,
+                $hasContentLength,
+                $bodySize,
+                $options,
+            );
+            $connection->write($head . self::bodyContents($body));
+
+            return false;
+        }
+
+        $headers = self::flattenHeaders($headerMap);
+        $forceClose = false;
+        $mode = self::resolveFramingMode(
+            $bodyAllowed,
+            $response,
+            $hasTransferEncoding,
+            $hasContentLength,
+            $bodySize,
+            $isHead,
+            $requestIsHttp10,
+            $headers,
+            $forceClose,
+        );
+
+        if ($requestIsHttp10 && $bodyAllowed) {
+            $headers = self::withoutHeader($headers, 'transfer-encoding');
+        }
+
+        $requestKeepAlive = \in_array('keep-alive', $requestConnectionTokens, true);
+        $responseConnectionTokens = self::connectionTokens($response);
+        $close = self::shouldCloseConnection(
+            $requestIsHttp10,
+            $requestClose,
+            $requestKeepAlive,
+            $responseConnectionTokens,
+            $forceClose,
+            $mode,
+        );
+        $hasResponseConnection = \count($responseConnectionTokens) > 0;
+
+        if ($close) {
+            $headers = self::withoutHeader($headers, 'connection');
+            $headers[] = ['Connection', 'close'];
+        } elseif ($requestIsHttp10 && !$hasResponseConnection) {
+            $headers[] = ['Connection', 'keep-alive'];
+        }
+
+        if ($options->includeDateHeader && !isset($headerMap['date'])) {
+            $headers[] = ['Date', self::currentDateHeader()];
+        }
+
+        $head = self::buildHead($responseVersion, $status, $reason, $headers);
+
+        if (!$bodyAllowed || $isHead || $mode === 'none') {
+            $connection->write($head);
+
+            return $close;
+        }
+
+        return self::writeBody($body, $connection, $head, $mode, $bodySize, $close);
+    }
+
+    /**
+     * @return array<string, array{name: string, values: array<string>}>
+     */
+    private static function headerMap(ResponseInterface $response): array
+    {
+        if ($response instanceof Response) {
+            return $response->getHeaderMap();
+        }
+
+        if (\method_exists($response, 'getHeaderMap')) {
+            /** @var array<string, array{name: string, values: array<string>}> $headerMap */
+            $headerMap = $response->getHeaderMap();
+
+            return $headerMap;
+        }
+
+        $headerMap = [];
+
+        foreach ($response->getHeaders() as $name => $values) {
+            $headerMap[\strtolower($name)] = ['name' => $name, 'values' => $values];
+        }
+
+        return $headerMap;
+    }
+
+    /**
+     * @param array<string, array{name: string, values: array<string>}> $headerMap
+     */
+    private static function isSmallResponseEligible(
+        bool $bodyAllowed,
+        bool $isHead,
+        bool $hasTransferEncoding,
+        bool $requestIsHttp10,
+        string $responseVersion,
+        bool $requestClose,
+        array $headerMap,
+    ): bool {
+        return $bodyAllowed
             && !$isHead
             && !$hasTransferEncoding
             && !$requestIsHttp10
             && $responseVersion === '1.1'
             && !$requestClose
-            && !isset($headerMap['connection'])
-            && $bodySize !== null
-            && $bodySize <= self::CHUNK_SIZE
-        ) {
-            $head = self::statusLine($responseVersion, $status, $reason);
-            $hasDate = isset($headerMap['date']);
+            && !isset($headerMap['connection']);
+    }
 
-            foreach ($headerMap as $header) {
-                foreach ($header['values'] as $value) {
-                    $head .= $header['name'] . ': ' . $value . "\r\n";
-                }
+    /**
+     * @param array<string, array{name: string, values: array<string>}> $headerMap
+     */
+    private static function smallResponseHead(
+        string $responseVersion,
+        int $status,
+        string $reason,
+        array $headerMap,
+        bool $hasContentLength,
+        int $bodySize,
+        HttpServerOptions $options,
+    ): string {
+        $head = self::statusLine($responseVersion, $status, $reason);
+        $hasDate = isset($headerMap['date']);
+
+        foreach ($headerMap as $header) {
+            foreach ($header['values'] as $value) {
+                $head .= $header['name'] . ': ' . $value . "\r\n";
             }
-
-            if (!$hasContentLength) {
-                $head .= 'Content-Length: ' . $bodySize . "\r\n";
-            }
-
-            if ($options->includeDateHeader && !$hasDate) {
-                $head .= 'Date: ' . self::currentDateHeader() . "\r\n";
-            }
-
-            $head .= "\r\n";
-
-            if ($body->isSeekable()) {
-                $body->rewind();
-            }
-
-            $connection->write($head . $body->getContents());
-
-            return false;
         }
 
-        /** @var list<array{string, string}> $headers */
+        if (!$hasContentLength) {
+            $head .= 'Content-Length: ' . $bodySize . "\r\n";
+        }
+
+        if ($options->includeDateHeader && !$hasDate) {
+            $head .= 'Date: ' . self::currentDateHeader() . "\r\n";
+        }
+
+        return $head . "\r\n";
+    }
+
+    private static function bodyContents(StreamInterface $body): string
+    {
+        if ($body->isSeekable()) {
+            $body->rewind();
+        }
+
+        return $body->getContents();
+    }
+
+    /**
+     * @param array<string, array{name: string, values: array<string>}> $headerMap
+     * @return list<array{string, string}>
+     */
+    private static function flattenHeaders(array $headerMap): array
+    {
         $headers = [];
 
         foreach ($headerMap as $header) {
@@ -118,53 +236,95 @@ final class ResponseSerializer
             }
         }
 
-        $mode = 'none';
+        return $headers;
+    }
+
+    /**
+     * @param list<array{string, string}> $headers
+     */
+    private static function resolveFramingMode(
+        bool $bodyAllowed,
+        ResponseInterface $response,
+        bool $hasTransferEncoding,
+        bool $hasContentLength,
+        ?int $bodySize,
+        bool $isHead,
+        bool $requestIsHttp10,
+        array &$headers,
+        bool &$forceClose,
+    ): string {
         $forceClose = false;
 
-        if ($bodyAllowed) {
-            if ($hasTransferEncoding) {
-                $transferEncoding = \strtolower($response->getHeaderLine('Transfer-Encoding'));
+        if (!$bodyAllowed) {
+            return 'none';
+        }
 
-                if (!$requestIsHttp10 && \str_contains($transferEncoding, 'chunked')) {
-                    $mode = 'chunked';
-                } else {
-                    $mode = 'raw';
-                    $forceClose = true;
-                }
-            } elseif ($hasContentLength) {
-                $mode = 'fixed';
-            } else {
-                if ($bodySize !== null) {
-                    $headers[] = ['Content-Length', (string) $bodySize];
-                    $mode = 'fixed';
-                } elseif ($isHead) {
-                    $mode = 'none';
-                } elseif (!$requestIsHttp10) {
-                    $headers[] = ['Transfer-Encoding', 'chunked'];
-                    $mode = 'chunked';
-                } else {
-                    $mode = 'raw';
-                    $forceClose = true;
-                }
+        if ($hasTransferEncoding) {
+            $transferEncoding = \strtolower($response->getHeaderLine('Transfer-Encoding'));
+
+            if (!$requestIsHttp10 && \str_contains($transferEncoding, 'chunked')) {
+                return 'chunked';
+            }
+
+            $forceClose = true;
+
+            return 'raw';
+        }
+
+        if ($hasContentLength) {
+            return 'fixed';
+        }
+
+        if ($bodySize !== null) {
+            $headers[] = ['Content-Length', (string) $bodySize];
+
+            return 'fixed';
+        }
+
+        if ($isHead) {
+            return 'none';
+        }
+
+        if (!$requestIsHttp10) {
+            $headers[] = ['Transfer-Encoding', 'chunked'];
+
+            return 'chunked';
+        }
+
+        $forceClose = true;
+
+        return 'raw';
+    }
+
+    /**
+     * @param list<array{string, string}> $headers
+     * @return list<array{string, string}>
+     */
+    private static function withoutHeader(array $headers, string $lowerName): array
+    {
+        $filtered = [];
+
+        foreach ($headers as $header) {
+            if (\strtolower($header[0]) !== $lowerName) {
+                $filtered[] = $header;
             }
         }
 
-        if ($requestIsHttp10 && $bodyAllowed) {
-            $filtered = [];
+        return $filtered;
+    }
 
-            foreach ($headers as $header) {
-                if (\strtolower($header[0]) !== 'transfer-encoding') {
-                    $filtered[] = $header;
-                }
-            }
-
-            $headers = $filtered;
-        }
-
-        $requestKeepAlive = \in_array('keep-alive', $requestConnectionTokens, true);
-        $responseConnectionTokens = self::connectionTokens($response);
+    /**
+     * @param list<string> $responseConnectionTokens
+     */
+    private static function shouldCloseConnection(
+        bool $requestIsHttp10,
+        bool $requestClose,
+        bool $requestKeepAlive,
+        array $responseConnectionTokens,
+        bool $forceClose,
+        string $mode,
+    ): bool {
         $responseClose = \in_array('close', $responseConnectionTokens, true);
-
         $close = $requestClose || $responseClose || $forceClose;
 
         if ($requestIsHttp10) {
@@ -178,41 +338,31 @@ final class ResponseSerializer
             }
         }
 
-        $hasResponseConnection = \count($responseConnectionTokens) > 0;
+        return $close;
+    }
 
-        if ($close) {
-            $filtered = [];
-
-            foreach ($headers as $header) {
-                if (\strtolower($header[0]) !== 'connection') {
-                    $filtered[] = $header;
-                }
-            }
-
-            $headers = $filtered;
-            $headers[] = ['Connection', 'close'];
-        } elseif ($requestIsHttp10 && !$hasResponseConnection) {
-            $headers[] = ['Connection', 'keep-alive'];
-        }
-
-        if ($options->includeDateHeader && !isset($headerMap['date'])) {
-            $headers[] = ['Date', self::currentDateHeader()];
-        }
-
-        $head = self::statusLine($responseVersion, $status, $reason);
+    /**
+     * @param list<array{string, string}> $headers
+     */
+    private static function buildHead(string $version, int $status, string $reason, array $headers): string
+    {
+        $head = self::statusLine($version, $status, $reason);
 
         foreach ($headers as [$name, $value]) {
             $head .= $name . ': ' . $value . "\r\n";
         }
 
-        $head .= "\r\n";
+        return $head . "\r\n";
+    }
 
-        if (!$bodyAllowed || $isHead || $mode === 'none') {
-            $connection->write($head);
-
-            return $close;
-        }
-
+    private static function writeBody(
+        StreamInterface $body,
+        Connection $connection,
+        string $head,
+        string $mode,
+        ?int $bodySize,
+        bool $close,
+    ): bool {
         if ($body->isSeekable()) {
             $body->rewind();
         }

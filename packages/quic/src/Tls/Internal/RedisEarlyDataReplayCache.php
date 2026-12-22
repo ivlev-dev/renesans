@@ -20,6 +20,10 @@ use Renesans\Quic\Tls\EarlyDataReplayCache;
  * existed (replay) or the operation failed. This allows wiring Redis, ValKey,
  * Memcached-style stores or an in-memory test double without adding a package
  * dependency.
+ *
+ * Multi-worker/multi-node QUIC servers MUST use a shared replay cache (this
+ * adapter or an equivalent shared EarlyDataReplayCache implementation) together
+ * with ServerTicketStore::forMultiWorker() or requireSharedReplayCache: true.
  */
 final class RedisEarlyDataReplayCache implements EarlyDataReplayCache
 {

@@ -15,15 +15,45 @@ final class ServerTicketStore
     private readonly ?\Closure $clock;
 
     /**
-     * @param EarlyDataReplayCache|null $replayCache shared/distributed anti-replay backend for 0-RTT
-     * @param (\Closure(): int)|null    $clock       optional clock returning unix time (for tests)
+     * @param EarlyDataReplayCache|null $replayCache            shared/distributed anti-replay backend for 0-RTT
+     * @param (\Closure(): int)|null    $clock                  optional clock returning unix time (for tests)
+     * @param bool                      $requireSharedReplayCache fail fast if only the single-process in-memory cache is used
      */
     public function __construct(
         ?EarlyDataReplayCache $replayCache = null,
         ?\Closure $clock = null,
+        bool $requireSharedReplayCache = false,
     ) {
         $this->clock = $clock;
-        $this->replayCache = $replayCache ?? new InMemoryEarlyDataReplayCache($clock);
+        $cache = $replayCache ?? new InMemoryEarlyDataReplayCache($clock);
+
+        if ($requireSharedReplayCache && $cache instanceof InMemoryEarlyDataReplayCache) {
+            throw new \InvalidArgumentException(
+                'A shared/distributed 0-RTT replay cache is required for multi-worker deployments; '
+                . 'InMemoryEarlyDataReplayCache is single-process only',
+            );
+        }
+
+        $this->replayCache = $cache;
+    }
+
+    /**
+     * Creates a fail-closed ticket store for multi-worker/multi-node deployments.
+     * Pass a shared backend such as Internal\RedisEarlyDataReplayCache (SET NX PX).
+     */
+    public static function forMultiWorker(
+        EarlyDataReplayCache $replayCache,
+        ?\Closure $clock = null,
+    ): self {
+        return new self($replayCache, $clock, true);
+    }
+
+    /**
+     * Whether 0-RTT replay protection uses a backend shared across workers/processes.
+     */
+    public function usesSharedReplayCache(): bool
+    {
+        return !$this->replayCache instanceof InMemoryEarlyDataReplayCache;
     }
 
     public function store(string $ticket, string $psk, int $lifetime, int $maxEarlyData = 0): void

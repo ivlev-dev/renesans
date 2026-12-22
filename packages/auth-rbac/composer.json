@@ -1,0 +1,24 @@
+{
+    "name": "renesans/auth-rbac",
+    "description": "Renesans RBAC authorization: Gate, roles, permissions, hierarchy, SQL registry and schema",
+    "type": "library",
+    "license": "MIT",
+    "require": {
+        "php": "^8.6",
+        "renesans/auth-audit": "^0.1.0",
+        "renesans/auth-contracts": "^0.1.0"
+    },
+    "autoload": {
+        "psr-4": {
+            "Renesans\\Auth\\Rbac\\": "src/"
+        },
+        "files": [
+            "src/aliases.php"
+        ]
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "Renesans\\Auth\\Rbac\\Tests\\": "tests/"
+        }
+    }
+}

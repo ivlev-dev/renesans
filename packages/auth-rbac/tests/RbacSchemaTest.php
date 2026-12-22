@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace Renesans\Auth\Tests;
+namespace Renesans\Auth\Rbac\Tests;
 
 use InvalidArgumentException;
 use PHPUnit\Framework\Attributes\Test;

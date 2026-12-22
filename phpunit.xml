@@ -121,6 +121,12 @@
         <testsuite name="Auth">
             <directory>packages/auth/tests</directory>
         </testsuite>
+        <testsuite name="AuthContracts">
+            <directory>packages/auth-contracts/tests</directory>
+        </testsuite>
+        <testsuite name="AuthRbac">
+            <directory>packages/auth-rbac/tests</directory>
+        </testsuite>
         <testsuite name="AuthPasskeys">
             <directory>packages/auth-passkeys/tests</directory>
         </testsuite>
@@ -233,6 +239,8 @@
             <directory>packages/session/src</directory>
             <directory>packages/jwt/src</directory>
             <directory>packages/auth/src</directory>
+            <directory>packages/auth-contracts/src</directory>
+            <directory>packages/auth-rbac/src</directory>
             <directory>packages/auth-audit/src</directory>
             <directory>packages/auth-passkeys/src</directory>
             <directory>packages/oauth2-server/src</directory>

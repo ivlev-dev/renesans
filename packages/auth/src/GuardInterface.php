@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Renesans\Auth;
 
 use Psr\Http\Message\ServerRequestInterface;
+use Renesans\Auth\Contracts\UserInterface;
 
 interface GuardInterface
 {

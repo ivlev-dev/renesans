@@ -1,6 +1,6 @@
 {
     "name": "renesans/auth",
-    "description": "Renesans authentication guards, middleware, remember-me, roles and abilities",
+    "description": "Renesans authentication guards, middleware, remember-me, tokens and password flows",
     "type": "library",
     "license": "MIT",
     "require": {
@@ -8,13 +8,15 @@
         "psr/http-message": "^2.0",
         "psr/http-server-handler": "^1.0",
         "psr/http-server-middleware": "^1.0",
+        "psr/log": "^3.0",
         "renesans/auth-audit": "^0.1.0",
+        "renesans/auth-contracts": "^0.1.0",
+        "renesans/auth-rbac": "^0.1.0",
         "renesans/cookie": "^0.1.0",
         "renesans/http-message": "^0.1.0",
         "renesans/jwt": "^0.1.0",
         "renesans/password": "^0.1.0",
-        "renesans/session": "^0.1.0",
-        "psr/log": "^3.0"
+        "renesans/session": "^0.1.0"
     },
     "autoload": {
         "psr-4": {

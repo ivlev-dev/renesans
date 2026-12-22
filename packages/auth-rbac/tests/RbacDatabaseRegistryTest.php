@@ -2,21 +2,21 @@
 
 declare(strict_types=1);
 
-namespace Renesans\Auth\Tests;
+namespace Renesans\Auth\Rbac\Tests;
 
 use InvalidArgumentException;
 use PHPUnit\Framework\Attributes\Test;
 use Renesans\Auth\Audit\AuditAction;
 use Renesans\Auth\Audit\AuditOutcome;
 use Renesans\Auth\Audit\InMemoryAuditLog;
-use Renesans\Auth\AuthException;
+use Renesans\Auth\Contracts\AuthException;
 use Renesans\Auth\Rbac\AccessControl;
 use Renesans\Auth\Rbac\ConnectionAccessControlExecutor;
 use Renesans\Auth\Rbac\DatabaseAccessControlRegistry;
 use Renesans\Auth\Rbac\RbacSchema;
 use Renesans\Auth\Rbac\RbacSqlExecutorInterface;
-use Renesans\Auth\Tests\Support\RbacDatabaseTestCase;
-use Renesans\Auth\Tests\Support\RecordingRbacExecutor;
+use Renesans\Auth\Rbac\Tests\Support\RbacDatabaseTestCase;
+use Renesans\Auth\Rbac\Tests\Support\RecordingRbacExecutor;
 use Renesans\Database\ConnectionInterface;
 
 final class RbacDatabaseRegistryTest extends RbacDatabaseTestCase

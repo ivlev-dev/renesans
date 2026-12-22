@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace Renesans\Auth;
 
 use InvalidArgumentException;
+use Renesans\Auth\Contracts\UserInterface;
+use Renesans\Auth\Rbac\Gate;
 
 final readonly class AuthContext
 {

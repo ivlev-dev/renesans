@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Renesans\Auth;
 
 use InvalidArgumentException;
+use Renesans\Auth\Contracts\UserInterface;
 
 final readonly class GenericUser implements UserInterface
 {

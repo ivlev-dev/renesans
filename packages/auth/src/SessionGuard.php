@@ -6,6 +6,7 @@ namespace Renesans\Auth;
 
 use InvalidArgumentException;
 use Psr\Http\Message\ServerRequestInterface;
+use Renesans\Auth\Contracts\UserInterface;
 use Renesans\Session\Session;
 
 final class SessionGuard implements GuardInterface

@@ -8,6 +8,7 @@ use Renesans\Auth\Audit\AuditAction;
 use Renesans\Auth\Audit\AuditLogInterface;
 use Renesans\Auth\Audit\AuditOutcome;
 use Renesans\Auth\Audit\AuditTrail;
+use Renesans\Auth\Contracts\UserInterface;
 use Renesans\Password\PasswordHasher;
 
 final class PasswordAuthenticator

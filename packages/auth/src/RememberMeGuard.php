@@ -6,6 +6,7 @@ namespace Renesans\Auth;
 
 use InvalidArgumentException;
 use Psr\Http\Message\ServerRequestInterface;
+use Renesans\Auth\Contracts\UserInterface;
 use Renesans\Cookie\Cookie;
 use Renesans\Cookie\CookieMiddleware;
 use Renesans\Session\SessionMiddleware;

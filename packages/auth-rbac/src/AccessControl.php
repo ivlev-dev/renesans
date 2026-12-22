@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace Renesans\Auth\Rbac;
 
-use Renesans\Auth\UserInterface;
+use Renesans\Auth\Contracts\UserInterface;
 
 final class AccessControl
 {

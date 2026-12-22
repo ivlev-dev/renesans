@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace Renesans\Auth;
+namespace Renesans\Auth\Contracts;
 
 interface UserInterface
 {

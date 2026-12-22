@@ -7,6 +7,7 @@ namespace Renesans\Auth;
 use DateTimeImmutable;
 use DateTimeZone;
 use Psr\Http\Message\ServerRequestInterface;
+use Renesans\Auth\Contracts\UserInterface;
 use Renesans\Cookie\Cookie;
 use Renesans\Cookie\CookieParser;
 

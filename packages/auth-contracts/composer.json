@@ -1,0 +1,22 @@
+{
+    "name": "renesans/auth-contracts",
+    "description": "Renesans low-level authentication contracts and exceptions shared by auth and auth-rbac packages",
+    "type": "library",
+    "license": "MIT",
+    "require": {
+        "php": "^8.6"
+    },
+    "autoload": {
+        "psr-4": {
+            "Renesans\\Auth\\Contracts\\": "src/"
+        },
+        "files": [
+            "src/aliases.php"
+        ]
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "Renesans\\Auth\\Contracts\\Tests\\": "tests/"
+        }
+    }
+}

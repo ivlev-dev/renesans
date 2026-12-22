@@ -6,6 +6,7 @@ namespace Renesans\Auth;
 
 use InvalidArgumentException;
 use Psr\Http\Message\ServerRequestInterface;
+use Renesans\Auth\Contracts\UserInterface;
 use Renesans\Jwt\Exception\JwtException;
 use Renesans\Jwt\JwtManager;
 

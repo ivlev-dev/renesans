@@ -2,33 +2,25 @@
 
 declare(strict_types=1);
 
-namespace Renesans\Auth\Tests;
+namespace Renesans\Auth\Rbac\Tests;
 
 use InvalidArgumentException;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
-use Psr\Http\Message\ServerRequestInterface;
 use Renesans\Auth\Audit\AuditAction;
 use Renesans\Auth\Audit\AuditOutcome;
 use Renesans\Auth\Audit\AuditQuery;
 use Renesans\Auth\Audit\InMemoryAuditLog;
-use Renesans\Auth\AuthContext;
-use Renesans\Auth\Gate;
-use Renesans\Auth\GenericUser;
-use Renesans\Auth\RequireAbilityMiddleware;
-use Renesans\Auth\RequireRoleMiddleware;
+use Renesans\Auth\Contracts\AuthorizationException;
+use Renesans\Auth\Contracts\UserInterface;
 use Renesans\Auth\Rbac\AccessControl;
+use Renesans\Auth\Rbac\Gate;
 use Renesans\Auth\Rbac\InMemoryAccessControlRegistry;
 use Renesans\Auth\Rbac\PermissionMatcher;
 use Renesans\Auth\Rbac\RevisionAwareAccessControlRegistryInterface;
-use Renesans\Auth\Tests\Support\AuthTestSupport;
-use Renesans\Http\Message\Response;
-use Renesans\Http\Message\ServerRequest;
 
 final class RbacTest extends TestCase
 {
-    use AuthTestSupport;
-
     #[Test]
     public function registrySupportsRoleHierarchyWithoutUpwardEscalation(): void
     {
@@ -62,6 +54,11 @@ final class RbacTest extends TestCase
         self::assertFalse($access->allowsPermission(['user'], [], 'posts.update'));
         self::assertFalse($access->allowsPermission([], [], 'posts.read'));
         self::assertTrue($access->allowsPermission([], ['posts.read'], 'posts.read'));
+
+        $editor = new TestUser('u-1', ['editor'], ['posts.update']);
+        self::assertTrue($access->allowsRoleForUser($editor, 'user'));
+        self::assertTrue($access->allowsPermissionForUser($editor, 'posts.read'));
+        self::assertFalse($access->allowsPermissionForUser($editor, 'users.manage'));
     }
 
     #[Test]
@@ -109,25 +106,17 @@ final class RbacTest extends TestCase
     {
         $gate = new Gate();
         $gate->define('posts.publish', static fn (): bool => true);
-        $user = new GenericUser('u-1', null, ['editor'], ['posts.*', 'posts.read']);
+        $user = new TestUser('u-1', ['editor'], ['posts.*', 'posts.read']);
 
         self::assertTrue($gate->allows($user, 'posts.read'));
         self::assertFalse($gate->allows($user, 'posts.delete'));
         self::assertTrue($gate->allows($user, 'posts.*'));
-        self::assertTrue($gate->allows(new GenericUser('u-2', null, [], ['*']), 'posts.delete'));
+        self::assertTrue($gate->allows(new TestUser('u-2', [], ['*']), 'posts.delete'));
         self::assertTrue($gate->allows($user, 'posts.publish'));
-
-        $context = new AuthContext($user, 'session', $gate);
-        self::assertTrue($context->hasRole('editor'));
-        self::assertFalse($context->hasRole('admin'));
-        self::assertTrue($context->hasPermission('posts.read'));
-        self::assertFalse($context->hasPermission('posts.delete'));
-        self::assertTrue($context->hasPermission('posts.*'));
-        self::assertTrue($context->can('posts.publish'));
     }
 
     #[Test]
-    public function gateContextAndMiddlewareUseRegistry(): void
+    public function gateWithRegistryAllowsRolesAndPermissionsFromHierarchy(): void
     {
         $registry = new InMemoryAccessControlRegistry([
             'roles' => [
@@ -137,7 +126,7 @@ final class RbacTest extends TestCase
             ],
         ]);
         $gate = new Gate($registry);
-        $editor = new GenericUser('u-1', null, ['editor']);
+        $editor = new TestUser('u-1', ['editor']);
 
         self::assertTrue($gate->allows($editor, 'posts.read'));
         self::assertTrue($gate->allows($editor, 'posts.update'));
@@ -146,36 +135,31 @@ final class RbacTest extends TestCase
         self::assertFalse($gate->allowsRole($editor, 'admin'));
         self::assertFalse($gate->allowsPermission(null, 'posts.read'));
         self::assertFalse($gate->allowsRole($editor, ''));
+        self::assertSame($gate, $gate->useAccessControl($registry));
+        self::assertNotNull($gate->accessControl());
 
-        $context = new AuthContext($editor, 'session', $gate);
-        self::assertTrue($context->hasRole('editor'));
-        self::assertTrue($context->hasRole('user'));
-        self::assertFalse($context->hasRole('admin'));
-        self::assertTrue($context->hasPermission('posts.update'));
-        self::assertFalse($context->hasPermission('users.manage'));
-        self::assertTrue($context->can('posts.read'));
+        try {
+            $gate->authorize($editor, 'users.manage');
+            self::fail('Expected AuthorizationException');
+        } catch (AuthorizationException $exception) {
+            self::assertSame('users.manage', $exception->getAbility());
+            self::assertSame($editor, $exception->getUser());
+            self::assertSame(403, $exception->getCode());
+        }
+    }
 
-        $scoped = new AuthContext($editor, 'api', $gate, false, ['posts.update']);
-        self::assertTrue($scoped->hasPermission('posts.update'));
-        self::assertFalse($scoped->hasPermission('posts.read'));
-        self::assertFalse($scoped->can('posts.read'));
+    #[Test]
+    public function apiTokenPermissionsRestrictGateAbilities(): void
+    {
+        $gate = new Gate();
+        $user = new TestUser('u-1', ['editor'], ['posts.read', 'posts.update']);
 
-        $emptyToken = new AuthContext($editor, 'api', $gate, false, []);
-        self::assertFalse($emptyToken->hasPermission('posts.update'));
-        self::assertFalse($emptyToken->can('posts.update'));
-
-        $unrestrictedToken = new AuthContext($editor, 'api', $gate, false, null);
-        self::assertTrue($unrestrictedToken->hasPermission('posts.read'));
-        self::assertTrue($unrestrictedToken->can('posts.read'));
-
-        $handler = $this->handler(static fn (): Response => new Response(200, [], 'ok'));
-        $request = (new ServerRequest('GET', 'https://example.com/'))->withAttribute(AuthContext::class, $context);
-
-        self::assertSame(200, (new RequireRoleMiddleware('user'))->process($request, $handler)->getStatusCode());
-        self::assertSame(403, (new RequireRoleMiddleware('admin'))->process($request, $handler)->getStatusCode());
-        self::assertSame(200, (new RequireAbilityMiddleware('posts.update'))->process($request, $handler)->getStatusCode());
-        self::assertSame(403, (new RequireAbilityMiddleware('users.manage'))->process($request, $handler)->getStatusCode());
-        self::assertSame(401, (new RequireRoleMiddleware('user'))->process(new ServerRequest('GET', 'https://example.com/'), $handler)->getStatusCode());
+        self::assertTrue($gate->allowsWithPermissions($user, null, 'posts.read'));
+        self::assertTrue($gate->allowsWithPermissions($user, ['posts.read'], 'posts.read'));
+        self::assertFalse($gate->allowsWithPermissions($user, ['posts.read'], 'posts.update'));
+        self::assertFalse($gate->allowsWithPermissions($user, [], 'posts.read'));
+        self::assertTrue($gate->allowsWithPermissions($user, ['*'], 'posts.update'));
+        $gate->authorizeWithPermissions($user, ['posts.read'], 'posts.read');
     }
 
     #[Test]
@@ -264,6 +248,9 @@ final class RbacTest extends TestCase
     {
         $log = new InMemoryAuditLog();
         $now = 500;
+        $clock = static function () use (&$now): int {
+            return $now;
+        };
         $registry = new InMemoryAccessControlRegistry(
             [
                 'roles' => [
@@ -272,7 +259,7 @@ final class RbacTest extends TestCase
                 ],
             ],
             $log,
-            $this->clock($now),
+            $clock,
         );
 
         $registry->addRole('admin', ['editor'], ['users.manage']);
@@ -298,6 +285,46 @@ final class RbacTest extends TestCase
             'posts.delete',
             $log->find(new AuditQuery(action: AuditAction::RBAC_ROLE_PERMISSION_GRANTED))[0]->metadata['permission'] ?? null,
         );
+    }
+}
+
+final class TestUser implements UserInterface
+{
+    /**
+     * @param list<string> $roles
+     * @param list<string> $permissions
+     */
+    public function __construct(
+        private readonly string $id,
+        private readonly array $roles = [],
+        private readonly array $permissions = [],
+        private readonly ?string $passwordHash = null,
+    ) {
+    }
+
+    public function getAuthIdentifier(): string
+    {
+        return $this->id;
+    }
+
+    public function getAuthPassword(): ?string
+    {
+        return $this->passwordHash;
+    }
+
+    public function getRoles(): array
+    {
+        return $this->roles;
+    }
+
+    public function getPermissions(): array
+    {
+        return $this->permissions;
+    }
+
+    public function withPassword(string $passwordHash): static
+    {
+        return new self($this->id, $this->roles, $this->permissions, $passwordHash);
     }
 }
 

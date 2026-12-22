@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Renesans\Auth;
 
 use InvalidArgumentException;
+use Renesans\Auth\Contracts\AuthException;
 use Renesans\Redis\RedisClient;
 
 final class RedisRememberTokenStore implements RememberTokenStoreInterface

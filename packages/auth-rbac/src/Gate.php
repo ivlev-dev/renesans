@@ -2,11 +2,11 @@
 
 declare(strict_types=1);
 
-namespace Renesans\Auth;
+namespace Renesans\Auth\Rbac;
 
 use Closure;
-use Renesans\Auth\Rbac\AccessControl;
-use Renesans\Auth\Rbac\AccessControlRegistryInterface;
+use Renesans\Auth\Contracts\AuthorizationException;
+use Renesans\Auth\Contracts\UserInterface;
 
 final class Gate
 {

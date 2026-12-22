@@ -1,6 +1,6 @@
 # renesans/auth
 
-Аутентификация и авторизация для Renesans: пользователи и провайдеры, вход по паролю с rehash, guards для сессии и JWT, remember-me с ротацией токена, Gate/политики и PSR-15 middleware.
+Аутентификация для Renesans: пользователи и провайдеры, вход по паролю с rehash, guards для сессии и JWT, remember-me с ротацией токена, API-токены, сброс пароля, подтверждение email и PSR-15 middleware. Авторизация (Gate, роли, права, RBAC-реестры) вынесена в пакет `renesans/auth-rbac` и подключается транзитивно.
 
 ## Установка
 
@@ -8,7 +8,7 @@
 composer require renesans/auth
 ```
 
-Пакет использует `renesans/auth-audit` (аудит), `renesans/password`, `renesans/cookie`, `renesans/session`, `renesans/jwt` и `renesans/http-message`. Passkey/WebAuthn-интеграция вынесена в `renesans/auth-passkeys` (`suggest`), `renesans/redis` опционален (`suggest`) и нужен только для Redis-хранилищ. Классы аудита доступны в прежнем namespace `Renesans\Auth\Audit`; старые FQCN passkey-классов `Renesans\Auth\Passkey*` сохранены BC-алиасами в `renesans/auth-passkeys`.
+Пакет использует `renesans/auth-contracts` (общие `UserInterface`, `AuthException`, `AuthorizationException`), `renesans/auth-rbac` (Gate и RBAC), `renesans/auth-audit` (аудит), `renesans/password`, `renesans/cookie`, `renesans/session`, `renesans/jwt` и `renesans/http-message`. Passkey/WebAuthn-интеграция вынесена в `renesans/auth-passkeys` (`suggest`), `renesans/redis` опционален (`suggest`) и нужен только для Redis-хранилищ. Namespace `Renesans\Auth\Rbac\*` сохранён (классы физически в `renesans/auth-rbac`), `Renesans\Auth\Gate` и контракты `Renesans\Auth\UserInterface`/`AuthException`/`AuthorizationException` доступны как BC-алиасы (`Renesans\Auth\Contracts\*` в `renesans/auth-contracts`). Старые FQCN passkey-классов `Renesans\Auth\Passkey*` сохранены BC-алиасами в `renesans/auth-passkeys`.
 
 ## Быстрый старт
 
@@ -227,7 +227,9 @@ final class OrmUserProvider implements UserProviderInterface
 
 ## Авторизация
 
-`Gate`:
+> `Gate`, RBAC-реестры, `RbacSchema` и SQL-executor'ы физически находятся в пакете `renesans/auth-rbac` (namespace `Renesans\Auth\Rbac`, для BC `Renesans\Auth\Gate` — алиас `Renesans\Auth\Rbac\Gate`). Контракты `UserInterface`, `AuthException`, `AuthorizationException` — в `renesans/auth-contracts` (`Renesans\Auth\Contracts\*` с BC-алиасами старых имён). Подробности — в `packages/auth-rbac/README.md`.
+
+`Gate` (`Renesans\Auth\Rbac\Gate`, BC-алиас `Renesans\Auth\Gate`):
 
 - `define(string $ability, callable $callback): self` — callback вызывается как `(UserInterface $user, mixed ...$arguments): bool`.
 - `policy(string $modelClass, object|callable $policy): self` — объект-политика с методами по именам abilities (`method(UserInterface $user, mixed ...$arguments): bool`) или callable `(UserInterface $user, string $ability, mixed ...$arguments): bool`.
@@ -453,6 +455,8 @@ new AuthManager(
 
 ## RBAC (роли, права, иерархия)
 
+> RBAC вынесен в отдельный пакет `renesans/auth-rbac` (требуется `renesans/auth` транзитивно). Namespace `Renesans\Auth\Rbac` сохранён, поэтому существующие импорты продолжают работать. Полное описание API и установки — в `packages/auth-rbac/README.md`.
+
 Пространство имён `Renesans\Auth\Rbac`:
 
 - `AccessControlRegistryInterface` — контракт источника данных RBAC: `roles()`, `hasRole()`, `parentsOf($role)`, `permissionsOf($role)`, `implicationsOf($permission)`, `permissions()`. Под него можно написать адаптер под БД/ORM без зависимости от `renesans/database`.
@@ -529,11 +533,13 @@ $events = $audit->find(new Renesans\Auth\Audit\AuditQuery(action: 'auth.login.fa
 ## Тесты
 
 ```bash
-docker compose exec -T php ./vendor/bin/phpunit packages/auth/tests
-docker compose exec -T php ./vendor/bin/phpstan analyse --memory-limit=1G packages/auth
+docker compose exec -T php ./vendor/bin/phpunit packages/auth/tests packages/auth-rbac/tests packages/auth-contracts/tests
+docker compose exec -T php ./vendor/bin/phpstan analyse --memory-limit=1G packages/auth packages/auth-rbac packages/auth-contracts
 ```
 
 ## RBAC в базе данных
+
+> Классы ниже поставляются пакетом `renesans/auth-rbac` (namespace `Renesans\Auth\Rbac`).
 
 - `Renesans\Auth\Rbac\DatabaseAccessControlRegistry` реализует
   `MutableAccessControlRegistryInterface` и `RevisionAwareAccessControlRegistryInterface` поверх

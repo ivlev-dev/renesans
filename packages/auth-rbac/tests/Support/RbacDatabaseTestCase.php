@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace Renesans\Auth\Tests\Support;
+namespace Renesans\Auth\Rbac\Tests\Support;
 
 use PHPUnit\Framework\TestCase;
 use Renesans\Coroutine\Future;

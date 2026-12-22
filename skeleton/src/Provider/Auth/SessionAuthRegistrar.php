@@ -12,7 +12,7 @@ use Renesans\Auth\ApiTokenManager;
 use Renesans\Auth\ApiTokenOptions;
 use Renesans\Auth\ApiTokenStoreInterface;
 use Renesans\Auth\AuthManager;
-use Renesans\Auth\Gate;
+use Renesans\Auth\Rbac\Gate;
 use Renesans\Auth\PasswordAuthenticator;
 use Renesans\Auth\RememberMeManager;
 use Renesans\Auth\RememberMeOptions;

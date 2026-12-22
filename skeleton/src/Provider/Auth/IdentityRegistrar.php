@@ -8,7 +8,7 @@ use App\Provider\ConfigHelper;
 use App\Provider\OrmUserProvider;
 use InvalidArgumentException;
 use Renesans\Application\Application;
-use Renesans\Auth\Gate;
+use Renesans\Auth\Rbac\Gate;
 use Renesans\Auth\Rbac\AccessControl;
 use Renesans\Auth\Rbac\AccessControlRegistryInterface;
 use Renesans\Auth\Rbac\ConnectionAccessControlExecutor;

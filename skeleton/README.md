@@ -1,6 +1,6 @@
 # Renesans Skeleton
 
-Рабочий пример приложения на фреймворке Renesans (PHP 8.6, `strict_types=1`): ORM и миграции на SQLite, PSR-3 логгер, HTTP/1.1-сервер, а также полноценный JSON API для аутентификации и управления доступом на пакетах `renesans/auth`, `renesans/auth-storage`, `renesans/session`, `renesans/cookie`, `renesans/csrf`, `renesans/rate-limit`, `renesans/two-factor`, `renesans/webauthn`, `renesans/password`, `renesans/mailer`.
+Рабочий пример приложения на фреймворке Renesans (PHP 8.6, `strict_types=1`): ORM и миграции на SQLite, PSR-3 логгер, HTTP/1.1-сервер, а также полноценный JSON API для аутентификации и управления доступом на пакетах `renesans/auth`, `renesans/auth-rbac`, `renesans/auth-contracts`, `renesans/auth-storage`, `renesans/session`, `renesans/cookie`, `renesans/csrf`, `renesans/rate-limit`, `renesans/two-factor`, `renesans/webauthn`, `renesans/password`, `renesans/mailer`.
 
 Документация фреймворка и гайды (включая [аутентификацию](../docs/guides/auth.md) и
 [dev-режим](../docs/guides/dev-mode.md)) — в [`docs/index.md`](../docs/index.md).
@@ -125,7 +125,7 @@ docker compose exec -T php php skeleton/bin/console migrate:status
 docker compose exec -T php php skeleton/bin/console migrate:rollback
 ```
 
-Пользователь `App\Entity\User` реализует `Renesans\Auth\UserInterface`: роли по умолчанию `["user"]`, базовые permissions `["profile.view", "api-tokens.manage"]`. `App\Provider\OrmUserProvider` реализует `UserProviderInterface` (`retrieveById`, `retrieveByCredentials` по нормализованному email, `updatePassword`) и дополнительно `findByEmail`.
+Пользователь `App\Entity\User` реализует `Renesans\Auth\UserInterface` (контракт `renesans/auth-contracts`, BC-алиас старого имени): роли по умолчанию `["user"]`, базовые permissions `["profile.view", "api-tokens.manage"]`. `App\Provider\OrmUserProvider` реализует `UserProviderInterface` (`retrieveById`, `retrieveByCredentials` по нормализованному email, `updatePassword`) и дополнительно `findByEmail`. RBAC-схема и `Gate` поставляются пакетом `renesans/auth-rbac` (namespace `Renesans\Auth\Rbac`, для `Gate` — BC-алиас `Renesans\Auth\Gate`); миграция `create_rbac_tables` использует `Renesans\Auth\Rbac\RbacSchema`.
 
 ## HTTP и middleware
 

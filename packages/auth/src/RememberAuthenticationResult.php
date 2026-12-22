@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Renesans\Auth;
 
+use Renesans\Auth\Contracts\UserInterface;
 use Renesans\Cookie\Cookie;
 
 final readonly class RememberAuthenticationResult

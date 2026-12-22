@@ -9,7 +9,7 @@ use InvalidArgumentException;
 use Renesans\Auth\Audit\AuditAction;
 use Renesans\Auth\Audit\AuditLogInterface;
 use Renesans\Auth\Audit\AuditTrail;
-use Renesans\Auth\AuthException;
+use Renesans\Auth\Contracts\AuthException;
 
 final class DatabaseAccessControlRegistry implements MutableAccessControlRegistryInterface, RevisionAwareAccessControlRegistryInterface
 {

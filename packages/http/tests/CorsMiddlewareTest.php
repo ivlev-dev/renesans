@@ -157,20 +157,52 @@ final class CorsMiddlewareTest extends HttpTestCase
     }
 
     #[Test]
-    public function credentialsNeverUseWildcardAllowOrigin(): void
+    public function credentialsWithExplicitOriginsReflectOnlyAllowedOrigins(): void
     {
         $middleware = new CorsMiddleware(new CorsOptions(
-            allowedOrigins: ['*'],
+            allowedOrigins: ['https://client.example'],
             allowCredentials: true,
         ));
 
-        $response = $this->dispatch(
+        $allowed = $this->dispatch(
             $middleware,
             new ServerRequest('GET', 'http://localhost/api', ['Origin' => 'https://client.example']),
         );
 
-        $this->assertSame('https://client.example', $response->getHeaderLine('Access-Control-Allow-Origin'));
-        $this->assertSame('true', $response->getHeaderLine('Access-Control-Allow-Credentials'));
+        $this->assertSame('https://client.example', $allowed->getHeaderLine('Access-Control-Allow-Origin'));
+        $this->assertSame('true', $allowed->getHeaderLine('Access-Control-Allow-Credentials'));
+
+        $denied = $this->dispatch(
+            $middleware,
+            new ServerRequest('GET', 'http://localhost/api', ['Origin' => 'https://evil.example']),
+        );
+
+        $this->assertFalse($denied->hasHeader('Access-Control-Allow-Origin'));
+        $this->assertFalse($denied->hasHeader('Access-Control-Allow-Credentials'));
+    }
+
+    #[Test]
+    public function wildcardOriginsWithCredentialsAreRejectedAtConfigurationTime(): void
+    {
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('allowCredentials');
+
+        new CorsOptions(
+            allowedOrigins: ['*'],
+            allowCredentials: true,
+        );
+    }
+
+    #[Test]
+    public function arrayConfigurationAlsoRejectsWildcardOriginsWithCredentials(): void
+    {
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('allowCredentials');
+
+        new CorsMiddleware([
+            'allowed_origins' => ['*'],
+            'allow_credentials' => true,
+        ]);
     }
 
     #[Test]
@@ -208,6 +240,7 @@ final class CorsMiddlewareTest extends HttpTestCase
             static fn () => new CorsOptions(allowedMethods: []),
             static fn () => new CorsOptions(allowedOrigins: ['no-scheme']),
             static fn () => new CorsOptions(maxAge: -1),
+            static fn () => new CorsOptions(allowedOrigins: ['*'], allowCredentials: true),
             static fn () => CorsOptions::fromArray(['unknown' => true]),
         ] as $case) {
             try {

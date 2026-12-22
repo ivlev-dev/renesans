@@ -202,7 +202,7 @@ $server->onConnection(static function (Renesans\WebSocket\WebSocketConnection $c
 - `Hub\RoomManager` — комнаты (`join`/`leave`/`leaveAll`), лимиты, authorizer, хуки `enter`/`leave`/`update`, presence через `PresenceStoreInterface` и broadcast сырого текста с изоляцией ошибок доставки.
 - `Hub\WebSocketHub` — фасад с JSON-сообщениями (`{"event":"...","data":...}`), presence-событиями, жизненным циклом `attach`/`serve` и опциональным pub/sub мостом для мульти-воркерного broadcast.
 - `Hub\HubMessage` — кодирование/декодирование JSON-конверта (`event` + `data`, `data` может быть любым JSON-значением, включая `null`).
-- `Hub\HubOptions` — лимиты и настройки; `Hub\InMemoryPresenceStore` — встроенный in-memory presence-store.
+- `Hub\HubOptions` — лимиты и настройки (включая `allowAnonymous: false` по умолчанию); `Hub\InMemoryPresenceStore` — встроенный in-memory presence-store.
 - `Broadcast\PubSubBroadcastBridgeInterface`, `Broadcast\InMemoryBroadcastBroker`, `Broadcast\InMemoryBroadcastBridge`, `Broadcast\RedisBroadcastBridge` — абстракция pub/sub без жёсткой зависимости на Redis.
 
 ### Быстрый старт
@@ -287,7 +287,7 @@ $hub->send($connection, 'bad', ['n' => NAN]);                    // InvalidArgum
   используйте таймауты/закрытие соединения на уровне своего обработчика.
 - Имена комнат: непустые, без control-символов, до `maxRoomNameBytes` (по умолчанию 128 байт).
   Невалидные имена/участник/metadata/UTF-8 payload дают `InvalidArgumentException`.
-- `join()` возвращает `false` при отказе authorizer (включая исключение внутри callback — fail closed),
+- `join()` по умолчанию fail-closed: без `authorizer` вход в комнату отклоняется (`false`). Для намеренного публичного доступа задайте `HubOptions(allowAnonymous: true)` или передайте `authorizer`. Отказ authorizer (включая исключение внутри callback) также означает fail closed.
   превышении `maxRoomsPerConnection` / `maxRoomSize` / `maxRooms`, дублирующемся `participantId` в
   комнате или закрытом соединении. Повторный `join()` того же соединения в ту же комнату идемпотентен
   (обновляет metadata, не создаёт дубль и не вызывает `enter` повторно).
@@ -352,12 +352,12 @@ use Renesans\WebSocket\Hub\WebSocketHub;
 
 $broker = new InMemoryBroadcastBroker();
 $hubA = WebSocketHub::create(
-    new HubOptions(broadcastChannel: 'my-app:ws'),
+    new HubOptions(broadcastChannel: 'my-app:ws', allowAnonymous: true), // authorizer или явный allowAnonymous
     bridge: new InMemoryBroadcastBridge($broker),
     nodeId: 'worker-a',
 );
 $hubB = WebSocketHub::create(
-    new HubOptions(broadcastChannel: 'my-app:ws'),
+    new HubOptions(broadcastChannel: 'my-app:ws', allowAnonymous: true),
     bridge: new InMemoryBroadcastBridge($broker),
     nodeId: 'worker-b',
 );

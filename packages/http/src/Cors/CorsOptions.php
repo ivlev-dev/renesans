@@ -87,6 +87,13 @@ final class CorsOptions
         $exposed = self::normalizeHeaderList($exposedHeaders, 'exposedHeaders', true);
 
         $this->allowedOrigins = \array_values(\array_unique($origins));
+
+        if ($this->allowCredentials && \in_array('*', $this->allowedOrigins, true)) {
+            throw new InvalidArgumentException(
+                'CORS allowCredentials cannot be combined with wildcard allowedOrigins ["*"]; specify exact origins instead',
+            );
+        }
+
         $this->allowedMethods = $methods;
         $this->allowedHeaders = $headers;
         $this->exposedHeaders = $exposed;

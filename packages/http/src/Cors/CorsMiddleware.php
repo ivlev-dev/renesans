@@ -216,7 +216,18 @@ final class CorsMiddleware implements MiddlewareInterface
 
     private function allowOriginValue(string $origin): string
     {
-        if (!$this->options->allowCredentials && $this->allowAnyOrigin) {
+        if ($this->options->allowCredentials) {
+            // Credentialed responses must always echo an explicitly allowlisted origin.
+            if ($this->allowAnyOrigin) {
+                throw new InvalidArgumentException(
+                    'CORS allowCredentials cannot be combined with wildcard allowedOrigins ["*"]',
+                );
+            }
+
+            return $origin;
+        }
+
+        if ($this->allowAnyOrigin) {
             return '*';
         }
 

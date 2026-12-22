@@ -15,6 +15,7 @@ final class HubOptions
         public readonly int $maxMetadataBytes = 8192,
         public readonly bool $presenceEvents = false,
         public readonly string $broadcastChannel = 'renesans:websocket:broadcast',
+        public readonly bool $allowAnonymous = false,
     ) {
         if ($maxRoomsPerConnection < 1) {
             throw new \InvalidArgumentException('Max rooms per connection must be at least 1');

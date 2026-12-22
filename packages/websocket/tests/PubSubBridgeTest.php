@@ -60,12 +60,12 @@ final class PubSubBridgeTest extends TestCase
         $bridgeA = new InMemoryBroadcastBridge($broker);
         $bridgeB = new InMemoryBroadcastBridge($broker);
         $hubA = WebSocketHub::create(
-            options: new HubOptions(broadcastChannel: 'test-broadcast'),
+            options: new HubOptions(broadcastChannel: 'test-broadcast', allowAnonymous: true),
             bridge: $bridgeA,
             nodeId: 'node-a',
         );
         $hubB = WebSocketHub::create(
-            options: new HubOptions(broadcastChannel: 'test-broadcast'),
+            options: new HubOptions(broadcastChannel: 'test-broadcast', allowAnonymous: true),
             bridge: $bridgeB,
             nodeId: 'node-b',
         );
@@ -104,10 +104,12 @@ final class PubSubBridgeTest extends TestCase
     {
         $broker = new InMemoryBroadcastBroker();
         $hubA = WebSocketHub::create(
+            options: new HubOptions(allowAnonymous: true),
             bridge: new InMemoryBroadcastBridge($broker),
             nodeId: 'node-a',
         );
         $hubB = WebSocketHub::create(
+            options: new HubOptions(allowAnonymous: true),
             bridge: new InMemoryBroadcastBridge($broker),
             nodeId: 'node-b',
         );
@@ -136,12 +138,12 @@ final class PubSubBridgeTest extends TestCase
     {
         $broker = new InMemoryBroadcastBroker();
         $hubA = WebSocketHub::create(
-            new HubOptions(broadcastChannel: 'all-channel'),
+            new HubOptions(broadcastChannel: 'all-channel', allowAnonymous: true),
             bridge: new InMemoryBroadcastBridge($broker),
             nodeId: 'node-a',
         );
         $hubB = WebSocketHub::create(
-            new HubOptions(broadcastChannel: 'all-channel'),
+            new HubOptions(broadcastChannel: 'all-channel', allowAnonymous: true),
             bridge: new InMemoryBroadcastBridge($broker),
             nodeId: 'node-b',
         );
@@ -170,8 +172,8 @@ final class PubSubBridgeTest extends TestCase
         $broker = new InMemoryBroadcastBroker();
         $bridgeA = new InMemoryBroadcastBridge($broker);
         $bridgeB = new InMemoryBroadcastBridge($broker);
-        $hubA = WebSocketHub::create(bridge: $bridgeA, nodeId: 'node-a');
-        $hubB = WebSocketHub::create(bridge: $bridgeB, nodeId: 'node-b');
+        $hubA = WebSocketHub::create(options: new HubOptions(allowAnonymous: true), bridge: $bridgeA, nodeId: 'node-a');
+        $hubB = WebSocketHub::create(options: new HubOptions(allowAnonymous: true), bridge: $bridgeB, nodeId: 'node-b');
         $errorsB = [];
         $hubB->onBridgeError(static function (Throwable $error, string $channel, string $message) use (&$errorsB): void {
             $errorsB[] = [$error->getMessage(), $channel, $message];
@@ -213,7 +215,7 @@ final class PubSubBridgeTest extends TestCase
                 $this->delegate->subscribe($channel, $onMessage);
             }
         };
-        $hub = WebSocketHub::create(bridge: $brokenBridge, nodeId: 'node');
+        $hub = WebSocketHub::create(options: new HubOptions(allowAnonymous: true), bridge: $brokenBridge, nodeId: 'node');
         $errors = [];
         $hub->onBridgeError(static function (Throwable $error) use (&$errors): void {
             $errors[] = $error->getMessage();

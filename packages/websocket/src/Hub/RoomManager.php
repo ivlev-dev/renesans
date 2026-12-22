@@ -687,11 +687,11 @@ final class RoomManager
     private function isAuthorized(WebSocketConnection $connection, string $room): bool
     {
         if ($this->authorizer === null) {
-            return true;
+            return $this->options->allowAnonymous;
         }
 
         try {
-            return ($this->authorizer)($connection, $room);
+            return (bool) ($this->authorizer)($connection, $room);
         } catch (Throwable) {
             return false;
         }

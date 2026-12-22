@@ -211,7 +211,7 @@ $server->use(new CorsMiddleware(new CorsOptions(
 ```
 
 - Опции также можно передать массивом (`allowed_origins`, `allowed_methods`, `allowed_headers`, `exposed_headers`, `allow_credentials`, `max_age`, `preflight_enabled`).
-- `allowedOrigins`: `*`, точные origin (`https://app.example.com`) и glob-паттерны (`https://*.example.com`). При `allowCredentials: true` заголовок `Access-Control-Allow-Origin` всегда содержит конкретный origin (не `*`).
+- `allowedOrigins`: `*`, точные origin (`https://app.example.com`) и glob-паттерны (`https://*.example.com`). Комбинация `allowedOrigins: ['*']` с `allowCredentials: true` запрещена — конструктор бросает `InvalidArgumentException` (нужен явный список origins). При `allowCredentials: true` заголовок `Access-Control-Allow-Origin` содержит только конкретный origin из allowlist (не `*`), а неразрешённые origins не получают CORS-заголовков.
 - Preflight (`OPTIONS` + `Origin` + `Access-Control-Request-Method`) обрабатывается middleware без вызова handler: `204` с `Access-Control-Allow-Origin/Methods/Headers/Credentials/Max-Age` и `Vary: Origin, Access-Control-Request-Method, Access-Control-Request-Headers`; запрещённый origin/method/header получает `204` без grant-заголовков.
 - Обычные запросы с `Origin` получают `Access-Control-Allow-Origin`, `Access-Control-Allow-Credentials`, `Access-Control-Expose-Headers`; `Vary` дополняется `Origin` с сохранением существующих значений. Запросы без `Origin` не изменяются.
 

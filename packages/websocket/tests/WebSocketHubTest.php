@@ -74,7 +74,7 @@ final class WebSocketHubTest extends TestCase
     #[Test]
     public function sendsAndBroadcastsJsonAndRawPayloads(): void
     {
-        $hub = new WebSocketHub();
+        $hub = WebSocketHub::create(new HubOptions(allowAnonymous: true));
         $a = new HubConnectionFixture();
         $b = new HubConnectionFixture();
         $c = new HubConnectionFixture();
@@ -136,7 +136,7 @@ final class WebSocketHubTest extends TestCase
     #[Test]
     public function sendAndBroadcastErrorsDoNotBreakTheHub(): void
     {
-        $hub = new WebSocketHub();
+        $hub = WebSocketHub::create(new HubOptions(allowAnonymous: true));
         $healthy = new HubConnectionFixture();
         $broken = new HubConnectionFixture();
         $closed = new HubConnectionFixture();
@@ -167,7 +167,7 @@ final class WebSocketHubTest extends TestCase
     #[Test]
     public function presenceEventsAreBroadcastWhenEnabled(): void
     {
-        $hub = WebSocketHub::create(new HubOptions(presenceEvents: true));
+        $hub = WebSocketHub::create(new HubOptions(presenceEvents: true, allowAnonymous: true));
         $a = new HubConnectionFixture();
         $b = new HubConnectionFixture();
 
@@ -211,7 +211,7 @@ final class WebSocketHubTest extends TestCase
     #[Test]
     public function presenceEventsAreDisabledByDefault(): void
     {
-        $hub = new WebSocketHub();
+        $hub = WebSocketHub::create(new HubOptions(allowAnonymous: true));
         $fixture = new HubConnectionFixture();
 
         self::assertTrue($hub->join($fixture->connection, 'chat', ['name' => 'Alice'], 'u1'));
@@ -251,7 +251,7 @@ final class WebSocketHubTest extends TestCase
     #[Test]
     public function listenRequiresBridgeAndRecoversAfterSubscribeFailure(): void
     {
-        $hub = new WebSocketHub();
+        $hub = WebSocketHub::create(new HubOptions(allowAnonymous: true));
 
         try {
             $hub->listen();
@@ -294,7 +294,7 @@ final class WebSocketHubTest extends TestCase
     #[Test]
     public function serveRunsLifecycleAndDisconnectsOnEnd(): void
     {
-        $hub = new WebSocketHub();
+        $hub = WebSocketHub::create(new HubOptions(allowAnonymous: true));
         $fixture = new HubConnectionFixture();
         $events = [];
 
@@ -331,7 +331,7 @@ final class WebSocketHubTest extends TestCase
             }
         }
 
-        $hub = new WebSocketHub();
+        $hub = WebSocketHub::create(new HubOptions(allowAnonymous: true));
         self::assertSame(0, $hub->broadcastMany([], 'event', null));
         self::assertSame(0, $hub->broadcastRawMany([], 'raw'));
 

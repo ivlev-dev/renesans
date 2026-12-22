@@ -20,7 +20,7 @@ final class HubIntegrationTest extends WebSocketTestCase
     public function hubAttachHandlesLifecycleBroadcastAndPresenceCleanup(): void
     {
         [$http, $ws] = $this->createServer();
-        $hub = WebSocketHub::create(new HubOptions(presenceEvents: false));
+        $hub = WebSocketHub::create(new HubOptions(presenceEvents: false, allowAnonymous: true));
         $closed = [];
 
         $hub->attach(
@@ -104,7 +104,7 @@ final class HubIntegrationTest extends WebSocketTestCase
     public function hubAttachBroadcastsPresenceEventsToOtherClients(): void
     {
         [$http, $ws] = $this->createServer(new WebSocketOptions());
-        $hub = WebSocketHub::create(new HubOptions(presenceEvents: true));
+        $hub = WebSocketHub::create(new HubOptions(presenceEvents: true, allowAnonymous: true));
         $hub->attach(
             $ws,
             onMessage: static function (): void {

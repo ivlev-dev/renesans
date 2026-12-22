@@ -21,7 +21,7 @@ final class RoomManagerTest extends TestCase
     #[Test]
     public function joinsLeavesAndBroadcastsOnlyToRoomMembers(): void
     {
-        $manager = new RoomManager();
+        $manager = new RoomManager(new HubOptions(allowAnonymous: true));
         $a = new HubConnectionFixture();
         $b = new HubConnectionFixture();
         $c = new HubConnectionFixture();
@@ -56,7 +56,7 @@ final class RoomManagerTest extends TestCase
     #[Test]
     public function broadcastManyAndAllDeduplicateConnections(): void
     {
-        $manager = new RoomManager();
+        $manager = new RoomManager(new HubOptions(allowAnonymous: true));
         $a = new HubConnectionFixture();
         $b = new HubConnectionFixture();
         $c = new HubConnectionFixture();
@@ -82,7 +82,7 @@ final class RoomManagerTest extends TestCase
     #[Test]
     public function leaveAllAndDisconnectCleanUpMembershipAndPresence(): void
     {
-        $manager = new RoomManager();
+        $manager = new RoomManager(new HubOptions(allowAnonymous: true));
         $fixture = new HubConnectionFixture();
         $other = new HubConnectionFixture();
 
@@ -112,6 +112,7 @@ final class RoomManagerTest extends TestCase
             maxRoomsPerConnection: 1,
             maxRoomSize: 1,
             maxRooms: 2,
+            allowAnonymous: true,
         ));
         $c1 = new HubConnectionFixture();
         $c2 = new HubConnectionFixture();
@@ -178,7 +179,7 @@ final class RoomManagerTest extends TestCase
     #[Test]
     public function presenceDeduplicatesRepeatedJoinsAndFiresHooks(): void
     {
-        $manager = new RoomManager();
+        $manager = new RoomManager(new HubOptions(allowAnonymous: true));
         $log = [];
         $manager->onEnter(static function (
             WebSocketConnection $connection,
@@ -241,7 +242,7 @@ final class RoomManagerTest extends TestCase
     #[Test]
     public function hookExceptionsAreIsolatedFromManagerState(): void
     {
-        $manager = new RoomManager();
+        $manager = new RoomManager(new HubOptions(allowAnonymous: true));
         $received = false;
         $manager->onEnter(static function (): void {
             throw new RuntimeException('hook failed');
@@ -264,7 +265,7 @@ final class RoomManagerTest extends TestCase
     #[Test]
     public function closedConnectionsAreSkippedAndRemovedFromRooms(): void
     {
-        $manager = new RoomManager();
+        $manager = new RoomManager(new HubOptions(allowAnonymous: true));
         $live = new HubConnectionFixture();
         $closed = new HubConnectionFixture();
 
@@ -283,7 +284,7 @@ final class RoomManagerTest extends TestCase
     #[Test]
     public function writeErrorsAreIsolatedAndReportedWithoutBreakingBroadcast(): void
     {
-        $manager = new RoomManager();
+        $manager = new RoomManager(new HubOptions(allowAnonymous: true));
         $a = new HubConnectionFixture();
         $b = new HubConnectionFixture();
         $broken = new HubConnectionFixture();
@@ -396,7 +397,7 @@ final class RoomManagerTest extends TestCase
     #[Test]
     public function rejectsChangingParticipantIdForSameConnection(): void
     {
-        $manager = new RoomManager();
+        $manager = new RoomManager(new HubOptions(allowAnonymous: true));
         $fixture = new HubConnectionFixture();
 
         self::assertTrue($manager->join($fixture->connection, 'alpha', [], 'u1'));
@@ -432,13 +433,36 @@ final class RoomManagerTest extends TestCase
         $options = new HubOptions();
         self::assertSame(32, $options->maxRoomsPerConnection);
         self::assertFalse($options->presenceEvents);
+        self::assertFalse($options->allowAnonymous);
+    }
+
+    #[Test]
+    public function rejectsJoinsWithoutAuthorizerByDefaultAndAllowsExplicitAnonymousMode(): void
+    {
+        $fixture = new HubConnectionFixture();
+        $closed = new RoomManager(new HubOptions());
+        self::assertFalse($closed->join($fixture->connection, 'chat'));
+        self::assertFalse($closed->isMember($fixture->connection, 'chat'));
+        self::assertSame([], $closed->rooms());
+
+        $anonymous = new RoomManager(new HubOptions(allowAnonymous: true));
+        self::assertTrue($anonymous->join($fixture->connection, 'chat'));
+        self::assertTrue($anonymous->isMember($fixture->connection, 'chat'));
+
+        $withAuthorizer = new RoomManager(
+            new HubOptions(allowAnonymous: true),
+            authorizer: static fn (WebSocketConnection $connection, string $room): bool => $room === 'allowed',
+        );
+        $other = new HubConnectionFixture();
+        self::assertFalse($withAuthorizer->join($other->connection, 'denied'));
+        self::assertTrue($withAuthorizer->join($other->connection, 'allowed'));
     }
 
     #[Test]
     public function customPresenceStoreIsUsed(): void
     {
         $store = new InMemoryPresenceStore();
-        $manager = new RoomManager(presence: $store);
+        $manager = new RoomManager(new HubOptions(allowAnonymous: true), $store);
         $fixture = new HubConnectionFixture();
 
         self::assertTrue($manager->join($fixture->connection, 'chat', ['role' => 'admin'], 'u1'));

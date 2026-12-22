@@ -161,7 +161,16 @@ final class UploadManager
 
         try {
             while (!$stream->eof()) {
-                $chunk = $stream->read(65536);
+                $readLength = 65536;
+
+                if ($maxSize > 0) {
+                    $remaining = $maxSize - $total;
+                    if ($remaining < 65535) {
+                        $readLength = max(1, $remaining + 1);
+                    }
+                }
+
+                $chunk = $stream->read($readLength);
                 if ($chunk === '') {
                     break;
                 }

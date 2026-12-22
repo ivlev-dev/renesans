@@ -94,6 +94,7 @@ final class OidcHttpTransport implements ClientInterface, NonRedirectingHttpClie
         try {
             $this->ownedClient->close();
         } catch (Throwable) {
+            // Destructor: closing the owned HTTP client is best-effort during shutdown.
         }
     }
 }

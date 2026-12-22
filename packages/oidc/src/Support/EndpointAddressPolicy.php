@@ -52,6 +52,7 @@ final class EndpointAddressPolicy
 
     public static function isAllowedAddress(string $ip, bool $allowInsecureHttp): bool
     {
+        // Untrusted input: invalid IP literals are reported via false.
         $packed = @\inet_pton($ip);
 
         if ($packed === false) {
@@ -95,6 +96,7 @@ final class EndpointAddressPolicy
 
     public static function isBlockedIp(string $ip): bool
     {
+        // Untrusted input: invalid IP literals are reported via false.
         $packed = @\inet_pton($ip);
 
         return $packed === false || self::isBlockedPacked($packed);
@@ -143,6 +145,7 @@ final class EndpointAddressPolicy
             return true;
         }
 
+        // Static CIDR entry: malformed network is treated as fail-closed.
         $network = @\inet_pton(\substr($cidr, 0, $separator));
         $bits = (int) \substr($cidr, $separator + 1);
 

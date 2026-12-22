@@ -338,6 +338,7 @@ final class FetchUrlPolicy
             return true;
         }
 
+        // Static CIDR entry: malformed network is treated as fail-closed.
         $network = @\inet_pton(\substr($cidr, 0, $separator));
         $bits = (int) \substr($cidr, $separator + 1);
 

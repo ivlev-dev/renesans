@@ -4,7 +4,7 @@
 [`renesans/server`](../../packages/server/README.md).
 
 Направление развития: собственный QUIC/HTTP-3 транспорт поверх UDP для будущего WebTransport.
-Пока реализован фундамент; полноценный QUIC-стек и HTTP/3 ещё не заявлены как готовые.
+Реализованы QUIC v1 connection поверх UDP, TLS 1.3 1-RTT handshake, минимальный HTTP/3 и WebTransport-h3 (draft-17); часть QUIC/HTTP/3-механизмов пока минимальна (см. ограничения ниже).
 
 ## Что уже реализовано
 
@@ -26,22 +26,33 @@
   потока через `HandshakeBuffer`), выдача `EncryptionLevel` для исходящих сообщений и
   `TrafficSecrets` с QUIC `PacketKeys`; проверка `CertificateVerify` и Finished через
   OpenSSL (ECDSA P-256/P-384, Ed25519).
-- `UdpSocket`/`UdpDatagram` в `renesans/server` — неблокирующий UDP-сокет с watcher'ом
-  `EventLoop`.
+- `TransportParameters` — QUIC transport parameters RFC 9000 §18 + `max_datagram_frame_size`.
+- `QuicConnection`, `QuicServer`, `QuicClient` — QUIC v1 connection поверх UDP: Initial/Handshake/
+  1-RTT packet protection, CRYPTO/STREAM reassembly, ACK, Version Negotiation, DATAGRAM,
+  handshake и обмен потоками/датаграммами (проверено интеграционным тестом через loopback UDP).
+- `Http3Connection`, `Http3FrameParser`, `Http3Settings`, `QPack` — минимальный HTTP/3:
+  control SETTINGS, request/response HEADERS/DATA, HTTP Datagrams.
+- `WebTransportSession`/`WebTransportStream` — WebTransport over HTTP/3 draft-17:
+  extended CONNECT `:protocol webtransport-h3`, WT_STREAM 0x41, uni stream type 0x54,
+  потоки и HTTP Datagrams с Quarter Stream ID, WT_CLOSE_SESSION.
 
 ## Что ещё НЕ реализовано
 
 - Валидация цепочки сертификатов/trust store/имени хоста, клиентская аутентификация, RSA-PSS,
   KeyUpdate, PSK/0-RTT/session tickets.
-- Связывание QUIC-соединения с UDP-датаграммами: CRYPTO-фреймы, packet number spaces и ключи
-  по `EncryptionLevel`, Connection ID routing, таймеры, Retry и version negotiation на сервере.
-- Loss detection/recovery, congestion control, потоки, flow control и connection state machine.
-- HTTP/3 (control/QPACK/request streams) и WebTransport (extended CONNECT/HTTP Datagrams).
-- Coalesced-датаграммы с защищёнными пакетами и шифры кроме AES-128-GCM.
+- QUIC: loss detection/retransmission по таймерам, congestion control, PTO, анти-амплификация,
+  connection migration, ротация CID, серверный Retry-state, flow control MAX_DATA/MAX_STREAMS,
+  coalesced защищённые датаграммы, только QUIC v1 и AES-128-GCM в connection.
+- HTTP/3: QPACK dynamic table/Huffman, push/GOAWAY/cancel, полный flow control; реализован
+  минимальный набор для request/response и WebTransport.
+- WebTransport: draft-ietf-webtrans-http3-17, не финальный RFC; нет flow-control capsules
+  (WT_MAX_DATA/WT_MAX_STREAMS/WT_DATA_BLOCKED), RESET_STREAM_AT/reset propagation,
+  буферизации ранних потоков/датаграмм и миграции соединения.
 
-## Проверка
+## Проверка и замеры
 
 ```bash
 php vendor/bin/phpunit packages/quic/tests
 php -d opcache.enable_cli=1 benchmarks/bin/run-micro.php quic
+php -d opcache.enable_cli=1 benchmarks/bin/run-micro.php webtransport
 ```

@@ -99,6 +99,15 @@ final class FrameCodecTest extends TestCase
         );
         self::assertEquals($newCid, FrameCodec::decode(FrameCodec::encode($newCid)));
 
+        self::assertEquals(
+            new \Renesans\Quic\Frame\DatagramFrame('datagram', true),
+            FrameCodec::decode(FrameCodec::encode(new \Renesans\Quic\Frame\DatagramFrame('datagram', true))),
+        );
+        self::assertEquals(
+            new \Renesans\Quic\Frame\DatagramFrame('last-frame', false),
+            FrameCodec::decode(FrameCodec::encode(new \Renesans\Quic\Frame\DatagramFrame('last-frame', false))),
+        );
+
         foreach ([
             new NewTokenFrame('new-token'),
             new MaxStreamDataFrame(4, 100000),

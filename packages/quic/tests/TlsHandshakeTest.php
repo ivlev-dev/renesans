@@ -8,6 +8,7 @@ use OpenSSLAsymmetricKey;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 use Renesans\Quic\ConnectionId;
+use Renesans\Quic\Transport\TransportParameters;
 use Renesans\Quic\Crypto\PacketCipher;
 use Renesans\Quic\Packet\ShortPacket;
 use Renesans\Quic\QuicException;
@@ -30,14 +31,16 @@ final class TlsHandshakeTest extends TestCase
     public function completesOneRttHandshakeAndDerivesMatchingQuicKeys(): void
     {
         [$privateKey, $certificatePem] = self::generateCertificate('prime256v1', null, 'sha256');
+        $serverParameters = TransportParameters::defaults(new ConnectionId('server'))->encode();
+        $clientParameters = TransportParameters::defaults(new ConnectionId('client'))->encode();
         $server = new Tls13Server(
             $privateKey,
             $certificatePem,
             CertificateVerify::ECDSA_SECP256R1_SHA256,
             'h3',
-            "\x00\x01server-params",
+            $serverParameters,
         );
-        $client = new Tls13Client('h3', "\x00\x01client-params");
+        $client = new Tls13Client('h3', $clientParameters);
 
         $clientHello = $client->start();
         self::assertSame(EncryptionLevel::INITIAL, $clientHello->level);

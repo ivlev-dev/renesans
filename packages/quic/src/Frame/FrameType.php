@@ -30,6 +30,8 @@ enum FrameType: int
     case CONNECTION_CLOSE = 0x1C;
     case CONNECTION_CLOSE_APP = 0x1D;
     case HANDSHAKE_DONE = 0x1E;
+    case DATAGRAM = 0x30;
+    case DATAGRAM_LENGTH = 0x31;
 
     public static function isStreamType(int $type): bool
     {

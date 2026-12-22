@@ -6,6 +6,7 @@ namespace Renesans\Quic\Tls;
 
 use InvalidArgumentException;
 use Renesans\Quic\QuicException;
+use Renesans\Quic\Transport\TransportParameters;
 
 /**
  * Client-side TLS 1.3 1-RTT handshake state machine for QUIC CRYPTO streams.
@@ -33,6 +34,8 @@ final class Tls13Client
     private ?TrafficSecrets $applicationSecrets = null;
 
     private ?CertificateMessage $serverCertificate = null;
+
+    private ?TransportParameters $peerTransportParameters = null;
 
     private bool $complete = false;
 
@@ -162,6 +165,11 @@ final class Tls13Client
         return $this->serverCertificate;
     }
 
+    public function peerTransportParameters(): ?TransportParameters
+    {
+        return $this->peerTransportParameters;
+    }
+
     public function transcriptHash(): string
     {
         return $this->transcript->hash();
@@ -225,6 +233,13 @@ final class Tls13Client
             throw new QuicException('Server did not select expected ALPN protocol');
         }
 
+        $serverTransportParameters = $extensions->extension(ExtensionType::QUIC_TRANSPORT_PARAMETERS);
+
+        if ($serverTransportParameters === null) {
+            throw new QuicException('EncryptedExtensions has no quic_transport_parameters extension');
+        }
+
+        $this->peerTransportParameters = TransportParameters::decode($serverTransportParameters);
         $this->transcript->update($message->encode());
         $this->state = 'certificate';
     }

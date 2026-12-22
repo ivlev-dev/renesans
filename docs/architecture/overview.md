@@ -112,11 +112,10 @@ sequenceDiagram
 - **Наблюдаемость и пороги.** `renesans/observability` даёт health/readiness, метрики Prometheus,
   W3C tracing с OTLP/HTTP и access log; `benchmarks/thresholds.json` фиксирует минимальные значения
   ключевых бенчмарков, а CI проверяет их на свежих quick-отчётах (job `thresholds-check`).
-- **QUIC/HTTP-3:** `renesans/quic` покрывает проводной кодек, AES-128-GCM packet/header
-  protection, Retry integrity, TLS 1.3 key schedule, X25519, handshake-сообщения и state
-  machine 1-RTT с проверкой CertificateVerify (ECDSA/Ed25519); `renesans/server` даёт
-  `UdpSocket`. Цепочка доверия сертификатов, CRYPTO-фреймы поверх UDP, recovery/streams,
-  HTTP/3 и WebTransport ещё не реализованы.
+- **QUIC/HTTP-3:** `renesans/quic` реализует QUIC v1 connection поверх UDP (`renesans/server`),
+  TLS 1.3 1-RTT (X25519, ECDSA/Ed25519), минимальный HTTP/3 и WebTransport-h3 draft-17.
+  Нет валидации цепочки доверия/имени хоста, полного QUIC recovery/congestion control/flow
+  control, Retry-state, QPACK dynamic/Huffman и WebTransport flow-control capsules.
 - **Безопасность по умолчанию.** `renesans/security` добавляет CSP/nonce, HSTS и Permissions
   Policy; `TrustedProxies`/`ClientIpResolver` используются rate-limit и access log; парсеры
   покрываются детерминированными fuzz/conformance-тестами.

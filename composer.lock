@@ -2697,11 +2697,12 @@
             "dist": {
                 "type": "path",
                 "url": "packages/quic",
-                "reference": "38e1d2e8d32082303eed30bd052c96c197ae209e"
+                "reference": "d67e5e94b3dd3a53bcc33972d6b1880895a75f95"
             },
             "require": {
                 "ext-openssl": "*",
-                "php": "^8.6"
+                "php": "^8.6",
+                "renesans/server": "^0.1.0"
             },
             "type": "library",
             "autoload": {

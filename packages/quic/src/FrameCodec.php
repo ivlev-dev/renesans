@@ -10,6 +10,7 @@ use Renesans\Quic\Frame\AckFrame;
 use Renesans\Quic\Frame\ConnectionCloseFrame;
 use Renesans\Quic\Frame\CryptoFrame;
 use Renesans\Quic\Frame\DataBlockedFrame;
+use Renesans\Quic\Frame\DatagramFrame;
 use Renesans\Quic\Frame\Frame;
 use Renesans\Quic\Frame\FrameType;
 use Renesans\Quic\Frame\HandshakeDoneFrame;
@@ -78,6 +79,7 @@ final class FrameCodec
             $frame instanceof PathResponseFrame => VarInt::encode(0x1B) . $frame->data,
             $frame instanceof ConnectionCloseFrame => self::encodeConnectionClose($frame),
             $frame instanceof HandshakeDoneFrame => VarInt::encode(0x1E),
+            $frame instanceof DatagramFrame => self::encodeDatagram($frame),
             default => throw new InvalidArgumentException('Unsupported QUIC frame type'),
         };
     }
@@ -142,6 +144,8 @@ final class FrameCodec
             0x1B => new PathResponseFrame(self::take($payload, $offset, 8)),
             0x1C, 0x1D => self::decodeConnectionClose($payload, $offset, $type === 0x1D),
             0x1E => new HandshakeDoneFrame(),
+            0x30 => new DatagramFrame(self::take($payload, $offset, \strlen($payload) - $offset), false),
+            0x31 => self::decodeDatagram($payload, $offset),
             default => throw new QuicException('Unknown QUIC frame type: ' . $type),
         };
     }
@@ -196,6 +200,22 @@ final class FrameCodec
         }
 
         return $bytes . $frame->data;
+    }
+
+    private static function encodeDatagram(DatagramFrame $frame): string
+    {
+        if (!$frame->lengthPresent) {
+            return VarInt::encode(0x30) . $frame->data;
+        }
+
+        return VarInt::encode(0x31) . VarInt::encode(\strlen($frame->data)) . $frame->data;
+    }
+
+    private static function decodeDatagram(string $payload, int &$offset): DatagramFrame
+    {
+        $length = VarInt::decode($payload, $offset);
+
+        return new DatagramFrame(self::take($payload, $offset, $length), true);
     }
 
     private static function encodeConnectionClose(ConnectionCloseFrame $frame): string

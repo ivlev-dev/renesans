@@ -1,9 +1,9 @@
 # renesans/quic
 
-Фундамент QUIC/TLS 1.3 для Renesans: проводной кодек QUIC v1/v2 (varint, packet number,
-заголовки пакетов, фреймы RFC 9000), packet/header protection AES-128-GCM, Retry integrity,
-TLS 1.3 key schedule/X25519/handshake-сообщения. Без внешних зависимостей; это фундамент
-будущего QUIC/HTTP-3/WebTransport транспорта, а не полноценный QUIC-стек.
+QUIC v1, TLS 1.3, HTTP/3 и WebTransport over HTTP/3 для Renesans: проводной кодек, packet/header
+protection AES-128-GCM, Retry integrity, X25519/TLS handshake, QUIC connection поверх UDP,
+минимальный HTTP/3 и WebTransport-h3 (draft-17). Есть внешняя зависимость от `renesans/server`
+для `UdpSocket`; остальные протокольные части самодостаточны.
 
 Пространство имён: `Renesans\Quic`.
 
@@ -54,6 +54,23 @@ composer require renesans/quic
 - `CertificateSigner`/`CertificateVerifier`/`TlsSignature` — подпись и проверка
   `CertificateVerify` через OpenSSL: ECDSA P-256 (SHA-256), ECDSA P-384 (SHA-384), Ed25519.
 - `X509` — преобразования PEM/DER сертификатов (без цепочки доверия).
+- `TransportParameters` — кодирование/декодирование QUIC transport parameters (RFC 9000 §18),
+  включая `initial_source_connection_id`, `original_destination_connection_id`,
+  `max_datagram_frame_size` (RFC 9221).
+- `QuicConnection` — состояние QUIC v1 соединения: Initial/Handshake/1-RTT spaces, защита
+  пакетов, CRYPTO-фрагментация и reassembly, ACK, Version Negotiation, STREAM reassembly,
+  закрытие соединения, callback-события и QUIC DATAGRAM (`sendDatagram`/`onDatagram`).
+- `QuicServer`/`QuicClient` — UDP-обёртки над `renesans/server::UdpSocket` и `QuicConnection`:
+  сервер маршрутизирует соединения по peer-адресу, клиент устанавливает QUIC-соединение.
+- `Http3Frame`/`Http3FrameCodec`/`Http3FrameParser`, `Http3Settings`, `Http3Setting`,
+  `Http3Connection` — минимальный HTTP/3: control stream SETTINGS, request/response HEADERS/DATA
+  на client-initiated bidi streams, HTTP/3 Datagrams (Quarter Stream ID).
+- `QPack` — минимальный QPACK: literal field lines без динамической таблицы и Huffman,
+  декодирование static indexed/name-reference записей и статическая таблица основных полей.
+- `WebTransportSession`/`WebTransportStream` — WebTransport over HTTP/3 по
+  draft-ietf-webtrans-http3-17: расширенный CONNECT (`:protocol webtransport-h3`), сигнал
+  `WT_STREAM` 0x41, unidirectional тип 0x54, двунаправленные/однонаправленные потоки,
+  HTTP Datagrams с Quarter Stream ID, `WT_CLOSE_SESSION` при закрытии.
 
 ```php
 use Renesans\Quic\ConnectionId;
@@ -80,19 +97,72 @@ $decoded = PacketCodec::decode($datagram);
 ## Что ещё НЕ реализовано
 
 - Валидация цепочки сертификатов/trust store/имени хоста, клиентская аутентификация,
-  RSA-PSS подписи, PSK/0-RTT/session tickets и KeyUpdate. Сейчас state machine проверяет
-  `CertificateVerify` листового сертификата, но не строит доверие к цепочке.
-- UDP-транспорт: базовый `UdpSocket`/`UdpDatagram` добавлен в [`renesans/server`](../server/README.md),
-  но связывание QUIC-соединения с датаграммами/таймерами (CRYPTO-фреймы, packet number spaces,
-  ключи по `EncryptionLevel`) ещё не реализовано.
-- Потеря пакетов, congestion control, потоки, flow control и connection state machine.
-- Coalesced-датаграммы с защищёнными пакетами и IPv6/ECN на QUIC-уровне.
-- HTTP/3 (QFrames, QPACK) и WebTransport (extended CONNECT/HTTP Datagrams).
+  RSA-PSS подписи, PSK/0-RTT/session tickets и KeyUpdate. Проверяется только
+  `CertificateVerify` листового сертификата.
+- QUIC: loss detection/retransmission по таймерам, congestion control, PTO, анти-амплификация,
+  connection migration, ротация CID, Retry-state server (есть только `RetryIntegrity`),
+  MAX_DATA/MAX_STREAM_DATA/MAX_STREAMS flow control, coalesced защищённые датаграммы, только
+  QUIC v1 в `QuicConnection` (кодек заголовков умеет v2), только AES-128-GCM.
+- HTTP/3: QPACK dynamic table/Huffman, push/GOAWAY/cancel semantics, полный HTTP/3
+  flow control/backpressure, приоритизация; реализован минимальный request/response и
+  control SETTINGS.
+- WebTransport: спецификация draft-ietf-webtrans-http3-17 (не финальный RFC);
+  не реализованы WT_MAX_DATA/WT_MAX_STREAMS/WT_DATA_BLOCKED flow-control capsules,
+  `RESET_STREAM_AT` и reset propagation, connection migration, буферизация ранних
+  потоков/датаграмм до CONNECT response.
 
-Планируемый порядок: (1) wire codec — готово; (2) packet protection/Retry integrity и UDP-сокет —
-готово; (3) TLS 1.3 handshake: key schedule/X25519/сообщения и state machine 1-RTT — готово
-(цепочка доверия, PSK/0-RTT/KeyUpdate — дальше); (4) CRYPTO-фреймы поверх UDP, packet number
-spaces, recovery/streams/flow control; (5) HTTP/3; (6) WebTransport поверх HTTP/3.
+## Пример WebTransport over UDP
+
+```php
+use Renesans\Quic\Http3\Http3Connection;
+use Renesans\Quic\Http3\Http3Request;
+use Renesans\Quic\QuicClient;
+use Renesans\Quic\QuicServer;
+use Renesans\Quic\WebTransport\WebTransportStream;
+
+$server = new QuicServer('127.0.0.1:0', $certificatePem, $privateKey);
+$server->onConnection(static function ($connection): void {
+    $http3 = new Http3Connection($connection, true);
+    $http3->onRequest(static function (Http3Request $request) use ($http3): void {
+        if ($request->protocol !== 'webtransport-h3') {
+            $http3->respond($request->streamId, 405);
+            return;
+        }
+
+        $session = $http3->acceptWebTransport($request);
+        $session->onStream(static function (WebTransportStream $stream): void {
+            $stream->onData(static function (string $data, bool $fin) use ($stream): void {
+                if ($stream->canWrite()) {
+                    $stream->write('echo:' . $data, $fin);
+                }
+            });
+        });
+    });
+});
+$server->start();
+
+$client = new QuicClient();
+$connection = $client->connect($server->getAddress());
+$http3 = new Http3Connection($connection, false);
+$http3->onReady(static function () use ($http3, $client): void {
+    $session = $http3->openWebTransportSession('localhost', '/wt');
+    $session->onEstablished(static function () use ($session, $client): void {
+        $stream = $session->openBidirectionalStream();
+        $stream->write('hello', true);
+        $client->flush();
+    });
+});
+```
+
+## Бенчмарки
+
+```bash
+php -d opcache.enable_cli=1 benchmarks/bin/run-micro.php webtransport
+```
+
+Кейсы: `quic:connection_handshake`, `http3:request_response`,
+`webtransport:session_establish`, `webtransport:stream_roundtrip`,
+`webtransport:datagram_roundtrip`.
 
 ## Тесты
 

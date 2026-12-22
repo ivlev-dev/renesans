@@ -39,6 +39,11 @@ use Renesans\Observability\Metrics\Histogram;
 use Renesans\Orm\Collection\ArrayCollection;
 use Renesans\Orm\Collection\PersistentCollection;
 use Renesans\Quic\ConnectionId;
+use Renesans\Quic\Http3\Http3Connection;
+use Renesans\Quic\Http3\Http3Request;
+use Renesans\Quic\QuicConnection;
+use Renesans\Quic\WebTransport\WebTransportSession;
+use Renesans\Quic\WebTransport\WebTransportStream;
 use Renesans\Quic\Crypto\InitialSecrets;
 use Renesans\Quic\Crypto\PacketCipher;
 use Renesans\Quic\Frame\StreamFrame;
@@ -115,6 +120,40 @@ function stats(string $case, callable $fn, int $iterations, int $rounds = 5, arr
         'wall_ms' => round($medianWall / 1_000_000, 3),
         'peak_mb' => round(memory_get_peak_usage(true) / 1048576, 2),
     ] + $extra, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), "\n";
+}
+
+/**
+ * @param list<string> $initial
+ */
+function pumpQuicConnections(QuicConnection $client, QuicConnection $server, array $initial = []): void
+{
+    $toServer = [...$initial, ...$client->flush()];
+    $toClient = $server->flush();
+
+    for ($round = 0; $round < 200; $round++) {
+        $nextToServer = [];
+        $nextToClient = [];
+
+        foreach ($toServer as $datagram) {
+            $nextToClient = [...$nextToClient, ...$server->receiveDatagram($datagram)];
+        }
+
+        foreach ($toClient as $datagram) {
+            $nextToServer = [...$nextToServer, ...$client->receiveDatagram($datagram)];
+        }
+
+        $nextToServer = [...$nextToServer, ...$client->flush()];
+        $nextToClient = [...$nextToClient, ...$server->flush()];
+
+        if ($nextToServer === [] && $nextToClient === []) {
+            return;
+        }
+
+        $toServer = $nextToServer;
+        $toClient = $nextToClient;
+    }
+
+    throw new RuntimeException('QUIC benchmark pump did not converge');
 }
 
 $cases = [
@@ -480,6 +519,112 @@ $cases = [
                 }
             }
         }
+    },
+    'webtransport' => static function (int $rounds): void {
+        $ecKey = @openssl_pkey_new(['private_key_type' => OPENSSL_KEYTYPE_EC, 'curve_name' => 'prime256v1']);
+        if ($ecKey === false) {
+            throw new RuntimeException('Failed to create EC key');
+        }
+
+        $csr = @openssl_csr_new(['commonName' => 'localhost'], $ecKey, ['digest_alg' => 'sha256']);
+        $cert = $csr !== false ? @openssl_csr_sign($csr, null, $ecKey, 30, ['digest_alg' => 'sha256'], 12345) : false;
+        $pem = '';
+        if ($cert === false || !\openssl_x509_export($cert, $pem)) {
+            throw new RuntimeException('Failed to create benchmark certificate');
+        }
+
+        stats('quic:connection_handshake', static function () use ($pem, $ecKey): void {
+            $client = QuicConnection::client();
+            $server = QuicConnection::server($pem, $ecKey);
+            pumpQuicConnections($client, $server, $client->start());
+            if (!$client->isConnected() || !$server->isConnected()) {
+                throw new RuntimeException('QUIC handshake failed');
+            }
+        }, 50, $rounds);
+
+        $httpClient = QuicConnection::client();
+        $httpServer = QuicConnection::server($pem, $ecKey);
+        $serverH3 = new Http3Connection($httpServer, true);
+        $clientH3 = new Http3Connection($httpClient, false);
+        $serverH3->onRequest(static function (Http3Request $request) use ($serverH3): void {
+            $serverH3->respond($request->streamId, 200, ['content-type' => 'text/plain'], 'ok');
+        });
+        pumpQuicConnections($httpClient, $httpServer, $httpClient->start());
+        if (!$clientH3->isReady() || !$serverH3->isReady()) {
+            throw new RuntimeException('HTTP/3 handshake failed');
+        }
+        stats('http3:request_response', static function () use ($clientH3, $httpClient, $httpServer): void {
+            $clientH3->request('GET', '/bench');
+            pumpQuicConnections($httpClient, $httpServer);
+        }, 100, $rounds);
+
+        $setupWebTransport = static function () use ($pem, $ecKey): array {
+            $clientConnection = QuicConnection::client();
+            $serverConnection = QuicConnection::server($pem, $ecKey);
+            $server3 = new Http3Connection($serverConnection, true);
+            $client3 = new Http3Connection($clientConnection, false);
+            $serverSession = null;
+            $server3->onRequest(static function (Http3Request $request) use ($server3, &$serverSession): void {
+                if ($request->protocol !== 'webtransport-h3') {
+                    $server3->respond($request->streamId, 405);
+
+                    return;
+                }
+
+                $session = $server3->acceptWebTransport($request);
+                $serverSession = $session;
+                $session->onStream(static function (WebTransportStream $stream): void {
+                    $stream->onData(static function (string $data, bool $fin) use ($stream): void {
+                        if ($stream->canWrite()) {
+                            $stream->write('echo:' . $data, $fin);
+                        }
+                    });
+                });
+                $session->onDatagram(static function (string $data) use ($session): void {
+                    $session->sendDatagram('echo:' . $data);
+                });
+            });
+            pumpQuicConnections($clientConnection, $serverConnection, $clientConnection->start());
+            $session = $client3->openWebTransportSession('localhost', '/bench');
+            pumpQuicConnections($clientConnection, $serverConnection);
+
+            if (!$session->isEstablished() || !$serverSession instanceof WebTransportSession) {
+                throw new RuntimeException('WebTransport session setup failed');
+            }
+
+            return [$clientConnection, $serverConnection, $session, $serverSession];
+        };
+
+        stats('webtransport:session_establish', static function () use ($setupWebTransport): void {
+            $setupWebTransport();
+        }, 50, $rounds);
+
+        [$clientConnection, $serverConnection, $session] = $setupWebTransport();
+        stats('webtransport:stream_roundtrip', static function () use ($clientConnection, $serverConnection, $session): void {
+            $stream = $session->openBidirectionalStream();
+            $received = null;
+            $stream->onData(static function (string $data, bool $fin) use (&$received): void {
+                $received = [$data, $fin];
+            });
+            $stream->write('payload', true);
+            pumpQuicConnections($clientConnection, $serverConnection);
+            if ($received !== ['echo:payload', true]) {
+                throw new RuntimeException('WebTransport stream echo failed');
+            }
+        }, 100, $rounds);
+
+        $datagramReceived = null;
+        $session->onDatagram(static function (string $data) use (&$datagramReceived): void {
+            $datagramReceived = $data;
+        });
+        stats('webtransport:datagram_roundtrip', static function () use ($clientConnection, $serverConnection, $session, &$datagramReceived): void {
+            $datagramReceived = null;
+            $session->sendDatagram('ping');
+            pumpQuicConnections($clientConnection, $serverConnection);
+            if ($datagramReceived !== 'echo:ping') {
+                throw new RuntimeException('WebTransport datagram echo failed');
+            }
+        }, 100, $rounds);
     },
     'rejected-candidates' => static function (int $rounds): void {
         $profiles = [];

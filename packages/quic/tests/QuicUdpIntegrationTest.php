@@ -1,0 +1,118 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Renesans\Quic\Tests;
+
+use OpenSSLAsymmetricKey;
+use PHPUnit\Framework\Attributes\Test;
+use PHPUnit\Framework\TestCase;
+use Renesans\EventLoop\EventLoop;
+use Renesans\EventLoop\Loop;
+use Renesans\Quic\QuicClient;
+use Renesans\Quic\QuicConnection;
+use Renesans\Quic\QuicServer;
+use Time\Duration;
+
+final class QuicUdpIntegrationTest extends TestCase
+{
+    private EventLoop $loop;
+
+    protected function setUp(): void
+    {
+        $this->loop = new EventLoop();
+        Loop::set($this->loop);
+    }
+
+    protected function tearDown(): void
+    {
+        Loop::reset();
+    }
+
+    #[Test]
+    public function performsHandshakeAndEchoesStreamOverUdpLoopback(): void
+    {
+        [$privateKey, $certificatePem] = self::generateCertificate();
+        $server = new QuicServer('127.0.0.1:0', $certificatePem, $privateKey);
+        $serverConnected = false;
+        $serverReceived = [];
+        $server->onConnection(static function (QuicConnection $connection) use (&$serverConnected, &$serverReceived): void {
+            $connection->onConnected(static function () use (&$serverConnected): void {
+                $serverConnected = true;
+            });
+            $connection->onStreamData(static function (int $streamId, string $data, bool $fin) use ($connection, &$serverReceived): void {
+                $serverReceived[] = [$streamId, $data, $fin];
+                $connection->writeStream($streamId, 'echo:' . $data, $fin);
+            });
+        });
+        $server->start();
+        $client = new QuicClient();
+
+        try {
+            $connection = $client->connect($server->getAddress());
+            $clientConnected = false;
+            $clientReceived = [];
+            $connection->onConnected(static function () use (&$clientConnected): void {
+                $clientConnected = true;
+            });
+            $connection->onStreamData(static function (int $streamId, string $data, bool $fin) use (&$clientReceived): void {
+                $clientReceived[] = [$streamId, $data, $fin];
+            });
+
+            $this->waitFor(static function () use ($connection, &$serverConnected, &$clientConnected): bool {
+                return $connection->isConnected() && $connection->isHandshakeConfirmed() && $serverConnected && $clientConnected;
+            }, 2.0);
+
+            $streamId = $client->openBidirectionalStream();
+            $client->writeStream($streamId, 'ping', true);
+
+            $this->waitFor(static function () use ($connection, $streamId, &$clientReceived): bool {
+                return $clientReceived !== [] && $connection->isStreamFinished($streamId);
+            }, 2.0);
+
+            self::assertSame([[0, 'ping', true]], $serverReceived);
+            self::assertSame([[0, 'echo:ping', true]], $clientReceived);
+            self::assertSame('echo:ping', $client->receivedStreamData($streamId));
+            self::assertTrue($client->isStreamFinished($streamId));
+            self::assertCount(1, $server->connections());
+        } finally {
+            $client->stop();
+            $server->stop();
+        }
+
+        self::assertFalse($server->isRunning());
+    }
+
+    private function waitFor(callable $condition, float $timeout): void
+    {
+        $deadline = \hrtime(true) + (int) ($timeout * 1_000_000_000);
+
+        while (!$condition()) {
+            if (\hrtime(true) >= $deadline) {
+                self::fail('Condition was not satisfied in time');
+            }
+
+            $this->loop->runOnce(Duration::fromMilliseconds(10));
+        }
+    }
+
+    /**
+     * @return array{0: OpenSSLAsymmetricKey, 1: string}
+     */
+    private static function generateCertificate(): array
+    {
+        $key = @\openssl_pkey_new([
+            'private_key_type' => OPENSSL_KEYTYPE_EC,
+            'curve_name' => 'prime256v1',
+        ]);
+        self::assertInstanceOf(OpenSSLAsymmetricKey::class, $key);
+        $csr = @\openssl_csr_new(['commonName' => 'localhost'], $key, ['digest_alg' => 'sha256']);
+        self::assertNotFalse($csr);
+        $certificate = @\openssl_csr_sign($csr, null, $key, 30, ['digest_alg' => 'sha256'], 12345);
+        self::assertNotFalse($certificate);
+        $pem = '';
+        self::assertTrue(\openssl_x509_export($certificate, $pem));
+
+        return [$key, $pem];
+    }
+}

@@ -24,11 +24,13 @@ WebDAV, dev-супервизор и production process manager.
   idle-sweep, синхронный режим вне корутин.
 - **WebSocket** — сервер/клиент RFC 6455 (`ws://`/`wss://`), Origin/аутентификация до `101`,
   hub с комнатами/presence/broadcast и pub/sub-мостом для нескольких воркеров.
-- **QUIC-фундамент** — `renesans/quic`: кодек varint/packet number/пакетов/фреймов RFC 9000,
-  HKDF, AES-128-GCM packet/header protection, Retry integrity; TLS 1.3 key schedule, X25519,
-  handshake-сообщения и state machine 1-RTT (`Tls13Client`/`Tls13Server`) с проверкой
-  CertificateVerify (ECDSA/Ed25519); в `renesans/server` — `UdpSocket`. Валидация цепочки
-  сертификатов, recovery/streams, HTTP/3 и WebTransport ещё не реализованы.
+- **QUIC, TLS 1.3, HTTP/3 и WebTransport** — `renesans/quic` поверх `UdpSocket`
+  (`renesans/server`): QUIC v1 connection (Initial/Handshake/1-RTT, CRYPTO/STREAM reassembly,
+  ACK, DATAGRAM, Version Negotiation), TLS 1.3 1-RTT handshake (X25519, ECDSA/Ed25519),
+  минимальный HTTP/3 (SETTINGS, HEADERS/DATA, QPACK literal/static) и WebTransport-h3
+  draft-17 (extended CONNECT, потоки 0x41/0x54, HTTP Datagrams, WT_CLOSE_SESSION).
+  Валидация цепочки сертификатов, полный QUIC recovery/congestion/flow control и WebTransport
+  flow-control capsules ещё не реализованы.
 - **Server-Sent Events** — `Renesans\Http\Sse\SseEvent`/`SseResponse` поверх `StreamingBody`:
   многострочные `data`, `id`/`event`/`retry`, JSON-события, комментарии, `Last-Event-ID`,
   HTTP/1.1 chunked и HTTP/2.

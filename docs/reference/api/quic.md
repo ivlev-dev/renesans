@@ -4,7 +4,7 @@
 
 [← API Reference](index.md)
 
-Namespace: `Renesans\Quic`, `Renesans\Quic\Crypto`, `Renesans\Quic\Frame`, `Renesans\Quic\Packet`, `Renesans\Quic\Tls`. Публичных типов: 71.
+Namespace: `Renesans\Quic`, `Renesans\Quic\Crypto`, `Renesans\Quic\Frame`, `Renesans\Quic\Http3`, `Renesans\Quic\Packet`, `Renesans\Quic\Tls`, `Renesans\Quic\Transport`, `Renesans\Quic\WebTransport`. Публичных типов: 89.
 
 ## `Renesans\Quic\ConnectionId`
 
@@ -192,6 +192,21 @@ QUIC v1 frame codec (RFC 9000 Section 19).
 **Methods**
 
 - `public function __construct(int $limit)`
+
+## `Renesans\Quic\Frame\DatagramFrame`
+
+**final readonly class** · namespace `Renesans\Quic\Frame`
+
+- Реализует: `Renesans\Quic\Frame\Frame`
+
+**Properties**
+
+- `public readonly bool $lengthPresent`
+- `public readonly string $data`
+
+**Methods**
+
+- `public function __construct(string $data, bool $lengthPresent = true)`
 
 ## `Renesans\Quic\Frame\Frame`
 
@@ -444,6 +459,169 @@ _Публичных членов, объявленных в этом типе, �
 
 - `public function __construct(int $limit, bool $bidirectional = true)`
 
+## `Renesans\Quic\Http3\Http3Connection`
+
+**final class** · namespace `Renesans\Quic\Http3`
+
+Minimal HTTP/3 connection layer over QuicConnection, with QPACK literal headers, extended CONNECT and WebTransport-h3 draft session support.
+
+**Methods**
+
+- `public function __construct(Renesans\Quic\QuicConnection $quic, bool $isServer, ?array $settings = null)`
+- `public function acceptWebTransport(Renesans\Quic\Http3\Http3Request $request, array $headers = []): Renesans\Quic\WebTransport\WebTransportSession`
+- `public function finishStream(int $streamId): void`
+- `public function flush(): array`
+- `public function isReady(): bool`
+- `public function isServer(): bool`
+- `public function onReady(callable $callback): Renesans\Quic\Http3\Http3Connection`
+- `public function onRequest(callable $callback): Renesans\Quic\Http3\Http3Connection`
+- `public function openBidirectionalStream(): int`
+- `public function openUnidirectionalStream(): int`
+- `public function openWebTransportSession(string $authority, string $path, array $headers = []): Renesans\Quic\WebTransport\WebTransportSession`
+- `public function peerSettings(): array`
+- `public function quic(): Renesans\Quic\QuicConnection`
+- `public function registerWebTransportSession(Renesans\Quic\WebTransport\WebTransportSession $session): void`
+- `public function registerWebTransportStream(int $sessionId, int $streamId): void`
+- `public function request(string $method, string $path, array $headers = [], string $body = '', bool $fin = true, ?string $protocol = null, ?callable $onResponse = null, string $authority = 'localhost', bool $schemeHttps = true): int`
+- `public function respond(int $streamId, int $status, array $headers = [], string $body = '', bool $fin = true): void`
+- `public function sendWebTransportDatagram(int $sessionId, string $payload): void`
+- `public function supportsWebTransport(): bool`
+- `public function unregisterWebTransportSession(int $sessionId): void`
+- `public function webTransportSession(int $sessionId): ?Renesans\Quic\WebTransport\WebTransportSession`
+- `public function writeStream(int $streamId, string $data, bool $fin = false): void`
+
+## `Renesans\Quic\Http3\Http3Exception`
+
+**final class** · namespace `Renesans\Quic\Http3`
+
+- Наследует: `RuntimeException`
+- Реализует: `Stringable`, `Throwable`
+
+_Публичных членов, объявленных в этом типе, нет._
+
+## `Renesans\Quic\Http3\Http3Frame`
+
+**final readonly class** · namespace `Renesans\Quic\Http3`
+
+**Properties**
+
+- `public readonly int $type`
+- `public readonly string $payload`
+
+**Methods**
+
+- `public function __construct(int $type, string $payload)`
+
+## `Renesans\Quic\Http3\Http3FrameCodec`
+
+**final class** · namespace `Renesans\Quic\Http3`
+
+**Methods**
+
+- `public static function decode(string $data): Renesans\Quic\Http3\Http3Frame`
+- `public static function encode(Renesans\Quic\Http3\Http3Frame $frame): string`
+- `public static function encodeFrame(int $type, string $payload): string`
+
+## `Renesans\Quic\Http3\Http3FrameParser`
+
+**final class** · namespace `Renesans\Quic\Http3`
+
+Incremental HTTP/3 frame parser for a single QUIC stream.
+
+**Methods**
+
+- `public function bufferedBytes(): int`
+- `public function push(string $data): array`
+
+## `Renesans\Quic\Http3\Http3FrameType`
+
+**final class** · namespace `Renesans\Quic\Http3`
+
+**Cases / Constants**
+
+- `public const int CANCEL_PUSH = 3`
+- `public const int DATA = 0`
+- `public const int GOAWAY = 7`
+- `public const int HEADERS = 1`
+- `public const int MAX_PUSH_ID = 13`
+- `public const int PUSH_PROMISE = 5`
+- `public const int SETTINGS = 4`
+- `public const int WT_STREAM = 65`
+
+## `Renesans\Quic\Http3\Http3Request`
+
+**final class** · namespace `Renesans\Quic\Http3`
+
+**Properties**
+
+- `public bool $finished`
+- `public readonly ?string $protocol`
+- `public readonly array $headers`
+- `public readonly int $streamId`
+- `public readonly string $authority`
+- `public readonly string $method`
+- `public readonly string $path`
+- `public readonly string $scheme`
+- `public string $body`
+
+**Methods**
+
+- `public function __construct(int $streamId, string $method, string $path, string $authority, string $scheme, ?string $protocol, array $headers, string $body = '', bool $finished = false)`
+- `public function header(string $name): ?string`
+
+## `Renesans\Quic\Http3\Http3Response`
+
+**final class** · namespace `Renesans\Quic\Http3`
+
+**Properties**
+
+- `public bool $finished`
+- `public readonly array $headers`
+- `public readonly int $status`
+- `public readonly int $streamId`
+- `public string $body`
+
+**Methods**
+
+- `public function __construct(int $streamId, int $status, array $headers, string $body = '', bool $finished = false)`
+- `public function header(string $name): ?string`
+
+## `Renesans\Quic\Http3\Http3Setting`
+
+**final class** · namespace `Renesans\Quic\Http3`
+
+**Cases / Constants**
+
+- `public const int ENABLE_CONNECT_PROTOCOL = 8`
+- `public const int H3_DATAGRAM = 51`
+- `public const int MAX_FIELD_SECTION_SIZE = 6`
+- `public const int QPACK_BLOCKED_STREAMS = 7`
+- `public const int QPACK_MAX_TABLE_CAPACITY = 1`
+- `public const int WT_ENABLED = 548967227`
+- `public const int WT_INITIAL_MAX_DATA = 11105`
+- `public const int WT_INITIAL_MAX_STREAMS_BIDI = 11109`
+- `public const int WT_INITIAL_MAX_STREAMS_UNI = 11108`
+
+## `Renesans\Quic\Http3\Http3Settings`
+
+**final class** · namespace `Renesans\Quic\Http3`
+
+**Methods**
+
+- `public static function decode(string $payload): array`
+- `public static function encode(array $settings): string`
+
+## `Renesans\Quic\Http3\QPack`
+
+**final class** · namespace `Renesans\Quic\Http3`
+
+Minimal QPACK codec: literal field lines without dynamic table or Huffman. Supports static indexed references on decode for interoperability.
+
+**Methods**
+
+- `public static function decode(string $block): array`
+- `public static function encode(array $headers): string`
+
 ## `Renesans\Quic\PacketCodec`
 
 **final class** · namespace `Renesans\Quic`
@@ -629,6 +807,61 @@ _Публичных членов, объявленных в этом типе, �
 
 - `public function __construct(int $version, Renesans\Quic\ConnectionId $destinationConnectionId, Renesans\Quic\ConnectionId $sourceConnectionId, int $packetNumber = 0, string $payload = '', int $packetNumberLength = 4)`
 
+## `Renesans\Quic\QuicClient`
+
+**final class** · namespace `Renesans\Quic`
+
+UDP client wrapping a single QUIC connection.
+
+**Methods**
+
+- `public function __construct()`
+- `public function connect(string $address, ?Renesans\Quic\Transport\TransportParameters $parameters = null, string $alpn = 'h3'): Renesans\Quic\QuicConnection`
+- `public function connection(): ?Renesans\Quic\QuicConnection`
+- `public function flush(): void`
+- `public function getAddress(): string`
+- `public function isStreamFinished(int $streamId): bool`
+- `public function onDatagram(callable $callback): Renesans\Quic\QuicClient`
+- `public function openBidirectionalStream(): int`
+- `public function openUnidirectionalStream(): int`
+- `public function receivedStreamData(int $streamId): string`
+- `public function sendDatagram(string $data): void`
+- `public function stop(): void`
+- `public function writeStream(int $streamId, string $data, bool $fin = false): void`
+
+## `Renesans\Quic\QuicConnection`
+
+**final class** · namespace `Renesans\Quic`
+
+QUIC v1 connection state machine for client and server over datagram transport. Handles Initial/Handshake/1-RTT packet protection, TLS 1.3 CRYPTO exchange, ACK generation, transport parameters and reliable STREAM delivery/reassembly. Congestion control and loss recovery timers are intentionally minimal.
+
+**Methods**
+
+- `public static function client(?Renesans\Quic\Transport\TransportParameters $parameters = null, string $alpn = 'h3'): Renesans\Quic\QuicConnection`
+- `public function close(int $errorCode = 0, string $reason = ''): array`
+- `public function flush(): array`
+- `public function isClosed(): bool`
+- `public function isConnected(): bool`
+- `public function isHandshakeConfirmed(): bool`
+- `public function isStreamFinished(int $streamId): bool`
+- `public function localConnectionId(): Renesans\Quic\ConnectionId`
+- `public function localTransportParameters(): ?Renesans\Quic\Transport\TransportParameters`
+- `public function onClose(callable $callback): Renesans\Quic\QuicConnection`
+- `public function onConnected(callable $callback): Renesans\Quic\QuicConnection`
+- `public function onDatagram(callable $callback): Renesans\Quic\QuicConnection`
+- `public function onStreamData(callable $callback): Renesans\Quic\QuicConnection`
+- `public function openBidirectionalStream(): int`
+- `public function openUnidirectionalStream(): int`
+- `public function peerConnectionId(): ?Renesans\Quic\ConnectionId`
+- `public function peerTransportParameters(): ?Renesans\Quic\Transport\TransportParameters`
+- `public function receiveDatagram(string $datagram): array`
+- `public function receivedStreamData(int $streamId): string`
+- `public function sendDatagram(string $data): void`
+- `public static function server(string $certificate, OpenSSLAsymmetricKey|string $privateKey, ?Renesans\Quic\Transport\TransportParameters $parameters = null, int $signatureScheme = Renesans\Quic\Tls\CertificateVerify::ECDSA_SECP256R1_SHA256, string $alpn = 'h3'): Renesans\Quic\QuicConnection`
+- `public function serverCertificate(): ?Renesans\Quic\Tls\CertificateMessage`
+- `public function start(): array` — Starts the client handshake and returns outgoing Initial datagrams.
+- `public function writeStream(int $streamId, string $data, bool $fin = false): void`
+
 ## `Renesans\Quic\QuicException`
 
 **final class** · namespace `Renesans\Quic`
@@ -637,6 +870,24 @@ _Публичных членов, объявленных в этом типе, �
 - Реализует: `Stringable`, `Throwable`
 
 _Публичных членов, объявленных в этом типе, нет._
+
+## `Renesans\Quic\QuicServer`
+
+**final class** · namespace `Renesans\Quic`
+
+UDP server binding QUIC connections per peer address.
+
+**Methods**
+
+- `public function __construct(string $address, string $certificate, OpenSSLAsymmetricKey|string $privateKey, ?Renesans\Quic\Transport\TransportParameters $parameters = null, int $signatureScheme = Renesans\Quic\Tls\CertificateVerify::ECDSA_SECP256R1_SHA256, string $alpn = 'h3')`
+- `public function connections(): array`
+- `public function getAddress(): string`
+- `public function getHost(): string`
+- `public function getPort(): int`
+- `public function isRunning(): bool`
+- `public function onConnection(callable $callback): Renesans\Quic\QuicServer`
+- `public function start(): void`
+- `public function stop(): void`
 
 ## `Renesans\Quic\Tls\CertificateEntry`
 
@@ -932,6 +1183,7 @@ Client-side TLS 1.3 1-RTT handshake state machine for QUIC CRYPTO streams.
 - `public function handshakeSecrets(): ?Renesans\Quic\Tls\TrafficSecrets`
 - `public function isComplete(): bool`
 - `public function masterSecret(): ?string`
+- `public function peerTransportParameters(): ?Renesans\Quic\Transport\TransportParameters`
 - `public function receive(string $cryptoData): array`
 - `public function serverCertificate(): ?Renesans\Quic\Tls\CertificateMessage`
 - `public function start(): Renesans\Quic\Tls\HandshakeOutput`
@@ -998,6 +1250,7 @@ Server-side TLS 1.3 1-RTT handshake state machine for QUIC CRYPTO streams. Suppo
 - `public function handshakeSecrets(): ?Renesans\Quic\Tls\TrafficSecrets`
 - `public function isComplete(): bool`
 - `public function masterSecret(): ?string`
+- `public function peerTransportParameters(): ?Renesans\Quic\Transport\TransportParameters`
 - `public function receive(string $cryptoData): array`
 - `public function transcriptHash(): string`
 
@@ -1079,6 +1332,60 @@ Server-side TLS 1.3 1-RTT handshake state machine for QUIC CRYPTO streams. Suppo
 - `public static function derFromPem(string $pem): string`
 - `public static function pemFromDer(string $der): string`
 
+## `Renesans\Quic\Transport\TransportParameters`
+
+**final class** · namespace `Renesans\Quic\Transport`
+
+QUIC transport parameters (RFC 9000 Section 18, RFC 9221 DATAGRAM extension).
+
+**Cases / Constants**
+
+- `public const int ACK_DELAY_EXPONENT = 10`
+- `public const int ACTIVE_CONNECTION_ID_LIMIT = 14`
+- `public const int DISABLE_ACTIVE_MIGRATION = 12`
+- `public const int INITIAL_MAX_DATA = 4`
+- `public const int INITIAL_MAX_STREAMS_BIDI = 8`
+- `public const int INITIAL_MAX_STREAMS_UNI = 9`
+- `public const int INITIAL_MAX_STREAM_DATA_BIDI_LOCAL = 5`
+- `public const int INITIAL_MAX_STREAM_DATA_BIDI_REMOTE = 6`
+- `public const int INITIAL_MAX_STREAM_DATA_UNI = 7`
+- `public const int INITIAL_SOURCE_CONNECTION_ID = 15`
+- `public const int MAX_ACK_DELAY = 11`
+- `public const int MAX_DATAGRAM_FRAME_SIZE = 32`
+- `public const int MAX_IDLE_TIMEOUT = 1`
+- `public const int MAX_UDP_PAYLOAD_SIZE = 3`
+- `public const int ORIGINAL_DESTINATION_CONNECTION_ID = 0`
+- `public const int PREFERRED_ADDRESS = 13`
+- `public const int RETRY_SOURCE_CONNECTION_ID = 16`
+- `public const int STATELESS_RESET_TOKEN = 2`
+
+**Properties**
+
+- `public ?Renesans\Quic\ConnectionId $initialSourceConnectionId`
+- `public ?Renesans\Quic\ConnectionId $originalDestinationConnectionId`
+- `public ?Renesans\Quic\ConnectionId $retrySourceConnectionId`
+- `public ?int $maxDatagramFrameSize`
+- `public ?string $statelessResetToken`
+- `public bool $disableActiveMigration`
+- `public int $ackDelayExponent`
+- `public int $activeConnectionIdLimit`
+- `public int $initialMaxData`
+- `public int $initialMaxStreamDataBidiLocal`
+- `public int $initialMaxStreamDataBidiRemote`
+- `public int $initialMaxStreamDataUni`
+- `public int $initialMaxStreamsBidi`
+- `public int $initialMaxStreamsUni`
+- `public int $maxAckDelay`
+- `public int $maxIdleTimeout`
+- `public int $maxUdpPayloadSize`
+
+**Methods**
+
+- `public function __construct(?Renesans\Quic\ConnectionId $originalDestinationConnectionId = null, int $maxIdleTimeout = 0, ?string $statelessResetToken = null, int $maxUdpPayloadSize = 65527, int $initialMaxData = 0, int $initialMaxStreamDataBidiLocal = 0, int $initialMaxStreamDataBidiRemote = 0, int $initialMaxStreamDataUni = 0, int $initialMaxStreamsBidi = 0, int $initialMaxStreamsUni = 0, int $ackDelayExponent = 3, int $maxAckDelay = 25, bool $disableActiveMigration = false, int $activeConnectionIdLimit = 2, ?Renesans\Quic\ConnectionId $initialSourceConnectionId = null, ?Renesans\Quic\ConnectionId $retrySourceConnectionId = null, ?int $maxDatagramFrameSize = null)`
+- `public static function decode(string $data): Renesans\Quic\Transport\TransportParameters`
+- `public static function defaults(?Renesans\Quic\ConnectionId $initialSourceConnectionId = null): Renesans\Quic\Transport\TransportParameters`
+- `public function encode(): string`
+
 ## `Renesans\Quic\VarInt`
 
 **final class** · namespace `Renesans\Quic`
@@ -1095,4 +1402,54 @@ QUIC variable-length integer (RFC 9000 Section 16).
 - `public static function decodeAt(string $data, int $offset): array`
 - `public static function encode(int $value): string`
 - `public static function read(string $data, int $offset): array`
+
+## `Renesans\Quic\WebTransport\WebTransportSession`
+
+**final class** · namespace `Renesans\Quic\WebTransport`
+
+**Properties**
+
+- `public readonly bool $isServer`
+- `public readonly int $sessionId`
+
+**Methods**
+
+- `public function __construct(Renesans\Quic\Http3\Http3Connection $http3, int $sessionId, bool $isServer)`
+- `public function acceptRemoteStream(int $streamId, bool $bidirectional, string $data, bool $fin): void`
+- `public function close(int $errorCode = 0, string $reason = ''): void`
+- `public function deliverDatagram(string $payload): void`
+- `public function isClosed(): bool`
+- `public function isEstablished(): bool`
+- `public function markEstablished(): void`
+- `public function markRejected(): void`
+- `public function markRemoteClosed(): void`
+- `public function onClosed(callable $callback): Renesans\Quic\WebTransport\WebTransportSession`
+- `public function onDatagram(callable $callback): Renesans\Quic\WebTransport\WebTransportSession`
+- `public function onEstablished(callable $callback): Renesans\Quic\WebTransport\WebTransportSession`
+- `public function onStream(callable $callback): Renesans\Quic\WebTransport\WebTransportSession`
+- `public function openBidirectionalStream(): Renesans\Quic\WebTransport\WebTransportStream`
+- `public function openUnidirectionalStream(): Renesans\Quic\WebTransport\WebTransportStream`
+- `public function receiveStreamData(int $streamId, string $data, bool $fin): void`
+- `public function sendDatagram(string $payload): void`
+
+## `Renesans\Quic\WebTransport\WebTransportStream`
+
+**final class** · namespace `Renesans\Quic\WebTransport`
+
+**Properties**
+
+- `public readonly int $sessionId`
+- `public readonly int $streamId`
+
+**Methods**
+
+- `public function __construct(Renesans\Quic\Http3\Http3Connection $http3, int $streamId, int $sessionId, bool $canRead, bool $canWrite)`
+- `public function canRead(): bool`
+- `public function canWrite(): bool`
+- `public function finish(): void`
+- `public function id(): int`
+- `public function isRemoteFinished(): bool`
+- `public function onData(callable $callback): Renesans\Quic\WebTransport\WebTransportStream`
+- `public function receive(string $data, bool $fin): void`
+- `public function write(string $data, bool $fin = false): void`
 

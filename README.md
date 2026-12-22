@@ -60,12 +60,12 @@ ORM, миграции, очереди, планировщик, полноцен�
 - **HTTP-клиент** [`renesans/http-client`](packages/http-client/README.md): PSR-18, HTTP/1.1 и
   HTTP/2 (ALPN/h2c/Upgrade/push), асинхронный DNS с кешем и coalescing, пул соединений, лимиты
   активных соединений, idle-sweep, streaming, редиректы, таймауты.
-- **QUIC-фундамент** [`renesans/quic`](packages/quic/README.md): кодек varint, packet number,
-  заголовков пакетов и фреймов QUIC v1 (RFC 9000), HKDF/Initial secrets, AES-128-GCM/header
-  protection и Retry integrity, TLS 1.3 key schedule/X25519/handshake-сообщения и state machine
-  1-RTT (`Tls13Client`/`Tls13Server`) с CertificateVerify (ECDSA/Ed25519); UDP-сокет
-  [`UdpSocket`](packages/server/README.md). Цепочка доверия сертификатов, QUIC recovery/streams,
-  HTTP-3 и WebTransport — в следующих этапах.
+- **QUIC + TLS 1.3 + HTTP/3 + WebTransport** [`renesans/quic`](packages/quic/README.md):
+  QUIC v1 connection поверх UDP ([`UdpSocket`](packages/server/README.md)): Initial/Handshake/
+  1-RTT protection, TLS 1.3 handshake (X25519, ECDSA/Ed25519 CertificateVerify), CRYPTO/STREAM
+  reassembly, ACK, Version Negotiation, DATAGRAM; минимальный HTTP/3 (SETTINGS, HEADERS/DATA,
+  QPACK literal/static) и WebTransport-h3 draft-17 (extended CONNECT, WT_STREAM 0x41, uni 0x54,
+  потоки, HTTP Datagrams, WT_CLOSE_SESSION).
 - **DNS** [`renesans/dns`](packages/dns/README.md): wire-кодек и корутиновый UDP/TCP-клиент с
   положительным/отрицательным кешем TTL, coalescing и переиспользованием сокетов.
 - **WebSocket** [`renesans/websocket`](packages/websocket/README.md): RFC 6455 сервер/клиент,
@@ -945,7 +945,7 @@ php benchmarks/bin/check-thresholds.php --quick
 - **WebSocket:** broadcast/presence в нескольких воркерах требуют shared store/bridge
   (Redis). SSE реализован в `renesans/http` (`Renesans\Http\Sse`), но история событий и
   heartbeat остаются на стороне приложения.
-- **QUIC/HTTP-3/WebTransport:** [`renesans/quic`](packages/quic/README.md) покрывает проводной кодек, packet/header protection AES-128-GCM, Retry integrity, TLS 1.3 key schedule, X25519, handshake-сообщения и state machine 1-RTT с проверкой CertificateVerify (ECDSA/Ed25519); в `renesans/server` есть `UdpSocket`. Валидация цепочки доверия/имени хоста, RSA-PSS, CRYPTO-фреймы поверх UDP, connection recovery/streams, HTTP/3 и WebTransport ещё не реализованы; прикладной транспорт — TCP/TLS с HTTP/1.1 и HTTP/2.
+- **QUIC/HTTP-3/WebTransport:** [`renesans/quic`](packages/quic/README.md) реализует QUIC v1 connection через UDP, TLS 1.3 1-RTT (без валидации цепочки/имени хоста и RSA-PSS), минимальный HTTP/3 и WebTransport-h3 draft-17 (без полного QUIC recovery/congestion control/flow control, Retry-state, QPACK dynamic/Huffman и WebTransport flow-control capsules). Прикладной транспорт по-прежнему TCP/TLS HTTP/1.1 и HTTP/2.
 - **Экосистема:** нет GraphQL/gRPC, multi-tenancy, платежей/SMS/push, админ-панели, встроенной
   обработки изображений; есть HTTP-клиенты Qdrant/Manticore без индексатора.
 - **Пакетные границы:** ряд пакетов (`cache`, `logger`, `migrations`, `orm`, `queue`,

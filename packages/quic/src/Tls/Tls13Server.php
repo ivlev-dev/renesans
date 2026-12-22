@@ -7,6 +7,7 @@ namespace Renesans\Quic\Tls;
 use InvalidArgumentException;
 use OpenSSLAsymmetricKey;
 use Renesans\Quic\QuicException;
+use Renesans\Quic\Transport\TransportParameters;
 
 /**
  * Server-side TLS 1.3 1-RTT handshake state machine for QUIC CRYPTO streams.
@@ -29,6 +30,8 @@ final class Tls13Server
     private ?TrafficSecrets $applicationSecrets = null;
 
     private bool $complete = false;
+
+    private ?TransportParameters $peerTransportParameters = null;
 
     private readonly string $certificateDer;
 
@@ -97,6 +100,11 @@ final class Tls13Server
         return $this->complete;
     }
 
+    public function peerTransportParameters(): ?TransportParameters
+    {
+        return $this->peerTransportParameters;
+    }
+
     public function handshakeSecrets(): ?TrafficSecrets
     {
         return $this->handshakeSecrets;
@@ -146,10 +154,13 @@ final class Tls13Server
             throw new QuicException('ClientHello does not offer ALPN protocol ' . $this->alpn);
         }
 
-        if ($hello->extension(ExtensionType::QUIC_TRANSPORT_PARAMETERS) === null) {
+        $clientTransportParameters = $hello->extension(ExtensionType::QUIC_TRANSPORT_PARAMETERS);
+
+        if ($clientTransportParameters === null) {
             throw new QuicException('ClientHello has no quic_transport_parameters extension');
         }
 
+        $this->peerTransportParameters = TransportParameters::decode($clientTransportParameters);
         $this->transcript->update($message->encode());
         $serverKey = X25519::generate();
         $sharedSecret = $serverKey->sharedSecret($clientKeyShare);

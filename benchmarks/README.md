@@ -72,7 +72,7 @@ php -d opcache.enable_cli=1 benchmarks/bin/run-micro.php all --rounds=5
 Кейсы: `router` (per-route pipeline cache), `cors` (actual/preflight), `hpack` (decode/память
 таблицы), `filestore`/`redisstore` (O(1)-эвикция кэшей, `globPattern`), `fakehttp` (`SplQueue`),
 `ip`/`trusted`/`csp` (O(1)-эвикция кэшей), `room` (join при 300 соединениях), `collections`
-(ORM-индекс `contains` и add 5000 объектов), `quic` (кодек QUIC-пакетов/фреймов, Initial secrets, protect/open, X25519, TLS 1.3 handshake-сообщения/key schedule, CertificateVerify sign/verify),
+(ORM-индекс `contains` и add 5000 объектов), `quic` (кодек QUIC-пакетов/фреймов, Initial secrets, protect/open, X25519, TLS 1.3 handshake-сообщения/key schedule, CertificateVerify sign/verify), `webtransport` (QUIC handshake, HTTP/3 request/response, WebTransport session, stream и datagram roundtrip),
 `rejected-candidates` (кейсы, отклонённые после
 замеров: `CronExpression`, `InMemoryProfileStore`, `Histogram`).
 

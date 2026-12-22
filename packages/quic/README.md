@@ -73,9 +73,13 @@ composer require renesans/quic
   BasicResponse direct issuer и delegated responder (цепочка responder-сертификата,
   `id-kp-OCSPSigning`, responderID, CertID issuer hashes, сроки); загрузка CRL/OCSP по CDP/
   FreshestCRL/AIA URI через опциональный callable или `Internal\RevocationFetcher`
-  (http/https/file, timeout, кэш на проверку).
+  (http/https/file, timeout, OCSP POST `application/ocsp-request` с GET-fallback,
+  `Internal\OcspRequest`); подгрузка недостающих issuer-сертификатов по AIA caIssuers
+  (PEM/DER/PKCS#7, лимиты глубины/числа fetch); кэширование CRL/OCSP/AIA через
+  `Internal\RevocationCache` (`ArrayRevocationCache`/`FileRevocationCache` с TTL);
+  strict-проверка свежести (`thisUpdate`/`nextUpdate`, `strictRevocation`).
   Конструктор: `new CertificateValidator($trustedPem, $crlsPem = [], $allowedPolicies = [],
-  $revocationFetcher = null, $strictRevocation = false)`,
+  $revocationFetcher = null, $strictRevocation = false, $revocationCache = null)`,
   `validate(..., $purpose = 'server', $ocspResponseDer = null)`. Включается явно:
   `new Tls13Client(..., certificateValidator: $validator, serverName: 'host')` или
   `QuicConnection::client(..., certificateValidator: $validator, serverName: 'host')` /
@@ -117,11 +121,13 @@ composer require renesans/quic
     PSK-binder в ClientHello; возобновлённый handshake выбирает PSK и пропускает серверные
     `Certificate`/`CertificateVerify`.
   - **0-RTT:** `early_data` extension в ClientHello/EncryptedExtensions, early traffic keys,
-    `ZeroRttPacket` в отдельном packet number space, ранние STREAM/DATAGRAM до завершения
-    handshake, `QuicConnection::client(resumptionTicket: ...)`,
-    `QuicConnection::server(ticketStore: ...)`, `isEarlyDataAccepted()`, `resumptionTicket()`;
-    при отклонении/повторе early data переотправляется в 1-RTT. Replay protection:
-    `ServerTicketStore::consumeEarlyData()` — одноразовый early-data allowance на ticket с TTL.
+    `ZeroRttPacket`, ранние STREAM/DATAGRAM до завершения handshake, общий Application Data
+    packet number space с 1-RTT, учёт 0-RTT в congestion/pacer/loss recovery (потерянный
+    принятый 0-RTT STREAM переотправляется в 1-RTT), `QuicConnection::client(resumptionTicket: ...)`,
+    `QuicConnection::server(ticketStore: ...)`, `isEarlyDataAccepted()`, `resumptionTicket()`.
+    Replay protection: `ServerTicketStore::consumeEarlyData()` через подключаемый
+    `EarlyDataReplayCache` (`InMemoryEarlyDataReplayCache` по умолчанию,
+    `Internal\RedisEarlyDataReplayCache` через callable-контракт `SET NX PX`).
   - **Congestion control:** `CongestionController` (NewReno-подобные slow start/congestion
     avoidance, учёт `bytesInFlight` по 1-RTT ack-eliciting пакетам, реакция на loss/PTO),
     ограничение очереди отправки по congestion window, `Pacer` (byte token bucket, rate =
@@ -131,10 +137,17 @@ composer require renesans/quic
     (`NEW_CONNECTION_ID`/`RETIRE_CONNECTION_ID`), `PATH_CHALLENGE`/`PATH_RESPONSE`
     (`initiatePathChallenge()`, `isPathValidated()`); `QuicServer` маршрутизирует пакеты по
     destination CID и при смене peer-адреса инициирует проверку нового пути.
+  - **Retry/stateless reset:** Retry-токен с версией, TTL (60 сек), привязкой к ODCID и
+    peer-адресу, HMAC constant-time; `Crypto\StatelessReset` для reset-токена/пакета,
+    сервер отвечает Stateless Reset на неизвестный short packet, клиент закрывает соединение
+    по валидному reset; `retryPeerAddress`, `retryTokenTtl`, `statelessResetSecret`.
+  - **Метрики:** `metrics(): Observability\QuicMetrics` — RTT (`smoothed/latest/min`),
+    cwnd/slow-start threshold, `bytesInFlight`, packet/byte counters, `packetsLost`,
+    `retransmissions`, early-data/path-validation flags, `pendingSendFrames`, `toArray()`.
   - **Прочее:** подавление duplicate packet numbers, проверка серверных transport parameters
     (`original_destination_connection_id`, `initial_source_connection_id`,
     `retry_source_connection_id`), `RESET_STREAM_AT` (0x24, transport param 0x1d
-    `reset_stream_at`).
+    `reset_stream_at`), миграция 4-tuple (`QuicServer` по destination CID, PATH_CHALLENGE).
 - `QuicServer`/`QuicClient` — UDP-обёртки над `renesans/server::UdpSocket` и `QuicConnection`:
   сервер маршрутизирует соединения по peer-адресу, клиент устанавливает QUIC-соединение.
 - `Http3Frame`/`Http3FrameCodec`/`Http3FrameParser`, `Http3Settings`, `Http3Setting`,
@@ -143,6 +156,15 @@ composer require renesans/quic
   dynamic/Huffman, GOAWAY (`goAway()`/`onGoAway()`/`isGoingAway()`), отмена потоков
   (`cancelStream()`, `stopStream()`, `onCancel()`, `pollStreamCancellations()`) и
   автоматическая propagation `RESET_STREAM`/`RESET_STREAM_AT`/`STOP_SENDING`.
+  - **Server push:** `PUSH_PROMISE` (0x05), push streams (0x01), `MAX_PUSH_ID` (0x0D),
+    `CANCEL_PUSH` (0x03); `pushPromise()`, `onPushPromise()`, `onPush()`, `pushes()`,
+    `Http3Push`, отмена push и проверка GOAWAY/лимитов.
+  - **Приоритизация RFC 9218:** `Http3Priority` (u=0..7, incremental, default u=3/i=0),
+    `setStreamPriority()`/`streamPriority()`/`priority` в request/response и приоритетная
+    очередь отложенных записей `request(..., defer: true)`/`queueStreamData()`/
+    `flushPendingWrites()`.
+  - **Capsules:** `CapsuleDecoder` с лимитом размера capsule (1 MiB), partial/coalesced
+    буферы, unknown capsules игнорируются, close/drain payload валидируется.
 - `QPack`/`QPackDynamicTable`/`QPackEncoder`/`QPackDecoder`/`QPackHuffman` — QPACK:
   Huffman, static/dynamic table с eviction и защитой незавершённых ссылок, encoder/decoder
   streams (0x02/0x03), capacity/insert/duplicate/section ack/stream cancellation/insert
@@ -165,6 +187,10 @@ composer require renesans/quic
   - **Ранние потоки/датаграммы:** потоки и датаграммы, пришедшие до регистрации сессии/
     CONNECT response, буферизуются и доставляются после установления; колбэки ранних
     потоков вызываются после регистрации.
+  - **WebTransport over HTTP/2:** транспортно-независимый слой
+    `WebTransport\Http2\Http2WebTransportSession`/`Http2WebTransportStream` с
+    `StreamTransport`/`DatagramTransport`/`InMemoryStreamTransport`, extended CONNECT
+    `:protocol webtransport`, capsules, flow control, drain/close, reset, ранняя буферизация.
 
 ```php
 use Renesans\Quic\ConnectionId;
@@ -190,23 +216,26 @@ $decoded = PacketCodec::decode($datagram);
 
 ## Что ещё НЕ реализовано
 
-- TLS: anti-replay для 0-RTT — single-node in-memory `ServerTicketStore` (без
-  распределённого replay-кэша); 0-RTT пакеты не учитываются в congestion/pacer/loss
-  detection, потерянные принятые 0-RTT данные не переотправляются (при отклонении early
-  data клиент переотправляет их в 1-RTT). RFC 5280: `RevocationFetcher` по умолчанию
-  использует GET (POST-режим OCSP не реализован), `strictRevocation` включается явно
-  (иначе ошибка fetch откатывается к статическим CRL/OCSP), для неизвестных digest OID в
-  CertID остаётся сверка только serial; `CertificateValidator` нужно подключать явно
-  (по умолчанию проверяется только `CertificateVerify` без trust store).
+- TLS: распределённый anti-replay для 0-RTT требует внешнего backend через callable-контракт
+  (`RedisEarlyDataReplayCache`), встроенного сетевого адаптера нет; ключ backend производный,
+  raw ticket не хранится. RFC 5280: `strictRevocation` включается явно
+  (иначе ошибка fetch откатывается к статическим CRL/OCSP), OCSP nonce не добавляется,
+  для неизвестных digest OID в CertID остаётся сверка только serial; `fromFile()`/
+  `fromSystemStore()` не принимают revocation cache; `CertificateValidator` нужно
+  подключать явно (по умолчанию проверяется только `CertificateVerify` без trust store).
 - QUIC: только QUIC v1 в `QuicConnection` (кодек заголовков умеет v2), только AES-128-GCM;
   нет ECN-congestion response, persistent congestion и полноценного slow-start pacing
   (pacing включается после первого RTT-замера); coalesced защищённые датаграммы не
   реализованы.
-- HTTP/3: server push, приоритизация/extensible priorities и полный backpressure очереди
-  запросов; реализованы request/response, control SETTINGS, QPACK, GOAWAY и отмена потоков.
-- WebTransport: спецификация draft-ietf-webtrans-http3-17 (не финальный RFC); нет
-  интеграционного теста полной миграции 4-tuple через `QuicServer`/`UdpSocket` (CID
-  rotation/PATH_CHALLENGE и сохранение WT-сессии покрыты), нет WebTransport over HTTP/2.
+- HTTP/3: приоритизация применяется к явно отложенным записям (`defer: true`/
+  `queueStreamData()`); обычные `request()`/`respond()` пишут в QUIC сразу, полноценного
+  per-stream scheduler в `QuicConnection` и полного backpressure очереди запросов нет.
+- WebTransport: спецификация draft-ietf-webtrans-http3-17 (не финальный RFC); WebTransport
+  over HTTP/2 реализован транспортно-независимым слоем с in-memory транспортом, адаптер
+  поверх `Renesans\Http2\Http2Connection` не подключён.
+- Retry/stateless reset: нет per-CID карты reset-токенов (токен выводится HMAC(secret, DCID))
+  и rate-limit на reset-ответы; сервер не обрабатывает входящие Stateless Reset (только
+  отправляет, клиент проверяет).
 
 ## Пример WebTransport over UDP
 

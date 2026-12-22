@@ -31,12 +31,16 @@ WebDAV, dev-супервизор и production process manager.
   CID rotation, PATH_CHALLENGE и миграция), TLS 1.3 1-RTT (X25519, ECDSA/Ed25519/RSA-PSS,
   KeyUpdate, PSK/session tickets, 0-RTT с replay protection, mTLS, опциональный
   `CertificateValidator` с pathLen/keyUsage/EKU/policies, name constraints DNS/IP/email/URI/
-  DirName, политики anyPolicy/mappings/constraints, CRL/delta CRL, direct/delegated OCSP и
-  fetcher-загрузкой), HTTP/3 (SETTINGS, HEADERS/DATA, QPACK dynamic/Huffman, GOAWAY/cancel) и
-  WebTransport-h3 draft-17 (extended CONNECT, потоки 0x41/0x54, HTTP Datagrams,
-  flow-control/blocked capsules, DRAIN/CLOSE, reset propagation, буферизация ранних потоков/
-  датаграмм). Не реализованы распределённый 0-RTT replay-кэш, OCSP POST-загрузка по
-  умолчанию, HTTP/3 server push/приоритизация и интеграционный тест миграции 4-tuple.
+  DirName, политики anyPolicy/mappings/constraints, CRL/delta CRL, direct/delegated OCSP,
+  OCSP POST/AIA-загрузкой и TTL-кэшем отзыва), HTTP/3 (SETTINGS, HEADERS/DATA, QPACK
+  dynamic/Huffman, GOAWAY/cancel, server push, RFC 9218 priorities) и WebTransport-h3
+  draft-17 (extended CONNECT, потоки 0x41/0x54, HTTP Datagrams, flow-control/blocked
+  capsules, DRAIN/CLOSE, reset propagation, буферизация ранних потоков/датаграмм), плюс
+  транспортно-независимый WebTransport over HTTP/2 слой, подключаемый 0-RTT replay cache,
+  Retry/Stateless Reset hardening, метрики `QuicMetrics` и UDP-тест миграции 4-tuple.
+  Не реализованы готовый сетевой адаптер distributed 0-RTT replay cache (есть callable
+  Redis adapter), OCSP nonce, адаптер WebTransport over HTTP/2 поверх `Http2Connection`,
+  per-stream priority scheduler и per-CID reset-токены/rate-limit.
 - **Server-Sent Events** — `Renesans\Http\Sse\SseEvent`/`SseResponse` поверх `StreamingBody`:
   многострочные `data`, `id`/`event`/`retry`, JSON-события, комментарии, `Last-Event-ID`,
   HTTP/1.1 chunked и HTTP/2.

@@ -53,16 +53,19 @@
 - PSK и session tickets — `NewSessionTicket`, `ClientResumptionTicket`, `ServerTicketStore`,
   `PreSharedKey`; PSK-binder в ClientHello, возобновление handshake с пропуском серверных
   Certificate/CertificateVerify.
-- 0-RTT — `early_data` extension, early keys, `ZeroRttPacket`/отдельный packet number space,
-  ранние STREAM/DATAGRAM, `isEarlyDataAccepted()`, `issueNewSessionTicket()`,
+- 0-RTT — `early_data` extension, early keys, `ZeroRttPacket`, общий Application Data packet
+  number space, ранние STREAM/DATAGRAM, учёт в congestion/pacer/loss recovery и переотправка
+  потерянного 0-RTT STREAM в 1-RTT, `isEarlyDataAccepted()`, `issueNewSessionTicket()`,
   `resumptionTicket()`, `client(resumptionTicket: ...)`/`server(ticketStore: ...)`;
-  `ServerTicketStore::consumeEarlyData()` даёт одноразовый early-data allowance на ticket;
-  при отклонении/replay данные переотправляются в 1-RTT.
+  `ServerTicketStore::consumeEarlyData()` + `EarlyDataReplayCache`
+  (`InMemoryEarlyDataReplayCache`/`RedisEarlyDataReplayCache` callable adapter).
 - `CertificateValidator` — RFC 5280: `pathLenConstraint`, `keyUsage`/`extendedKeyUsage`,
   политики (`certificatePolicies`/`anyPolicy`/`policyMappings`/`policyConstraints`/
   `inhibitAnyPolicy`), name constraints для DNS/IP/email/URI/directoryName, CRL и delta CRL,
   OCSP BasicResponse direct/delegated responder, загрузка CRL/OCSP по CDP/AIA через
-  опциональный fetcher/`Internal\RevocationFetcher`, `strictRevocation`.
+  опциональный fetcher/`Internal\RevocationFetcher` (OCSP POST + GET fallback,
+  `OcspRequest`), AIA caIssuers issuer fetching, persistent `RevocationCache`
+  (`ArrayRevocationCache`/`FileRevocationCache` с TTL), strict freshness/`strictRevocation`.
 - Loss detection и congestion control — оценка RTT, loss detection по packet/time
   threshold, `CongestionController` (NewReno-подобные slow start/congestion avoidance,
   `bytesInFlight` по 1-RTT ack-eliciting пакетам), ограничение очереди отправки по cwnd,
@@ -80,21 +83,36 @@
 - QPACK — `QPack`/`QPackEncoder`/`QPackDecoder`/`QPackDynamicTable`/`QPackHuffman`:
   Huffman, dynamic table/eviction, encoder/decoder streams, blocked streams; HTTP/3
   GOAWAY и отмена request/response потоков с автоматической propagation reset/STOP_SENDING.
+- HTTP/3 server push и приоритизация — `PUSH_PROMISE`, push streams, `MAX_PUSH_ID`/
+  `CANCEL_PUSH`, `Http3Push`, `Http3Priority` (RFC 9218) и приоритетная очередь отложенных
+  записей (`defer: true`/`queueStreamData()`).
+- WebTransport over HTTP/2 — транспортно-независимый слой `Http2WebTransportSession`/
+  `Http2WebTransportStream` + `StreamTransport`/`DatagramTransport`/in-memory тестовый
+  транспорт, capsules/flow-control/drain/close/reset.
+- Retry/stateless reset и миграция — Retry-токен с TTL/ODCID/peer binding, `StatelessReset`
+  helper, серверный reset на неизвестный short packet, клиентская проверка reset и
+  UDP-интеграционный тест миграции 4-tuple (смена локального порта + PATH_CHALLENGE).
+- Метрики — `QuicConnection::metrics(): Observability\QuicMetrics` (RTT, cwnd, in-flight,
+  packets/bytes, lost, retransmissions, early-data/path flags, pending frames).
+- Capsules/fuzz — `CapsuleDecoder` (лимит 1 MiB, partial/coalesced/unknown) и
+  `ParserFuzzTest` (varint, frame/packet codecs, transport parameters, TLS handshake/
+  extensions, QPACK/Huffman, capsules/HTTP3, DER/X.509/CRL/OCSP).
 
 ## Что ещё НЕ реализовано
 
-- TLS: 0-RTT anti-replay — single-node in-memory store, 0-RTT пакеты не участвуют в
-  congestion/loss detection и потерянные принятые early data не переотправляются; RFC 5280 —
-  OCSP-загрузка только GET, `strictRevocation` опционален, неизвестные digest OID в CertID
-  проверяются только по serial; `CertificateValidator` подключается явно (по умолчанию
-  trust store не проверяется).
+- TLS: 0-RTT anti-replay — встроенный in-memory store или внешний callable backend
+  (`RedisEarlyDataReplayCache`), сетевого адаптера нет; RFC 5280 — `strictRevocation`
+  опционален, OCSP nonce не добавляется, неизвестные digest OID в CertID проверяются только
+  по serial; `CertificateValidator` подключается явно (по умолчанию trust store не проверяется).
 - QUIC: нет ECN-congestion response, persistent congestion и slow-start pacing до первого
   RTT-замера; coalesced защищённые датаграммы; только QUIC v1 и AES-128-GCM в connection.
-- HTTP/3: server push, приоритизация и полный backpressure очереди запросов; request/response,
-  SETTINGS, QPACK, GOAWAY и отмена потоков реализованы.
-- WebTransport: draft-ietf-webtrans-http3-17, не финальный RFC; нет интеграционного теста
-  полной миграции 4-tuple через `QuicServer`/`UdpSocket` (CID rotation/PATH_CHALLENGE
-  покрыты) и WebTransport over HTTP/2.
+- HTTP/3: приоритизация работает для отложенных записей (`defer: true`/`queueStreamData()`),
+  полного per-stream scheduler в `QuicConnection` и backpressure очереди запросов нет.
+- WebTransport: draft-ietf-webtrans-http3-17, не финальный RFC; WebTransport over HTTP/2
+  реализован транспортно-независимым слоем (`WebTransport\Http2\*`, in-memory транспорт),
+  адаптер поверх `Renesans\Http2\Http2Connection` не подключён.
+- Retry/stateless reset: нет per-CID карты reset-токенов/rate-limit на reset-ответы; сервер
+  не обрабатывает входящие Stateless Reset (только отправляет, клиент проверяет).
 
 ## Проверка и замеры
 

@@ -95,5 +95,7 @@ SseEvent::comment('keep-alive');                            // только ко
   лимиты `maxConcurrentStreams` действуют).
 - Автоматического heartbeat/хранения истории событий нет: периодические `SseEvent::comment()`
   и буфер последних `id` добавляет приложение.
-- WebTransport/HTTP/3 ещё не реализованы: начат [`renesans/quic`](../../packages/quic/README.md) (кодек и AES-128-GCM protection),
-  прикладной транспорт поддерживает TCP/TLS с HTTP/1.1 и HTTP/2.
+- WebTransport/HTTP-3 и WebTransport over HTTP/2 реализованы в
+  [`renesans/quic`](../../packages/quic/README.md) (draft-17 и адаптер на примитивах
+  `renesans/http2`), но прикладной HTTP-сервер по-прежнему поддерживает TCP/TLS с HTTP/1.1 и
+  HTTP/2 (адаптер WebTransport over HTTP/2 не подключён к `HttpServer`).

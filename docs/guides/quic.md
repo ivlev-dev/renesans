@@ -4,7 +4,7 @@
 [`renesans/server`](../../packages/server/README.md).
 
 Направление развития: собственный QUIC/HTTP-3 транспорт поверх UDP для будущего WebTransport.
-Реализованы QUIC v1 connection поверх UDP, TLS 1.3 1-RTT handshake с 0-RTT и PSK, RFC 5280 validation, HTTP/3 (QPACK dynamic/Huffman, GOAWAY/cancel) и WebTransport-h3 (draft-17) с flow-control/blocked capsules; ограничения перечислены ниже.
+Реализованы QUIC v1 connection поверх UDP, TLS 1.3 1-RTT handshake с 0-RTT и PSK, RFC 5280 validation, HTTP/3 (QPACK dynamic/Huffman, GOAWAY/cancel), WebTransport-h3 (draft-17) с flow-control/blocked capsules и адаптер WebTransport over HTTP/2; ограничения перечислены ниже.
 
 ## Что уже реализовано
 
@@ -89,9 +89,29 @@
   pending-пакетов: control первыми, data по urgency, non-incremental → incremental, FIFO,
   round-robin для incremental, перестроение при смене приоритета и приоритетные ретрансмиссии;
   control/QPACK streams имеют `u=0`.
-- WebTransport over HTTP/2 — транспортно-независимый слой `Http2WebTransportSession`/
-  `Http2WebTransportStream` + `StreamTransport`/`DatagramTransport`/in-memory тестовый
-  транспорт, capsules/flow-control/drain/close/reset.
+- WebTransport over HTTP/2 — адаптер `Http2WebTransportAdapter` (`StreamTransport` +
+  `DatagramTransport` + `SessionAwareTransport`) и wire-слой `Http2Connection` поверх
+  примитивов `renesans/http2` (`FrameParser`/`FrameCodec`/`Settings`/`WindowUpdate`/
+  `RstStream`/`GoAway`/`Ping`/`HpackEncoder`/`HpackDecoder`/`ConnectionPreface`):
+  client/server preface, SETTINGS handshake + ACK и применение peer settings, HEADERS +
+  CONTINUATION (PADDED/PRIORITY), HPACK, DATA chunking, per-stream и connection flow
+  control, WINDOW_UPDATE, RST_STREAM, GOAWAY, PING ACK, PRIORITY (encode/decode/сохранение),
+  игнорирование unknown frames. Non-blocking duplex `ByteTransport` + `StreamByteTransport`
+  поверх stream resource. Адаптер поднимает extended CONNECT `:protocol webtransport`,
+  принимает/отклоняет сессии (`acceptSession`/`rejectSession`), открывает клиентские
+  bidi/uni HTTP/2-потоки через HEADERS с привязкой к session ID, маршрутизирует
+  DATA/RST_STREAM/close/drain в `Http2WebTransportSession`/`Http2WebTransportStream`,
+  передаёт DATAGRAM capsules (type 0x00) на CONNECT stream и безопасно обрабатывает
+  unknown/malformed capsules; сессия подключается через `SessionAwareTransport::bindSession()`.
+  Транспортно-независимый слой `Http2WebTransportSession`/`Http2WebTransportStream` +
+  `StreamTransport`/`DatagramTransport` сохранён, `InMemoryStreamTransport` остаётся
+  тестовым/простейшим транспортом.
+- HTTP/2 wire-тест `WebTransportHttp2WireTest` — реальный loopback TCP с настоящими HTTP/2
+  байтами: SETTINGS handshake, extended CONNECT success/403, фрагментация
+  HEADERS/CONTINUATION, несколько одновременных bidi/uni потоков, серверный echo, payload
+  200 KB с flow control/WINDOW_UPDATE, RST_STREAM reset propagation, drain/close capsules,
+  unknown/malformed capsule, повторная сессия и GOAWAY, DATAGRAM capsules, PRIORITY
+  (7 tests / 127 assertions).
 - Retry/stateless reset и миграция — Retry-токен с TTL/ODCID/peer binding, `StatelessReset`
   helper, серверный reset на неизвестный short packet, клиентская проверка reset и
   UDP-интеграционный тест миграции 4-tuple (смена локального порта + PATH_CHALLENGE).
@@ -112,9 +132,19 @@
 - HTTP/3: нет полного backpressure очереди запросов и ограничения одновременных открытых
   потоков сверх QUIC transport limits; per-stream priority scheduler в `QuicConnection`
   при этом реализован.
-- WebTransport: draft-ietf-webtrans-http3-17, не финальный RFC; WebTransport over HTTP/2
-  реализован транспортно-независимым слоем (`WebTransport\Http2\*`, in-memory транспорт),
-  адаптер поверх `Renesans\Http2\Http2Connection` не подключён.
+- WebTransport: draft-ietf-webtrans-http3-17 и draft-ietf-webtrans-http2-16 не финальные RFC.
+  WebTransport over HTTP/2 реализован как отдельные HTTP/2-потоки с HEADERS-привязкой
+  (session/stream type), а не через WT_STREAM capsules draft-ietf-webtrans-http2-16, поэтому
+  не wire-совместим с этим черновиком; сервер-инициируемые HTTP/2-потоки не поддерживаются
+  (`openStream()` на сервере бросает `Http3Exception`, RFC 7540 не позволяет серверу
+  открывать потоки вне PUSH_PROMISE); PRIORITY/веса принимаются, валидируются и сохраняются,
+  но полноценного приоритетного scheduler на HTTP/2-уровне нет; на non-blocking транспорте
+  требуется явный `pump()`, событийного адаптера `ByteTransport` к
+  `Renesans\Server\Connection`/event loop нет (есть `StreamByteTransport`); существующий
+  `packages/http/src/Internal/Http2Connection.php` не расширялся — адаптер использует
+  отдельное соединение на примитивах `packages/http2`; `InMemoryStreamTransport` —
+  тестовый/простейший транспорт, реальный адаптер — `Http2WebTransportAdapter` +
+  `Http2Connection` + `StreamByteTransport`.
 - Retry/stateless reset: нет per-CID карты reset-токенов/rate-limit на reset-ответы; сервер
   не обрабатывает входящие Stateless Reset (только отправляет, клиент проверяет).
 
@@ -122,6 +152,7 @@
 
 ```bash
 php vendor/bin/phpunit packages/quic/tests
+php vendor/bin/phpunit packages/quic/tests/WebTransportHttp2WireTest.php
 php -d opcache.enable_cli=1 benchmarks/bin/run-micro.php quic
 php -d opcache.enable_cli=1 benchmarks/bin/run-micro.php webtransport
 php -d opcache.enable_cli=1 benchmarks/bin/run-micro.php quic-features

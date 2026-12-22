@@ -4,7 +4,7 @@
 
 [← API Reference](index.md)
 
-Namespace: `Renesans\Quic`, `Renesans\Quic\Congestion`, `Renesans\Quic\Crypto`, `Renesans\Quic\Frame`, `Renesans\Quic\Http3`, `Renesans\Quic\Observability`, `Renesans\Quic\Packet`, `Renesans\Quic\Tls`, `Renesans\Quic\Transport`, `Renesans\Quic\WebTransport`, `Renesans\Quic\WebTransport\Http2`. Публичных типов: 119.
+Namespace: `Renesans\Quic`, `Renesans\Quic\Congestion`, `Renesans\Quic\Crypto`, `Renesans\Quic\Frame`, `Renesans\Quic\Http3`, `Renesans\Quic\Observability`, `Renesans\Quic\Packet`, `Renesans\Quic\Tls`, `Renesans\Quic\Transport`, `Renesans\Quic\WebTransport`, `Renesans\Quic\WebTransport\Http2`. Публичных типов: 125.
 
 ## `Renesans\Quic\Congestion\CongestionController`
 
@@ -1969,6 +1969,20 @@ QUIC variable-length integer (RFC 9000 Section 16).
 - `public static function encode(int $value): string`
 - `public static function read(string $data, int $offset): array`
 
+## `Renesans\Quic\WebTransport\Http2\ByteTransport`
+
+**interface** · namespace `Renesans\Quic\WebTransport\Http2`
+
+Duplex byte channel used by the HTTP/2 wire connection. Implementations are non-blocking: read() returns an empty string when no bytes are currently available, write() returns the number of accepted bytes (possibly zero) so the connection can retain the rest of its output buffer.
+
+**Methods**
+
+- `public function close(): void`
+- `public function isClosed(): bool`
+- `public function isEof(): bool`
+- `public function read(): string`
+- `public function write(string $data): int`
+
 ## `Renesans\Quic\WebTransport\Http2\DatagramTransport`
 
 **interface** · namespace `Renesans\Quic\WebTransport\Http2`
@@ -1978,6 +1992,90 @@ Optional datagram capability for a WebTransport-over-HTTP/2 transport.
 **Methods**
 
 - `public function sendDatagram(int $sessionId, string $payload): void`
+
+## `Renesans\Quic\WebTransport\Http2\Http2Connection`
+
+**final class** · namespace `Renesans\Quic\WebTransport\Http2`
+
+Incremental HTTP/2 wire connection built directly on the renesans/http2 frame and HPACK codec. The connection performs the client/server preface and SETTINGS handshake, tracks HPACK header blocks with CONTINUATION assembly, implements stream and connection flow control, emits WINDOW\_UPDATE/RST\_STREAM/GOAWAY and exposes frame callbacks for upper-layer protocols such as WebTransport. Reads and writes are driven by explicit pump() calls over a non-blocking duplex ByteTransport.
+
+**Methods**
+
+- `public function __construct(Renesans\Quic\WebTransport\Http2\ByteTransport $transport, bool $isServer, ?Renesans\Http2\Settings $localSettings = null, int $maxHeaderBytes = 262144, int $maxHeaderCount = 512, int $maxContinuationFrames = 64)`
+- `public function close(Renesans\Http2\ErrorCode|int $errorCode = Renesans\Http2\ErrorCode::NO_ERROR, string $debugData = ''): void`
+- `public function failureCode(): ?Renesans\Http2\ErrorCode`
+- `public function failureMessage(): string`
+- `public function isClosed(): bool`
+- `public function isFailed(): bool`
+- `public function isHandshakeComplete(): bool`
+- `public function isServer(): bool`
+- `public function localSettings(): Renesans\Http2\Settings`
+- `public function onClose(callable $listener): Renesans\Quic\WebTransport\Http2\Http2Connection`
+- `public function onData(callable $listener): Renesans\Quic\WebTransport\Http2\Http2Connection`
+- `public function onGoAway(callable $listener): Renesans\Quic\WebTransport\Http2\Http2Connection`
+- `public function onHeaders(callable $listener): Renesans\Quic\WebTransport\Http2\Http2Connection`
+- `public function onReset(callable $listener): Renesans\Quic\WebTransport\Http2\Http2Connection`
+- `public function openStream(): int`
+- `public function peerSettings(): Renesans\Http2\Settings`
+- `public function priorities(): array`
+- `public function pump(): bool`
+- `public function receivedGoAway(): ?array`
+- `public function resetStream(int $streamId, int $errorCode): void`
+- `public function sendData(int $streamId, string $data, bool $endStream = false): void`
+- `public function sendHeaders(int $streamId, array $headers, bool $endStream = false): void`
+- `public function sendPriority(int $streamId, int $streamDependency, int $weight = 16, bool $exclusive = false): void`
+- `public function stats(): array`
+- `public function streamReceiveWindow(int $streamId): ?int`
+- `public function streamSendWindow(int $streamId): ?int`
+
+## `Renesans\Quic\WebTransport\Http2\Http2TransportException`
+
+**final class** · namespace `Renesans\Quic\WebTransport\Http2`
+
+Error raised for HTTP/2 wire-level violations or unsupported operations.
+
+- Наследует: `RuntimeException`
+- Реализует: `Stringable`, `Throwable`
+
+**Properties**
+
+- `public readonly Renesans\Http2\ErrorCode $errorCode`
+
+**Methods**
+
+- `public function __construct(Renesans\Http2\ErrorCode $errorCode, string $message)`
+
+## `Renesans\Quic\WebTransport\Http2\Http2WebTransportAdapter`
+
+**final class** · namespace `Renesans\Quic\WebTransport\Http2`
+
+WebTransport-over-HTTP/2 transport adapter backed by a real HTTP/2 wire connection (Http2Connection) over a duplex byte transport. It implements StreamTransport/DatagramTransport for Http2WebTransportSession: the session CONNECT stream is an HTTP/2 extended CONNECT stream, each WebTransport stream is a separate HTTP/2 stream carrying HEADERS identifying its session, and HTTP/2 DATA/RST\_STREAM/GOAWAY/WINDOW\_UPDATE map to stream payload, reset, connection close and flow control. Datagrams use RFC 9297 DATAGRAM capsules carried on the session CONNECT stream.
+
+- Реализует: `Renesans\Quic\WebTransport\Http2\DatagramTransport`, `Renesans\Quic\WebTransport\Http2\SessionAwareTransport`, `Renesans\Quic\WebTransport\Http2\StreamTransport`
+
+**Cases / Constants**
+
+- `public const string HEADER_SESSION_ID = 'wt-session-id'`
+- `public const string HEADER_STREAM_TYPE = 'wt-stream-type'`
+
+**Methods**
+
+- `public function __construct(Renesans\Quic\WebTransport\Http2\Http2Connection $connection)`
+- `public function acceptSession(int $streamId, array $responseHeaders = [], int $status = 200, int $initialMaxData = 1048576, int $initialMaxStreamsBidi = 100, int $initialMaxStreamsUni = 100): Renesans\Quic\WebTransport\Http2\Http2WebTransportSession`
+- `public function bindSession(Renesans\Quic\WebTransport\Http2\Http2WebTransportSession $session): void`
+- `public function connectRequestHeaders(int $streamId): ?array`
+- `public function connection(): Renesans\Quic\WebTransport\Http2\Http2Connection`
+- `public function onConnectRequest(callable $listener): Renesans\Quic\WebTransport\Http2\Http2WebTransportAdapter`
+- `public function openSession(string $authority, string $path, array $headers = [], int $initialMaxData = 1048576, int $initialMaxStreamsBidi = 100, int $initialMaxStreamsUni = 100): Renesans\Quic\WebTransport\Http2\Http2WebTransportSession`
+- `public function openStream(int $sessionId, bool $bidirectional = true): int`
+- `public function pump(): bool`
+- `public function rejectSession(int $streamId, int $status = 403, array $headers = []): void` — Rejects an extended CONNECT request with a non-2xx response.
+- `public function resetStream(int $sessionId, int $streamId, int $errorCode): void`
+- `public function sendData(int $sessionId, int $streamId, string $data, bool $fin = false): void`
+- `public function sendDatagram(int $sessionId, string $payload): void`
+- `public function sendHeaders(int $streamId, array $headers, bool $endStream = false): void`
+- `public function session(int $sessionId): ?Renesans\Quic\WebTransport\Http2\Http2WebTransportSession`
+- `public function sessions(): array`
 
 ## `Renesans\Quic\WebTransport\Http2\Http2WebTransportSession`
 
@@ -2101,6 +2199,33 @@ In-memory StreamTransport/DatagramTransport used to exercise the WebTransport-ov
 - `public function sendHeaders(int $streamId, array $headers, bool $endStream = false): void`
 - `public function sent(): array`
 
+## `Renesans\Quic\WebTransport\Http2\SessionAwareTransport`
+
+**interface** · namespace `Renesans\Quic\WebTransport\Http2`
+
+Optional StreamTransport hook invoked when a WebTransport session is bound to its transport, allowing connection adapters to route inbound frames.
+
+**Methods**
+
+- `public function bindSession(Renesans\Quic\WebTransport\Http2\Http2WebTransportSession $session): void`
+
+## `Renesans\Quic\WebTransport\Http2\StreamByteTransport`
+
+**final class** · namespace `Renesans\Quic\WebTransport\Http2`
+
+Non-blocking ByteTransport over a PHP stream resource (TCP loopback, stream\_socket\_pair, TLS stream, or an accepted server socket).
+
+- Реализует: `Renesans\Quic\WebTransport\Http2\ByteTransport`
+
+**Methods**
+
+- `public function __construct(mixed $stream, int $readChunkSize = 65536)`
+- `public function close(): void`
+- `public function isClosed(): bool`
+- `public function isEof(): bool`
+- `public function read(): string`
+- `public function write(string $data): int`
+
 ## `Renesans\Quic\WebTransport\Http2\StreamTransport`
 
 **interface** · namespace `Renesans\Quic\WebTransport\Http2`
@@ -2121,6 +2246,7 @@ Transport-independent stream primitive for WebTransport over HTTP/2.
 **Cases / Constants**
 
 - `public const int CLOSE_SESSION = 10307`
+- `public const int DATAGRAM = 0`
 - `public const int DATA_BLOCKED = 420171073`
 - `public const int DRAIN_SESSION = 30894`
 - `public const int MAX_DATA = 420171069`

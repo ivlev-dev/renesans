@@ -123,13 +123,17 @@ sequenceDiagram
   round-robin для incremental, перестроение при смене приоритета, приоритетные
   ретрансмиссии, control/QPACK streams с `u=0`) и WebTransport-h3 draft-17 с
   flow-control/blocked capsules, DRAIN/CLOSE, reset propagation, буферизацией ранних
-  потоков/датаграмм и транспортно-независимым WebTransport over HTTP/2 слоем.
+  потоков/датаграмм и адаптером WebTransport over HTTP/2 (`Http2WebTransportAdapter` +
+  `Http2Connection` на примитивах `renesans/http2`, `StreamByteTransport`, extended CONNECT
+  `:protocol webtransport`, DATAGRAM capsules; потоки — отдельные HTTP/2-потоки с
+  HEADERS-привязкой, не wire-совместимо с draft-ietf-webtrans-http2-16).
   `CertificateValidator` покрывает name constraints (DNS/IP/email/URI/DirName), политики
   с anyPolicy/mappings/constraints, CRL/delta CRL, direct/delegated OCSP, OCSP POST/AIA-загрузку
   и TTL-кэш отзыва; поддержан 0-RTT с подключаемым replay cache и учётом в congestion/loss,
   Retry/Stateless Reset hardening, метриками `QuicMetrics` и UDP-тестом миграции 4-tuple.
   Нет готового сетевого адаптера distributed 0-RTT replay cache (есть callable Redis
-  adapter), OCSP nonce, адаптера WebTransport over HTTP/2 поверх `Http2Connection` и
+  adapter), OCSP nonce, серверных HTTP/2-потоков, приоритетного scheduler и событийного
+  адаптера WebTransport over HTTP/2 к `Connection`/event loop (нужен явный `pump()`), а также
   per-CID reset-токенов/rate-limit.
 - **Безопасность по умолчанию.** `renesans/security` добавляет CSP/nonce, HSTS и Permissions
   Policy; `TrustedProxies`/`ClientIpResolver` используются rate-limit и access log; парсеры

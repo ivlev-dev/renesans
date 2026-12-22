@@ -39,12 +39,15 @@ WebDAV, dev-супервизор и production process manager.
   приоритета, ретрансмиссии с актуальным приоритетом, control/QPACK streams с `u=0`) и
   WebTransport-h3 draft-17 (extended CONNECT, потоки 0x41/0x54, HTTP Datagrams,
   flow-control/blocked capsules, DRAIN/CLOSE, reset propagation, буферизация ранних
-  потоков/датаграмм), плюс транспортно-независимый WebTransport over HTTP/2 слой,
-  подключаемый 0-RTT replay cache, Retry/Stateless Reset hardening, метрики `QuicMetrics`
-  и UDP-тест миграции 4-tuple.
+  потоков/датаграмм) и реальный адаптер WebTransport over HTTP/2 (`Http2WebTransportAdapter`
+  + `Http2Connection` на примитивах `renesans/http2`, `StreamByteTransport`, extended CONNECT
+  `:protocol webtransport`, DATAGRAM capsules; потоки — отдельные HTTP/2-потоки с
+  HEADERS-привязкой, не WT_STREAM capsules draft-ietf-webtrans-http2-16; серверные потоки,
+  приоритетный scheduler и событийный адаптер к `Connection` не реализованы, нужен явный
+  `pump()`), подключаемый 0-RTT replay cache, Retry/Stateless Reset hardening, метрики
+  `QuicMetrics` и UDP-тест миграции 4-tuple.
   Не реализованы готовый сетевой адаптер distributed 0-RTT replay cache (есть callable
-  Redis adapter), OCSP nonce, адаптер WebTransport over HTTP/2 поверх `Http2Connection`
-  и per-CID reset-токены/rate-limit.
+  Redis adapter), OCSP nonce и per-CID reset-токены/rate-limit.
 - **Server-Sent Events** — `Renesans\Http\Sse\SseEvent`/`SseResponse` поверх `StreamingBody`:
   многострочные `data`, `id`/`event`/`retry`, JSON-события, комментарии, `Last-Event-ID`,
   HTTP/1.1 chunked и HTTP/2.

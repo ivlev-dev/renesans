@@ -1,15 +1,17 @@
 # renesans/quic
 
-QUIC v1, TLS 1.3, HTTP/3 и WebTransport over HTTP/3 для Renesans: проводной кодек, packet/header
+QUIC v1, TLS 1.3, HTTP/3, WebTransport over HTTP/3 и HTTP/2 для Renesans: проводной кодек, packet/header
 protection AES-128-GCM, Retry integrity, X25519/TLS handshake, QUIC connection поверх UDP,
-HTTP/3 (QPACK dynamic/Huffman, GOAWAY/cancel) и WebTransport-h3 (draft-17). X25519 считается через libsodium при наличии
+HTTP/3 (QPACK dynamic/Huffman, GOAWAY/cancel) и WebTransport-h3 (draft-17), а также адаптер
+WebTransport over HTTP/2. X25519 считается через libsodium при наличии
 `ext-sodium` (иначе OpenSSL fallback), публичный ключ сертификата кэшируется в
 `CertificateVerifier` (LRU на 64 DER-сертификата).
 
 Пространство имён: `Renesans\Quic`.
 
 Требования: PHP 8.6, `ext-openssl` (AES-128-GCM/AES-ECB header protection и X25519 fallback),
-пакеты `renesans/server` (UDP-транспорт) и `renesans/event-loop` (таймеры PTO). `ext-sodium` опционален и ускоряет X25519; при его
+пакеты `renesans/server` (UDP-транспорт), `renesans/event-loop` (таймеры PTO) и
+`renesans/http2` (примитивы HTTP/2 для адаптера WebTransport over HTTP/2). `ext-sodium` опционален и ускоряет X25519; при его
 отсутствии автоматически используется OpenSSL fallback (`X25519OpenSsl`).
 
 ## Установка
@@ -190,10 +192,33 @@ composer require renesans/quic
   - **Ранние потоки/датаграммы:** потоки и датаграммы, пришедшие до регистрации сессии/
     CONNECT response, буферизуются и доставляются после установления; колбэки ранних
     потоков вызываются после регистрации.
-  - **WebTransport over HTTP/2:** транспортно-независимый слой
-    `WebTransport\Http2\Http2WebTransportSession`/`Http2WebTransportStream` с
-    `StreamTransport`/`DatagramTransport`/`InMemoryStreamTransport`, extended CONNECT
-    `:protocol webtransport`, capsules, flow control, drain/close, reset, ранняя буферизация.
+  - **WebTransport over HTTP/2:** реальный адаптер
+    `WebTransport\Http2\Http2WebTransportAdapter` (`StreamTransport` + `DatagramTransport` +
+    `SessionAwareTransport`) и wire-слой `Http2Connection` поверх примитивов `renesans/http2`
+    (`FrameParser`/`FrameCodec`/`Settings`/`WindowUpdate`/`RstStream`/`GoAway`/`Ping`/
+    `HpackEncoder`/`HpackDecoder`/`ConnectionPreface`): client/server preface, SETTINGS
+    handshake + ACK и применение peer settings (initial window delta, max frame size, HPACK
+    table size), HEADERS + CONTINUATION (PADDED/PRIORITY), HPACK, DATA chunking, per-stream и
+    connection flow control, WINDOW_UPDATE, RST_STREAM, GOAWAY, PING ACK, PRIORITY
+    (encode/decode/сохранение), unknown frames игнорируются; non-blocking duplex
+    `ByteTransport` + `StreamByteTransport` поверх stream resource (TCP loopback и т.п.).
+    Адаптер поднимает extended CONNECT `:protocol webtransport` для сессии, принимает/отклоняет
+    её (`acceptSession`/`rejectSession`), открывает клиентские bidi/uni HTTP/2-потоки через
+    HEADERS с привязкой к session ID, обрабатывает серверные ответы/данные на bidi,
+    маршрутизирует DATA/RST_STREAM/close/drain в
+    `Http2WebTransportSession`/`Http2WebTransportStream`, передаёт DATAGRAM capsules (type
+    0x00) на CONNECT stream и безопасно обрабатывает unknown/malformed capsules; сессия
+    подключается через `SessionAwareTransport::bindSession()`, поддержан capsule `DATAGRAM`.
+    Транспортно-независимый слой `Http2WebTransportSession`/`Http2WebTransportStream` +
+    `StreamTransport`/`DatagramTransport` сохранён; `InMemoryStreamTransport` — тестовый/
+    простейший транспорт, реальный адаптер — `Http2WebTransportAdapter` + `Http2Connection` +
+    `StreamByteTransport`.
+  - **Wire-тест HTTP/2:** `packages/quic/tests/WebTransportHttp2WireTest.php` — реальный
+    loopback TCP с настоящими HTTP/2 байтами (SETTINGS handshake, extended CONNECT
+    success/403, фрагментация HEADERS/CONTINUATION, одновременные bidi/uni потоки, серверный
+    echo, payload 200 KB с flow control/WINDOW_UPDATE, RST_STREAM reset propagation,
+    drain/close capsules, unknown/malformed capsule, повторная сессия и GOAWAY, DATAGRAM
+    capsules, PRIORITY); 7 tests / 127 assertions.
 
 ```php
 use Renesans\Quic\ConnectionId;
@@ -233,9 +258,18 @@ $decoded = PacketCodec::decode($datagram);
 - HTTP/3: нет полного backpressure очереди запросов и ограничения на число одновременных
   открытых потоков сверх QUIC transport limits; per-stream priority scheduler в
   `QuicConnection` при этом реализован.
-- WebTransport: спецификация draft-ietf-webtrans-http3-17 (не финальный RFC); WebTransport
-  over HTTP/2 реализован транспортно-независимым слоем с in-memory транспортом, адаптер
-  поверх `Renesans\Http2\Http2Connection` не подключён.
+- WebTransport: спецификации draft-ietf-webtrans-http3-17 и draft-ietf-webtrans-http2-16 (не
+  финальные RFC). WebTransport over HTTP/2 реализует потоки как отдельные HTTP/2-потоки с
+  HEADERS-привязкой (session/stream type), а не через WT_STREAM capsules
+  draft-ietf-webtrans-http2-16 — не wire-совместимо с этим черновиком, но работает поверх
+  абстракции `StreamTransport`/`Http2WebTransportSession`. Сервер-инициируемые HTTP/2-потоки
+  не поддерживаются (RFC 7540 не позволяет серверу открывать потоки вне PUSH_PROMISE;
+  `openStream()` на сервере бросает `Http3Exception`). PRIORITY/веса принимаются,
+  валидируются и сохраняются, но полноценного приоритетного scheduler на HTTP/2-уровне нет.
+  `Http2WebTransportAdapter` требует явного `pump()` на non-blocking транспорте; событийного
+  адаптера `ByteTransport` к `Renesans\Server\Connection`/event loop нет (есть
+  `StreamByteTransport`). Существующий `packages/http/src/Internal/Http2Connection.php` не
+  расширялся — адаптер использует отдельное соединение на примитивах `packages/http2`.
 - Retry/stateless reset: нет per-CID карты reset-токенов (токен выводится HMAC(secret, DCID))
   и rate-limit на reset-ответы; сервер не обрабатывает входящие Stateless Reset (только
   отправляет, клиент проверяет).

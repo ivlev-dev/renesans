@@ -8,11 +8,17 @@ use Renesans\Quic\Http3\Http3Exception;
 
 final class Http2WebTransportStream
 {
+    public const int MAX_PENDING_BYTES = 1_048_576;
+
+    public const int MAX_PENDING_EVENTS = 1024;
+
     /** @var list<callable(string, bool): void> */
     private array $dataCallbacks = [];
 
     /** @var list<array{0: string, 1: bool}> */
     private array $pendingEvents = [];
+
+    private int $pendingBytes = 0;
 
     /** @var list<callable(int, int): void> */
     private array $resetCallbacks = [];
@@ -95,6 +101,8 @@ final class Http2WebTransportStream
         $this->resetErrorCode = $errorCode;
         $this->resetReliableSize = $reliableSize;
         $this->remoteFinished = true;
+        $this->pendingEvents = [];
+        $this->pendingBytes = 0;
 
         foreach ($this->resetCallbacks as $callback) {
             $callback($errorCode, $reliableSize);
@@ -112,10 +120,18 @@ final class Http2WebTransportStream
 
         if ($this->pendingEvents !== []) {
             $events = $this->pendingEvents;
+            $bytes = $this->pendingBytes;
             $this->pendingEvents = [];
+            $this->pendingBytes = 0;
 
-            foreach ($events as [$data, $fin]) {
-                $callback($data, $fin);
+            try {
+                foreach ($events as [$data, $fin]) {
+                    $callback($data, $fin);
+                }
+            } finally {
+                if ($bytes > 0) {
+                    $this->session->releaseStreamCredit($this->streamId, $bytes);
+                }
             }
         }
 
@@ -150,28 +166,48 @@ final class Http2WebTransportStream
         $this->session->resetStream($this->streamId, $errorCode, $this->bytesWritten);
     }
 
-    public function receive(string $data, bool $fin): void
+    /**
+     * @return bool True when the data was delivered synchronously, false when
+     *              it was queued in the bounded pending buffer.
+     */
+    public function receive(string $data, bool $fin): bool
     {
         if (!$this->canRead) {
-            return;
+            return true;
         }
 
         if ($data === '' && !$fin) {
-            return;
+            return true;
+        }
+
+        if ($this->dataCallbacks === []) {
+            $bytes = \strlen($data);
+
+            if (
+                $this->pendingBytes + $bytes > self::MAX_PENDING_BYTES
+                || \count($this->pendingEvents) >= self::MAX_PENDING_EVENTS
+            ) {
+                throw new Http3Exception('WebTransport stream pending buffer limit exceeded');
+            }
+
+            if ($fin) {
+                $this->remoteFinished = true;
+            }
+
+            $this->pendingEvents[] = [$data, $fin];
+            $this->pendingBytes += $bytes;
+
+            return false;
         }
 
         if ($fin) {
             $this->remoteFinished = true;
         }
 
-        if ($this->dataCallbacks === []) {
-            $this->pendingEvents[] = [$data, $fin];
-
-            return;
-        }
-
         foreach ($this->dataCallbacks as $callback) {
             $callback($data, $fin);
         }
+
+        return true;
     }
 }

@@ -81,6 +81,10 @@ final class StreamByteTransport implements ByteTransport
             return 0;
         }
 
+        if ($written === 0 && \feof($this->stream)) {
+            $this->eof = true;
+        }
+
         return $written;
     }
 

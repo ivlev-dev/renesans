@@ -29,6 +29,12 @@ final class Http2WebTransportSession
 
     public const string PROTOCOL = 'webtransport';
 
+    public const int MAX_PENDING_DATAGRAMS = 1024;
+
+    public const int MAX_PENDING_DATAGRAM_BYTES = 1_048_576;
+
+    private const int MAX_PENDING_BLOCKED_EVENTS = 64;
+
     private bool $established = false;
 
     private bool $closed = false;
@@ -56,6 +62,8 @@ final class Http2WebTransportSession
 
     /** @var list<string> */
     private array $pendingDatagrams = [];
+
+    private int $pendingDatagramBytes = 0;
 
     /** @var list<callable(Http2WebTransportSession): void> */
     private array $establishedCallbacks = [];
@@ -164,26 +172,82 @@ final class Http2WebTransportSession
      */
     public static function isWebTransportConnect(array $headers): bool
     {
-        $pseudo = [];
+        try {
+            self::validateConnectHeaders($headers);
 
-        foreach (self::normalizeHeaders($headers) as [$name, $value]) {
-            if (\str_starts_with($name, ':')) {
-                $pseudo[\strtolower($name)] = $value;
-            }
+            return true;
+        } catch (Http3Exception) {
+            return false;
         }
-
-        return ($pseudo[':method'] ?? null) === 'CONNECT'
-            && ($pseudo[':protocol'] ?? null) === self::PROTOCOL;
     }
 
     /**
      * @param array<string|int, mixed> $headers
-     * @throws Http3Exception When the request is not an extended CONNECT with :protocol webtransport.
+     * @throws Http3Exception When the request is not a WebTransport extended CONNECT.
      */
     public static function validateConnectHeaders(array $headers): void
     {
-        if (!self::isWebTransportConnect($headers)) {
+        $pseudo = [];
+        $seenRegular = false;
+
+        foreach (self::normalizeHeaders($headers) as [$name, $value]) {
+            if ($name === '' || \strpbrk($value, "\0\r\n") !== false) {
+                throw new Http3Exception('Invalid HTTP/2 request header');
+            }
+
+            if ($name[0] === ':') {
+                if ($seenRegular) {
+                    throw new Http3Exception('Pseudo-header must precede regular headers');
+                }
+
+                if (!\in_array($name, [':method', ':protocol', ':scheme', ':authority', ':path'], true)) {
+                    throw new Http3Exception('Unknown or misplaced HTTP/2 request pseudo-header: ' . $name);
+                }
+
+                if (isset($pseudo[$name])) {
+                    throw new Http3Exception('Duplicate HTTP/2 pseudo-header: ' . $name);
+                }
+
+                $pseudo[$name] = $value;
+
+                continue;
+            }
+
+            $seenRegular = true;
+
+            if (\preg_match('/^[a-z0-9!#$%&\'*+\-.^_`|~]+$/', $name) !== 1) {
+                throw new Http3Exception('Invalid HTTP/2 header name: ' . $name);
+            }
+
+            if (\in_array($name, ['connection', 'keep-alive', 'proxy-connection', 'transfer-encoding', 'upgrade'], true)) {
+                throw new Http3Exception('Connection-specific HTTP/2 header is forbidden: ' . $name);
+            }
+
+            if ($name === 'te' && \strtolower(\trim($value)) !== 'trailers') {
+                throw new Http3Exception('TE HTTP/2 header may only contain trailers');
+            }
+        }
+
+        if (($pseudo[':method'] ?? null) !== 'CONNECT' || ($pseudo[':protocol'] ?? null) !== self::PROTOCOL) {
             throw new Http3Exception('HTTP/2 request is not a WebTransport extended CONNECT');
+        }
+
+        $scheme = $pseudo[':scheme'] ?? null;
+
+        if ($scheme !== 'http' && $scheme !== 'https') {
+            throw new Http3Exception('WebTransport extended CONNECT requires a valid :scheme pseudo-header');
+        }
+
+        $authority = $pseudo[':authority'] ?? null;
+
+        if ($authority === null || $authority === '') {
+            throw new Http3Exception('WebTransport extended CONNECT requires :authority');
+        }
+
+        $path = $pseudo[':path'] ?? null;
+
+        if ($path === null || $path === '' || $path[0] !== '/') {
+            throw new Http3Exception('WebTransport extended CONNECT requires a valid :path');
         }
     }
 
@@ -426,6 +490,7 @@ final class Http2WebTransportSession
         if ($this->pendingDatagrams !== []) {
             $datagrams = $this->pendingDatagrams;
             $this->pendingDatagrams = [];
+            $this->pendingDatagramBytes = 0;
 
             foreach ($datagrams as $datagram) {
                 $callback($datagram);
@@ -670,7 +735,7 @@ final class Http2WebTransportSession
         return $stream;
     }
 
-    public function receiveStreamData(int $streamId, string $data, bool $fin): void
+    public function receiveStreamData(int $streamId, string $data, bool $fin): bool
     {
         $stream = $this->streams[$streamId] ?? null;
 
@@ -678,7 +743,18 @@ final class Http2WebTransportSession
             throw new Http3Exception('Unknown WebTransport stream: ' . $streamId);
         }
 
-        $stream->receive($data, $fin);
+        return $stream->receive($data, $fin);
+    }
+
+    public function releaseStreamCredit(int $streamId, int $bytes): void
+    {
+        if ($bytes <= 0) {
+            return;
+        }
+
+        if ($this->transport instanceof Http2WebTransportAdapter) {
+            $this->transport->releaseStreamCredit($streamId, $bytes);
+        }
     }
 
     public function handleStreamReset(int $streamId, int $errorCode, int $reliableSize = 0): void
@@ -701,7 +777,17 @@ final class Http2WebTransportSession
         }
 
         if (!$this->established || $this->datagramCallbacks === []) {
+            $length = \strlen($payload);
+
+            if (
+                \count($this->pendingDatagrams) >= self::MAX_PENDING_DATAGRAMS
+                || $this->pendingDatagramBytes + $length > self::MAX_PENDING_DATAGRAM_BYTES
+            ) {
+                return;
+            }
+
             $this->pendingDatagrams[] = $payload;
+            $this->pendingDatagramBytes += $length;
 
             return;
         }
@@ -844,6 +930,10 @@ final class Http2WebTransportSession
     private function emitBlocked(string $kind, int $limit): void
     {
         if ($this->blockedCallbacks === []) {
+            if (\count($this->pendingBlockedEvents) >= self::MAX_PENDING_BLOCKED_EVENTS) {
+                \array_shift($this->pendingBlockedEvents);
+            }
+
             $this->pendingBlockedEvents[] = [$kind, $limit];
 
             return;
@@ -904,6 +994,11 @@ final class Http2WebTransportSession
         $this->closedByPeer = $byPeer;
         $this->closeErrorCode = $errorCode;
         $this->closeReason = $reason;
+        $this->pendingDatagrams = [];
+        $this->pendingDatagramBytes = 0;
+        $this->pendingBlockedEvents = [];
+        $this->pendingIncomingStreams = [];
+        $this->pendingResets = [];
 
         foreach ($this->closedCallbacks as $callback) {
             $callback($this);

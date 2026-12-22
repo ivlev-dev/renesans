@@ -107,6 +107,43 @@ final class UploadManagerTest extends TestCase
         self::assertSame('three', $this->filesystem->get($third->path));
     }
 
+    public function testCollisionHandlingReusesFirstFreeSuffixAndSkipsDirectories(): void
+    {
+        $options = new UploadOptions(randomName: false, preserveOriginalName: true);
+        $this->filesystem->put('docs/report.txt', 'base');
+        $this->filesystem->put('docs/report-1.txt', 'one');
+        $this->filesystem->put('docs/report-3.txt', 'three');
+
+        $gap = $this->manager->store($this->uploaded('two', 'report.txt'), 'docs', null, $options);
+        self::assertSame('docs/report-2.txt', $gap->path);
+        self::assertSame('two', $this->filesystem->get('docs/report-2.txt'));
+
+        $next = $this->manager->store($this->uploaded('four', 'report.txt'), 'docs', null, $options);
+        self::assertSame('docs/report-4.txt', $next->path);
+
+        $this->filesystem->makeDirectory('other/file.txt');
+        $this->filesystem->makeDirectory('other/file-1.txt');
+
+        $afterDirectories = $this->manager->store($this->uploaded('data', 'file.txt'), 'other', null, $options);
+        self::assertSame('other/file-2.txt', $afterDirectories->path);
+    }
+
+    public function testStoresLargeNonSeekableStreamAcrossMultipleChunks(): void
+    {
+        $content = str_repeat('0123456789abcdef', 15000);
+        $file = new UploadedFile(new NonSeekableStream($content), strlen($content), UPLOAD_ERR_OK, 'large.txt', 'text/plain');
+
+        $stored = $this->manager->store(
+            $file,
+            'uploads',
+            'large.txt',
+            new UploadOptions(allowedExtensions: ['txt'], allowedMimeTypes: ['text/plain'], maxSize: 500000),
+        );
+
+        self::assertSame(strlen($content), $stored->size);
+        self::assertSame($content, $this->filesystem->get('uploads/large.txt'));
+    }
+
     public function testSanitizesTraversalAndDoubleExtensions(): void
     {
         $stored = $this->manager->store(
@@ -201,6 +238,22 @@ final class UploadManagerTest extends TestCase
 
         self::assertSame($content, $this->filesystem->get($stored->path));
         self::assertSame('text/plain', $stored->mimeType);
+    }
+
+    public function testStoresNonSeekableStreamBeyondMemoryBufferUsingTempResource(): void
+    {
+        $content = str_repeat('0123456789abcdef', 140000);
+        $file = new UploadedFile(new NonSeekableStream($content), strlen($content), UPLOAD_ERR_OK, 'big.txt', 'text/plain');
+
+        $stored = $this->manager->store(
+            $file,
+            'uploads',
+            'big.txt',
+            new UploadOptions(allowedExtensions: ['txt'], allowedMimeTypes: ['text/plain']),
+        );
+
+        self::assertSame(strlen($content), $stored->size);
+        self::assertSame(hash('sha256', $content), hash('sha256', $this->filesystem->get($stored->path)));
     }
 
     public function testUploadErrorStatusesAreMapped(): void

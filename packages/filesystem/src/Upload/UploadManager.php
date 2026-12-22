@@ -152,18 +152,16 @@ final class UploadManager
             return ['stream' => $stream, 'prefix' => $prefix, 'size' => $actualSize];
         }
 
-        $resource = @fopen('php://temp/maxmemory:2097152', 'w+b');
-        if ($resource === false) {
-            throw new InvalidUploadException('Unable to allocate temporary upload stream');
-        }
-
+        $memoryLimit = 2097152;
+        $resource = null;
+        $buffer = '';
         $prefix = '';
         $prefixLength = 0;
         $total = 0;
 
         try {
             while (!$stream->eof()) {
-                $chunk = $stream->read(8192);
+                $chunk = $stream->read(65536);
                 if ($chunk === '') {
                     break;
                 }
@@ -180,14 +178,33 @@ final class UploadManager
                     $prefixLength += $take;
                 }
 
-                $written = @fwrite($resource, $chunk);
-                if ($written === false || $written === 0) {
-                    throw new InvalidUploadException('Unable to buffer uploaded file stream');
+                if ($resource === null) {
+                    if (strlen($buffer) + $chunkLength <= $memoryLimit) {
+                        $buffer .= $chunk;
+
+                        continue;
+                    }
+
+                    $resource = @fopen('php://temp/maxmemory:2097152', 'w+b');
+                    if ($resource === false) {
+                        throw new InvalidUploadException('Unable to allocate temporary upload stream');
+                    }
+
+                    if ($buffer !== '') {
+                        $this->writeBufferedChunk($resource, $buffer);
+                        $buffer = '';
+                    }
                 }
+
+                $this->writeBufferedChunk($resource, $chunk);
             }
 
-            @rewind($resource);
-            $buffered = $this->streams->createStreamFromResource($resource);
+            if ($resource === null) {
+                $buffered = $this->streams->createStream($buffer);
+            } else {
+                @rewind($resource);
+                $buffered = $this->streams->createStreamFromResource($resource);
+            }
 
             return ['stream' => $buffered, 'prefix' => $prefix, 'size' => $total];
         } catch (Throwable $exception) {
@@ -195,6 +212,23 @@ final class UploadManager
                 fclose($resource);
             }
             throw $exception;
+        }
+    }
+
+    /**
+     * @param resource $resource
+     */
+    private function writeBufferedChunk(mixed $resource, string $chunk): void
+    {
+        $offset = 0;
+        $length = strlen($chunk);
+
+        while ($offset < $length) {
+            $written = @fwrite($resource, $offset === 0 ? $chunk : substr($chunk, $offset));
+            if ($written === false || $written === 0) {
+                throw new InvalidUploadException('Unable to buffer uploaded file stream');
+            }
+            $offset += $written;
         }
     }
 

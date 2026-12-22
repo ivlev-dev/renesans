@@ -49,20 +49,29 @@ final class HpackHuffman
         [1073741823, 30],
     ];
 
+    private const int ERROR_INVALID = 513;
+
+    private const int ERROR_EOS = 514;
+
     /**
      * @var array<int, int>
      */
     private static array $encodeTable = [];
 
     /**
-     * @var \SplFixedArray<int>|null
+     * @var list<int>|null
      */
-    private static ?\SplFixedArray $byteTable = null;
+    private static ?array $byteTable = null;
 
     /**
-     * @var array<int, string>
+     * @var list<string>
      */
-    private static array $chars = [];
+    private static array $emitList = [''];
+
+    /**
+     * @var array<int, true>
+     */
+    private static array $paddingNodes = [];
 
     /**
      * @var array<string, string>
@@ -74,9 +83,17 @@ final class HpackHuffman
      */
     private static array $decodeCache = [];
 
+    private static int $decodeCacheBytes = 0;
+
     private const int CACHE_LIMIT = 4096;
 
     private const int CACHE_MAX_INPUT = 128;
+
+    private const int DECODE_CACHE_LIMIT = 1024;
+
+    private const int DECODE_CACHE_MAX_INPUT = 4096;
+
+    private const int DECODE_CACHE_MAX_BYTES = 524288;
 
     public static function encode(string $data): string
     {
@@ -128,75 +145,70 @@ final class HpackHuffman
         if ($dataLength === 0) {
             return '';
         }
-        if ($dataLength <= self::CACHE_MAX_INPUT) {
-            $cached = self::$decodeCache[$data] ?? null;
+
+        $cacheable = $dataLength <= self::DECODE_CACHE_MAX_INPUT;
+        $cacheKey = $cacheable ? "\0" . $data : '';
+
+        if ($cacheable) {
+            $cached = self::$decodeCache[$cacheKey] ?? null;
             if ($cached !== null) {
                 return $cached;
             }
         }
-        $table = self::byteTable();
-        $chars = self::$chars;
-        $length = $dataLength;
+
+        $table = self::$byteTable ?? self::init();
+        $emitList = self::$emitList;
         $node = 0;
         $output = '';
-        $pendingBits = 0;
-        $pendingAllOnes = true;
 
-        for ($i = 0; $i < $length; $i++) {
-            $byte = ord($data[$i]);
-            $entry = $table[($node << 8) | $byte];
-            $symbol1 = ($entry >> 10) & 0x1FF;
-            if ($symbol1 > 256) {
-                throw new CompressionException($symbol1 === 258 ? 'EOS symbol is not allowed in Huffman data' : 'Invalid Huffman code');
-            }
-            $symbol2 = ($entry >> 19) & 0x1FF;
-            if ($symbol1 !== 0) {
-                $output .= $chars[$symbol1];
-            }
-            if ($symbol2 !== 0) {
-                $output .= $chars[$symbol2];
-            }
-            if (($symbol1 | $symbol2) !== 0) {
-                $pendingBits = ($entry >> 28) & 0x7;
-                $pendingAllOnes = (($entry >> 31) & 1) !== 0;
-            } else {
-                $pendingBits += 8;
-                if ($byte !== 0xFF) {
-                    $pendingAllOnes = false;
-                }
-            }
+        for ($i = 0; $i < $dataLength; $i++) {
+            $entry = $table[($node << 8) | ord($data[$i])];
             $node = $entry & 0x3FF;
+
+            if ($node > 512) {
+                throw new CompressionException(
+                    $node === self::ERROR_EOS
+                        ? 'EOS symbol is not allowed in Huffman data'
+                        : 'Invalid Huffman code',
+                );
+            }
+
+            $output .= $emitList[$entry >> 10];
         }
 
-        if ($node !== 0 && ($pendingBits > 7 || !$pendingAllOnes)) {
+        if ($node !== 0 && !isset(self::$paddingNodes[$node])) {
             throw new CompressionException('Invalid Huffman padding');
         }
-        if ($dataLength <= self::CACHE_MAX_INPUT) {
-            if (\count(self::$decodeCache) >= self::CACHE_LIMIT) {
-                self::$decodeCache = [];
+
+        if ($cacheable) {
+            $entryBytes = $dataLength + \strlen($output);
+
+            if ($entryBytes <= self::DECODE_CACHE_MAX_BYTES) {
+                while (
+                    self::$decodeCache !== []
+                    && (
+                        \count(self::$decodeCache) >= self::DECODE_CACHE_LIMIT
+                        || self::$decodeCacheBytes + $entryBytes > self::DECODE_CACHE_MAX_BYTES
+                    )
+                ) {
+                    foreach (self::$decodeCache as $oldKey => $oldValue) {
+                        self::$decodeCacheBytes -= (\strlen($oldKey) - 1) + \strlen($oldValue);
+                        unset(self::$decodeCache[$oldKey]);
+
+                        break;
+                    }
+                }
+
+                if (self::$decodeCacheBytes < 0) {
+                    self::$decodeCacheBytes = 0;
+                }
+
+                self::$decodeCache[$cacheKey] = $output;
+                self::$decodeCacheBytes += $entryBytes;
             }
-            self::$decodeCache[$data] = $output;
         }
 
         return $output;
-    }
-
-    /**
-     * @return \SplFixedArray<int>
-     */
-    private static function byteTable(): \SplFixedArray
-    {
-        if (self::$byteTable === null) {
-            self::init();
-        }
-
-        $table = self::$byteTable;
-
-        if ($table === null) {
-            throw new CompressionException('Unable to initialize Huffman table');
-        }
-
-        return $table;
     }
 
     private static function initEncode(): void
@@ -208,7 +220,10 @@ final class HpackHuffman
         self::$encodeTable = $table;
     }
 
-    private static function init(): void
+    /**
+     * @return list<int>
+     */
+    private static function init(): array
     {
         $child0 = [-1];
         $child1 = [-1];
@@ -239,6 +254,17 @@ final class HpackHuffman
             }
             $symbol[$node] = $sym;
         }
+
+        $paddingNodes = [];
+        $paddingNode = 0;
+        for ($depth = 1; $depth <= 7; $depth++) {
+            $paddingNode = $child1[$paddingNode] ?? -1;
+            if ($paddingNode < 0 || ($symbol[$paddingNode] ?? -1) >= 0) {
+                break;
+            }
+            $paddingNodes[$paddingNode] = true;
+        }
+
         $nibble = [];
         $nodeCount = count($child0);
         for ($start = 0; $start < $nodeCount; $start++) {
@@ -288,14 +314,16 @@ final class HpackHuffman
                 }
             }
         }
+
         $byteTable = [];
-        $index = 0;
+        $emitList = [''];
+        $emitIndex = ['' => 0];
         for ($start = 0; $start < $nodeCount; $start++) {
             for ($byte = 0; $byte < 256; $byte++) {
                 $entry1 = $nibble[($start << 4) | ($byte >> 4)];
                 $symbol1 = ($entry1 >> 10) & 0x1FF;
                 if ($symbol1 > 256) {
-                    $byteTable[$index++] = $symbol1 << 10;
+                    $byteTable[] = $symbol1 === 258 ? self::ERROR_EOS : self::ERROR_INVALID;
                     continue;
                 }
                 $node1 = $entry1 & 0x3FF;
@@ -303,35 +331,33 @@ final class HpackHuffman
                 $entry2 = $nibble[($node1 << 4) | $low];
                 $symbol2 = ($entry2 >> 10) & 0x1FF;
                 if ($symbol2 > 256) {
-                    $byteTable[$index++] = $symbol2 << 10;
+                    $byteTable[] = $symbol2 === 258 ? self::ERROR_EOS : self::ERROR_INVALID;
                     continue;
                 }
-                $node2 = $entry2 & 0x3FF;
-                if ($symbol2 !== 0) {
-                    $trailingBits = ($entry2 >> 19) & 0x3;
-                    $allOnes = ($entry2 >> 21) & 0x1;
-                    $byteTable[$index++] = $node2
-                        | ($symbol1 << 10)
-                        | ($symbol2 << 19)
-                        | ($trailingBits << 28)
-                        | ($allOnes << 31);
-                } elseif ($symbol1 !== 0) {
-                    $trailingBits = (($entry1 >> 19) & 0x3) + 4;
-                    $allOnes = (($entry1 >> 21) & 0x1) & ($low === 15 ? 1 : 0);
-                    $byteTable[$index++] = $node2
-                        | ($symbol1 << 10)
-                        | ($trailingBits << 28)
-                        | ($allOnes << 31);
-                } else {
-                    $byteTable[$index++] = $node2;
+
+                $emitted = '';
+                if ($symbol1 !== 0) {
+                    $emitted .= chr($symbol1 - 1);
                 }
+                if ($symbol2 !== 0) {
+                    $emitted .= chr($symbol2 - 1);
+                }
+
+                $emit = $emitIndex[$emitted] ?? null;
+                if ($emit === null) {
+                    $emit = count($emitList);
+                    $emitIndex[$emitted] = $emit;
+                    $emitList[] = $emitted;
+                }
+
+                $byteTable[] = ($entry2 & 0x3FF) | ($emit << 10);
             }
         }
-        self::$byteTable = \SplFixedArray::fromArray($byteTable, false);
-        $chars = [];
-        for ($i = 0; $i < 256; $i++) {
-            $chars[$i + 1] = chr($i);
-        }
-        self::$chars = $chars;
+
+        self::$byteTable = $byteTable;
+        self::$emitList = $emitList;
+        self::$paddingNodes = $paddingNodes;
+
+        return $byteTable;
     }
 }

@@ -125,4 +125,73 @@ final class HpackHuffmanTest extends TestCase
     {
         self::assertSame('', HpackHuffman::decode(''));
     }
+
+    #[Test]
+    public function decodesLongInputsAndInputsWithManyPaddingLengths(): void
+    {
+        $raw = str_repeat("The quick brown fox jumps over the lazy dog.\0\xff", 200);
+        self::assertSame($raw, HpackHuffman::decode(HpackHuffman::encode($raw)));
+
+        for ($i = 0; $i < 256; $i++) {
+            $value = chr($i);
+            self::assertSame($value, HpackHuffman::decode(HpackHuffman::encode($value)));
+        }
+
+        $mixed = '';
+        for ($i = 0; $i < 256; $i++) {
+            $mixed .= str_repeat(chr($i), 3);
+        }
+        self::assertSame($mixed, HpackHuffman::decode(HpackHuffman::encode($mixed)));
+    }
+
+    #[Test]
+    public function rejectsRepeatedInvalidPaddingAndEosInputs(): void
+    {
+        foreach (["\xff", str_repeat("\xff", 3), "\x00", "\xfe"] as $invalid) {
+            for ($attempt = 0; $attempt < 3; $attempt++) {
+                try {
+                    HpackHuffman::decode($invalid);
+                    self::fail('Expected CompressionException for invalid input');
+                } catch (CompressionException) {
+                    $this->addToAssertionCount(1);
+                }
+            }
+        }
+    }
+
+    #[Test]
+    public function fuzzRoundTripsDeterministicRandomInputs(): void
+    {
+        mt_srand(7541);
+        for ($sample = 0; $sample < 400; $sample++) {
+            $length = mt_rand(0, 400);
+            $value = '';
+            for ($j = 0; $j < $length; $j++) {
+                $value .= chr(mt_rand(0, 255));
+            }
+            $encoded = HpackHuffman::encode($value);
+            self::assertSame($value, HpackHuffman::decode($encoded), 'sample ' . $sample);
+        }
+    }
+
+    #[Test]
+    public function keepsDecodedCacheBoundedByEntriesAndBytes(): void
+    {
+        for ($i = 0; $i < 1500; $i++) {
+            $raw = sprintf('%08d', $i) . str_repeat(chr(65 + ($i % 26)), 300);
+            self::assertSame($raw, HpackHuffman::decode(HpackHuffman::encode($raw)));
+        }
+
+        $stats = \Closure::bind(
+            static fn (): array => [count(self::$decodeCache), self::$decodeCacheBytes],
+            null,
+            HpackHuffman::class,
+        );
+        self::assertIsCallable($stats);
+        $result = $stats();
+        self::assertIsArray($result);
+        self::assertLessThanOrEqual(1024, $result[0]);
+        self::assertLessThanOrEqual(524288, $result[1]);
+        self::assertGreaterThan(0, $result[0]);
+    }
 }

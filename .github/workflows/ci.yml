@@ -216,6 +216,9 @@ jobs:
       - name: Запустить PHPStan
         run: docker run --rm -v "$GITHUB_WORKSPACE:/app" -w /app "$PHP_IMAGE" ./vendor/bin/phpstan analyse --memory-limit=1G --no-progress
 
+      - name: Проверить гигиену кода (catch, @-подавления, eval, unserialize)
+        run: docker run --rm -v "$GITHUB_WORKSPACE:/app" -w /app "$PHP_IMAGE" php scripts/check-code-hygiene.php
+
       - name: Проверить свежесть API reference
         run: |
           docker run --rm -v "$GITHUB_WORKSPACE:/app" -w /app "$PHP_IMAGE" sh -c '

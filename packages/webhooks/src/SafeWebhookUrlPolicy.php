@@ -6,60 +6,13 @@ namespace Renesans\Webhooks;
 
 use Closure;
 use InvalidArgumentException;
+use Renesans\NetworkPolicy\IpAddressPolicy;
 use Renesans\Webhooks\Exception\InvalidWebhookEndpointException;
 use Renesans\Webhooks\Exception\WebhookUrlBlockedException;
 use Throwable;
 
 final class SafeWebhookUrlPolicy implements WebhookUrlPolicyInterface, WebhookAddressPolicyInterface
 {
-    /**
-     * Special-purpose, private, loopback, link-local, CGNAT, multicast and reserved IPv4 ranges.
-     *
-     * @var list<string>
-     */
-    private const array BLOCKED_IPV4_CIDRS = [
-        '0.0.0.0/8',
-        '10.0.0.0/8',
-        '100.64.0.0/10',
-        '127.0.0.0/8',
-        '169.254.0.0/16',
-        '172.16.0.0/12',
-        '192.0.0.0/24',
-        '192.0.2.0/24',
-        '192.88.99.0/24',
-        '192.168.0.0/16',
-        '198.18.0.0/15',
-        '198.51.100.0/24',
-        '203.0.113.0/24',
-        '224.0.0.0/4',
-        '240.0.0.0/4',
-    ];
-
-    /**
-     * Unspecified, loopback, IPv4-mapped/compatible, NAT64, discard, documentation, transition,
-     * unique-local, link-local, site-local and multicast IPv6 ranges.
-     *
-     * @var list<string>
-     */
-    private const array BLOCKED_IPV6_CIDRS = [
-        '::/96',
-        '::ffff:0:0/96',
-        '64:ff9b::/96',
-        '64:ff9b:1::/48',
-        '100::/64',
-        '2001::/32',
-        '2001:2::/48',
-        '2001:10::/28',
-        '2001:20::/28',
-        '2001:db8::/32',
-        '2002::/16',
-        '3fff::/20',
-        'fc00::/7',
-        'fe80::/10',
-        'fec0::/10',
-        'ff00::/8',
-    ];
-
     /**
      * @var list<string>
      */
@@ -310,59 +263,19 @@ final class SafeWebhookUrlPolicy implements WebhookUrlPolicyInterface, WebhookAd
     {
         $packed = inet_pton($ip);
 
-        if ($packed === false) {
+        if ($packed === false || (strlen($packed) !== 4 && strlen($packed) !== 16)) {
             throw new WebhookUrlBlockedException('Webhook URL resolved to an invalid IP address');
         }
 
-        $cidrs = strlen($packed) === 4 ? self::BLOCKED_IPV4_CIDRS : self::BLOCKED_IPV6_CIDRS;
-        $length = strlen($packed);
+        $range = IpAddressPolicy::blockedRange($ip);
 
-        foreach ($cidrs as $cidr) {
-            if (self::inCidr($packed, $cidr)) {
-                throw new WebhookUrlBlockedException(sprintf(
-                    'Webhook URL resolves to blocked address %s (matches %s)',
-                    $ip,
-                    $cidr,
-                ));
-            }
+        if ($range !== null) {
+            throw new WebhookUrlBlockedException(sprintf(
+                'Webhook URL resolves to blocked address %s (matches %s)',
+                $ip,
+                $range,
+            ));
         }
-
-        if ($length !== 4 && $length !== 16) {
-            throw new WebhookUrlBlockedException('Webhook URL resolved to an invalid IP address');
-        }
-    }
-
-    private static function inCidr(string $packed, string $cidr): bool
-    {
-        $separator = strpos($cidr, '/');
-
-        if ($separator === false) {
-            return false;
-        }
-
-        $network = substr($cidr, 0, $separator);
-        $bits = (int) substr($cidr, $separator + 1);
-        $packedNetwork = inet_pton($network);
-
-        if ($packedNetwork === false || strlen($packedNetwork) !== strlen($packed)) {
-            return false;
-        }
-
-        $fullBytes = intdiv($bits, 8);
-        $remainingBits = $bits % 8;
-
-        if ($fullBytes > 0 && substr($packed, 0, $fullBytes) !== substr($packedNetwork, 0, $fullBytes)) {
-            return false;
-        }
-
-        if ($remainingBits === 0) {
-            return true;
-        }
-
-        $mask = (0xFF << (8 - $remainingBits)) & 0xFF;
-        $offset = $fullBytes;
-
-        return (ord($packed[$offset]) & $mask) === (ord($packedNetwork[$offset]) & $mask);
     }
 
     /**

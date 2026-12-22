@@ -110,16 +110,18 @@ production используйте отдельное хранилище/шифр
 
 ## SSRF-политика
 
-`SafeWebhookUrlPolicy` (реализует `WebhookUrlPolicyInterface`) по умолчанию fail-closed:
+`SafeWebhookUrlPolicy` (реализует `WebhookUrlPolicyInterface`) по умолчанию fail-closed и использует общую
+SSRF-политику `Renesans\NetworkPolicy\IpAddressPolicy`:
 
 - разрешены только `http`/`https`, без userinfo/fragment;
 - блокируются IPv4: `0.0.0.0/8`, `10/8`, `100.64/10` (CGNAT и Alibaba metadata),
   `127/8`, `169.254/16` (включая `169.254.169.254`), `172.16/12`, `192.0.0.0/24`,
-  `192.0.2.0/24`, `192.88.99.0/24`, `192.168/16`, `198.18/15`, `198.51.100/24`,
-  `203.0.113/24`, `224/4`, `240/4`;
-- блокируются IPv6: `::/96`, `::ffff:0:0/96` (IPv4-mapped), NAT64, discard, Teredo,
-  documentation (`2001:db8::/32`), `2002::/16`, `3fff::/20`, `fc00::/7`, `fe80::/10`,
-  `fec0::/10`, `ff00::/8`;
+  `192.0.2.0/24`, `192.31.196.0/24`, `192.88.99.0/24`, `192.168/16`, `192.175.48.0/24`,
+  `198.18/15`, `198.51.100/24`, `203.0.113/24`, `224/4`, `240/4`, `255.255.255.255/32`;
+- блокируются IPv6: всё вне `2000::/3` (включая `::/96`, `::ffff:0:0/96` (IPv4-mapped),
+  IPv4-translated, NAT64, discard, `fc00::/7`, `fe80::/10`, `fec0::/10`, `ff00::/8`), а также
+  внутри `2000::/3`: Teredo/benchmarking/ORCHID (`2001::/23`), documentation (`2001:db8::/32`,
+  `3fff::/20`), `2002::/16`, `2620:4f:8000::/48`, `5f00::/16`;
 - блокируются имена `localhost`, `*.localhost`, `*.local`, `metadata`, `metadata.goog`,
   `metadata.google.internal`, `instance-data`;
 - для доменных имён (по умолчанию `resolve_dns=true`) резолвятся A/AAAA и **любой**

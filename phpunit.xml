@@ -199,6 +199,9 @@
         <testsuite name="Webhooks">
             <directory>packages/webhooks/tests</directory>
         </testsuite>
+        <testsuite name="NetworkPolicy">
+            <directory>packages/network-policy/tests</directory>
+        </testsuite>
     </testsuites>
     <source>
         <include>
@@ -274,6 +277,7 @@
             <directory>packages/testing/src</directory>
             <directory>packages/security/src</directory>
             <directory>packages/webhooks/src</directory>
+            <directory>packages/network-policy/src</directory>
         </include>
     </source>
 </phpunit>

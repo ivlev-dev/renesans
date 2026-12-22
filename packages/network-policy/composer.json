@@ -1,0 +1,19 @@
+{
+    "name": "renesans/network-policy",
+    "description": "Renesans shared SSRF IP address policy for public unicast validation",
+    "type": "library",
+    "license": "MIT",
+    "require": {
+        "php": "^8.6"
+    },
+    "autoload": {
+        "psr-4": {
+            "Renesans\\NetworkPolicy\\": "src/"
+        }
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "Renesans\\NetworkPolicy\\Tests\\": "tests/"
+        }
+    }
+}

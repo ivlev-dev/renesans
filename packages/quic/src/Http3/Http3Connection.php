@@ -128,6 +128,16 @@ final class Http3Connection
         ];
         $this->quic->onStreamData($this->handleStreamData(...));
         $this->quic->onDatagram($this->handleDatagram(...));
+        $this->quic->onStreamReset(function (int $streamId, int $errorCode, ?int $reliableSize): void {
+            if (!isset($this->cancelledStreams[$streamId])) {
+                $this->handleStreamReset($streamId, $errorCode, $reliableSize ?? 0);
+            }
+        });
+        $this->quic->onStopSending(function (int $streamId, int $errorCode): void {
+            if (!isset($this->stoppedStreams[$streamId])) {
+                $this->handleStopSending($streamId, $errorCode);
+            }
+        });
         $this->quic->onConnected(function (): void {
             $this->initialize();
         });
@@ -1168,6 +1178,11 @@ final class Http3Connection
     {
         $previous = $this->cancelledStreams[$streamId] ?? null;
         $this->cancelledStreams[$streamId] = $errorCode;
+
+        if ($previous === null && $this->qpackDecoder !== null) {
+            $this->qpackDecoder->cancelStream($streamId);
+            $this->flushQpackDecoderInstructions();
+        }
 
         if (isset($this->requests[$streamId])) {
             $this->requests[$streamId]->cancelled = true;

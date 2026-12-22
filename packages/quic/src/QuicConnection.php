@@ -255,8 +255,17 @@ final class QuicConnection
     /** @var array<int, int> */
     private array $resetStreams = [];
 
+    /** @var array<int, int|null> */
+    private array $resetReliableSizes = [];
+
     /** @var array<int, int> */
     private array $sendStoppedStreams = [];
+
+    /** @var list<callable(int, int, int|null): void> */
+    private array $streamResetCallbacks = [];
+
+    /** @var list<callable(int, int): void> */
+    private array $stopSendingCallbacks = [];
 
     /** @var array<int, array<int, array{sentAt: float, size: int, frames: list<Frame>}>> */
     private array $sentPackets = [];
@@ -810,11 +819,55 @@ final class QuicConnection
         return isset($this->resetStreams[$streamId]);
     }
 
+    public function resetErrorCode(int $streamId): ?int
+    {
+        return $this->resetStreams[$streamId] ?? null;
+    }
+
+    public function resetReliableSize(int $streamId): ?int
+    {
+        return $this->resetReliableSizes[$streamId] ?? null;
+    }
+
+    public function stopSendingErrorCode(int $streamId): ?int
+    {
+        return $this->sendStoppedStreams[$streamId] ?? null;
+    }
+
+    /**
+     * @param callable(int, int, int|null): void $callback Receives stream ID, error code and reliable size for RESET_STREAM_AT.
+     */
+    public function onStreamReset(callable $callback): self
+    {
+        $this->streamResetCallbacks[] = $callback;
+
+        foreach ($this->resetStreams as $streamId => $errorCode) {
+            $callback($streamId, $errorCode, $this->resetReliableSizes[$streamId] ?? null);
+        }
+
+        return $this;
+    }
+
+    /**
+     * @param callable(int, int): void $callback Receives stream ID and error code from STOP_SENDING.
+     */
+    public function onStopSending(callable $callback): self
+    {
+        $this->stopSendingCallbacks[] = $callback;
+
+        foreach ($this->sendStoppedStreams as $streamId => $errorCode) {
+            $callback($streamId, $errorCode);
+        }
+
+        return $this;
+    }
+
     public function resetStream(int $streamId, int $errorCode = 0): void
     {
         $this->assertConnected();
         $finalSize = $this->sendStreamOffsets[$streamId] ?? 0;
         $this->resetStreams[$streamId] = $errorCode;
+        $this->resetReliableSizes[$streamId] = null;
         $this->queuePacket(self::LEVEL_APPLICATION, [new ResetStreamFrame($streamId, $errorCode, $finalSize)]);
     }
 
@@ -824,6 +877,7 @@ final class QuicConnection
         $finalSize = $this->sendStreamOffsets[$streamId] ?? 0;
         $reliableSize = \max(0, \min($reliableSize, $finalSize));
         $this->resetStreams[$streamId] = $errorCode;
+        $this->resetReliableSizes[$streamId] = $reliableSize;
         $this->queuePacket(self::LEVEL_APPLICATION, [
             new ResetStreamAtFrame($streamId, $errorCode, $finalSize, $reliableSize),
         ]);
@@ -1154,20 +1208,34 @@ final class QuicConnection
 
         if ($frame instanceof ResetStreamFrame) {
             $this->resetStreams[$frame->streamId] = $frame->errorCode;
+            $this->resetReliableSizes[$frame->streamId] = null;
             $this->receiveStreams[$frame->streamId]['fin'] = true;
+
+            foreach ($this->streamResetCallbacks as $callback) {
+                $callback($frame->streamId, $frame->errorCode, null);
+            }
 
             return;
         }
 
         if ($frame instanceof ResetStreamAtFrame) {
             $this->resetStreams[$frame->streamId] = $frame->errorCode;
+            $this->resetReliableSizes[$frame->streamId] = $frame->reliableSize;
             $this->receiveStreams[$frame->streamId]['fin'] = true;
+
+            foreach ($this->streamResetCallbacks as $callback) {
+                $callback($frame->streamId, $frame->errorCode, $frame->reliableSize);
+            }
 
             return;
         }
 
         if ($frame instanceof StopSendingFrame) {
             $this->sendStoppedStreams[$frame->streamId] = $frame->errorCode;
+
+            foreach ($this->stopSendingCallbacks as $callback) {
+                $callback($frame->streamId, $frame->errorCode);
+            }
 
             return;
         }

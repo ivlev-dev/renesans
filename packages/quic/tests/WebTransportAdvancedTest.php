@@ -353,7 +353,11 @@ final class WebTransportAdvancedTest extends TestCase
 
         $serverStream = $serverStreams[$stream->streamId] ?? null;
         self::assertInstanceOf(WebTransportStream::class, $serverStream);
-        self::assertFalse($serverStream->isReset());
+        self::assertTrue($serverStream->isReset());
+        self::assertTrue($serverStream->isRemoteFinished());
+        self::assertSame(7, $serverStream->resetErrorCode());
+        self::assertSame(10, $serverStream->resetReliableSize());
+        self::assertSame(10, $serverQuic->resetReliableSize($stream->streamId));
 
         $resetEvents = [];
         $serverStream->onReset(static function (int $errorCode, int $reliableSize) use (&$resetEvents): void {
@@ -361,9 +365,8 @@ final class WebTransportAdvancedTest extends TestCase
         });
 
         $server->pollStreamCancellations();
-        self::assertTrue($serverStream->isReset());
-        self::assertTrue($serverStream->isRemoteFinished());
         self::assertCount(1, $resetEvents);
+        self::assertSame([7, 10], $resetEvents[0]);
 
         $stream2 = $session->openBidirectionalStream();
         $stream2->write('partial-2');

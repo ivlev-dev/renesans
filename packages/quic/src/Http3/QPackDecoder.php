@@ -66,6 +66,16 @@ final class QPackDecoder
         }
     }
 
+    public function cancelStream(int $streamId): void
+    {
+        if ($streamId < 0) {
+            throw new Http3Exception('QPACK stream ID must not be negative');
+        }
+
+        unset($this->blocked[$streamId]);
+        $this->decoderInstructions .= QPack::encodeInt($streamId, 6, 0x40);
+    }
+
     public function hasPendingDecoderInstructions(): bool
     {
         return $this->decoderInstructions !== '';

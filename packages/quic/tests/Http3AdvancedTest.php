@@ -174,6 +174,25 @@ final class Http3AdvancedTest extends TestCase
     }
 
     #[Test]
+    public function qpackStreamCancellationClearsBlockedSectionAndNotifiesPeerEncoder(): void
+    {
+        $encoder = new QPackEncoder(4096, false, 4);
+        $decoder = new QPackDecoder(4096);
+        $block = $encoder->encode([['x-dynamic', 'value']], 8);
+
+        self::assertNull($decoder->tryDecode($block, 8));
+        self::assertTrue($decoder->isBlocked(8));
+
+        $decoder->cancelStream(8);
+        self::assertFalse($decoder->isBlocked(8));
+        self::assertTrue($decoder->hasPendingDecoderInstructions());
+        $instruction = $decoder->takeDecoderInstructions();
+        self::assertNotSame('', $instruction);
+        $encoder->feedDecoderStream($instruction);
+        self::assertFalse($encoder->isStreamBlocked(8));
+    }
+
+    #[Test]
     public function http3NegotiatesDynamicQpackAndRetriesBlockedHeaders(): void
     {
         [$privateKey, $certificatePem] = self::generateCertificate();
@@ -335,18 +354,24 @@ final class Http3AdvancedTest extends TestCase
 
         $this->pump($clientQuic, $serverQuic);
         self::assertTrue($clientQuic->isStreamReset($streamId));
-        self::assertFalse($client->isStreamCancelled($streamId));
-        $client->pollStreamCancellations();
         self::assertTrue($client->isStreamCancelled($streamId));
-        self::assertSame($streamId, $clientCancels[0][0] ?? null);
+        self::assertSame(11, $client->cancelledErrorCode($streamId));
+        $client->pollStreamCancellations();
+        self::assertCount(1, $clientCancels);
+        self::assertSame([$streamId, 11], $clientCancels[0]);
         self::assertTrue($response->cancelled);
 
         $secondStream = $client->request('GET', '/stop-sending', [], '', false, null, null, 'example.test');
+        $this->pump($clientQuic, $serverQuic);
         $client->stopStream($secondStream, 8);
         self::assertTrue($client->isStreamStopped($secondStream));
         self::assertTrue($client->isStreamCancelled($secondStream));
         self::assertSame(8, $client->cancelledErrorCode($secondStream));
         self::assertContains([$secondStream, 8], $clientCancels);
+        $this->pump($clientQuic, $serverQuic);
+        self::assertTrue($server->isStreamStopped($secondStream));
+        self::assertTrue($server->isStreamCancelled($secondStream));
+        self::assertSame(8, $server->cancelledErrorCode($secondStream));
     }
 
     private function pump(QuicConnection $client, QuicConnection $server, array $initial = []): void

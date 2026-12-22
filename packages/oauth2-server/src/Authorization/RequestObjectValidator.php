@@ -55,6 +55,47 @@ final class RequestObjectValidator
         int $leeway = 300,
         ?DpopReplayStoreInterface $replayStore = null,
     ): array {
+        [$encodedHeader, $encodedClaims, $encodedSignature] = self::splitRequestObject($requestObject);
+
+        $header = self::decodeHeader($encodedHeader);
+        [$algName, $algorithm] = self::validateHeader($header);
+
+        if ($client->jwks === []) {
+            throw new InvalidRequestException('Client has no request object signing keys');
+        }
+
+        $keySet = self::resolveKeySet($client->jwks);
+        [$claims, $signature] = self::decodeClaimsAndSignature($encodedClaims, $encodedSignature);
+
+        if (!is_array($claims)) {
+            throw new InvalidRequestException('Request object validation failed: Invalid JSON in token payload', 400);
+        }
+
+        self::verifySignature(
+            $header,
+            $algName,
+            $algorithm,
+            $keySet,
+            $encodedHeader,
+            $encodedClaims,
+            $signature,
+        );
+
+        self::validateSubject($claims);
+        self::validateIssuerAndClient($claims, $client);
+        self::validateAudience($claims, $issuer, $authorizationEndpoint);
+        $expiration = self::validateLifetime($claims, $now, $leeway);
+        self::validateForbiddenClaims($claims);
+        self::validateReplay($claims, $client, $now, $leeway, $expiration, $replayStore);
+
+        return self::extractParameters($claims);
+    }
+
+    /**
+     * @return array{string, string, string}
+     */
+    private static function splitRequestObject(string $requestObject): array
+    {
         if ($requestObject === '' || strpbrk($requestObject, " \t\r\n\f\v") !== false) {
             throw new InvalidRequestException('Invalid request object');
         }
@@ -65,10 +106,18 @@ final class RequestObjectValidator
             throw new InvalidRequestException('Invalid request object');
         }
 
+        return [$parts[0], $parts[1], $parts[2]];
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private static function decodeHeader(string $encodedHeader): array
+    {
         try {
-            $headerJson = Base64Url::decode($parts[0]);
+            $headerJson = Base64Url::decode($encodedHeader);
             $header = json_decode($headerJson, true, 512, JSON_THROW_ON_ERROR);
-        } catch (JwtException|JsonException $exception) {
+        } catch (JwtException|JsonException) {
             throw new InvalidRequestException('Invalid request object header', 400);
         }
 
@@ -82,6 +131,16 @@ final class RequestObjectValidator
             }
         }
 
+        /** @var array<string, mixed> $header */
+        return $header;
+    }
+
+    /**
+     * @param array<string, mixed> $header
+     * @return array{string, Algorithm}
+     */
+    private static function validateHeader(array $header): array
+    {
         $typ = $header['typ'] ?? null;
 
         if ($typ !== null && (!is_string($typ) || !in_array(strtolower($typ), ['oauth-authz-req+jwt', 'jwt'], true))) {
@@ -100,24 +159,37 @@ final class RequestObjectValidator
             throw new InvalidRequestException('Request object algorithm must be asymmetric');
         }
 
-        if ($client->jwks === []) {
-            throw new InvalidRequestException('Client has no request object signing keys');
-        }
+        return [$algName, $algorithm];
+    }
 
-        $keySet = self::resolveKeySet($client->jwks);
-
+    /**
+     * @return array{mixed, string}
+     */
+    private static function decodeClaimsAndSignature(string $encodedClaims, string $encodedSignature): array
+    {
         try {
-            $claimsJson = Base64Url::decode($parts[1]);
+            $claimsJson = Base64Url::decode($encodedClaims);
             $claims = json_decode($claimsJson, true, 512, JSON_THROW_ON_ERROR);
-            $signature = Base64Url::decode($parts[2]);
+            $signature = Base64Url::decode($encodedSignature);
         } catch (JwtException|JsonException $exception) {
             throw new InvalidRequestException('Request object validation failed: ' . $exception->getMessage(), 400);
         }
 
-        if (!is_array($claims)) {
-            throw new InvalidRequestException('Request object validation failed: Invalid JSON in token payload', 400);
-        }
+        return [$claims, $signature];
+    }
 
+    /**
+     * @param array<string, mixed> $header
+     */
+    private static function verifySignature(
+        array $header,
+        string $algName,
+        Algorithm $algorithm,
+        KeySet $keySet,
+        string $encodedHeader,
+        string $encodedClaims,
+        string $signature,
+    ): void {
         try {
             $kid = null;
 
@@ -135,7 +207,7 @@ final class RequestObjectValidator
                 throw new InvalidRequestException('Request object validation failed: Key is not compatible with algorithm ' . $algorithm->value, 400);
             }
 
-            $valid = AsymmetricSignature::verify($key, $algorithm, $parts[0] . '.' . $parts[1], $signature);
+            $valid = AsymmetricSignature::verify($key, $algorithm, $encodedHeader . '.' . $encodedClaims, $signature);
         } catch (JwtException $exception) {
             throw new InvalidRequestException('Request object validation failed: ' . $exception->getMessage(), 400);
         }
@@ -143,11 +215,23 @@ final class RequestObjectValidator
         if (!$valid) {
             throw new InvalidRequestException('Request object validation failed: Invalid token signature', 400);
         }
+    }
 
+    /**
+     * @param array<array-key, mixed> $claims
+     */
+    private static function validateSubject(array $claims): void
+    {
         if (array_key_exists('sub', $claims) && !is_string($claims['sub'])) {
             throw new InvalidRequestException('Request object validation failed: Claim "sub" must be a string', 400);
         }
+    }
 
+    /**
+     * @param array<array-key, mixed> $claims
+     */
+    private static function validateIssuerAndClient(array $claims, Client $client): void
+    {
         $claimIssuer = $claims['iss'] ?? null;
 
         if (!is_string($claimIssuer) || $claimIssuer !== $client->clientId) {
@@ -159,7 +243,16 @@ final class RequestObjectValidator
         if (!is_string($claimClientId) || $claimClientId !== $client->clientId) {
             throw new InvalidRequestException('Request object client_id does not match the authenticated client');
         }
+    }
 
+    /**
+     * @param array<array-key, mixed> $claims
+     */
+    private static function validateAudience(
+        array $claims,
+        ?string $issuer,
+        string $authorizationEndpoint,
+    ): void {
         $audience = $claims['aud'] ?? null;
 
         if (is_string($audience)) {
@@ -195,7 +288,13 @@ final class RequestObjectValidator
         if (!$audienceMatched) {
             throw new InvalidRequestException('Request object audience is not the authorization server');
         }
+    }
 
+    /**
+     * @param array<array-key, mixed> $claims
+     */
+    private static function validateLifetime(array $claims, int $now, int $leeway): int
+    {
         $expiration = $claims['exp'] ?? null;
 
         if (!is_int($expiration)) {
@@ -230,26 +329,57 @@ final class RequestObjectValidator
             }
         }
 
+        return $expiration;
+    }
+
+    /**
+     * @param array<array-key, mixed> $claims
+     */
+    private static function validateForbiddenClaims(array $claims): void
+    {
         if (array_key_exists('request', $claims) || array_key_exists('request_uri', $claims)) {
             throw new InvalidRequestException('Request object must not contain request or request_uri');
         }
+    }
 
+    /**
+     * @param array<array-key, mixed> $claims
+     */
+    private static function validateReplay(
+        array $claims,
+        Client $client,
+        int $now,
+        int $leeway,
+        int $expiration,
+        ?DpopReplayStoreInterface $replayStore,
+    ): void {
         $jti = $claims['jti'] ?? null;
 
-        if ($jti !== null) {
-            if (!is_string($jti) || trim($jti) === '') {
-                throw new InvalidRequestException('Request object "jti" must be a non-empty string');
-            }
-
-            if ($replayStore !== null) {
-                $replayKey = 'jar:' . $client->clientId . ':' . $jti;
-
-                if (!$replayStore->consume($replayKey, max($now, $expiration) + $leeway)) {
-                    throw new InvalidRequestException('Request object has already been used');
-                }
-            }
+        if ($jti === null) {
+            return;
         }
 
+        if (!is_string($jti) || trim($jti) === '') {
+            throw new InvalidRequestException('Request object "jti" must be a non-empty string');
+        }
+
+        if ($replayStore === null) {
+            return;
+        }
+
+        $replayKey = 'jar:' . $client->clientId . ':' . $jti;
+
+        if (!$replayStore->consume($replayKey, max($now, $expiration) + $leeway)) {
+            throw new InvalidRequestException('Request object has already been used');
+        }
+    }
+
+    /**
+     * @param array<array-key, mixed> $claims
+     * @return array<string, string>
+     */
+    private static function extractParameters(array $claims): array
+    {
         $params = [];
 
         foreach (self::PARAMETER_NAMES as $name) {

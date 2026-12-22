@@ -6,6 +6,7 @@ require dirname(__DIR__, 2) . '/vendor/autoload.php';
 require dirname(__DIR__) . '/vendor/autoload.php';
 
 use Psr\Http\Message\ResponseInterface;
+use Renesans\Benchmarks\PhpCommand;
 use Renesans\Benchmarks\Result;
 use Renesans\Benchmarks\ServerProcess;
 use Renesans\Coroutine\Future;
@@ -15,6 +16,7 @@ use Renesans\Http\Client\HttpClient;
 use Renesans\Http\Client\HttpClientOptions;
 use Renesans\Http\Message\Request;
 use Time\Duration;
+
 use function Renesans\Coroutine\async;
 
 function awaitFuture(Future $future, EventLoop $loop): mixed
@@ -470,12 +472,9 @@ $report = [
         'mode' => 'h2c',
     ],
     'environment' => [
-        'php' => PHP_VERSION,
-        'opcache_jit' => ini_get('opcache.jit'),
-        'opcache_jit_buffer_size' => ini_get('opcache.jit_buffer_size'),
         'zstd' => extension_loaded('zstd'),
         'brotli' => extension_loaded('brotli'),
-    ],
+    ] + PhpCommand::localEnvironment(),
     'methodology' => [
         'compression' => 'HTTP/2 h2c sequential requests to a real HttpServer returning a ~64 KiB JSON body; server ResponseCompressor negotiates gzip/zstd/br by Accept-Encoding, client decompresses. Preflight fetch with decompress=false verifies Content-Encoding, decodes the body and records compressed_bytes/ratio. compression_identity uses an empty Accept-Encoding.',
         'cache' => 'HTTP/2 h2c sequential requests to HttpServer with ResponseCacheMiddleware and a deterministic CPU-expensive handler (sha256 chain of cache_work iterations). cache_miss uses a unique query string for every request so every request is X-Cache: MISS and runs the handler; cache_hit reuses one URL after warmup so every measured response is X-Cache: HIT and skips the handler.',

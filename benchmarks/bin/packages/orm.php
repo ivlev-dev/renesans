@@ -394,7 +394,7 @@ function requiredEnv(string $name): string
     $value = getenv($name);
 
     if (!is_string($value) || $value === '') {
-        throw new RuntimeException($name . ' is not configured; set it in .env (openssl rand -hex 32)');
+        throw new \RuntimeException($name . ' is not configured; set it in .env (openssl rand -hex 32)');
     }
 
     return $value;
@@ -404,7 +404,7 @@ function seedItemsRaw(ConnectionInterface $connection, string $driver, int $coun
 {
     $table = SqlHelper::quoteTable('bench_orm_items', $driver);
     $columns = implode(', ', array_map(
-        static fn(string $column): string => SqlHelper::quoteColumn($column, $driver),
+        static fn (string $column): string => SqlHelper::quoteColumn($column, $driver),
         ['name', 'value', 'active', 'category'],
     ));
 

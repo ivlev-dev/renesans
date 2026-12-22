@@ -132,6 +132,11 @@ function stats(string $case, callable $fn, int $iterations, int $rounds = 5, arr
 {
     $fn();
 
+    if (function_exists('memory_reset_peak_usage')) {
+        memory_reset_peak_usage();
+    }
+    $memoryBaseline = memory_get_usage();
+
     $times = [];
     for ($r = 0; $r < $rounds; $r++) {
         $startWall = hrtime(true);
@@ -146,6 +151,7 @@ function stats(string $case, callable $fn, int $iterations, int $rounds = 5, arr
     $medianCpu = median(array_column($times, 'cpu_ns'));
     $medianWall = median(array_column($times, 'wall_ns'));
     $nsPerOp = $medianCpu / $iterations;
+    $memoryPeak = memory_get_peak_usage();
 
     echo json_encode([
         'case' => $case,
@@ -155,7 +161,9 @@ function stats(string $case, callable $fn, int $iterations, int $rounds = 5, arr
         'ns_per_op' => round($nsPerOp, 1),
         'ops_per_sec' => round(1_000_000_000 / max(1.0, $nsPerOp), 0),
         'wall_ms' => round($medianWall / 1_000_000, 3),
-        'peak_mb' => round(memory_get_peak_usage(true) / 1048576, 2),
+        'peak_mb' => round($memoryPeak / 1048576, 2),
+        'baseline_mb' => round($memoryBaseline / 1048576, 2),
+        'peak_delta_mb' => round(max(0, $memoryPeak - $memoryBaseline) / 1048576, 2),
     ] + $extra, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), "\n";
 }
 
@@ -457,6 +465,10 @@ $cases = [
     },
     'fakehttp' => static function (int $rounds): void {
         $request = new Request('GET', 'http://fake.local/test');
+        if (function_exists('memory_reset_peak_usage')) {
+            memory_reset_peak_usage();
+        }
+        $memoryBaseline = memory_get_usage();
         $times = [];
         for ($r = 0; $r < $rounds; $r++) {
             $client = new FakeHttpClient();
@@ -470,6 +482,7 @@ $cases = [
             $times[] = cpuSeconds() - $start;
         }
         $median = median($times) * 1_000_000_000;
+        $memoryPeak = memory_get_peak_usage();
         echo json_encode([
             'case' => 'fakehttp:queue_5000',
             'iterations' => 5000,
@@ -477,7 +490,9 @@ $cases = [
             'cpu_ms' => round($median / 1_000_000, 3),
             'ns_per_op' => round($median / 5000, 1),
             'ops_per_sec' => round(5000 / ($median / 1_000_000_000), 0),
-            'peak_mb' => round(memory_get_peak_usage(true) / 1048576, 2),
+            'peak_mb' => round($memoryPeak / 1048576, 2),
+            'baseline_mb' => round($memoryBaseline / 1048576, 2),
+            'peak_delta_mb' => round(max(0, $memoryPeak - $memoryBaseline) / 1048576, 2),
         ]), "\n";
     },
     'ip' => static function (int $rounds): void {

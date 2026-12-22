@@ -27,6 +27,7 @@ final class ThresholdChecker
   --report-dir=DIR       Каталог с отчётами (по умолчанию benchmarks/results)
   --thresholds=FILE      Файл порогов (по умолчанию benchmarks/thresholds.json)
   --json                 Вывести результат в JSON
+  --self-test            Прогнать встроенные проверки (partial, quick, allow_missing/skipped)
   --help, -h             Показать эту справку
 TEXT;
 
@@ -46,13 +47,17 @@ TEXT;
             return 0;
         }
 
+        if ($options['selfTest'] === true) {
+            return $this->runSelfTest();
+        }
+
         try {
             $config = $this->loadThresholds($options['thresholds']);
             if ($options['files'] !== []) {
                 foreach ($options['files'] as $file) {
-                    $key = basename($file);
+                    $key = $this->canonicalReportKey(basename($file));
                     if (!array_key_exists($key, $config['reports'])) {
-                        throw new ThresholdConfigException('В thresholds.json нет порогов для отчёта ' . $key);
+                        throw new ThresholdConfigException('В thresholds.json нет порогов для отчёта ' . basename($file));
                     }
                 }
             }
@@ -69,13 +74,23 @@ TEXT;
                 }
             }
 
-            foreach ($config['reports'] as $file => $entries) {
-                if (!array_key_exists($file, $reports)) {
+            foreach ($reports as $reportKey => $report) {
+                $thresholdFile = $this->canonicalReportKey($reportKey);
+                $entries = $config['reports'][$thresholdFile] ?? null;
+                if ($entries === null) {
                     continue;
                 }
 
+                $only = $report['partial'] ? $report['only'] : null;
+
                 foreach ($entries as $entry) {
-                    $checks[] = $this->evaluate($file, $entry, $reports[$file], $options['quick']);
+                    if ($only !== null) {
+                        if ($entry['group'] === null || !in_array($entry['group'], $only, true)) {
+                            continue;
+                        }
+                    }
+
+                    $checks[] = $this->evaluate($reportKey, $entry, $report, $options['quick']);
                 }
             }
         } catch (ThresholdConfigException $exception) {
@@ -127,6 +142,7 @@ TEXT;
             'quick' => false,
             'json' => false,
             'help' => false,
+            'selfTest' => false,
             'files' => [],
             'reportDir' => dirname(__DIR__) . '/results',
             'thresholds' => dirname(__DIR__) . '/thresholds.json',
@@ -149,6 +165,11 @@ TEXT;
 
             if ($argument === '--help' || $argument === '-h') {
                 $options['help'] = true;
+                continue;
+            }
+
+            if ($argument === '--self-test') {
+                $options['selfTest'] = true;
                 continue;
             }
 
@@ -362,6 +383,15 @@ TEXT;
         ];
     }
 
+    private function canonicalReportKey(string $key): string
+    {
+        if ($key !== 'packages-latest.json' && preg_match('/^packages-.+-latest\.json$/', $key) === 1) {
+            return 'packages-latest.json';
+        }
+
+        return $key;
+    }
+
     private function resolveReportKeys(array $files, string $reportDir, array $thresholdReports): array
     {
         if ($files !== []) {
@@ -393,7 +423,7 @@ TEXT;
     {
         $path = $this->resolveReportPath($reportDir, $key, $explicitFiles);
         if ($path === null || !is_file($path)) {
-            return ['records' => [], 'skipped' => [], 'issues' => []];
+            return ['records' => [], 'skipped' => [], 'issues' => [], 'partial' => false, 'only' => null];
         }
 
         $contents = file_get_contents($path);
@@ -477,7 +507,19 @@ TEXT;
             ];
         }
 
-        return ['records' => $records, 'skipped' => $skipped, 'issues' => $issues];
+        $partial = ($raw['config']['partial'] ?? false) === true;
+        $only = null;
+        if ($partial && isset($raw['config']['only']) && is_array($raw['config']['only'])) {
+            $only = array_values(array_filter($raw['config']['only'], 'is_string'));
+        }
+
+        return [
+            'records' => $records,
+            'skipped' => $skipped,
+            'issues' => $issues,
+            'partial' => $partial,
+            'only' => $only,
+        ];
     }
 
     private function resolveReportPath(string $reportDir, string $key, array $explicitFiles): ?string
@@ -744,6 +786,185 @@ TEXT;
             ) . PHP_EOL,
         );
         fwrite(STDOUT, 'Результат: ' . $result['status'] . PHP_EOL);
+    }
+
+    private function runSelfTest(): int
+    {
+        $directory = sys_get_temp_dir() . '/renesans-threshold-selftest-' . bin2hex(random_bytes(4));
+
+        if (!mkdir($directory, 0700, true) && !is_dir($directory)) {
+            fwrite(STDERR, "self-test: cannot create temp directory\n");
+
+            return 1;
+        }
+
+        $thresholds = [
+            'version' => 1,
+            'reports' => [
+                'packages-latest.json' => [
+                    ['benchmark' => 'bench_a', 'group' => 'g1', 'min_ops_per_sec' => 100, 'quick_min_ops_per_sec' => 50],
+                    ['benchmark' => 'bench_b', 'group' => 'g2', 'min_ops_per_sec' => 10, 'allow_skipped' => true],
+                    ['benchmark' => 'bench_c', 'group' => 'g1', 'min_ops_per_sec' => 20, 'allow_missing' => true],
+                ],
+            ],
+        ];
+        $thresholdsPath = $directory . '/thresholds.json';
+        file_put_contents($thresholdsPath, json_encode($thresholds, JSON_PRETTY_PRINT | JSON_THROW_ON_ERROR));
+
+        $partialPass = [
+            'config' => ['quick' => true, 'only' => ['g1'], 'partial' => true, 'timeout' => 120],
+            'records' => [
+                ['benchmark' => 'bench_a', 'group' => 'g1', 'ops_per_sec' => 75, 'errors' => 0],
+            ],
+            'failures' => [],
+        ];
+        file_put_contents($directory . '/packages-g1-latest.json', json_encode($partialPass, JSON_THROW_ON_ERROR));
+
+        $fullSkipped = [
+            'config' => ['quick' => true, 'partial' => false],
+            'records' => [
+                ['benchmark' => 'bench_a', 'group' => 'g1', 'ops_per_sec' => 120, 'errors' => 0],
+                ['benchmark' => 'bench_b', 'group' => 'g2', 'skipped' => true, 'reason' => 'service unavailable'],
+            ],
+            'failures' => [],
+        ];
+        file_put_contents($directory . '/packages-latest.json', json_encode($fullSkipped, JSON_THROW_ON_ERROR));
+
+        try {
+            $this->assertSelfTest(
+                'partial report passes with quick threshold and only configured group',
+                $this->runSelfTestCommand($thresholdsPath, $directory, 'packages-g1-latest.json', true),
+                0,
+                ['PASS' => 1, 'MISSING' => 1, 'FAIL' => 0],
+            );
+
+            $this->assertSelfTest(
+                'partial report fails full threshold without --quick',
+                $this->runSelfTestCommand($thresholdsPath, $directory, 'packages-g1-latest.json', false),
+                1,
+                ['PASS' => 0, 'MISSING' => 1, 'FAIL' => 1],
+            );
+
+            $partialFail = $partialPass;
+            $partialFail['records'][0]['ops_per_sec'] = 40;
+            file_put_contents($directory . '/packages-g1-latest.json', json_encode($partialFail, JSON_THROW_ON_ERROR));
+            $this->assertSelfTest(
+                'partial report fails below quick threshold',
+                $this->runSelfTestCommand($thresholdsPath, $directory, 'packages-g1-latest.json', true),
+                1,
+                ['PASS' => 0, 'MISSING' => 1, 'FAIL' => 1],
+            );
+
+            file_put_contents($directory . '/packages-g1-latest.json', json_encode($partialPass, JSON_THROW_ON_ERROR));
+
+            $this->assertSelfTest(
+                'full report allows skipped and missing entries',
+                $this->runSelfTestCommand($thresholdsPath, $directory, 'packages-latest.json', true),
+                0,
+                ['PASS' => 1, 'MISSING' => 2, 'FAIL' => 0],
+            );
+
+            $withFailures = $fullSkipped;
+            $withFailures['failures'] = [['group' => 'g1', 'reason' => 'boom']];
+            file_put_contents($directory . '/packages-latest.json', json_encode($withFailures, JSON_THROW_ON_ERROR));
+            $this->assertSelfTest(
+                'report failures produce FAIL',
+                $this->runSelfTestCommand($thresholdsPath, $directory, 'packages-latest.json', true),
+                1,
+                ['PASS' => 1, 'MISSING' => 2, 'FAIL' => 1],
+            );
+
+            echo "check-thresholds self-test OK (partial, quick, allow_skipped, allow_missing, failures)\n";
+
+            return 0;
+        } catch (Throwable $exception) {
+            fwrite(STDERR, 'self-test failed: ' . $exception->getMessage() . PHP_EOL);
+
+            return 1;
+        } finally {
+            foreach (glob($directory . '/*') ?: [] as $file) {
+                @unlink($file);
+            }
+            @rmdir($directory);
+        }
+    }
+
+    /**
+     * @return array{exit:int,json:array<string, mixed>|null,stderr:string}
+     */
+    private function runSelfTestCommand(string $thresholdsPath, string $directory, string $file, bool $quick): array
+    {
+        $command = [
+            PHP_BINARY,
+            __FILE__,
+            '--thresholds=' . $thresholdsPath,
+            '--report-dir=' . $directory,
+            '--file=' . $file,
+            '--json',
+        ];
+        if ($quick) {
+            $command[] = '--quick';
+        }
+
+        $descriptors = [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']];
+        $process = proc_open($command, $descriptors, $pipes);
+
+        if (!is_resource($process)) {
+            throw new RuntimeException('cannot start child checker process');
+        }
+
+        fclose($pipes[0]);
+        $stdout = (string) stream_get_contents($pipes[1]);
+        $stderr = (string) stream_get_contents($pipes[2]);
+        fclose($pipes[1]);
+        fclose($pipes[2]);
+        $exit = proc_close($process);
+
+        $decoded = json_decode(trim($stdout), true);
+
+        return [
+            'exit' => $exit,
+            'json' => is_array($decoded) ? $decoded : null,
+            'stderr' => $stderr,
+        ];
+    }
+
+    /**
+     * @param array{exit:int,json:array<string, mixed>|null,stderr:string} $result
+     * @param array<string, int> $summary
+     */
+    private function assertSelfTest(string $name, array $result, int $expectedExit, array $summary): void
+    {
+        if ($result['exit'] !== $expectedExit) {
+            throw new RuntimeException(sprintf(
+                '%s: expected exit %d, got %d (stderr: %s)',
+                $name,
+                $expectedExit,
+                $result['exit'],
+                trim($result['stderr']),
+            ));
+        }
+
+        if (!is_array($result['json'])) {
+            throw new RuntimeException($name . ': child did not return JSON');
+        }
+
+        $actualSummary = $result['json']['summary'] ?? null;
+        if (!is_array($actualSummary)) {
+            throw new RuntimeException($name . ': JSON has no summary');
+        }
+
+        foreach ($summary as $status => $expected) {
+            if (($actualSummary[$status] ?? null) !== $expected) {
+                throw new RuntimeException(sprintf(
+                    '%s: expected %s=%d, got %s',
+                    $name,
+                    $status,
+                    $expected,
+                    var_export($actualSummary[$status] ?? null, true),
+                ));
+            }
+        }
     }
 
     private function encodeJson(array $payload): string

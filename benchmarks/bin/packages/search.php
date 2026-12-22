@@ -105,8 +105,9 @@ function runQdrantBenchmark(bool $quick): void
     $emitCompleted = static function (string $benchmark) use (&$completed): void {
         $completed[$benchmark] = true;
     };
+    $qdrantUrl = searchEnvUrl('QDRANT_URL', 'http://qdrant:6333');
     $client = new QdrantClient(
-        searchEnvUrl('QDRANT_URL', 'http://qdrant:6333'),
+        $qdrantUrl,
         null,
         null,
         new HttpClientOptions(
@@ -114,6 +115,7 @@ function runQdrantBenchmark(bool $quick): void
             requestTimeout: 3.0,
             idleTimeout: 2.0,
         ),
+        allowInsecureHttp: str_starts_with(strtolower($qdrantUrl), 'http://'),
     );
     $collection = 'bench_' . bin2hex(random_bytes(6));
     $created = false;
@@ -334,14 +336,16 @@ function runManticoreBenchmark(bool $quick): void
     $emitCompleted = static function (string $benchmark) use (&$completed): void {
         $completed[$benchmark] = true;
     };
+    $manticoreUrl = searchEnvUrl('MANTICORE_URL', 'http://manticore:9308');
     $client = new ManticoreClient(
-        searchEnvUrl('MANTICORE_URL', 'http://manticore:9308'),
+        $manticoreUrl,
         null,
         new HttpClientOptions(
             connectTimeout: 2.0,
             requestTimeout: 3.0,
             idleTimeout: 2.0,
         ),
+        allowInsecureHttp: str_starts_with(strtolower($manticoreUrl), 'http://'),
     );
     $table = 'bench_' . bin2hex(random_bytes(6));
     $created = false;

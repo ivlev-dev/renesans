@@ -263,10 +263,10 @@ $s3 = new S3Filesystem(
         accessKey: 'AKID',
         secretKey: 'SECRET',
         region: 'us-east-1',
-        endpoint: 'http://localhost:9000',
+        endpoint: 'https://localhost:9000',
     ),
     $s3Client,
-    static fn(): int => 1_700_000_000,
+    static fn (): int => 1_700_000_000,
 );
 
 $runBench('filesystem_s3_get', 'filesystem', 'S3Filesystem::get signed GET via fake PSR-18 client', static function () use ($s3): void {
@@ -321,14 +321,15 @@ $uploadManager = new UploadManager($local);
 $uploadContent = str_repeat('uploaded content ', 64);
 $uploadedFile = new UploadedFile(new Stream($uploadContent), strlen($uploadContent), UPLOAD_ERR_OK, 'bench.txt', 'text/plain');
 $uploadOptions = new UploadOptions(allowedExtensions: ['txt'], allowedMimeTypes: ['text/plain'], randomName: false, preserveOriginalName: true);
+$uploadCounter = 0;
 
-$runBench('filesystem_upload_store', 'filesystem', 'UploadManager::store seekable UploadedFile to LocalFilesystem with MIME/extension checks', static function () use ($uploadManager, $uploadedFile, $uploadOptions): void {
-    $uploadManager->store($uploadedFile, 'uploads', 'bench.txt', $uploadOptions);
+$runBench('filesystem_upload_store', 'filesystem', 'UploadManager::store seekable UploadedFile to LocalFilesystem with MIME/extension checks (unique name per operation)', static function () use ($uploadManager, $uploadedFile, $uploadOptions, &$uploadCounter): void {
+    $uploadManager->store($uploadedFile, 'uploads', 'bench-put-' . $uploadCounter++ . '.txt', $uploadOptions);
 });
 
-$runBench('filesystem_upload_store_non_seekable', 'filesystem', 'UploadManager::store non-seekable UploadedFile buffered to php://temp', static function () use ($uploadManager, $uploadContent, $uploadOptions): void {
+$runBench('filesystem_upload_store_non_seekable', 'filesystem', 'UploadManager::store non-seekable UploadedFile buffered to php://temp (unique name per operation)', static function () use ($uploadManager, $uploadContent, $uploadOptions, &$uploadCounter): void {
     $file = new UploadedFile(new BenchFilesystemNonSeekableStream($uploadContent), strlen($uploadContent), UPLOAD_ERR_OK, 'bench.txt', 'text/plain');
-    $uploadManager->store($file, 'uploads', 'bench.txt', $uploadOptions);
+    $uploadManager->store($file, 'uploads', 'bench-nonseek-' . $uploadCounter++ . '.txt', $uploadOptions);
 });
 
 $runBench('filesystem_path_normalizer_fast', 'filesystem', 'PathNormalizer::normalize + normalizeFile + encodePath fast paths', static function (): void {

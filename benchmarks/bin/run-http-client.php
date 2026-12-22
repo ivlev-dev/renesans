@@ -5,6 +5,7 @@ declare(strict_types=1);
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
 require dirname(__DIR__) . '/vendor/autoload.php';
 
+use Renesans\Benchmarks\PhpCommand;
 use Renesans\Benchmarks\Result;
 use Renesans\Coroutine\Future;
 use Renesans\EventLoop\EventLoop;
@@ -13,6 +14,7 @@ use Renesans\Http\Client\HttpClient;
 use Renesans\Http\Client\HttpClientOptions;
 use Renesans\Http\Message\Request;
 use Time\Duration;
+
 use function Renesans\Coroutine\async;
 
 /**
@@ -91,7 +93,7 @@ function startServer(array $args, string $baseDir): array
         1 => ['pipe', 'w'],
         2 => ['pipe', 'w'],
     ];
-    $command = array_merge([PHP_BINARY, $baseDir . '/bin/servers/http/renesans.php'], $args);
+    $command = PhpCommand::script($baseDir . '/bin/servers/http/renesans.php', $args);
     $process = proc_open($command, $descriptors, $pipes, $baseDir);
 
     if (!is_resource($process)) {
@@ -439,11 +441,7 @@ $report = [
         'warmup' => $warmup,
         'h2c' => $h2c,
     ],
-    'environment' => [
-        'php' => PHP_VERSION,
-        'opcache_jit' => ini_get('opcache.jit'),
-        'opcache_jit_buffer_size' => ini_get('opcache.jit_buffer_size'),
-    ],
+    'environment' => PhpCommand::localEnvironment(),
     'records' => $records,
     'warnings' => $warnings,
 ];

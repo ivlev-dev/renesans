@@ -144,7 +144,7 @@ $runBench('locale_negotiator_parse', 'parse Accept-Language q-values', static fu
     $negotiator->parse($acceptLanguage);
 });
 
-$jsonDir = sys_get_temp_dir() . '/renesans-bench-translation-' . getmypid();
+$jsonDir = sys_get_temp_dir() . '/renesans-bench-translation-' . bin2hex(random_bytes(6));
 if (!is_dir($jsonDir)) {
     mkdir($jsonDir, 0777, true);
 }

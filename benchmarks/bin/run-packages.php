@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use Renesans\Benchmarks\PhpCommand;
 use Renesans\Benchmarks\Result;
 
 require dirname(__DIR__) . '/vendor/autoload.php';
@@ -149,11 +150,7 @@ foreach ($scripts as $script) {
     }
 
     echo "== {$group} ==\n";
-    $command = [PHP_BINARY, $script];
-
-    if ($quick) {
-        $command[] = '--quick';
-    }
+    $command = PhpCommand::script($script, $quick ? ['--quick'] : []);
 
     $result = runProcess($command, $baseDir, $timeout);
     $parsed = parseJsonLines($result['stdout']);
@@ -217,11 +214,8 @@ $report = [
         'timeout' => $timeout,
     ],
     'environment' => [
-        'php' => PHP_VERSION,
         'openswoole' => phpversion('openswoole') ?: null,
-        'opcache_jit' => ini_get('opcache.jit'),
-        'opcache_jit_buffer_size' => ini_get('opcache.jit_buffer_size'),
-    ],
+    ] + PhpCommand::environment(),
     'records' => $records,
     'failures' => $failures,
 ];
@@ -234,7 +228,10 @@ if (!is_dir($resultsDir)) {
 
 $json = json_encode($report, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . PHP_EOL;
 file_put_contents($resultsDir . '/' . $latestFile, $json);
-file_put_contents($resultsDir . '/packages-run-' . date('Ymd-His') . '.json', $json);
+$runFile = $partial
+    ? 'packages-' . $slug . '-run-' . date('Ymd-His') . '.json'
+    : 'packages-run-' . date('Ymd-His') . '.json';
+file_put_contents($resultsDir . '/' . $runFile, $json);
 
 echo "\nReport saved to benchmarks/results/{$latestFile}\n";
 

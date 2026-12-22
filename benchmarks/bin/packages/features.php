@@ -168,7 +168,7 @@ $runBench('in_memory_store_get', 'InMemoryFeatureStore::get flag', static functi
     $inMemory->get('partial');
 });
 
-$jsonDir = sys_get_temp_dir() . '/renesans-bench-features-' . getmypid();
+$jsonDir = sys_get_temp_dir() . '/renesans-bench-features-' . bin2hex(random_bytes(6));
 if (!is_dir($jsonDir)) {
     mkdir($jsonDir, 0777, true);
 }

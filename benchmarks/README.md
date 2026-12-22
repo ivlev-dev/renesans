@@ -64,32 +64,72 @@ php bin/coroutine.php --runtime=openswoole --coroutines=1000 --rounds=100
 wall-время через `hrtime()`, пиковая память):
 
 ```bash
-php -d opcache.enable_cli=1 benchmarks/bin/run-micro.php --list
-php -d opcache.enable_cli=1 benchmarks/bin/run-micro.php collections --rounds=5
-php -d opcache.enable_cli=1 benchmarks/bin/run-micro.php all --rounds=5
-php -d opcache.enable_cli=1 benchmarks/bin/run-micro.php --self-test
+PHP_BENCH="php -d memory_limit=-1 -d opcache.enable_cli=1 -d opcache.jit=tracing -d opcache.jit_buffer_size=128M"
+$PHP_BENCH benchmarks/bin/run-micro.php --list
+$PHP_BENCH benchmarks/bin/run-micro.php collections --rounds=5
+$PHP_BENCH benchmarks/bin/run-micro.php all --rounds=5
+php benchmarks/bin/run-micro.php --self-test
 ```
+
+`run-micro.php` запускается напрямую (без дочерних PHP-процессов), поэтому для паритета с
+Docker-профилем ему нужно передать `-d` флаги самому; остальные раннеры (`run-packages.php`,
+`run-all.php`, `run-servers.php`, `run-http-client.php`, `run-http2.php`,
+`run-http-features.php`, `packages/quic.php`) делают это для дочерних процессов сами (см.
+«JIT/OPcache как в Docker»).
 
 Медиана считается корректно для любого `--rounds`: для нечётного N берётся центральный
 элемент, для чётного N — среднее двух центральных. `--self-test` проверяет эту функцию на
 чётных и нечётных наборах без запуска бенчмарков.
 
+Пиковая память измеряется per-case: перед измерительным циклом каждого `stats()` вызывается
+`memory_reset_peak_usage()` (PHP 8.2+), поэтому в JSON кроме привычного `peak_mb` есть
+`baseline_mb` (память процесса на старте измеряемого блока) и `peak_delta_mb`
+(`peak - baseline` — прирост именно на кейс). `peak_mb`/`baseline_mb` включают данные,
+оставшиеся в процессе от предыдущих кейсов при запуске `all`; для абсолютной памяти запускайте
+кейс отдельно. Для `quic`/`webtransport` пакетный раннер переводит `peak_mb` в
+`memory_peak_bytes`, и в `thresholds.json` для группы `quic` задан лимит 64 MiB.
+
 ### JIT/OPcache как в Docker
 
-Benchmark-образ (`benchmarks/docker/php.ini`) включает `opcache.jit=tracing` и
-`opcache.jit_buffer_size=128M`, поэтому пороги и относительные сравнения рассчитаны на этот
-профиль. Локально запускайте бенчмарки с теми же флагами (или сравнивайте A/B только с
-одинаковыми флагами; без JIT pure-PHP пути могут быть в 1.5–3.5× медленнее):
+Benchmark-образ (`benchmarks/docker/php.ini`) включает `memory_limit=-1`,
+`opcache.enable_cli=1`, `opcache.jit=tracing` и `opcache.jit_buffer_size=128M`. Тот же профиль
+зашит в `Renesans\Benchmarks\PhpCommand::DEFAULT_FLAGS`: все раннеры запускают дочерние
+PHP-процессы (пакетные скрипты, `timer`/`defer`/`coroutine`, `pingpong-client`, серверы и
+ws-loaders) с этими флагами, поэтому локальный запуск без `-d` на родителе всё равно измеряет
+дочерние процессы с JIT. Родительские процессы `run-http-client.php`, `run-http2.php`,
+`run-http-features.php` измеряют in-process клиент сами — для них запускайте родитель также с
+флагами профиля (как в примере `PHP_BENCH` ниже), иначе `environment.opcache_jit` в отчёте
+будет отражать фактический профиль родителя (например, `disable`). `run-micro.php` — тоже
+прямой процесс, ему флаги нужны в командной строке.
+
+Профиль можно переопределить переменной `BENCH_PHP_FLAGS` (пробелоразделённые флаги PHP;
+пустое значение отключает добавление флагов раннером):
 
 ```bash
 PHP_BENCH="php -d memory_limit=-1 -d opcache.enable_cli=1 -d opcache.jit=tracing -d opcache.jit_buffer_size=128M"
 $PHP_BENCH benchmarks/bin/run-micro.php all --rounds=5
 $PHP_BENCH benchmarks/bin/run-packages.php --quick
+# тот же прогон без JIT (для A/B):
+BENCH_PHP_FLAGS="-d memory_limit=-1 -d opcache.enable_cli=1 -d opcache.jit=disable -d opcache.jit_buffer_size=0" \
+  php benchmarks/bin/run-packages.php --only=quic --quick
 ```
 
-Отчёты (`packages-latest.json`, `http*-latest.json`, `servers-latest.json`, `latest.json`)
-содержат `environment.opcache_jit`/`opcache_jit_buffer_size` — если там `disable`, локальные
-абсолютные значения нельзя сравнивать с порогами CI.
+Проверить поддержку JIT в локальном CLI:
+
+```bash
+php -d opcache.enable_cli=1 -d opcache.jit=tracing -d opcache.jit_buffer_size=128M \
+  -r 'echo ini_get("opcache.jit"), " ", opcache_get_status(false)["jit"]["on"] ? "on" : "off", PHP_EOL;'
+# tracing on
+```
+
+Отчёты (`packages-*-latest.json`, `http*-latest.json`, `servers-latest.json`, `latest.json`)
+содержат `environment.opcache_jit`, `opcache_jit_buffer_size`, `opcache_enable_cli`,
+`memory_limit`, `php_flags` и `load_average`; для пакетных/серверных раннеров это эффективный
+профиль дочерних benchmark-процессов (с учётом `BENCH_PHP_FLAGS`), для in-process HTTP-раннеров
+— фактический профиль родителя и `php_flags` для дочерних серверов. Если в отчёте
+`opcache_jit` равен `disable`, абсолютные значения нельзя сравнивать с порогами CI. Все
+пороги в `benchmarks/thresholds.json`, включая новые группы, сняты/проверены на профиле
+`tracing`/128M (как в Docker); без JIT pure-PHP пути могут быть в 1.5–3.5× медленнее.
 
 Кейсы: `router` (per-route pipeline cache), `cors` (actual/preflight), `hpack` (decode/память
 таблицы), `filestore`/`redisstore` (O(1)-эвикция кэшей, `globPattern`), `fakehttp` (`SplQueue`),
@@ -206,14 +246,14 @@ docker compose -f benchmarks/docker-compose.yml run --rm bench php bin/run-packa
 docker compose -f benchmarks/docker-compose.yml run --rm bench php bin/run-packages.php --only=database,orm --quick
 ```
 
-`bin/run-packages.php` по очереди запускает скрипты `bin/packages/*.php` (каждый поддерживает `--quick`), собирает JSON-строки замеров и пишет `benchmarks/results/packages-latest.json` и копию с меткой времени. Полный отчёт обновляет только запуск без `--only`; частичный запуск `--only=a,b` пишет `packages-a-b-latest.json` (с `config.partial=true` и `config.only`) и никогда не затирает полный `packages-latest.json`. Группы соответствуют файлам `bin/packages/*.php`:
+`bin/run-packages.php` по очереди запускает скрипты `bin/packages/*.php` (каждый поддерживает `--quick`), собирает JSON-строки замеров и пишет `benchmarks/results/packages-latest.json` и копию `packages-run-<timestamp>.json`. Полный отчёт обновляет только запуск без `--only`; частичный запуск `--only=a,b` пишет `packages-a-b-latest.json` и `packages-a-b-run-<timestamp>.json` (с `config.partial=true` и `config.only`) и никогда не затирает полный `packages-latest.json`. Дочерние скрипты запускаются через `PhpCommand` с Docker-профилем (`opcache.enable_cli=1`, `opcache.jit=tracing`, `jit_buffer_size=128M`, `memory_limit=-1`; переопределяется `BENCH_PHP_FLAGS`). Каждый пакетный скрипт работает в отдельном процессе со своим бюджетом (`--quick` 0.12 с на бенчмарк, full 0.4 с), прогревочными итерациями и изолированными временными каталогами/именами файлов (уникальный `temp`-каталог с очисткой в `register_shutdown_function`, уникальное имя файла на операцию в upload-бенчмарках, чтобы не накапливать коллизии `uniquePath`). Группы соответствуют файлам `bin/packages/*.php`:
 
 - `core` — Reflection, DI, Config, Application, Console, Logger, StateMachine, HTTP/2/DNS/WebSocket кодеки, PSR-7, HTTP-парсер/сериализатор;
 - `database` — DBAL-пул + Postgres/MySQL/SQLite; `orm`; `mongodb` — драйвер + ODM;
 - `redis_cache` — Redis + PSR-6/16 Cache; `search` — Qdrant + Manticore;
 - `validation_serializer`; `webdav` — PROPFIND depth 1/infinity с блокировкой, GET/PUT, PROPPATCH, LOCK/UNLOCK, COPY/MOVE;
 - рантайм и HTTP-инфраструктура: `event_loop` (TimerQueue schedule/cancel/drain через компактный heap), `dev_server` (options/path filter/batch merge, watcher), `csrf` (middleware/токены safe/unsafe/form/exceptPaths/skipWhen);
-- QUIC/WebTransport: `quic` — запускает `run-micro.php` для `quic`, `webtransport` и `quic-features` и пишет их в `packages-latest.json` (пороги в `thresholds.json` с `group: "quic"`); quick-профиль делает 3 раунда (медиана), full — 5. Частичный запуск: `php benchmarks/bin/run-packages.php --only=quic --quick` (отчёт `packages-quic-latest.json`, полный `packages-latest.json` не меняется). В `thresholds.json` зафиксированы минимальные `ops_per_sec` для handshake, HTTP/3 request, WebTransport session/stream/datagram, 0-RTT, RFC 5280 validation, loss recovery и QPACK dynamic/Huffman;
+- QUIC/WebTransport: `quic` — запускает `run-micro.php` для `quic`, `webtransport` и `quic-features` (через `PhpCommand`, с JIT-профилем) и пишет их в `packages-latest.json` (пороги в `thresholds.json` с `group: "quic"`); quick-профиль делает 3 раунда (медиана), full — 5. Частичный запуск: `php benchmarks/bin/run-packages.php --only=quic --quick` (отчёт `packages-quic-latest.json`, полный `packages-latest.json` не меняется). В `thresholds.json` зафиксированы минимальные `ops_per_sec` для всех 30 записей `quic` (handshake, HTTP/3 request, WebTransport session/stream/datagram, 0-RTT, RFC 5280 validation, loss recovery, QPACK dynamic/Huffman, кодеки/контроль перегрузки и т.д.) с лимитом памяти 64 MiB;
 - `auth` — password policy/Argon2id verify, cookie format/parse/sign, session start/save, JWT HS256 issue/validate, Gate и SessionGuard;
 - `auth_production` — API-токены (issue/find/verify/rotate, Bearer/X-API-Key guard), remember-token-хранилища, password reset/email verification, PasskeyLoginService;
 - `auth_storage` — SQL-хранилища `renesans/auth-storage` для OAuth2/OIDC/WebAuthn/2FA/remember/API/reset/verification (SQLite/PostgreSQL/MySQL, пропуск недоступной БД);
@@ -245,6 +285,8 @@ docker compose -f benchmarks/docker-compose.yml run --rm bench php bin/run-packa
 php benchmarks/bin/check-thresholds.php
 php benchmarks/bin/check-thresholds.php --quick
 php benchmarks/bin/check-thresholds.php --file=packages-latest.json,http2-latest.json --json
+php benchmarks/bin/check-thresholds.php --file=benchmarks/results/packages-quic-latest.json --quick
+php benchmarks/bin/check-thresholds.php --self-test
 docker compose -f benchmarks/docker-compose.yml run --rm bench php bin/check-thresholds.php --quick
 ```
 
@@ -254,6 +296,26 @@ docker compose -f benchmarks/docker-compose.yml run --rm bench php bin/check-thr
 `max_memory_peak_bytes`, `allow_missing`, `allow_skipped`, `warn_only`. Статусы: `PASS`, `WARN`,
 `MISSING` (разрешённые отсутствующие/пропущенные записи), `FAIL`; код возврата `0` при отсутствии
 `FAIL`, иначе `1`.
+
+Частичный отчёт `packages-<only>-latest.json` можно передать явно через `--file=...`: скрипт
+сопоставляет его с порогами `packages-latest.json`, но проверяет только группы из
+`config.only` (остальные группы не считаются отсутствующими). Полные прогоны по-прежнему
+требуют все обязательные записи. `--self-test` прогоняет встроенные сценарии (partial, quick,
+`allow_skipped`, `allow_missing`, failures) во временном каталоге.
+
+Покрытие порогов: все стабильные in-process группы (`core`, `csrf`, `event_loop`, `encryption`,
+`events`, `features`, `filesystem`, `mailer`, `observability`, `openapi`, `testing`,
+`translation`, `security`, `validation_serializer`, `webdav`, `auth`, `oauth2`, `webauthn`,
+`two_factor`, `rate_limit`, `dev_server`, `runtime_dev_server`, `scheduler` (in-process),
+`queue` (in-memory/SQLite), `auth_production` (без Redis-записей), `auth_storage` (SQLite),
+`database` (компилятор/SQLite), `orm` (SQLite/метаданные), `mongodb` (BSON), `redis_cache`
+(RESP/memory/file), `quic`, `oauth2_advanced` (in-process часть с `allow_missing`)) и
+HTTP/серверные/event-loop отчёты. Сервисные записи (PostgreSQL/MySQL/Mongo/Redis/Qdrant/
+Manticore) в `thresholds.json` помечены `allow_skipped`/`allow_missing` — при недоступном
+сервисе они дают `MISSING`, а не `FAIL`, но проверяются, когда сервис доступен. Чисто
+сервисные группы `oauth2_redis`, `webauthn_redis`, `two_factor_redis` (и Redis-записи
+смешанных групп) без доступного Redis не генерируют записей и в порогах не участвуют; это
+явно указано в `THRESHOLDS.md` и `docs/reference/benchmarks.md`.
 
 В `.github/workflows/ci.yml` job `thresholds-check` на каждый push/PR (и `workflow_dispatch`)
 поднимает основной стек и benchmark-образ, выполняет quick-прогоны всех групп бенчмарков
@@ -276,7 +338,13 @@ docker compose -f benchmarks/docker-compose.yml run --rm bench php bin/check-thr
 
 ## Методология и честные оговорки
 
-- Все рантаймы работают на одном и том же PHP 8.6 (CLI NTS, официальный образ `php:8.6-cli`) в одном контейнере, opcache CLI включён, tracing JIT включён (128M) для всех рантаймов.
+- Все рантаймы работают на одном и том же PHP 8.6 (CLI NTS, официальный образ `php:8.6-cli`) в одном контейнере, opcache CLI включён, tracing JIT включён (128M) для всех рантаймов. Локальные раннеры применяют тот же профиль к дочерним процессам (`PhpCommand`), для прямых `run-micro.php`/in-process HTTP-раннеров передавайте `-d` флаги профиля (см. выше).
+- Пакетные бенчмарки измеряют wall-time (`hrtime`) на фиксированном бюджете (`--quick` 0.12 с, full 0.4 с) с прогревом; в `packages-latest.json` фиксируются `config.quick`, `config.partial`/`config.only`, `environment.opcache_jit`/`php_flags`/`load_average`. На нагруженном хосте (в замерах снятия порогов load average 5.6–9.0 на 8 vCPU) wall-time метрики плавали в 1.5–7×, поэтому новые пороги взяты консервативно: 15–30% от минимума двух быстрых прогонов с дополнительным запасом для «шумных» кейсов и `quick_min_ops_per_sec` ≈ 75% от `min_ops_per_sec`. Пороги существующих групп не пересматривались по шумному хосту.
+- `run-micro.php` измеряет CPU-время (`getrusage`) и медиану по раундам, поэтому устойчивее к фоновой нагрузке; для чётного числа раундов медиана — среднее двух центральных значений (проверяется `--self-test`). `packages/quic.php` в quick делает 3 раунда, в full — 5. Пиковая память `run-micro.php` сбрасывается на каждый кейс (`memory_reset_peak_usage`), поля `baseline_mb`/`peak_delta_mb` показывают вклад именно кейса.
+- Быстрые (`--quick`) прогоны уменьшают число операций/длительность (`run-all`, `run-servers`) и бюджет (`run-packages` 0.12 с против 0.4 с); для `latest.json`/`servers-latest.json` заданы отдельные `quick_min_ops_per_sec` (~50% full), для пакетных групп новые пороги имеют отдельный `quick_min_ops_per_sec` (~75% от консервативного минимума). Quick-режим ловит грубые регрессии/функциональные поломки, точные сравнения — на full-прогоне.
+- Сервисные группы (PostgreSQL/MySQL/MongoDB/Redis/Qdrant/Manticore) при недоступном сервисе помечают записи `skipped` с причиной; в порогах такие записи отмечены `allow_skipped`/`allow_missing` и дают `MISSING`, а не `FAIL`. Чисто сервисные `oauth2_redis`, `webauthn_redis`, `two_factor_redis` без Redis/`REDIS_PASSWORD` целиком пропускаются и порогами не покрыты; `oauth2_advanced` без Redis пропускает группу целиком (проверяются только 6 in-process записей с `allow_missing`). В локальном окружении без сервисов полный отчёт поэтому может содержать `MISSING`, но не обязан падать на отсутствии сервисных записей.
+- `run-micro.php`/`packages/quic.php` `peak_mb` после сброса включает базовую память процесса (данные предыдущих кейсов в режиме `all`); для абсолютных замеров памяти запускайте кейс отдельно. Пакетные записи содержат `memory_peak_bytes` процесса; в `thresholds.json` действует общий лимит по умолчанию 256 MiB и явный лимит 64 MiB для `quic`.
+- Пороги и отчёты не заменяют профилирование: на общем/нагруженном хосте возможны ложные FAIL; перед выводом о регрессии сверяйте `environment.load_average`, `opcache_jit`, повторяйте замер и используйте CPU-время микро/матричных замеров.
 - OpenSwoole — нативное C-расширение, Workerman — PHP-фреймворк поверх Revolt-цикла, Revolt — PHP event loop; это разные по природе реализации, и цифры отражают именно их.
 - `timer` целиком — это `время регистрации и диспатча + ~100 мс ожидания самой длинной задержки`. При `--timer-ops=2000` этот пол почти не даёт различий; для сравнения throughput используйте значения от 100 000 таймеров (дефолт) — при 2 000 операций разница рантаймов в основном показывает этот пол, а не скорость цикла.
 - Замеры `timer` для OpenSwoole ограничены миллисекундной гранулярностью API: `0.001 с` и `1 мс` номинально равны, но дрейф внутри миллисекунды у PHP-циклов больше.

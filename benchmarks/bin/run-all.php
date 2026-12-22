@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use Renesans\Benchmarks\PhpCommand;
 use Renesans\Benchmarks\Result;
 use Renesans\Benchmarks\Runtime;
 
@@ -123,7 +124,7 @@ function startServer(string $runtime, int $port, string $baseDir): array
         1 => ['pipe', 'w'],
         2 => ['pipe', 'w'],
     ];
-    $command = [PHP_BINARY, $baseDir . '/bin/servers/' . $runtime . '.php', '--port=' . $port];
+    $command = PhpCommand::script($baseDir . '/bin/servers/' . $runtime . '.php', ['--port=' . $port]);
     $process = proc_open($command, $descriptors, $pipes, $baseDir);
     if (!is_resource($process)) {
         throw new RuntimeException('failed to start server process');
@@ -382,7 +383,7 @@ foreach (['timer', 'timer_cancel', 'defer', 'coroutine'] as $benchmark) {
             addRecord($records, $skipped, ['benchmark' => $benchmark, 'runtime' => $runtime, 'skipped' => true, 'reason' => Runtime::unavailableReason($runtime)]);
             continue;
         }
-        $command = [PHP_BINARY, $baseDir . '/bin/' . ($benchmark === 'timer_cancel' ? 'timer' : $benchmark) . '.php', '--runtime=' . $runtime];
+        $command = PhpCommand::script($baseDir . '/bin/' . ($benchmark === 'timer_cancel' ? 'timer' : $benchmark) . '.php', ['--runtime=' . $runtime]);
         $command[] = $benchmark === 'coroutine' ? '--coroutines=' . $coroutines : ($benchmark === 'defer' ? '--ops=' . $deferOps : '--ops=' . $timerOps);
         if ($benchmark === 'coroutine') {
             $command[] = '--rounds=' . $rounds;
@@ -496,13 +497,11 @@ if (!$skipPingpong) {
             if ($error !== '') {
                 throw new RuntimeException($error);
             }
-            $record = runMicro($benchmark, $runtime, [
-                PHP_BINARY,
-                $baseDir . '/bin/pingpong-client.php',
+            $record = runMicro($benchmark, $runtime, PhpCommand::script($baseDir . '/bin/pingpong-client.php', [
                 '--port=' . $port,
                 '--requests=' . $pingpongRequests,
                 '--runtime=' . $runtime,
-            ], $baseDir, max($microTimeout, $pingpongRequests * 0.01 + 30.0));
+            ]), $baseDir, max($microTimeout, $pingpongRequests * 0.01 + 30.0));
             if (($record['skipped'] ?? false) === true) {
                 $record['server_output'] = trim((string) stream_get_contents($server['stderr']));
             }
@@ -538,15 +537,11 @@ $report = [
     'started_at' => $startedAt,
     'finished_at' => date(DATE_ATOM),
     'environment' => [
-        'php_version' => PHP_VERSION,
         'zts' => PHP_ZTS,
-        'opcache_enabled' => ini_get('opcache.enable_cli') === '1',
-        'opcache_jit' => ini_get('opcache.jit'),
         'openswoole_loaded' => extension_loaded('openswoole'),
         'wrk' => trim((string) @shell_exec('wrk --version 2>&1 | head -1')),
         'cpu_count' => (int) trim((string) @shell_exec('nproc 2>/dev/null')),
-        'load' => sys_getloadavg()[0] ?? null,
-    ],
+    ] + PhpCommand::environment(),
     'config' => [
         'runtimes' => $runtimes,
         'quick' => $quick,

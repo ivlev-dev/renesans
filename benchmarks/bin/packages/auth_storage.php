@@ -26,6 +26,7 @@ use Renesans\Database\CoroutineRunner;
 use Renesans\Database\Mysql\MysqlDriver;
 use Renesans\Database\Postgres\PostgresDriver;
 use Renesans\Database\Sqlite\SqliteDriver;
+use Renesans\Encryption\Encrypter;
 use Renesans\EventLoop\EventLoop;
 use Renesans\EventLoop\Loop;
 use Renesans\OAuth2\Server\Model\AccessToken;
@@ -389,7 +390,17 @@ $runInCoroutine(function () use ($quick, $runBench, $emit, $scenarioNames): void
                 },
             );
 
-            $twoFactorStore = new DatabaseTwoFactorStore($connection, $prefix, $clockFn);
+            $secretEncrypter = Encrypter::fromSecret(
+                'renesans-two-factor-bench-secret-0123456789abcdef',
+                'bench-key',
+            );
+            $twoFactorStore = new DatabaseTwoFactorStore(
+                $connection,
+                $prefix,
+                $clockFn,
+                static fn (string $plaintext, string $aad): string => $secretEncrypter->encrypt($plaintext, $aad),
+                static fn (string $ciphertext, string $aad): string => $secretEncrypter->decrypt($ciphertext, $aad),
+            );
             $bench(
                 'two_factor_store_secret',
                 'TwoFactorStore storeSecret + getSecret + storePendingSecret + getPendingSecret',

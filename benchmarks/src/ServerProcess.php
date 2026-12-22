@@ -41,7 +41,7 @@ final class ServerProcess
             1 => ['pipe', 'w'],
             2 => ['pipe', 'w'],
         ];
-        $command = array_merge([PHP_BINARY, $script], $args);
+        $command = PhpCommand::script($script, $args);
         $pipes = [];
         $process = proc_open($command, $descriptors, $pipes, $cwd);
 

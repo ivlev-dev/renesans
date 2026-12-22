@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use Renesans\Benchmarks\PhpCommand;
 use Renesans\Benchmarks\Result;
 use Renesans\Benchmarks\Runtime;
 
@@ -92,7 +93,7 @@ function startServerScript(string $script, array $args, string $baseDir, string 
         1 => ['pipe', 'w'],
         2 => ['pipe', 'w'],
     ];
-    $command = array_merge([PHP_BINARY, $script], $args);
+    $command = PhpCommand::script($script, $args);
     $process = proc_open($command, $descriptors, $pipes, $baseDir);
 
     if (!is_resource($process)) {
@@ -516,14 +517,12 @@ if (!$skipWs) {
                     throw new RuntimeException($error);
                 }
 
-                $result = runProcess([
-                    PHP_BINARY,
-                    $baseDir . '/bin/ws-load-' . $clientKind . '.php',
+                $result = runProcess(PhpCommand::script($baseDir . '/bin/ws-load-' . $clientKind . '.php', [
                     '--port=' . $port,
                     '--server=' . $runtime,
                     '--clients=' . $wsClients,
                     '--messages=' . $wsMessages,
-                ], $baseDir, $childTimeout);
+                ]), $baseDir, $childTimeout);
 
                 $decoded = null;
 
@@ -686,7 +685,6 @@ $report = [
         'ws_messages' => $wsMessages,
     ],
     'environment' => [
-        'php' => PHP_VERSION,
         'openswoole' => phpversion('openswoole') ?: null,
         'protobuf' => phpversion('protobuf') ?: null,
         'roadrunner' => is_executable(Runtime::roadRunnerBinary())
@@ -695,7 +693,7 @@ $report = [
         'frankenphp' => is_executable(Runtime::frankenPhpBinary())
             ? trim((string) @shell_exec(escapeshellarg(Runtime::frankenPhpBinary()) . ' version 2>&1 | head -1'))
             : null,
-    ],
+    ] + PhpCommand::environment(),
     'records' => $records,
     'skipped' => $skipped,
     'warnings' => $warnings,

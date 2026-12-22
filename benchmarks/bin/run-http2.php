@@ -7,6 +7,7 @@ require dirname(__DIR__) . '/vendor/autoload.php';
 
 use Psr\Http\Message\RequestInterface;
 use Psr\Http\Message\ResponseInterface;
+use Renesans\Benchmarks\PhpCommand;
 use Renesans\Benchmarks\Result;
 use Renesans\Benchmarks\ServerProcess;
 use Renesans\Coroutine\Future;
@@ -16,6 +17,7 @@ use Renesans\Http\Client\HttpClient;
 use Renesans\Http\Client\HttpClientOptions;
 use Renesans\Http\Message\Request;
 use Time\Duration;
+
 use function Renesans\Coroutine\async;
 
 function awaitFuture(Future $future, EventLoop $loop): mixed
@@ -389,12 +391,9 @@ $report = [
         'mode' => 'h2c',
     ],
     'environment' => [
-        'php' => PHP_VERSION,
-        'opcache_jit' => ini_get('opcache.jit'),
-        'opcache_jit_buffer_size' => ini_get('opcache.jit_buffer_size'),
         'zstd' => extension_loaded('zstd'),
         'brotli' => extension_loaded('brotli'),
-    ],
+    ] + PhpCommand::localEnvironment(),
     'records' => $records,
     'warnings' => $warnings,
 ];

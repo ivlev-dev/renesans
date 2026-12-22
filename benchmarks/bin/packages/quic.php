@@ -2,18 +2,18 @@
 
 declare(strict_types=1);
 
+use Renesans\Benchmarks\PhpCommand;
+
+require dirname(__DIR__, 2) . '/vendor/autoload.php';
+
 $quick = in_array('--quick', $argv, true);
 $root = \dirname(__DIR__, 3);
 $rounds = $quick ? 3 : 5;
 $cases = ['quic', 'webtransport', 'quic-features'];
-$command = [
-    \PHP_BINARY,
-    '-d',
-    'opcache.enable_cli=1',
-    $root . '/benchmarks/bin/run-micro.php',
+$command = PhpCommand::script($root . '/benchmarks/bin/run-micro.php', [
     ...$cases,
     '--rounds=' . $rounds,
-];
+]);
 $descriptorSpec = [
     0 => ['pipe', 'r'],
     1 => ['pipe', 'w'],

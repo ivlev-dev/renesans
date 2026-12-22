@@ -1010,12 +1010,14 @@ $cases = [
                 throw new RuntimeException('Expected four stream packets');
             }
 
+            for ($index = 1; $index < \count($datagrams); $index++) {
+                $lossServer->receiveDatagram($datagrams[$index]);
+            }
+
             $retransmissions = [];
 
-            for ($index = 1; $index < \count($datagrams); $index++) {
-                foreach ($lossServer->receiveDatagram($datagrams[$index]) as $ack) {
-                    $retransmissions = [...$retransmissions, ...$lossClient->receiveDatagram($ack)];
-                }
+            foreach ($lossServer->onTimeout(\microtime(true) + 1.0) as $ack) {
+                $retransmissions = [...$retransmissions, ...$lossClient->receiveDatagram($ack)];
             }
 
             if ($retransmissions === []) {
@@ -1023,9 +1025,15 @@ $cases = [
             }
 
             foreach ($retransmissions as $datagram) {
-                foreach ($lossServer->receiveDatagram($datagram) as $ack) {
-                    $lossClient->receiveDatagram($ack);
+                $lossServer->receiveDatagram($datagram);
+
+                foreach ($lossClient->flush() as $outgoing) {
+                    $lossServer->receiveDatagram($outgoing);
                 }
+            }
+
+            foreach ($lossServer->onTimeout(\microtime(true) + 1.0) as $ack) {
+                $lossClient->receiveDatagram($ack);
             }
 
             if ($lossServer->receivedStreamData($streamId) !== $payload) {

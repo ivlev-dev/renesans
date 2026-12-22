@@ -11,14 +11,18 @@
 
 ## [Unreleased]
 
-Изменения после базовой линии `0.1.0`: 75 пакетов вместо 60, развязка слоёв через
+Изменения после базовой линии `0.1.0`: 76 пакетов вместо 60, развязка слоёв через
 `renesans/application-bindings`, разделение HTTP и auth/RBAC на пакеты, Fiber-локальный
 контекст loop/корутин, новые SQL/auth-пакеты, декомпозиция крупных классов и security
 hardening по умолчанию.
 
 ### Added
 
-- Новые пакеты (итого **75**):
+- Новые пакеты (итого **76**):
+  - `renesans/network-policy` — общая SSRF/IP-политика `Renesans\NetworkPolicy\IpAddressPolicy`
+    (только global unicast; IPv4/IPv6 special-purpose, IPv4-mapped/translated, NAT64, 6to4,
+    Teredo, ULA/link-local/site-local/multicast); используется `FetchUrlPolicy` (`quic`),
+    `EndpointAddressPolicy` (`oidc`) и `SafeWebhookUrlPolicy` (`webhooks`).
   - `renesans/application-bindings` — единственный интеграционный слой: 20 ServiceProvider'ов
     (`Renesans\Bindings\<Domain>\*`), `Renesans\Bindings\Console\ConsoleKernel`, `about`,
     `route:list`, `make:*` и команды migrations/orm/queue/scheduler.
@@ -43,6 +47,12 @@ hardening по умолчанию.
 - `Renesans\Testing\ServiceAvailability` — единый readiness/skip-контракт интеграционных тестов
   (`RENESANS_TEST_REQUIRE_SERVICES`, `RENESANS_TEST_SKIP_SERVICES`, `RENESANS_REQUIRE_EXTENSIONS`,
   `CI=true`).
+- `Renesans\Oidc\Client\AddressFilteringHttpClientInterface` (`withAddressFilter(Closure): ClientInterface`)
+  и `PolicyAwareDiscoveryCacheInterface::getForPolicy()` — адресная фильтрация для custom OIDC-клиентов
+  и policy-aware перевалидация discovery-кеша; `InMemoryDiscoveryCache`/`RedisDiscoveryCache`
+  реализуют policy-aware интерфейс.
+- `ConfigCache::allowInsecureMissingPosixFallback(bool)` — явный небезопасный opt-in для не-POSIX
+  платформ (fallback на `getmyuid()`); по умолчанию без `ext-posix` кэш fail-closed.
 - Общий HTTP/2 connection-слой `Renesans\Http2\Connection\*` (`ConnectionCore`, `SettingsState`,
   `StreamRegistry`, `FlowControl`, `HeaderBlockAssembler`, `FrameValidator`, `PriorityStore`) для
   HTTP/2-сервера, клиента и WebTransport over HTTP/2.
@@ -109,7 +119,8 @@ hardening по умолчанию.
   700→163, `S3Filesystem` 1107→377, `Denormalizer` 1168→47, `SchemaGenerator` 1657→128,
   `MetadataFactory` 1470→807, `XmlMappingLoader` 958→119, `RateLimitServiceProvider` 1470→31,
   `ObservabilityServiceProvider` 1335→36, `MailerServiceProvider` 1156→72,
-  `FeaturesServiceProvider` 705→59; длинные методы
+  `FeaturesServiceProvider` 705→59; провайдеры RateLimit/Observability/Mailer/Features вынесены
+  в 28 внутренних helper-классов (`Internal\*`). Длинные методы
   `OperationGenerator::buildOperation` 365→95, `RequestObjectValidator::validate` 232→44,
   `ResponseSerializer::send` 217→110, `PacketCipher::open` 232→77; дополнительно
   декомпозированы 15 методов >150 строк/CC ≥ 40 (включая `HttpClient`, `QPackDecoder`,
@@ -117,14 +128,16 @@ hardening по умолчанию.
   вынесены в quic/http/openapi/serializer/filesystem/orph/билдеры провайдеров, публичные FQCN
   сохранены.
 - **Тесты/CI:** CI запускает `composer validate --strict`, `deps:check`, `composer audit --locked`,
-  `php -l`, PHPUnit с PCOV и coverage-гейтом, PHPStan level 8 (текущее документированное исключение
-  `packages/*/tests` — ~1485 ошибок в ~400 файлах), проверку гигиены кода
+  `php -l`, PHPUnit с PCOV и coverage-гейтом, PHPStan level 8 (тесты пакетов приведены к level 8
+  отдельными проходами; исключение `packages/*/tests` в `phpstan.neon` пока сохранено и будет
+  снято отдельным follow-up-включением), проверку гигиены кода
   (`scripts/check-code-hygiene.php`: 112 обоснованных пустых `catch`, обоснованные `@`-подавления,
   `eval` только по allowlist `ProxyGenerator`, `unserialize` с `allowed_classes`), API-drift,
   PHP-CS-Fixer по всему проекту, MkDocs `build --strict` и `thresholds-check` с
   `run-http-client.php --h2c --quick`.
-  `PasswordAlgorithm` проверяет доступность Argon2i (тесты пропускаются, если его нет; дефолт —
-  Argon2id); `packages/server` корректно ждёт запись/закрытие.
+  `packages/security` добавляет `renesans/rate-limit` в `require-dev`, поэтому тесты пакета
+  запускаются автономно. `PasswordAlgorithm` проверяет доступность Argon2i (тесты пропускаются,
+  если его нет; дефолт — Argon2id); `packages/server` корректно ждёт запись/закрытие.
 - **Бенчмарки:** `run-packages.php --only=...` пишет частичный
   `packages-<only>-latest.json` и не перезаписывает полный `packages-latest.json`; `run-micro.php
   --self-test` проверяет медиану для чётных/нечётных раундов; QUIC/WebTransport quick — 3 раунда,
@@ -143,7 +156,8 @@ hardening по умолчанию.
   rate-limit 100 pps/burst 200, `maxConnections=1024`, `maxConnectionsPerPeer=8`, отбрасывание
   коротких/мусорных Initial, callbacks только после валидации.
 - **QUIC TLS/revocation:** `FetchUrlPolicy` для CRL/OCSP/AIA — HTTPS-only и только global
-  unicast по умолчанию: блокируются IPv4-mapped `::ffff:0:0/96`/translated `::ffff:0:0:0/96`,
+  unicast по умолчанию на общем `Renesans\NetworkPolicy\IpAddressPolicy` (`renesans/network-policy`):
+  блокируются IPv4-mapped `::ffff:0:0/96`/translated `::ffff:0:0:0/96`,
   NAT64 `64:ff9b::/96`/`64:ff9b:1::/48`, 6to4 `2002::/16`, Teredo `2001::/32`, ORCHID/ORCHIDv2,
   documentation `2001:db8::/32`/`3fff::/20`, AS112, SRv6, site-local `fec0::/10`, ULA/link-local/
   multicast и special-purpose IPv4 ranges (включая `192.31.196/24`, `192.88.99/24`,
@@ -157,23 +171,31 @@ hardening по умолчанию.
   `InvalidArgumentException`; OIDC требует HTTPS для issuer/endpoints, хосты endpoint'ов — хост
   issuer или `allowedEndpointHosts`, `allowInsecureHttp` только loopback/dev; `renesans/oidc`
   требует `renesans/http-client`, оборачивает `HttpClient` с `followRedirects=false`/
-  `maxRedirects=0` и `EndpointAddressPolicy` (`addressFilter`, только global unicast), отклоняет
-  произвольные PSR-18 клиенты без `NonRedirectingHttpClientInterface`/dev-флага
-  `allowUnsafeRedirectingClient: true`, все `3xx` отклоняются, cached/injected metadata
-  перевалидируется под issuer/текущие опции (несовпадение удаляет запись кеша). WebSocket Hub
+  `maxRedirects=0` и `EndpointAddressPolicy` (`addressFilter`, только global unicast на общем
+  `IpAddressPolicy`), требует от произвольного PSR-18 клиента одновременно
+  `NonRedirectingHttpClientInterface` и `AddressFilteringHttpClientInterface` (ему через
+  `withAddressFilter()` передаётся `EndpointAddressPolicy`; marker-only отклоняется без dev-флага
+  `allowUnsafeRedirectingClient: true`), все `3xx` отклоняются; cached/injected metadata
+  перевалидируется под issuer/текущие опции через `PolicyAwareDiscoveryCacheInterface::getForPolicy()`
+  (сохранённые в записи `allowed_endpoint_hosts`/`allow_insecure_http` игнорируются, отравленная/
+  несовпадающая запись удаляется; прямой `get()` валидирует под безопасную политику — endpoints
+  только на хосте issuer, без `http://`). WebSocket Hub
   fail-closed (`allowAnonymous: false`). Webhooks: HMAC-SHA256 подпись привязана к `webhookId`
   (`v1=<hex>`/`webhookId.timestamp.payload`), legacy-подпись только `allowLegacySignatures: true`,
   replay store, редиректы/`3xx` отклоняются, произвольный PSR-18 клиент отклоняется без
   `SafeWebhookHttpClientInterface`/`HttpClient` (dev-флаг `allowUnsafeRedirectingClient`), IP
-  pinning через `addressFilter`.
+  pinning через `addressFilter`; `SafeWebhookUrlPolicy` использует общий `IpAddressPolicy`.
 - **Данные/кэши/клиенты:** PostgreSQL/MySQL по умолчанию `verify-full` для удалённых хостов
   (`disable` для loopback/Unix; `allowInsecure`/`sslmode=disable` — явный dev opt-out); Redis и
   MongoDB включают TLS для удалённых хостов (`tls=false` — dev opt-out); JWT пиннит `alg`/`typ`
   и отклоняет `none`/несовпадение; Qdrant/Manticore/S3 требуют HTTPS по умолчанию
   (`allowInsecureHttp` — явный dev opt-in); `ConfigCache` хранит JSON-конверт (`format: 2`) без
   `include`/`require`/исполнения PHP, строго проверяет владельца/права `0700`/`0600`, отклоняет
-  symlink и игнорирует старые PHP-кэши (требуется пересборка; `ext-posix` — `suggest` с fallback
-  `getmyuid()`); `ReflectionCache`/OpenAPI-кэш — `0700`/`0600`, без небезопасного
+  symlink и игнорирует старые PHP-кэши (требуется пересборка); проверка владельца требует
+  `ext-posix` (`posix_geteuid()`), без него кэш fail-closed (`store()`/`compile()`/`load()` —
+  `ConfigException`, `isFresh()` — `false`, `loadIfFresh()` — `null`), явный небезопасный opt-in
+  `allowInsecureMissingPosixFallback(true)` использует `getmyuid()` + POSIX mode bits из
+  `lstat()`; `ReflectionCache`/OpenAPI-кэш — `0700`/`0600`, без небезопасного
   `unserialize`/PHP-include; ConfigCache инвалидируется по env/конфигам.
 - **Auth/2FA:** TOTP-секреты шифруются at rest через `SecretCipher` callbacks/AAD в
   `DatabaseTwoFactorStore`/`RedisTwoFactorStore`, без callbacks fail-closed (`TwoFactorException`),
@@ -184,8 +206,11 @@ hardening по умолчанию.
   remember-me атомарно расходует токен с tombstone-таблицей `auth_remember_token_consumed` и
   отзывает токены пользователя при reuse; Swagger UI зафиксирован на `swagger-ui-dist@5.36.0` с
   SRI.
-- **Security-ревью:** закрыто 21/21 замечаний внутреннего ревью (19 первоначальных + N-01/N-02)
-  с регрессионными тестами; это не гарантия отсутствия других уязвимостей (см. `SECURITY.md`).
+- **Security-ревью:** закрыто 21/21 замечаний внутреннего ревью с регрессионными тестами;
+  финальные остаточные пункты N-03..N-07 закрыты в sec-residual (общий `renesans/network-policy`,
+  `AddressFilteringHttpClientInterface` для custom OIDC-клиентов, policy-aware discovery-кеш,
+  fail-closed `ConfigCache` без `ext-posix`). Это не гарантия отсутствия других уязвимостей
+  (см. `SECURITY.md`).
 - `ServiceAvailability` и CI включают строгий режим сервисов/расширений; `packages/server` больше
   не теряет ожидание записи/закрытия.
 
@@ -195,11 +220,13 @@ hardening по умолчанию.
   `auth-audit`, `auth-passkeys`, `auth-storage-*`, `testing-phpunit`; корневой `autoload-dev`
   дополнен тестами новых пакетов.
 - Синхронизированы требования к PHP в документации (CLI NTS, образ `php:8.6-cli`) и закреплены
-  теги образов Qdrant/Manticore; документация обновлена под 75 пакетов, namespace (включая
+  теги образов Qdrant/Manticore; документация обновлена под 76 пакетов (включая
+  `renesans/network-policy`), namespace (включая
   BC-алиасы ServiceProvider'ов/`ClientIpRateLimitKeyResolver`), разделение HTTP/auth, Loop::scoped,
-  security-дефолты (QUIC IPv6/IPv4 policy и HTTP/3 0-RTT, OIDC non-redirecting транспорт и
-  перевалидация discovery-кеша, JSON `ConfigCache`, timing-выравнивание reset/verification),
-  гигиену кода и декомпозицию провайдеров, бенчмарки и CI; API Reference перегенерирован.
+  security-дефолты (QUIC IPv6/IPv4 policy и HTTP/3 0-RTT, OIDC `AddressFilteringHttpClientInterface`
+  и policy-aware discovery-кеш, JSON `ConfigCache` с fail-closed без `ext-posix`, timing-выравнивание
+  reset/verification), гигиену кода и декомпозицию провайдеров, бенчмарки и CI; API Reference
+  перегенерирован (новый пакет `network-policy`, изменённые OIDC/Config).
 
 ### Removed / Breaking changes
 

@@ -27,6 +27,7 @@ use Renesans\Quic\WebTransport\Http2\Http2WebTransportSession;
 use Renesans\Quic\WebTransport\Http2\Http2TransportException;
 use Renesans\Quic\WebTransport\Http2\Http2WebTransportStream;
 use Renesans\Quic\WebTransport\Http2\InMemoryStreamTransport;
+use Renesans\Quic\WebTransport\Http2\Internal\StreamRegistry;
 use Renesans\Quic\WebTransport\Http2\StreamByteTransport;
 use Renesans\Quic\WebTransport\Http2\WebTransportHttp2Settings;
 use Renesans\Quic\WebTransport\WebTransportCapsule;
@@ -691,8 +692,6 @@ final class WebTransportHttp2HardeningTest extends TestCase
     {
         $payload = \str_repeat('0123456789abcdef', 2500);
         self::assertSame(40000, \strlen($payload));
-        $streamsProperty = new ReflectionProperty(Http2WebTransportSession::class, 'streams');
-        $pendingIncomingProperty = new ReflectionProperty(Http2WebTransportSession::class, 'pendingIncomingStreams');
 
         // Case A: a unidirectional logical stream is already finished while its
         // capsule data is still queued in pendingIncomingStreams.
@@ -730,8 +729,9 @@ final class WebTransportHttp2HardeningTest extends TestCase
             5.0,
         );
         self::assertNotSame([], $serverAdapter->connection()->flowControl()->withheldStreamCredits());
-        self::assertCount(1, $pendingIncomingProperty->getValue($serverSession));
-        self::assertSame([], $streamsProperty->getValue($serverSession));
+        $registry = $this->sessionRegistry($serverSession);
+        self::assertCount(1, $registry->pendingIncoming());
+        self::assertSame([], $registry->all());
 
         $serverSession->close(0, 'done');
         $this->pumpUntil(
@@ -749,8 +749,8 @@ final class WebTransportHttp2HardeningTest extends TestCase
             $serverAdapter->connection()->flowControl()->connectionReceiveWindow()
                 + $serverAdapter->connection()->flowControl()->connectionPendingReceiveCredit(),
         );
-        self::assertSame([], $streamsProperty->getValue($serverSession));
-        self::assertSame([], $pendingIncomingProperty->getValue($serverSession));
+        self::assertSame([], $registry->all());
+        self::assertSame([], $registry->pendingIncoming());
         self::assertSame([], $serverAdapter->sessions());
         self::assertFalse(\property_exists(Http2WebTransportAdapter::class, 'streamSessions'));
 
@@ -817,8 +817,9 @@ final class WebTransportHttp2HardeningTest extends TestCase
             $serverAdapterB->connection()->flowControl()->connectionReceiveWindow()
                 + $serverAdapterB->connection()->flowControl()->connectionPendingReceiveCredit(),
         );
-        self::assertSame([], $streamsProperty->getValue($serverSessionB));
-        self::assertSame([], $pendingIncomingProperty->getValue($serverSessionB));
+        $registryB = $this->sessionRegistry($serverSessionB);
+        self::assertSame([], $registryB->all());
+        self::assertSame([], $registryB->pendingIncoming());
     }
 
     #[Test]
@@ -892,9 +893,6 @@ final class WebTransportHttp2HardeningTest extends TestCase
     #[Test]
     public function sessionStreamTablesAreCleanedAndBounded(): void
     {
-        $streamsProperty = new ReflectionProperty(Http2WebTransportSession::class, 'streams');
-        $pendingIncomingProperty = new ReflectionProperty(Http2WebTransportSession::class, 'pendingIncomingStreams');
-
         $iterations = Http2WebTransportSession::MAX_TRACKED_STREAMS + 100;
         $transport = new InMemoryStreamTransport();
         $session = new Http2WebTransportSession(
@@ -917,8 +915,8 @@ final class WebTransportHttp2HardeningTest extends TestCase
         }
 
         self::assertSame($iterations, $delivered);
-        self::assertSame([], $streamsProperty->getValue($session));
-        self::assertSame([], $pendingIncomingProperty->getValue($session));
+        self::assertSame([], $this->sessionRegistry($session)->all());
+        self::assertSame([], $this->sessionRegistry($session)->pendingIncoming());
 
         $pendingSession = new Http2WebTransportSession(
             new InMemoryStreamTransport(),
@@ -934,13 +932,14 @@ final class WebTransportHttp2HardeningTest extends TestCase
             ));
         }
 
+        $pendingRegistry = $this->sessionRegistry($pendingSession);
         self::assertCount(
             Http2WebTransportSession::MAX_PENDING_INCOMING_STREAMS,
-            $pendingIncomingProperty->getValue($pendingSession),
+            $pendingRegistry->pendingIncoming(),
         );
         self::assertCount(
             Http2WebTransportSession::MAX_PENDING_INCOMING_STREAMS,
-            $streamsProperty->getValue($pendingSession),
+            $pendingRegistry->all(),
         );
 
         $pendingSession->receiveCapsuleData(CapsuleCodec::encode(
@@ -948,8 +947,8 @@ final class WebTransportHttp2HardeningTest extends TestCase
         ));
         self::assertTrue($pendingSession->isClosed());
         self::assertSame(WebTransportHttp2Settings::WT_ERROR, $pendingSession->protocolErrorCode());
-        self::assertSame([], $pendingIncomingProperty->getValue($pendingSession));
-        self::assertSame([], $streamsProperty->getValue($pendingSession));
+        self::assertSame([], $pendingRegistry->pendingIncoming());
+        self::assertSame([], $pendingRegistry->all());
 
         $activeSession = new Http2WebTransportSession(
             new InMemoryStreamTransport(),
@@ -968,14 +967,14 @@ final class WebTransportHttp2HardeningTest extends TestCase
 
         self::assertCount(
             Http2WebTransportSession::MAX_TRACKED_STREAMS,
-            $streamsProperty->getValue($activeSession),
+            $this->sessionRegistry($activeSession)->all(),
         );
         $activeSession->receiveCapsuleData(CapsuleCodec::encode(
             new Capsule(WebTransportCapsule::STREAM, VarInt::encode(4 * Http2WebTransportSession::MAX_TRACKED_STREAMS)),
         ));
         self::assertTrue($activeSession->isClosed());
         self::assertSame(WebTransportHttp2Settings::WT_ERROR, $activeSession->protocolErrorCode());
-        self::assertSame([], $streamsProperty->getValue($activeSession));
+        self::assertSame([], $this->sessionRegistry($activeSession)->all());
     }
 
     #[Test]
@@ -1334,6 +1333,18 @@ final class WebTransportHttp2HardeningTest extends TestCase
     /**
      * @return array{0: Http2WebTransportAdapter, 1: Http2WebTransportAdapter}
      */
+    private function sessionRegistry(Http2WebTransportSession $session): StreamRegistry
+    {
+        $property = new ReflectionProperty(Http2WebTransportSession::class, 'streams');
+        $registry = $property->getValue($session);
+
+        if (!$registry instanceof StreamRegistry) {
+            self::fail('Session streams must be backed by StreamRegistry');
+        }
+
+        return $registry;
+    }
+
     private function createLoopbackPair(?Settings $clientSettings = null, ?Settings $serverSettings = null): array
     {
         $errno = 0;

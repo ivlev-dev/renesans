@@ -1,0 +1,470 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Renesans\Orm\Internal;
+
+use Renesans\Orm\EntityManager;
+use Renesans\Orm\EventManager;
+use Renesans\Orm\Exception\OrmException;
+use Renesans\Orm\Metadata\AssociationMetadata;
+use Renesans\Orm\Metadata\ClassMetadata;
+use Renesans\Orm\Metadata\PropertyMetadata;
+use ReflectionClass;
+use WeakMap;
+
+/**
+ * Hydrates entities from database rows, builds snapshots and loads to-one associations.
+ *
+ * @internal
+ */
+final class Hydrator
+{
+    private int $hydrationBatchDepth = 0;
+
+    private readonly EntityManager $entityManager;
+
+    public function __construct(EntityManager $entityManager)
+    {
+        $this->entityManager = $entityManager;
+    }
+
+    public function reset(): void
+    {
+        $this->hydrationBatchDepth = 0;
+    }
+
+    /**
+     * @param list<array<string, mixed>> $rows
+     * @return list<object>
+     */
+    public function hydrateEntities(ClassMetadata $metadata, array $rows): array
+    {
+        return $this->withHydrationBatch(function () use ($metadata, $rows): array {
+            $entities = [];
+
+            foreach ($rows as $row) {
+                $entities[] = $this->hydrateEntity($metadata, $row);
+            }
+
+            return $entities;
+        });
+    }
+
+    /**
+     * @param array<string, mixed> $row
+     */
+    public function hydrateEntity(ClassMetadata $metadata, array $row, ?string $identityKey = null): object
+    {
+        return $this->withHydrationBatch(fn (): object => $this->hydrateEntityInternal($metadata, $row, $identityKey));
+    }
+
+    /**
+     * @param callable(): mixed $callback
+     */
+    public function withHydrationBatch(callable $callback): mixed
+    {
+        $isTopLevel = $this->hydrationBatchDepth === 0;
+        $this->hydrationBatchDepth++;
+
+        try {
+            return $callback();
+        } finally {
+            $this->hydrationBatchDepth--;
+
+            if ($isTopLevel) {
+                $this->entityManager->flushDeferredEagerCollections();
+            }
+        }
+    }
+
+    /**
+     * @param array<string, mixed> $row
+     */
+    private function hydrateEntityInternal(ClassMetadata $metadata, array $row, ?string $identityKey): object
+    {
+        $identifierValues = $this->rowIdentifierValues($metadata, $row);
+        $hasIdentifier = $identifierValues !== [] && !in_array(null, $identifierValues, true);
+
+        if ($hasIdentifier) {
+            $identityKey ??= $this->entityManager->buildIdentityKey($metadata, $identifierValues);
+            $existing = $this->entityManager->getUnitOfWork()->findByIdentityKey($identityKey);
+
+            if ($existing !== null) {
+                return $existing;
+            }
+        } else {
+            $identityKey = null;
+        }
+
+        $entity = ReflectionHelper::instantiate($metadata->className);
+        $snapshot = $this->hydrateScalarProperties($entity, $metadata, $row, true, []);
+        $snapshot = $this->appendAssociationSnapshots($metadata, $row, $snapshot);
+        $this->entityManager->getUnitOfWork()->registerManagedWithIdentity($entity, $metadata, $snapshot, $identityKey);
+        $this->entityManager->hydrateAssociations($entity, $metadata, $row);
+        $this->entityManager->getEventManager()->dispatch(EventManager::POST_LOAD, $entity, $this->entityManager);
+
+        return $entity;
+    }
+
+    /**
+     * @param array<string, mixed> $row
+     * @param array<string, mixed> $snapshot
+     * @return array<string, mixed>
+     */
+    private function hydrateScalarProperties(
+        object $entity,
+        ClassMetadata $metadata,
+        array $row,
+        bool $buildSnapshot,
+        array $snapshot,
+    ): array {
+        $embeddedRoots = [];
+
+        foreach ($metadata->properties as $property) {
+            $dot = strpos($property->propertyName, '.');
+
+            if ($dot !== false) {
+                $embeddedRoots[substr($property->propertyName, 0, $dot)] = true;
+
+                continue;
+            }
+
+            if (!array_key_exists($property->columnName, $row)) {
+                if ($buildSnapshot) {
+                    $snapshot[$property->propertyName] = null;
+                }
+
+                continue;
+            }
+
+            $raw = $row[$property->columnName];
+            $value = TypeConverter::hydrateValue($raw, $property->type);
+            ReflectionHelper::write($entity, $property->propertyName, $value);
+
+            if ($buildSnapshot) {
+                $snapshot[$property->propertyName] = $raw === null
+                    ? null
+                    : TypeConverter::toDatabase($value, $property->type);
+            }
+        }
+
+        foreach (array_keys($embeddedRoots) as $root) {
+            $this->hydrateEmbeddedValue(
+                $entity,
+                $metadata,
+                $root,
+                $metadata->className,
+                $root,
+                $row,
+                $buildSnapshot,
+                $snapshot,
+            );
+        }
+
+        return $snapshot;
+    }
+
+    /**
+     * @param array<string, mixed> $row
+     * @param array<string, mixed> $snapshot
+     */
+    private function hydrateEmbeddedValue(
+        object $rootEntity,
+        ClassMetadata $metadata,
+        string $path,
+        string $parentClass,
+        string $segment,
+        array $row,
+        bool $buildSnapshot,
+        array &$snapshot,
+    ): void {
+        $prefix = $path . '.';
+        $subtreeProperties = [];
+
+        foreach ($metadata->properties as $property) {
+            if (str_starts_with($property->propertyName, $prefix)) {
+                $subtreeProperties[] = $property;
+            }
+        }
+
+        if ($subtreeProperties === []) {
+            return;
+        }
+
+        $allNull = true;
+
+        foreach ($subtreeProperties as $property) {
+            if (array_key_exists($property->columnName, $row) && $row[$property->columnName] !== null) {
+                $allNull = false;
+                break;
+            }
+        }
+
+        if ($allNull) {
+            if (ReflectionHelper::propertyAllowsNull($parentClass, $segment)) {
+                ReflectionHelper::write($rootEntity, $path, null);
+
+                if ($buildSnapshot) {
+                    foreach ($subtreeProperties as $property) {
+                        $snapshot[$property->propertyName] = null;
+                    }
+                }
+
+                return;
+            }
+
+            $fresh = ReflectionHelper::instantiatePropertyType($parentClass, $segment);
+
+            if ($fresh !== null) {
+                ReflectionHelper::write($rootEntity, $path, $fresh);
+            }
+
+            if ($buildSnapshot) {
+                foreach ($subtreeProperties as $property) {
+                    $value = ReflectionHelper::read($rootEntity, $property->propertyName);
+                    $snapshot[$property->propertyName] = TypeConverter::toDatabase($value, $property->type);
+                }
+            }
+
+            return;
+        }
+
+        $embeddedClass = ReflectionHelper::propertyTypeClass($parentClass, $segment);
+        $fresh = ReflectionHelper::instantiatePropertyType($parentClass, $segment);
+
+        if ($fresh !== null) {
+            ReflectionHelper::write($rootEntity, $path, $fresh);
+        }
+
+        $depth = substr_count($path, '.');
+        $childSegments = [];
+
+        foreach ($subtreeProperties as $property) {
+            $segments = explode('.', $property->propertyName);
+
+            if (count($segments) === $depth + 2) {
+                if (!array_key_exists($property->columnName, $row)) {
+                    if ($buildSnapshot) {
+                        $snapshot[$property->propertyName] = null;
+                    }
+
+                    continue;
+                }
+
+                $raw = $row[$property->columnName];
+
+                if ($raw === null) {
+                    $leaf = $segments[count($segments) - 1];
+                    $allowsNull = ReflectionHelper::propertyAllowsNull($property->declaringClass, $leaf);
+
+                    if ($allowsNull) {
+                        ReflectionHelper::write($rootEntity, $property->propertyName, null);
+                    }
+
+                    if ($buildSnapshot) {
+                        if ($allowsNull) {
+                            $snapshot[$property->propertyName] = null;
+                        } else {
+                            $value = ReflectionHelper::read($rootEntity, $property->propertyName);
+                            $snapshot[$property->propertyName] = TypeConverter::toDatabase($value, $property->type);
+                        }
+                    }
+
+                    continue;
+                }
+
+                $value = TypeConverter::hydrateValue($raw, $property->type);
+                ReflectionHelper::write($rootEntity, $property->propertyName, $value);
+
+                if ($buildSnapshot) {
+                    $snapshot[$property->propertyName] = TypeConverter::toDatabase($value, $property->type);
+                }
+
+                continue;
+            }
+
+            if ($embeddedClass !== null && count($segments) > $depth + 2) {
+                $childSegments[$segments[$depth + 1]] = true;
+            }
+        }
+
+        if ($embeddedClass === null) {
+            return;
+        }
+
+        foreach (array_keys($childSegments) as $childSegment) {
+            $this->hydrateEmbeddedValue(
+                $rootEntity,
+                $metadata,
+                $path . '.' . $childSegment,
+                $embeddedClass,
+                $childSegment,
+                $row,
+                $buildSnapshot,
+                $snapshot,
+            );
+        }
+    }
+
+    /**
+     * @param array<string, mixed> $row
+     * @return array<string, mixed>
+     */
+    public function buildSnapshotFromRow(ClassMetadata $metadata, array $row): array
+    {
+        $snapshot = [];
+
+        foreach ($metadata->properties as $property) {
+            $raw = $row[$property->columnName] ?? null;
+
+            if ($raw === null) {
+                $snapshot[$property->propertyName] = null;
+                continue;
+            }
+
+            $hydrated = TypeConverter::hydrateValue($raw, $property->type);
+            $snapshot[$property->propertyName] = TypeConverter::toDatabase($hydrated, $property->type);
+        }
+
+        return $this->appendAssociationSnapshots($metadata, $row, $snapshot);
+    }
+
+    /**
+     * @param array<string, mixed> $row
+     * @param array<string, mixed> $snapshot
+     * @return array<string, mixed>
+     */
+    private function appendAssociationSnapshots(ClassMetadata $metadata, array $row, array $snapshot): array
+    {
+        foreach ($metadata->associations as $association) {
+            if ($association->columnName === null) {
+                continue;
+            }
+
+            $raw = $row[$association->columnName] ?? null;
+
+            if ($raw === null) {
+                $snapshot[$association->propertyName] = null;
+                continue;
+            }
+
+            $targetIdType = $this->targetIdentifierType($association);
+            $hydrated = TypeConverter::hydrateValue($raw, $targetIdType);
+            $param = TypeConverter::toDatabase($hydrated, $targetIdType);
+            $snapshot[$association->propertyName] = $param === null ? null : (string) $param;
+        }
+
+        return $snapshot;
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    public function buildSnapshot(ClassMetadata $metadata, object $entity): array
+    {
+        $snapshot = [];
+
+        foreach ($metadata->properties as $property) {
+            $value = ReflectionHelper::read($entity, $property->propertyName);
+            $snapshot[$property->propertyName] = TypeConverter::toDatabase($value, $property->type);
+        }
+
+        foreach ($metadata->associations as $association) {
+            if ($association->columnName === null) {
+                continue;
+            }
+
+            $target = ReflectionHelper::read($entity, $association->propertyName);
+            $identifier = $this->associationIdentifier($association, is_object($target) ? $target : null);
+            $snapshot[$association->propertyName] = $identifier['normalized'];
+        }
+
+        return $snapshot;
+    }
+
+    /**
+     * @return array{value: mixed, normalized: ?string}
+     */
+    public function associationIdentifier(AssociationMetadata $association, ?object $target): array
+    {
+        if ($target === null) {
+            return ['value' => null, 'normalized' => null];
+        }
+
+        $targetMetadata = $this->entityManager->getClassMetadata($association->targetEntity);
+
+        if (count($targetMetadata->idProperties) !== 1) {
+            throw new OrmException(
+                "Association '{$association->propertyName}' with composite target identifier is not supported",
+            );
+        }
+
+        $idProperty = $targetMetadata->idProperties[0];
+        $idMetadata = $targetMetadata->properties[$idProperty];
+
+        if (ProxyHelper::isProxy($target)) {
+            $raw = ProxyHelper::proxyId($target);
+
+            if (is_array($raw)) {
+                $raw = array_key_exists($idProperty, $raw) ? $raw[$idProperty] : reset($raw);
+            }
+        } else {
+            $raw = ReflectionHelper::read($target, $idProperty);
+        }
+
+        if ($raw === null) {
+            return ['value' => null, 'normalized' => null];
+        }
+
+        $parameter = TypeConverter::toDatabase($raw, $idMetadata->type);
+
+        return [
+            'value' => $parameter,
+            'normalized' => $parameter === null ? null : (string) $parameter,
+        ];
+    }
+
+    public function targetIdentifierType(AssociationMetadata $association): string
+    {
+        $targetMetadata = $this->entityManager->getClassMetadata($association->targetEntity);
+
+        if (count($targetMetadata->idProperties) !== 1) {
+            throw new OrmException(
+                "Association '{$association->propertyName}' with composite target identifier is not supported",
+            );
+        }
+
+        return $targetMetadata->properties[$targetMetadata->idProperties[0]]->type;
+    }
+
+    /**
+     * @param array<string, mixed> $row
+     * @return array<string, mixed>
+     */
+    public function rowIdentifierValues(ClassMetadata $metadata, array $row): array
+    {
+        $values = [];
+
+        foreach ($metadata->idProperties as $property) {
+            $column = $metadata->properties[$property]->columnName;
+
+            if (!array_key_exists($column, $row)) {
+                return [];
+            }
+
+            $values[$property] = TypeConverter::hydrateValue($row[$column], $metadata->properties[$property]->type);
+        }
+
+        return $values;
+    }
+
+    /**
+     * @param array<string, mixed> $row
+     */
+    public function hydrateInto(object $entity, ClassMetadata $metadata, array $row): void
+    {
+        $this->hydrateScalarProperties($entity, $metadata, $row, false, []);
+        $this->entityManager->hydrateAssociations($entity, $metadata, $row);
+    }
+}

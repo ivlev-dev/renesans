@@ -81,14 +81,15 @@ final class UnitOfWorkTest extends TestCase
             $em->flush();
 
             $uow = $em->getUnitOfWork();
-            $property = new ReflectionProperty(UnitOfWork::class, 'm2mSnapshots');
-            $snapshots = $property->getValue($uow);
+            $state = (new ReflectionProperty(UnitOfWork::class, 'state'))->getValue($uow);
+            $property = new ReflectionProperty(\Renesans\Orm\Internal\UnitOfWorkState::class, 'm2mSnapshots');
+            $snapshots = $property->getValue($state);
             self::assertInstanceOf(WeakMap::class, $snapshots);
             self::assertTrue(isset($snapshots[$user]));
             self::assertTrue(isset($snapshots[$tag]));
 
             $em->detach($user);
-            $snapshots = $property->getValue($uow);
+            $snapshots = $property->getValue($state);
             self::assertInstanceOf(WeakMap::class, $snapshots);
             self::assertFalse(isset($snapshots[$user]));
             self::assertTrue(isset($snapshots[$tag]));
@@ -99,7 +100,7 @@ final class UnitOfWorkTest extends TestCase
             $em->persist($collectedUser);
             $em->flush();
 
-            $snapshots = $property->getValue($uow);
+            $snapshots = $property->getValue($state);
             self::assertInstanceOf(WeakMap::class, $snapshots);
             self::assertTrue(isset($snapshots[$collectedUser]));
             $collectedId = spl_object_id($collectedUser);
@@ -112,7 +113,7 @@ final class UnitOfWorkTest extends TestCase
             gc_collect_cycles();
 
             self::assertNull($weakUser->get());
-            $snapshots = $property->getValue($uow);
+            $snapshots = $property->getValue($state);
             self::assertInstanceOf(WeakMap::class, $snapshots);
 
             foreach ($snapshots as $owner => $_ownerSnapshots) {
@@ -127,7 +128,8 @@ final class UnitOfWorkTest extends TestCase
         $em = new EntityManager(new FakeConnection());
         $metadata = $em->getClassMetadata(DeleteNode::class);
         $uow = $em->getUnitOfWork();
-        $property = new ReflectionProperty(UnitOfWork::class, 'identityMap');
+        $state = (new ReflectionProperty(UnitOfWork::class, 'state'))->getValue($uow);
+        $property = new ReflectionProperty(\Renesans\Orm\Internal\UnitOfWorkState::class, 'identityMap');
 
         for ($batch = 0; $batch < 8; $batch++) {
             for ($index = 0; $index < 100; $index++) {
@@ -146,7 +148,7 @@ final class UnitOfWorkTest extends TestCase
             gc_collect_cycles();
         }
 
-        $identityMap = $property->getValue($uow);
+        $identityMap = $property->getValue($state);
         self::assertIsArray($identityMap);
         self::assertLessThanOrEqual(130, count($identityMap));
 
@@ -164,7 +166,7 @@ final class UnitOfWorkTest extends TestCase
         $liveKey = $em->buildIdentityKey($metadata, ['id' => 20000]);
         $uow->registerManagedWithIdentity($live, $metadata, ['id' => 20000, 'label' => '', 'parent' => null], $liveKey);
 
-        $identityMap = $property->getValue($uow);
+        $identityMap = $property->getValue($state);
         self::assertIsArray($identityMap);
         self::assertLessThanOrEqual(64, count($identityMap));
         self::assertSame($live, $uow->findByIdentityKey($liveKey));

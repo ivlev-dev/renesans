@@ -14,9 +14,14 @@ use Renesans\Orm\Exception\EntityNotFoundException;
 use Renesans\Orm\Exception\MappingException;
 use Renesans\Orm\Exception\OrmException;
 use Renesans\Orm\Exception\ProxyException;
+use Renesans\Orm\Internal\AssociationKey;
+use Renesans\Orm\Internal\CollectionLoader;
 use Renesans\Orm\Internal\CriteriaCompiler;
+use Renesans\Orm\Internal\Hydrator;
+use Renesans\Orm\Internal\InverseOneToOneLoader;
 use Renesans\Orm\Internal\NamingStrategy;
 use Renesans\Orm\Internal\ProxyGenerator;
+use Renesans\Orm\Internal\ProxyLoader;
 use Renesans\Orm\Internal\ProxyHelper;
 use Renesans\Orm\Internal\ReflectionHelper;
 use Renesans\Orm\Internal\SqlHelper;
@@ -51,49 +56,18 @@ final class EntityManager
     /** @var WeakMap<ClassMetadata, string> */
     private WeakMap $findBaseSqlCache;
 
+    private readonly Hydrator $hydrator;
+
+    private readonly CollectionLoader $collectionLoader;
+
+    private readonly InverseOneToOneLoader $inverseOneToOneLoader;
+
+    private readonly ProxyLoader $proxyLoader;
+
     /** @var array<string, ReflectionClass<object>> */
     private array $proxyReflections = [];
 
-    /**
-     * @var array<string, array{
-     *     metadata: ClassMetadata,
-     *     association: AssociationMetadata,
-     *     owners: array<string, array{owner: WeakReference<object>, collection: WeakReference<PersistentCollection>}>
-     * }>
-     */
-    private array $pendingCollections = [];
-
-    /** @var array<string, true> */
-    private array $flushingCollections = [];
-
-    /** @var array<string, true> */
-    private array $deferredEagerGroups = [];
-
-    /**
-     * @var array<string, array{
-     *     metadata: ClassMetadata,
-     *     association: AssociationMetadata,
-     *     targetMetadata: ClassMetadata,
-     *     owningAssociation: AssociationMetadata,
-     *     owners: array<string, WeakReference<object>>
-     * }>
-     */
-    private array $pendingInverseOneToOnes = [];
-
-    /** @var array<string, true> */
-    private array $deferredInverseGroups = [];
-
     private bool $flushingDeferredEager = false;
-
-    /**
-     * @var array<string, array{
-     *     metadata: ClassMetadata,
-     *     proxies: array<string, array{proxy: WeakReference<object>, values: array<string, mixed>}>
-     * }>
-     */
-    private array $pendingProxies = [];
-
-    private int $hydrationBatchDepth = 0;
 
     private ?string $normalizedDriver = null;
 
@@ -106,6 +80,10 @@ final class EntityManager
         $this->events = $events ?? new EventManager();
         $this->unitOfWork = new UnitOfWork($this);
         $this->findBaseSqlCache = new WeakMap();
+        $this->hydrator = new Hydrator($this);
+        $this->inverseOneToOneLoader = new InverseOneToOneLoader($this, $this->hydrator);
+        $this->collectionLoader = new CollectionLoader($this, $this->hydrator);
+        $this->proxyLoader = new ProxyLoader($this, $this->hydrator);
     }
 
     public function getConnection(): ConnectionInterface
@@ -371,7 +349,7 @@ final class EntityManager
         }
         $setManager($this, $proxyId);
         $this->unitOfWork->registerProxy($proxy, $metadata, $values);
-        $this->registerPendingProxy($metadata, $proxy, $values);
+        $this->proxyLoader->registerPendingProxy($metadata, $proxy, $values);
 
         return $proxy;
     }
@@ -382,8 +360,8 @@ final class EntityManager
         $proxyId = method_exists($proxy, 'renesansProxyGetId') ? $proxy->renesansProxyGetId() : null;
         $values = $this->normalizeIdentifier($metadata, $proxyId);
         $identityKey = $this->buildIdentityKey($metadata, $values);
-        $this->registerPendingProxy($metadata, $proxy, $values, $identityKey);
-        $this->flushProxyGroup($this->proxyGroupKey($metadata));
+        $this->proxyLoader->registerPendingProxy($metadata, $proxy, $values, $identityKey);
+        $this->proxyLoader->flushForMetadata($metadata);
 
         if (!$this->unitOfWork->contains($proxy)) {
             throw new EntityNotFoundException(
@@ -453,7 +431,7 @@ final class EntityManager
             );
         }
 
-        $this->hydrateInto($entity, $metadata, $row);
+        $this->hydrator->hydrateInto($entity, $metadata, $row);
         $snapshot = $this->buildSnapshot($metadata, $entity);
         $this->unitOfWork->registerManagedWithIdentity(
             $entity,
@@ -479,14 +457,11 @@ final class EntityManager
         }
 
         $this->unitOfWork->clear();
-        $this->pendingCollections = [];
-        $this->flushingCollections = [];
-        $this->deferredEagerGroups = [];
-        $this->pendingInverseOneToOnes = [];
-        $this->deferredInverseGroups = [];
+        $this->collectionLoader->clear();
+        $this->inverseOneToOneLoader->clear();
+        $this->proxyLoader->clear();
         $this->flushingDeferredEager = false;
-        $this->pendingProxies = [];
-        $this->hydrationBatchDepth = 0;
+        $this->hydrator->reset();
     }
 
     public function flush(): void
@@ -747,811 +722,10 @@ final class EntityManager
     }
 
     /**
-     * @param list<array<string, mixed>> $rows
-     * @return list<object>
-     */
-    public function hydrateEntities(ClassMetadata $metadata, array $rows): array
-    {
-        return $this->withHydrationBatch(function () use ($metadata, $rows): array {
-            $entities = [];
-
-            foreach ($rows as $row) {
-                $entities[] = $this->hydrateEntity($metadata, $row);
-            }
-
-            return $entities;
-        });
-    }
-
-    /**
      * @param array<string, mixed> $row
+     * @internal
      */
-    public function hydrateEntity(ClassMetadata $metadata, array $row, ?string $identityKey = null): object
-    {
-        return $this->withHydrationBatch(fn(): object => $this->hydrateEntityInternal($metadata, $row, $identityKey));
-    }
-
-    /**
-     * @param callable(): mixed $callback
-     */
-    private function withHydrationBatch(callable $callback): mixed
-    {
-        $isTopLevel = $this->hydrationBatchDepth === 0;
-        $this->hydrationBatchDepth++;
-
-        try {
-            return $callback();
-        } finally {
-            $this->hydrationBatchDepth--;
-
-            if ($isTopLevel) {
-                $this->flushDeferredEagerCollections();
-            }
-        }
-    }
-
-    /**
-     * @param array<string, mixed> $row
-     */
-    private function hydrateEntityInternal(ClassMetadata $metadata, array $row, ?string $identityKey): object
-    {
-        $identifierValues = $this->rowIdentifierValues($metadata, $row);
-        $hasIdentifier = $identifierValues !== [] && !in_array(null, $identifierValues, true);
-
-        if ($hasIdentifier) {
-            $identityKey ??= $this->buildIdentityKey($metadata, $identifierValues);
-            $existing = $this->unitOfWork->findByIdentityKey($identityKey);
-
-            if ($existing !== null) {
-                return $existing;
-            }
-        } else {
-            $identityKey = null;
-        }
-
-        $entity = ReflectionHelper::instantiate($metadata->className);
-        $snapshot = $this->hydrateScalarProperties($entity, $metadata, $row, true, []);
-        $snapshot = $this->appendAssociationSnapshots($metadata, $row, $snapshot);
-        $this->unitOfWork->registerManagedWithIdentity($entity, $metadata, $snapshot, $identityKey);
-        $this->hydrateAssociations($entity, $metadata, $row);
-        $this->events->dispatch(EventManager::POST_LOAD, $entity, $this);
-
-        return $entity;
-    }
-
-    /**
-     * @param array<string, mixed> $row
-     * @param array<string, mixed> $snapshot
-     * @return array<string, mixed>
-     */
-    private function hydrateScalarProperties(
-        object $entity,
-        ClassMetadata $metadata,
-        array $row,
-        bool $buildSnapshot,
-        array $snapshot,
-    ): array {
-        $embeddedRoots = [];
-
-        foreach ($metadata->properties as $property) {
-            $dot = strpos($property->propertyName, '.');
-
-            if ($dot !== false) {
-                $embeddedRoots[substr($property->propertyName, 0, $dot)] = true;
-
-                continue;
-            }
-
-            if (!array_key_exists($property->columnName, $row)) {
-                if ($buildSnapshot) {
-                    $snapshot[$property->propertyName] = null;
-                }
-
-                continue;
-            }
-
-            $raw = $row[$property->columnName];
-            $value = TypeConverter::hydrateValue($raw, $property->type);
-            ReflectionHelper::write($entity, $property->propertyName, $value);
-
-            if ($buildSnapshot) {
-                $snapshot[$property->propertyName] = $raw === null
-                    ? null
-                    : TypeConverter::toDatabase($value, $property->type);
-            }
-        }
-
-        foreach (array_keys($embeddedRoots) as $root) {
-            $this->hydrateEmbeddedValue(
-                $entity,
-                $metadata,
-                $root,
-                $metadata->className,
-                $root,
-                $row,
-                $buildSnapshot,
-                $snapshot,
-            );
-        }
-
-        return $snapshot;
-    }
-
-    /**
-     * @param array<string, mixed> $row
-     * @param array<string, mixed> $snapshot
-     */
-    private function hydrateEmbeddedValue(
-        object $rootEntity,
-        ClassMetadata $metadata,
-        string $path,
-        string $parentClass,
-        string $segment,
-        array $row,
-        bool $buildSnapshot,
-        array &$snapshot,
-    ): void {
-        $prefix = $path . '.';
-        $subtreeProperties = [];
-
-        foreach ($metadata->properties as $property) {
-            if (str_starts_with($property->propertyName, $prefix)) {
-                $subtreeProperties[] = $property;
-            }
-        }
-
-        if ($subtreeProperties === []) {
-            return;
-        }
-
-        $allNull = true;
-
-        foreach ($subtreeProperties as $property) {
-            if (array_key_exists($property->columnName, $row) && $row[$property->columnName] !== null) {
-                $allNull = false;
-                break;
-            }
-        }
-
-        if ($allNull) {
-            if (ReflectionHelper::propertyAllowsNull($parentClass, $segment)) {
-                ReflectionHelper::write($rootEntity, $path, null);
-
-                if ($buildSnapshot) {
-                    foreach ($subtreeProperties as $property) {
-                        $snapshot[$property->propertyName] = null;
-                    }
-                }
-
-                return;
-            }
-
-            $fresh = ReflectionHelper::instantiatePropertyType($parentClass, $segment);
-
-            if ($fresh !== null) {
-                ReflectionHelper::write($rootEntity, $path, $fresh);
-            }
-
-            if ($buildSnapshot) {
-                foreach ($subtreeProperties as $property) {
-                    $value = ReflectionHelper::read($rootEntity, $property->propertyName);
-                    $snapshot[$property->propertyName] = TypeConverter::toDatabase($value, $property->type);
-                }
-            }
-
-            return;
-        }
-
-        $embeddedClass = ReflectionHelper::propertyTypeClass($parentClass, $segment);
-        $fresh = ReflectionHelper::instantiatePropertyType($parentClass, $segment);
-
-        if ($fresh !== null) {
-            ReflectionHelper::write($rootEntity, $path, $fresh);
-        }
-
-        $depth = substr_count($path, '.');
-        $childSegments = [];
-
-        foreach ($subtreeProperties as $property) {
-            $segments = explode('.', $property->propertyName);
-
-            if (count($segments) === $depth + 2) {
-                if (!array_key_exists($property->columnName, $row)) {
-                    if ($buildSnapshot) {
-                        $snapshot[$property->propertyName] = null;
-                    }
-
-                    continue;
-                }
-
-                $raw = $row[$property->columnName];
-
-                if ($raw === null) {
-                    $leaf = $segments[count($segments) - 1];
-                    $allowsNull = ReflectionHelper::propertyAllowsNull($property->declaringClass, $leaf);
-
-                    if ($allowsNull) {
-                        ReflectionHelper::write($rootEntity, $property->propertyName, null);
-                    }
-
-                    if ($buildSnapshot) {
-                        if ($allowsNull) {
-                            $snapshot[$property->propertyName] = null;
-                        } else {
-                            $value = ReflectionHelper::read($rootEntity, $property->propertyName);
-                            $snapshot[$property->propertyName] = TypeConverter::toDatabase($value, $property->type);
-                        }
-                    }
-
-                    continue;
-                }
-
-                $value = TypeConverter::hydrateValue($raw, $property->type);
-                ReflectionHelper::write($rootEntity, $property->propertyName, $value);
-
-                if ($buildSnapshot) {
-                    $snapshot[$property->propertyName] = TypeConverter::toDatabase($value, $property->type);
-                }
-
-                continue;
-            }
-
-            if ($embeddedClass !== null && count($segments) > $depth + 2) {
-                $childSegments[$segments[$depth + 1]] = true;
-            }
-        }
-
-        if ($embeddedClass === null) {
-            return;
-        }
-
-        foreach (array_keys($childSegments) as $childSegment) {
-            $this->hydrateEmbeddedValue(
-                $rootEntity,
-                $metadata,
-                $path . '.' . $childSegment,
-                $embeddedClass,
-                $childSegment,
-                $row,
-                $buildSnapshot,
-                $snapshot,
-            );
-        }
-    }
-
-    /**
-     * @param array<string, mixed> $row
-     * @return array<string, mixed>
-     */
-    public function buildSnapshotFromRow(ClassMetadata $metadata, array $row): array
-    {
-        $snapshot = [];
-
-        foreach ($metadata->properties as $property) {
-            $raw = $row[$property->columnName] ?? null;
-
-            if ($raw === null) {
-                $snapshot[$property->propertyName] = null;
-                continue;
-            }
-
-            $hydrated = TypeConverter::hydrateValue($raw, $property->type);
-            $snapshot[$property->propertyName] = TypeConverter::toDatabase($hydrated, $property->type);
-        }
-
-        return $this->appendAssociationSnapshots($metadata, $row, $snapshot);
-    }
-
-    /**
-     * @param array<string, mixed> $row
-     * @param array<string, mixed> $snapshot
-     * @return array<string, mixed>
-     */
-    private function appendAssociationSnapshots(ClassMetadata $metadata, array $row, array $snapshot): array
-    {
-        foreach ($metadata->associations as $association) {
-            if ($association->columnName === null) {
-                continue;
-            }
-
-            $raw = $row[$association->columnName] ?? null;
-
-            if ($raw === null) {
-                $snapshot[$association->propertyName] = null;
-                continue;
-            }
-
-            $targetIdType = $this->targetIdentifierType($association);
-            $hydrated = TypeConverter::hydrateValue($raw, $targetIdType);
-            $param = TypeConverter::toDatabase($hydrated, $targetIdType);
-            $snapshot[$association->propertyName] = $param === null ? null : (string) $param;
-        }
-
-        return $snapshot;
-    }
-
-    /**
-     * @return array<string, mixed>
-     */
-    public function buildSnapshot(ClassMetadata $metadata, object $entity): array
-    {
-        $snapshot = [];
-
-        foreach ($metadata->properties as $property) {
-            $value = ReflectionHelper::read($entity, $property->propertyName);
-            $snapshot[$property->propertyName] = TypeConverter::toDatabase($value, $property->type);
-        }
-
-        foreach ($metadata->associations as $association) {
-            if ($association->columnName === null) {
-                continue;
-            }
-
-            $target = ReflectionHelper::read($entity, $association->propertyName);
-            $identifier = $this->associationIdentifier($association, is_object($target) ? $target : null);
-            $snapshot[$association->propertyName] = $identifier['normalized'];
-        }
-
-        return $snapshot;
-    }
-
-    /**
-     * @return array{value: mixed, normalized: ?string}
-     */
-    public function associationIdentifier(AssociationMetadata $association, ?object $target): array
-    {
-        if ($target === null) {
-            return ['value' => null, 'normalized' => null];
-        }
-
-        $targetMetadata = $this->getClassMetadata($association->targetEntity);
-
-        if (count($targetMetadata->idProperties) !== 1) {
-            throw new OrmException(
-                "Association '{$association->propertyName}' with composite target identifier is not supported",
-            );
-        }
-
-        $idProperty = $targetMetadata->idProperties[0];
-        $idMetadata = $targetMetadata->properties[$idProperty];
-
-        if (ProxyHelper::isProxy($target)) {
-            $raw = ProxyHelper::proxyId($target);
-
-            if (is_array($raw)) {
-                $raw = array_key_exists($idProperty, $raw) ? $raw[$idProperty] : reset($raw);
-            }
-        } else {
-            $raw = ReflectionHelper::read($target, $idProperty);
-        }
-
-        if ($raw === null) {
-            return ['value' => null, 'normalized' => null];
-        }
-
-        $parameter = TypeConverter::toDatabase($raw, $idMetadata->type);
-
-        return [
-            'value' => $parameter,
-            'normalized' => $parameter === null ? null : (string) $parameter,
-        ];
-    }
-
-    public function targetIdentifierType(AssociationMetadata $association): string
-    {
-        $targetMetadata = $this->getClassMetadata($association->targetEntity);
-
-        if (count($targetMetadata->idProperties) !== 1) {
-            throw new OrmException(
-                "Association '{$association->propertyName}' with composite target identifier is not supported",
-            );
-        }
-
-        return $targetMetadata->properties[$targetMetadata->idProperties[0]]->type;
-    }
-
-    /**
-     * @return list<object>
-     */
-    private function loadCollection(
-        ClassMetadata $metadata,
-        object $owner,
-        AssociationMetadata $association,
-        PersistentCollection $collection,
-    ): array {
-        $groupKey = $this->collectionGroupKey($metadata, $association);
-        $this->registerPendingCollection($metadata, $association, $owner, $collection);
-
-        if (isset($this->flushingCollections[$groupKey])) {
-            $this->loadCollectionDirect($metadata, $owner, $association, $collection);
-
-            return $collection->toArray();
-        }
-
-        $this->flushCollectionGroup($groupKey);
-
-        return $collection->toArray();
-    }
-
-    private function collectionGroupKey(ClassMetadata $metadata, AssociationMetadata $association): string
-    {
-        return $metadata->className . '::' . $association->propertyName;
-    }
-
-    private function registerPendingCollection(
-        ClassMetadata $metadata,
-        AssociationMetadata $association,
-        object $owner,
-        PersistentCollection $collection,
-    ): void {
-        $groupKey = $this->collectionGroupKey($metadata, $association);
-
-        if (!isset($this->pendingCollections[$groupKey])) {
-            $this->pendingCollections[$groupKey] = [
-                'metadata' => $metadata,
-                'association' => $association,
-                'owners' => [],
-            ];
-        }
-
-        $ownerKey = $this->collectionOwnerKey($metadata, $owner);
-        $this->pendingCollections[$groupKey]['owners'][$ownerKey] = [
-            'owner' => WeakReference::create($owner),
-            'collection' => WeakReference::create($collection),
-        ];
-
-        $ownerCount = count($this->pendingCollections[$groupKey]['owners']);
-
-        if ($ownerCount >= 128 && $ownerCount % 64 === 0) {
-            $this->prunePendingCollections($groupKey);
-        }
-    }
-
-    private function prunePendingCollections(string $groupKey): void
-    {
-        $batch = $this->pendingCollections[$groupKey] ?? null;
-
-        if ($batch === null) {
-            return;
-        }
-
-        foreach ($batch['owners'] as $ownerKey => $entry) {
-            if ($entry['owner']->get() === null || $entry['collection']->get() === null) {
-                unset($this->pendingCollections[$groupKey]['owners'][$ownerKey]);
-            }
-        }
-    }
-
-    private function collectionOwnerKey(ClassMetadata $metadata, object $owner): string
-    {
-        $values = $this->getIdentifierValues($metadata, $owner);
-
-        if ($values !== [] && !in_array(null, $values, true)) {
-            return $this->buildIdentityKey($metadata, $values);
-        }
-
-        return 'object:' . spl_object_id($owner);
-    }
-
-    /**
-     * @return list<object>
-     */
-    private function loadCollectionDirect(
-        ClassMetadata $metadata,
-        object $owner,
-        AssociationMetadata $association,
-        PersistentCollection $collection,
-    ): array {
-        $ownerParam = $this->singleIdentifierParameter($metadata, $owner);
-
-        if ($ownerParam === null) {
-            $collection->initializeWith([]);
-
-            return [];
-        }
-
-        $ownerKey = $this->collectionOwnerKey($metadata, $owner);
-        $this->executeCollectionBatch(
-            $metadata,
-            $association,
-            [$ownerKey => $ownerParam],
-            [$ownerKey => ['owner' => $owner, 'collection' => $collection]],
-        );
-
-        return $collection->toArray();
-    }
-
-    private function flushCollectionGroup(string $groupKey): void
-    {
-        $batch = $this->pendingCollections[$groupKey] ?? null;
-
-        if ($batch === null) {
-            return;
-        }
-
-        unset($this->pendingCollections[$groupKey]);
-        $metadata = $batch['metadata'];
-        $association = $batch['association'];
-        $ownerParams = [];
-        $entries = [];
-
-        foreach ($batch['owners'] as $ownerKey => $entry) {
-            $owner = $entry['owner']->get();
-            $collection = $entry['collection']->get();
-
-            if ($owner === null || $collection === null) {
-                continue;
-            }
-
-            $ownerParam = $this->singleIdentifierParameter($metadata, $owner);
-
-            if ($ownerParam === null) {
-                $collection->initializeWith([]);
-
-                continue;
-            }
-
-            $ownerParams[$ownerKey] = $ownerParam;
-            $entries[$ownerKey] = ['owner' => $owner, 'collection' => $collection];
-        }
-
-        if ($entries === []) {
-            return;
-        }
-
-        $this->flushingCollections[$groupKey] = true;
-
-        try {
-            $this->withHydrationBatch(function () use ($metadata, $association, $ownerParams, $entries): void {
-                $this->executeCollectionBatch($metadata, $association, $ownerParams, $entries);
-            });
-        } finally {
-            unset($this->flushingCollections[$groupKey]);
-        }
-    }
-
-    /**
-     * @param array<string, mixed> $ownerParams
-     * @param array<string, array{owner: object, collection: PersistentCollection}> $entries
-     */
-    private function executeCollectionBatch(
-        ClassMetadata $metadata,
-        AssociationMetadata $association,
-        array $ownerParams,
-        array $entries,
-    ): void {
-        if ($association->type === AssociationMetadata::ONE_TO_MANY) {
-            $this->hydrateOneToManyBatch($metadata, $association, $ownerParams, $entries);
-
-            return;
-        }
-
-        if ($association->type === AssociationMetadata::MANY_TO_MANY) {
-            $this->hydrateManyToManyBatch($metadata, $association, $ownerParams, $entries);
-        }
-    }
-
-    /**
-     * @param array<string, mixed> $ownerParams
-     * @param array<string, array{owner: object, collection: PersistentCollection}> $entries
-     */
-    private function hydrateOneToManyBatch(
-        ClassMetadata $metadata,
-        AssociationMetadata $association,
-        array $ownerParams,
-        array $entries,
-    ): void {
-        $targetMetadata = $this->getClassMetadata($association->targetEntity);
-        $owningAssociation = $association->mappedBy !== null
-            ? $targetMetadata->getAssociation($association->mappedBy)
-            : null;
-
-        if ($owningAssociation === null || $owningAssociation->columnName === null) {
-            throw new OrmException(
-                "OneToMany '{$metadata->className}::{$association->propertyName}' has invalid mappedBy",
-            );
-        }
-
-        $driver = $this->driverName();
-        $uniqueParams = [];
-        $ownerKeysByParam = [];
-
-        foreach ($ownerParams as $ownerKey => $ownerParam) {
-            $paramKey = $this->associationParameterKey($ownerParam);
-            $uniqueParams[$paramKey] = $ownerParam;
-            $ownerKeysByParam[$paramKey][] = $ownerKey;
-        }
-
-        $rowsByOwner = [];
-
-        foreach (array_keys($entries) as $ownerKey) {
-            $rowsByOwner[$ownerKey] = [];
-        }
-
-        if ($uniqueParams !== []) {
-            $placeholders = implode(', ', array_fill(0, count($uniqueParams), '?'));
-            $sql = 'SELECT * FROM ' . SqlHelper::quoteTable($targetMetadata->tableName, $driver)
-                . ' WHERE ' . SqlHelper::quoteColumn($owningAssociation->columnName, $driver)
-                . ' IN (' . $placeholders . ')';
-
-            if ($association->orderBy !== []) {
-                $orderParts = [];
-
-                foreach ($association->orderBy as $field => $direction) {
-                    $column = $targetMetadata->getColumnName($field);
-
-                    if ($column === null) {
-                        throw new OrmException(
-                            "Unknown orderBy field '{$field}' on association '{$metadata->className}::{$association->propertyName}'",
-                        );
-                    }
-
-                    $orderParts[] = SqlHelper::quoteColumn($column, $driver) . ' ' . $direction;
-                }
-
-                $sql .= ' ORDER BY ' . implode(', ', $orderParts);
-            }
-
-            $rows = $this->connection->query($sql, array_values($uniqueParams))->rows();
-
-            foreach ($rows as $row) {
-                $fkRaw = $row[$owningAssociation->columnName] ?? null;
-                $fkKey = $this->associationParameterKey($fkRaw);
-
-                foreach ($ownerKeysByParam[$fkKey] ?? [] as $ownerKey) {
-                    $rowsByOwner[$ownerKey][] = $row;
-                }
-            }
-        }
-
-        foreach ($entries as $ownerKey => $entry) {
-            $items = [];
-
-            foreach ($rowsByOwner[$ownerKey] ?? [] as $row) {
-                $item = $this->hydrateEntity($targetMetadata, $row);
-
-                if (ReflectionHelper::getProperty($item::class, $owningAssociation->propertyName) !== null) {
-                    ReflectionHelper::write($item, $owningAssociation->propertyName, $entry['owner']);
-                }
-
-                $items[] = $item;
-            }
-
-            $entry['collection']->initializeWith($items);
-        }
-    }
-
-    /**
-     * @param array<string, mixed> $ownerParams
-     * @param array<string, array{owner: object, collection: PersistentCollection}> $entries
-     */
-    private function hydrateManyToManyBatch(
-        ClassMetadata $metadata,
-        AssociationMetadata $association,
-        array $ownerParams,
-        array $entries,
-    ): void {
-        if ($association->joinTable === null || $association->joinColumns === [] || $association->inverseJoinColumns === []) {
-            throw new OrmException(
-                "ManyToMany '{$metadata->className}::{$association->propertyName}' is missing join table configuration",
-            );
-        }
-
-        $targetMetadata = $this->getClassMetadata($association->targetEntity);
-
-        if (count($targetMetadata->idProperties) !== 1) {
-            throw new OrmException(
-                "ManyToMany '{$metadata->className}::{$association->propertyName}' requires a single target identifier",
-            );
-        }
-
-        $targetIdColumn = $targetMetadata->properties[$targetMetadata->idProperties[0]]->columnName;
-        $uniqueParams = [];
-        $ownerKeysByParam = [];
-
-        foreach ($ownerParams as $ownerKey => $ownerParam) {
-            $paramKey = $this->associationParameterKey($ownerParam);
-            $uniqueParams[$paramKey] = $ownerParam;
-            $ownerKeysByParam[$paramKey][] = $ownerKey;
-        }
-
-        $rowsByOwner = [];
-
-        foreach (array_keys($entries) as $ownerKey) {
-            $rowsByOwner[$ownerKey] = [];
-        }
-
-        if ($uniqueParams !== []) {
-            if ($association->owning) {
-                $ownerJoinColumn = $association->joinColumns[0];
-                $targetJoinColumn = $association->inverseJoinColumns[0];
-            } else {
-                $ownerJoinColumn = $association->inverseJoinColumns[0];
-                $targetJoinColumn = $association->joinColumns[0];
-            }
-
-            $driver = $this->driverName();
-            $ownerKeyAlias = '__renesans_owner_key__';
-            $placeholders = implode(', ', array_fill(0, count($uniqueParams), '?'));
-            $sql = 'SELECT t.*, jt.' . SqlHelper::quoteColumn($ownerJoinColumn, $driver)
-                . ' AS ' . SqlHelper::quoteColumn($ownerKeyAlias, $driver)
-                . ' FROM ' . SqlHelper::quoteTable($targetMetadata->tableName, $driver) . ' t'
-                . ' INNER JOIN ' . SqlHelper::quoteTable($association->joinTable, $driver) . ' jt'
-                . ' ON jt.' . SqlHelper::quoteColumn($targetJoinColumn, $driver) . ' = t.' . SqlHelper::quoteColumn($targetIdColumn, $driver)
-                . ' WHERE jt.' . SqlHelper::quoteColumn($ownerJoinColumn, $driver) . ' IN (' . $placeholders . ')';
-            $rows = $this->connection->query($sql, array_values($uniqueParams))->rows();
-
-            foreach ($rows as $row) {
-                $ownerRaw = $row[$ownerKeyAlias] ?? null;
-                unset($row[$ownerKeyAlias]);
-                $paramKey = $this->associationParameterKey($ownerRaw);
-
-                foreach ($ownerKeysByParam[$paramKey] ?? [] as $ownerKey) {
-                    $rowsByOwner[$ownerKey][] = $row;
-                }
-            }
-        }
-
-        foreach ($entries as $ownerKey => $entry) {
-            $items = [];
-
-            foreach ($rowsByOwner[$ownerKey] ?? [] as $row) {
-                $items[] = $this->hydrateEntity($targetMetadata, $row);
-            }
-
-            $entry['collection']->initializeWith($items);
-        }
-    }
-
-    private function associationParameterKey(mixed $value): string
-    {
-        if ($value === null) {
-            return 'null';
-        }
-
-        if (is_bool($value)) {
-            return $value ? '1' : '0';
-        }
-
-        if (is_scalar($value)) {
-            return (string) $value;
-        }
-
-        if ($value instanceof DateTimeInterface) {
-            return $value->format('c');
-        }
-
-        return serialize($value);
-    }
-
-    private function singleIdentifierParameter(ClassMetadata $metadata, object $entity): mixed
-    {
-        $values = $this->getIdentifierValues($metadata, $entity);
-
-        if (count($metadata->idProperties) === 1) {
-            $property = $metadata->idProperties[0];
-            $value = $values[$property] ?? null;
-
-            if ($value === null) {
-                return null;
-            }
-
-            return TypeConverter::toDatabase($value, $metadata->properties[$property]->type);
-        }
-
-        foreach ($values as $value) {
-            if ($value === null) {
-                return null;
-            }
-        }
-
-        return array_values($values);
-    }
-
-    /**
-     * @param array<string, mixed> $row
-     */
-    private function hydrateAssociations(object $entity, ClassMetadata $metadata, array $row): void
+    public function hydrateAssociations(object $entity, ClassMetadata $metadata, array $row): void
     {
         if ($metadata->associations === []) {
             return;
@@ -1600,16 +774,16 @@ final class EntityManager
             }
 
             if ($association->type === AssociationMetadata::ONE_TO_ONE && !$association->owning) {
-                $this->hydrateInverseOneToOne($entity, $metadata, $association, $row);
+                $this->inverseOneToOneLoader->hydrateInverseOneToOne($entity, $metadata, $association, $row);
 
                 continue;
             }
 
             if ($association->type === AssociationMetadata::ONE_TO_MANY) {
-                $collection = $this->createCollection($metadata, $entity, $association);
+                $collection = $this->collectionLoader->createCollection($metadata, $entity, $association);
 
                 if ($association->isEager()) {
-                    $this->deferEagerCollection($metadata, $association);
+                    $this->collectionLoader->deferEagerCollection($metadata, $association);
                 }
 
                 if ($propertyExists) {
@@ -1620,10 +794,10 @@ final class EntityManager
             }
 
             if ($association->type === AssociationMetadata::MANY_TO_MANY) {
-                $collection = $this->createCollection($metadata, $entity, $association);
+                $collection = $this->collectionLoader->createCollection($metadata, $entity, $association);
 
                 if ($association->isEager()) {
-                    $this->deferEagerCollection($metadata, $association);
+                    $this->collectionLoader->deferEagerCollection($metadata, $association);
                 }
 
                 if ($propertyExists) {
@@ -1633,35 +807,10 @@ final class EntityManager
         }
     }
 
-    private function createCollection(
-        ClassMetadata $metadata,
-        object $entity,
-        AssociationMetadata $association,
-    ): PersistentCollection {
-        $collection = null;
-        $collection = new PersistentCollection(
-            $this,
-            $entity,
-            $association,
-            function () use (&$collection, $metadata, $entity, $association): array {
-                if (!$collection instanceof PersistentCollection) {
-                    return [];
-                }
-
-                return $this->loadCollection($metadata, $entity, $association, $collection);
-            },
-        );
-        $this->registerPendingCollection($metadata, $association, $entity, $collection);
-
-        return $collection;
-    }
-
-    private function deferEagerCollection(ClassMetadata $metadata, AssociationMetadata $association): void
-    {
-        $this->deferredEagerGroups[$this->collectionGroupKey($metadata, $association)] = true;
-    }
-
-    private function flushDeferredEagerCollections(): void
+    /**
+     * @internal
+     */
+    public function flushDeferredEagerCollections(): void
     {
         if ($this->flushingDeferredEager) {
             return;
@@ -1670,22 +819,19 @@ final class EntityManager
         $this->flushingDeferredEager = true;
 
         try {
-            while ($this->deferredEagerGroups !== [] || $this->deferredInverseGroups !== []) {
-                $groups = array_keys($this->deferredEagerGroups);
-                $this->deferredEagerGroups = [];
-
-                foreach ($groups as $groupKey) {
-                    if (isset($this->pendingCollections[$groupKey])) {
-                        $this->flushCollectionGroup($groupKey);
+            while (
+                $this->collectionLoader->hasDeferredEagerGroups()
+                || $this->inverseOneToOneLoader->hasDeferredGroups()
+            ) {
+                foreach ($this->collectionLoader->takeDeferredEagerGroupKeys() as $groupKey) {
+                    if ($this->collectionLoader->hasPendingGroup($groupKey)) {
+                        $this->collectionLoader->flushCollectionGroup($groupKey);
                     }
                 }
 
-                $inverseGroups = array_keys($this->deferredInverseGroups);
-                $this->deferredInverseGroups = [];
-
-                foreach ($inverseGroups as $groupKey) {
-                    if (isset($this->pendingInverseOneToOnes[$groupKey])) {
-                        $this->flushInverseOneToOneGroup($groupKey);
+                foreach ($this->inverseOneToOneLoader->takeDeferredGroupKeys() as $groupKey) {
+                    if ($this->inverseOneToOneLoader->hasPendingGroup($groupKey)) {
+                        $this->inverseOneToOneLoader->flushInverseOneToOneGroup($groupKey);
                     }
                 }
             }
@@ -1695,287 +841,9 @@ final class EntityManager
     }
 
     /**
-     * @param array<string, mixed> $row
+     * @internal
      */
-    private function hydrateInverseOneToOne(object $entity, ClassMetadata $metadata, AssociationMetadata $association, array $row): void
-    {
-        if ($association->mappedBy === null) {
-            return;
-        }
-
-        $targetMetadata = $this->getClassMetadata($association->targetEntity);
-        $owningAssociation = $targetMetadata->getAssociation($association->mappedBy);
-
-        if ($owningAssociation === null || $owningAssociation->columnName === null) {
-            throw new OrmException(
-                "OneToOne '{$metadata->className}::{$association->propertyName}' has invalid mappedBy",
-            );
-        }
-
-        if (count($targetMetadata->idProperties) !== 1) {
-            $this->hydrateInverseOneToOneByQuery($entity, $metadata, $association, $targetMetadata, $owningAssociation);
-
-            return;
-        }
-
-        $targetIdColumn = $targetMetadata->properties[$targetMetadata->idProperties[0]]->columnName;
-        $prefix = self::inverseJoinPrefix($association->propertyName);
-
-        if (array_key_exists($prefix . $targetIdColumn, $row)) {
-            $targetRow = [];
-
-            foreach ($targetMetadata->properties as $property) {
-                $key = $prefix . $property->columnName;
-
-                if (array_key_exists($key, $row)) {
-                    $targetRow[$property->columnName] = $row[$key];
-                }
-            }
-
-            foreach ($targetMetadata->associations as $targetAssociation) {
-                if ($targetAssociation->columnName === null) {
-                    continue;
-                }
-
-                $key = $prefix . $targetAssociation->columnName;
-
-                if (array_key_exists($key, $row)) {
-                    $targetRow[$targetAssociation->columnName] = $row[$key];
-                }
-            }
-
-            if (($targetRow[$targetIdColumn] ?? null) === null) {
-                if (ReflectionHelper::getProperty($entity::class, $association->propertyName) !== null) {
-                    ReflectionHelper::write($entity, $association->propertyName, null);
-                }
-
-                return;
-            }
-
-            $target = $this->hydrateEntity($targetMetadata, $targetRow);
-        } else {
-            $this->registerPendingInverseOneToOne(
-                $entity,
-                $metadata,
-                $association,
-                $targetMetadata,
-                $owningAssociation,
-            );
-
-            return;
-        }
-
-        if (ReflectionHelper::getProperty($target::class, $owningAssociation->propertyName) !== null) {
-            ReflectionHelper::write($target, $owningAssociation->propertyName, $entity);
-        }
-
-        if (ReflectionHelper::getProperty($entity::class, $association->propertyName) !== null) {
-            ReflectionHelper::write($entity, $association->propertyName, $target);
-        }
-    }
-
-    private function registerPendingInverseOneToOne(
-        object $owner,
-        ClassMetadata $metadata,
-        AssociationMetadata $association,
-        ClassMetadata $targetMetadata,
-        AssociationMetadata $owningAssociation,
-    ): void {
-        $groupKey = $this->collectionGroupKey($metadata, $association);
-
-        if (!isset($this->pendingInverseOneToOnes[$groupKey])) {
-            $this->pendingInverseOneToOnes[$groupKey] = [
-                'metadata' => $metadata,
-                'association' => $association,
-                'targetMetadata' => $targetMetadata,
-                'owningAssociation' => $owningAssociation,
-                'owners' => [],
-            ];
-        }
-
-        $ownerKey = $this->collectionOwnerKey($metadata, $owner);
-        $this->pendingInverseOneToOnes[$groupKey]['owners'][$ownerKey] = WeakReference::create($owner);
-        $this->deferredInverseGroups[$groupKey] = true;
-    }
-
-    private function flushInverseOneToOneGroup(string $groupKey): void
-    {
-        $batch = $this->pendingInverseOneToOnes[$groupKey] ?? null;
-
-        if ($batch === null) {
-            return;
-        }
-
-        unset($this->pendingInverseOneToOnes[$groupKey]);
-        $metadata = $batch['metadata'];
-        $association = $batch['association'];
-        $targetMetadata = $batch['targetMetadata'];
-        $owningAssociation = $batch['owningAssociation'];
-        $entries = [];
-        $ownerParams = [];
-
-        foreach ($batch['owners'] as $ownerKey => $ownerReference) {
-            $owner = $ownerReference->get();
-
-            if ($owner === null) {
-                continue;
-            }
-
-            $ownerParam = $this->singleIdentifierParameter($metadata, $owner);
-
-            if ($ownerParam === null) {
-                if (ReflectionHelper::getProperty($owner::class, $association->propertyName) !== null) {
-                    ReflectionHelper::write($owner, $association->propertyName, null);
-                }
-
-                continue;
-            }
-
-            $entries[$ownerKey] = $owner;
-            $ownerParams[$ownerKey] = $ownerParam;
-        }
-
-        if ($entries === []) {
-            return;
-        }
-
-        $ownerColumn = $owningAssociation->columnName;
-
-        if ($ownerColumn === null) {
-            return;
-        }
-
-        $this->withHydrationBatch(function () use (
-            $association,
-            $targetMetadata,
-            $owningAssociation,
-            $ownerColumn,
-            $entries,
-            $ownerParams,
-        ): void {
-            $uniqueParams = [];
-            $ownerKeysByParam = [];
-
-            foreach ($ownerParams as $ownerKey => $ownerParam) {
-                $paramKey = $this->associationParameterKey($ownerParam);
-                $uniqueParams[$paramKey] = $ownerParam;
-                $ownerKeysByParam[$paramKey][] = $ownerKey;
-            }
-
-            $rowsByOwner = [];
-            $driver = $this->driverName();
-            $placeholders = implode(', ', array_fill(0, count($uniqueParams), '?'));
-            $sql = 'SELECT * FROM ' . SqlHelper::quoteTable($targetMetadata->tableName, $driver)
-                . ' WHERE ' . SqlHelper::quoteColumn($ownerColumn, $driver)
-                . ' IN (' . $placeholders . ')';
-            $rows = $this->connection->query($sql, array_values($uniqueParams))->rows();
-
-            foreach ($rows as $row) {
-                $fkRaw = $row[$ownerColumn] ?? null;
-                $paramKey = $this->associationParameterKey($fkRaw);
-
-                foreach ($ownerKeysByParam[$paramKey] ?? [] as $ownerKey) {
-                    if (!isset($rowsByOwner[$ownerKey])) {
-                        $rowsByOwner[$ownerKey] = $row;
-                    }
-                }
-            }
-
-            foreach ($entries as $ownerKey => $owner) {
-                $row = $rowsByOwner[$ownerKey] ?? null;
-
-                if ($row === null) {
-                    if (ReflectionHelper::getProperty($owner::class, $association->propertyName) !== null) {
-                        ReflectionHelper::write($owner, $association->propertyName, null);
-                    }
-
-                    continue;
-                }
-
-                $target = $this->hydrateEntity($targetMetadata, $row);
-
-                if (ReflectionHelper::getProperty($target::class, $owningAssociation->propertyName) !== null) {
-                    ReflectionHelper::write($target, $owningAssociation->propertyName, $owner);
-                }
-
-                if (ReflectionHelper::getProperty($owner::class, $association->propertyName) !== null) {
-                    ReflectionHelper::write($owner, $association->propertyName, $target);
-                }
-            }
-        });
-    }
-
-    private function hydrateInverseOneToOneByQuery(
-        object $entity,
-        ClassMetadata $metadata,
-        AssociationMetadata $association,
-        ClassMetadata $targetMetadata,
-        AssociationMetadata $owningAssociation,
-    ): void {
-        $target = $this->loadInverseOneToOne($entity, $metadata, $association, $targetMetadata, $owningAssociation);
-
-        if ($target === null) {
-            if (ReflectionHelper::getProperty($entity::class, $association->propertyName) !== null) {
-                ReflectionHelper::write($entity, $association->propertyName, null);
-            }
-
-            return;
-        }
-
-        if (ReflectionHelper::getProperty($target::class, $owningAssociation->propertyName) !== null) {
-            ReflectionHelper::write($target, $owningAssociation->propertyName, $entity);
-        }
-
-        if (ReflectionHelper::getProperty($entity::class, $association->propertyName) !== null) {
-            ReflectionHelper::write($entity, $association->propertyName, $target);
-        }
-    }
-
-    private function loadInverseOneToOne(
-        object $entity,
-        ClassMetadata $metadata,
-        AssociationMetadata $association,
-        ClassMetadata $targetMetadata,
-        AssociationMetadata $owningAssociation,
-    ): ?object {
-        $ownerId = $this->singleIdentifierParameter($metadata, $entity);
-
-        if ($ownerId === null) {
-            return null;
-        }
-
-        $driver = $this->driverName();
-        $ownerColumn = $owningAssociation->columnName;
-        if ($ownerColumn === null) {
-            return null;
-        }
-        $sql = 'SELECT * FROM ' . SqlHelper::quoteTable($targetMetadata->tableName, $driver)
-            . ' WHERE ' . SqlHelper::quoteColumn($ownerColumn, $driver) . ' = ? LIMIT 1';
-
-        $row = $this->connection->query($sql, [$ownerId])->first();
-
-        if ($row === null) {
-            return null;
-        }
-
-        return $this->hydrateEntity($targetMetadata, $row);
-    }
-
-    private static function inverseJoinPrefix(string $propertyName): string
-    {
-        return '__renesans_join_' . (preg_replace('/[^A-Za-z0-9_]/', '_', $propertyName) ?? $propertyName) . '__';
-    }
-
-    /**
-     * @param array<string, mixed> $row
-     */
-    private function hydrateInto(object $entity, ClassMetadata $metadata, array $row): void
-    {
-        $this->hydrateScalarProperties($entity, $metadata, $row, false, []);
-        $this->hydrateAssociations($entity, $metadata, $row);
-    }
-
-    private function findBaseSql(ClassMetadata $metadata): string
+    public function findBaseSql(ClassMetadata $metadata): string
     {
         $sql = $this->findBaseSqlCache[$metadata] ?? null;
 
@@ -2009,7 +877,7 @@ final class EntityManager
                 }
 
                 $alias = 'j' . $joinIndex++;
-                $prefix = self::inverseJoinPrefix($association->propertyName);
+                $prefix = AssociationKey::inverseJoinPrefix($association->propertyName);
 
                 foreach ($targetMetadata->properties as $property) {
                     $select .= ', ' . $alias . '.' . SqlHelper::quoteColumn($property->columnName, $driver)
@@ -2040,8 +908,9 @@ final class EntityManager
     /**
      * @param array<string, mixed> $values
      * @return array<string, mixed>|null
+     * @internal
      */
-    private function fetchRowByIdentifier(ClassMetadata $metadata, array $values, string $softMode = 'include'): ?array
+    public function fetchRowByIdentifier(ClassMetadata $metadata, array $values, string $softMode = 'include'): ?array
     {
         $driver = $this->driverName();
         $where = [];
@@ -2124,167 +993,57 @@ final class EntityManager
         return ReflectionHelper::read($entity, $metadata->softDeleteProperty) !== null;
     }
 
-    private function proxyGroupKey(ClassMetadata $metadata): string
-    {
-        return strtolower($metadata->className);
-    }
-
     /**
-     * @param array<string, mixed> $values
+     * @param list<array<string, mixed>> $rows
+     * @return list<object>
      */
-    private function registerPendingProxy(
-        ClassMetadata $metadata,
-        object $proxy,
-        array $values,
-        ?string $identityKey = null,
-    ): void {
-        $groupKey = $this->proxyGroupKey($metadata);
-
-        if (!isset($this->pendingProxies[$groupKey])) {
-            $this->pendingProxies[$groupKey] = [
-                'metadata' => $metadata,
-                'proxies' => [],
-            ];
-        }
-
-        $key = $identityKey ?? $this->buildIdentityKey($metadata, $values);
-        $this->pendingProxies[$groupKey]['proxies'][$key] = [
-            'proxy' => WeakReference::create($proxy),
-            'values' => $values,
-        ];
-    }
-
-    private function flushProxyGroup(string $groupKey): void
+    public function hydrateEntities(ClassMetadata $metadata, array $rows): array
     {
-        $batch = $this->pendingProxies[$groupKey] ?? null;
-
-        if ($batch === null) {
-            return;
-        }
-
-        unset($this->pendingProxies[$groupKey]);
-        $metadata = $batch['metadata'];
-        $entries = $batch['proxies'];
-        $this->withHydrationBatch(function () use ($metadata, $entries): void {
-            $this->hydrateProxyBatch($metadata, $entries);
-        });
-    }
-
-    /**
-     * @param array<string, array{proxy: WeakReference<object>, values: array<string, mixed>}> $entries
-     */
-    private function hydrateProxyBatch(ClassMetadata $metadata, array $entries): void
-    {
-        if ($entries === []) {
-            return;
-        }
-
-        if (count($metadata->idProperties) !== 1) {
-            foreach ($entries as $entry) {
-                $proxy = $entry['proxy']->get();
-
-                if ($proxy === null) {
-                    continue;
-                }
-
-                $row = $this->fetchRowByIdentifier($metadata, $entry['values']);
-
-                if ($row !== null) {
-                    $this->hydrateProxyInstance($proxy, $metadata, $row);
-                }
-            }
-
-            return;
-        }
-
-        $idProperty = $metadata->idProperties[0];
-        $idMetadata = $metadata->properties[$idProperty];
-        $paramsByKey = [];
-
-        foreach ($entries as $entry) {
-            $param = TypeConverter::toDatabase($entry['values'][$idProperty] ?? null, $idMetadata->type);
-            $paramsByKey[$this->associationParameterKey($param)] = $param;
-        }
-
-        $driver = $this->driverName();
-        $placeholders = implode(', ', array_fill(0, count($paramsByKey), '?'));
-        $sql = $this->findBaseSql($metadata)
-            . ' WHERE r.' . SqlHelper::quoteColumn($idMetadata->columnName, $driver)
-            . ' IN (' . $placeholders . ')';
-        $rows = $this->connection->query($sql, array_values($paramsByKey))->rows();
-        $rowsByKey = [];
-
-        foreach ($rows as $row) {
-            $rowValues = $this->rowIdentifierValues($metadata, $row);
-
-            if ($rowValues === []) {
-                continue;
-            }
-
-            $param = TypeConverter::toDatabase($rowValues[$idProperty] ?? null, $idMetadata->type);
-            $rowsByKey[$this->associationParameterKey($param)] = $row;
-        }
-
-        foreach ($entries as $entry) {
-            $proxy = $entry['proxy']->get();
-
-            if ($proxy === null) {
-                continue;
-            }
-
-            $param = TypeConverter::toDatabase($entry['values'][$idProperty] ?? null, $idMetadata->type);
-            $row = $rowsByKey[$this->associationParameterKey($param)] ?? null;
-
-            if ($row === null) {
-                continue;
-            }
-
-            $this->hydrateProxyInstance($proxy, $metadata, $row);
-        }
+        return $this->hydrator->hydrateEntities($metadata, $rows);
     }
 
     /**
      * @param array<string, mixed> $row
      */
-    private function hydrateProxyInstance(object $proxy, ClassMetadata $metadata, array $row): void
+    public function hydrateEntity(ClassMetadata $metadata, array $row, ?string $identityKey = null): object
     {
-        $this->hydrateInto($proxy, $metadata, $row);
-        $snapshot = $this->buildSnapshot($metadata, $proxy);
-        $values = $this->getIdentifierValues($metadata, $proxy);
-        $identityKey = $this->buildIdentityKey($metadata, $values);
-        $this->unitOfWork->registerManagedWithIdentity($proxy, $metadata, $snapshot, $identityKey);
-        $this->unitOfWork->cancelScheduledChanges($proxy);
-        $markInitialized = [$proxy, 'renesansProxyMarkInitialized'];
-
-        if (is_callable($markInitialized)) {
-            $markInitialized();
-        }
-
-        $this->events->dispatch(EventManager::POST_LOAD, $proxy, $this);
+        return $this->hydrator->hydrateEntity($metadata, $row, $identityKey);
     }
 
     /**
      * @param array<string, mixed> $row
      * @return array<string, mixed>
      */
-    private function rowIdentifierValues(ClassMetadata $metadata, array $row): array
+    public function buildSnapshotFromRow(ClassMetadata $metadata, array $row): array
     {
-        $values = [];
-
-        foreach ($metadata->idProperties as $property) {
-            $column = $metadata->properties[$property]->columnName;
-
-            if (!array_key_exists($column, $row)) {
-                return [];
-            }
-
-            $values[$property] = TypeConverter::hydrateValue($row[$column], $metadata->properties[$property]->type);
-        }
-
-        return $values;
+        return $this->hydrator->buildSnapshotFromRow($metadata, $row);
     }
 
-    private function driverName(): string
+    /**
+     * @return array<string, mixed>
+     */
+    public function buildSnapshot(ClassMetadata $metadata, object $entity): array
+    {
+        return $this->hydrator->buildSnapshot($metadata, $entity);
+    }
+
+    /**
+     * @return array{value: mixed, normalized: ?string}
+     */
+    public function associationIdentifier(AssociationMetadata $association, ?object $target): array
+    {
+        return $this->hydrator->associationIdentifier($association, $target);
+    }
+
+    public function targetIdentifierType(AssociationMetadata $association): string
+    {
+        return $this->hydrator->targetIdentifierType($association);
+    }
+
+    /**
+     * @internal
+     */
+    public function driverName(): string
     {
         return $this->normalizedDriver ??= SqlHelper::normalizeDriver($this->connection->getDriverName());
     }

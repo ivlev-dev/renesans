@@ -199,6 +199,12 @@ $users = (new QueryBuilder($em, User::class, 'e'))
 
 Поддерживаемые драйверы: `pgsql`/`postgres`/`postgresql`, `mysql`/`mariadb`, `sqlite`/`sqlite3`. Если `orm.xml_mappings` не задан, проверяется каталог `basePath('config/orm')`.
 
+## Внутреннее устройство
+
+- `EntityManager` остаётся фасадом публичного API, а гидрация, батчевые коллекции, inverse one-to-one и ленивые прокси вынесены в `Renesans\Orm\Internal\Hydrator`, `CollectionLoader`, `InverseOneToOneLoader` и `ProxyLoader`; общие ключи ассоциаций — в `AssociationKey`.
+- `UnitOfWork` хранит изменяемое состояние в `UnitOfWorkState`, а расчёт changeset, SQL-персистентность (insert/update/delete, multi-row insert, optimistic lock) и синхронизация ManyToMany join-таблиц разнесены по `ChangeSetComputer`, `EntityPersister`, `JoinSnapshot` и `JoinSynchronizer`.
+- Метаморфизм метаданных разделён на `MetadataReflection` (рефлексия/атрибуты), `AssociationMetadataFactory` (сборка и валидация связей) и `MetadataFactory` (кэш и сборка `ClassMetadata`); XML-маппинг — на `XmlMappingLoader` (кэш/индекс), `XmlMappingParser` (разбор файлов) и `XmlMappingReader` (чтение атрибутов/элементов). Публичные классы и их API сохранены.
+
 ## Тесты
 
 ```bash

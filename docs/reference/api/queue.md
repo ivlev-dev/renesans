@@ -4,7 +4,7 @@
 
 [← API Reference](index.md)
 
-Namespace: `Renesans\Queue`, `Renesans\Queue\Command`, `Renesans\Queue\Exception`. Публичных типов: 41.
+Namespace: `Renesans\Queue`, `Renesans\Queue\Exception`. Публичных типов: 35.
 
 ## `Renesans\Queue\ClockInterface`
 
@@ -13,79 +13,6 @@ Namespace: `Renesans\Queue`, `Renesans\Queue\Command`, `Renesans\Queue\Exception
 **Methods**
 
 - `public function now(): int`
-
-## `Renesans\Queue\Command\CommandUtils`
-
-**final class** · namespace `Renesans\Queue\Command`
-
-**Methods**
-
-- `public static function connectionOption(Renesans\Console\Input $input): ?string`
-- `public static function manager(Renesans\Application\Application $app): Renesans\Queue\QueueManager`
-- `public static function nullableFloatOption(Renesans\Console\Input $input, string $name): ?float`
-- `public static function nullableIntOption(Renesans\Console\Input $input, string $name): ?int`
-- `public static function queueOption(Renesans\Console\Input $input, Renesans\Queue\QueueManager $manager, ?string $connection): string`
-- `public static function runInCoroutine(Renesans\Application\Application $app, callable $callback): mixed`
-
-## `Renesans\Queue\Command\QueueFailedCommand`
-
-**final class** · namespace `Renesans\Queue\Command`
-
-- Наследует: `Renesans\Console\AbstractCommand`
-- Реализует: `Renesans\Console\CommandInterface`, `Renesans\Console\InteractiveCommandInterface`
-
-**Methods**
-
-- `public function __construct(Renesans\Application\Application $app)`
-- `public function configure(Renesans\Console\InputDefinition $definition): void`
-- `public function description(): string`
-- `public function execute(Renesans\Console\Input $input, Renesans\Console\Output $output): int`
-- `public function name(): string`
-
-## `Renesans\Queue\Command\QueueFlushCommand`
-
-**final class** · namespace `Renesans\Queue\Command`
-
-- Наследует: `Renesans\Console\AbstractCommand`
-- Реализует: `Renesans\Console\CommandInterface`, `Renesans\Console\InteractiveCommandInterface`
-
-**Methods**
-
-- `public function __construct(Renesans\Application\Application $app)`
-- `public function configure(Renesans\Console\InputDefinition $definition): void`
-- `public function description(): string`
-- `public function execute(Renesans\Console\Input $input, Renesans\Console\Output $output): int`
-- `public function name(): string`
-
-## `Renesans\Queue\Command\QueueRetryCommand`
-
-**final class** · namespace `Renesans\Queue\Command`
-
-- Наследует: `Renesans\Console\AbstractCommand`
-- Реализует: `Renesans\Console\CommandInterface`, `Renesans\Console\InteractiveCommandInterface`
-
-**Methods**
-
-- `public function __construct(Renesans\Application\Application $app)`
-- `public function configure(Renesans\Console\InputDefinition $definition): void`
-- `public function description(): string`
-- `public function execute(Renesans\Console\Input $input, Renesans\Console\Output $output): int`
-- `public function name(): string`
-
-## `Renesans\Queue\Command\QueueWorkCommand`
-
-**final class** · namespace `Renesans\Queue\Command`
-
-- Наследует: `Renesans\Console\AbstractCommand`
-- Реализует: `Renesans\Console\CommandInterface`, `Renesans\Console\InteractiveCommandInterface`
-
-**Methods**
-
-- `public function __construct(Renesans\Application\Application $app)`
-- `public function configure(Renesans\Console\InputDefinition $definition): void`
-- `public function description(): string`
-- `public function execute(Renesans\Console\Input $input, Renesans\Console\Output $output): int`
-- `public function name(): string`
 
 ## `Renesans\Queue\DatabaseQueueDriver`
 
@@ -488,17 +415,6 @@ _Публичных членов, объявленных в этом типе, �
 - `public function tables(): array`
 - `public function toSql(string $driver): array`
 - `public static function validatePrefix(string $prefix): void`
-
-## `Renesans\Queue\QueueServiceProvider`
-
-**final class** · namespace `Renesans\Queue`
-
-- Реализует: `Renesans\Application\ServiceProviderInterface`
-
-**Methods**
-
-- `public function boot(Renesans\Application\Application $app): void`
-- `public function register(Renesans\Application\Application $app): void`
 
 ## `Renesans\Queue\QueueWorker`
 

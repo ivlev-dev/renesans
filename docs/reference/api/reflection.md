@@ -184,7 +184,7 @@ _Публичных членов, объявленных в этом типе, �
 
 **Methods**
 
-- `public function __construct(?string $cacheDir = null, array $allowedClasses = [])` — Creates a metadata cache. When $cacheDir is null only the in-memory cache is used. When a directory is given, class metadata is additionally persisted as PHP array files and reused across instances and processes. The directory is created lazily on first write. File-system failures (unwritable directory, failed atomic rename, corrupted cache file) never break metadata resolution: the cache silently degrades to in-memory storage, and corrupted entries are rebuilt from reflection. Writes are atomic (temporary file followed by rename).
+- `public function __construct(?string $cacheDir = null, array $allowedClasses = [])` — Creates a metadata cache. When $cacheDir is null only the in-memory cache is used. When a directory is given, class metadata is additionally persisted as serialized data files (never executed as PHP) and reused across instances and processes. The directory is created lazily with 0700 permissions and cache files are written with 0600 permissions; cache files owned by another user or writable by group/others are ignored. File-system failures (unwritable directory, failed atomic rename, corrupted cache file) never break metadata resolution: the cache silently degrades to in-memory storage, and corrupted entries are rebuilt from reflection. Writes are atomic (temporary file followed by rename).
 - `public function class(string $class): Renesans\Reflection\ClassMetadata`
 - `public function clear(): void`
 - `public function function(string $function): Renesans\Reflection\FunctionMetadata`

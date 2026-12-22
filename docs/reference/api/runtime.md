@@ -4,22 +4,7 @@
 
 [← API Reference](index.md)
 
-Namespace: `Renesans\Runtime`. Публичных типов: 7.
-
-## `Renesans\Runtime\HttpServerWorker`
-
-**final class** · namespace `Renesans\Runtime`
-
-- Реализует: `Renesans\Runtime\WorkerInterface`
-
-**Methods**
-
-- `public function __construct(Renesans\Http\HttpServer $server, ?Renesans\EventLoop\EventLoop $loop = null, ?float $gracefulTimeout = null, ?callable $onError = null)`
-- `public function getServer(): Renesans\Http\HttpServer`
-- `public function reload(): void`
-- `public function run(): void`
-- `public function start(): void`
-- `public function stop(?float $timeout = null): void`
+Namespace: `Renesans\Runtime`. Публичных типов: 5.
 
 ## `Renesans\Runtime\Runtime`
 
@@ -27,7 +12,7 @@ Namespace: `Renesans\Runtime`. Публичных типов: 7.
 
 **Methods**
 
-- `public function __construct(callable|array|string $worker, ?Renesans\Runtime\RuntimeOptions $options = null, Psr\Log\LoggerInterface|callable|null $logger = null)`
+- `public function __construct(callable|array|string $worker, ?Renesans\Runtime\RuntimeOptions $options = null, Psr\Log\LoggerInterface|callable|null $logger = null, ?callable $workerAdapter = null)`
 - `public function getGeneration(): int`
 - `public function getOptions(): Renesans\Runtime\RuntimeOptions`
 - `public function getWorkers(): array`
@@ -53,21 +38,6 @@ Namespace: `Renesans\Runtime`. Публичных типов: 7.
 **Methods**
 
 - `public function __construct(int $workers = 1, float $gracefulTimeout = 10.0, ?int $maxRestarts = null, float $restartBackoff = 0.1, float $maxRestartBackoff = 5.0, float $restartResetSeconds = 60.0, ?int $memoryLimitMb = null, float $memoryCheckInterval = 0.5, float $startupTimeout = 10.0)`
-
-## `Renesans\Runtime\TcpServerWorker`
-
-**final class** · namespace `Renesans\Runtime`
-
-- Реализует: `Renesans\Runtime\WorkerInterface`
-
-**Methods**
-
-- `public function __construct(Renesans\Server\TcpServer $server, ?Renesans\EventLoop\EventLoop $loop = null, ?float $gracefulTimeout = null, ?callable $onError = null)`
-- `public function getServer(): Renesans\Server\TcpServer`
-- `public function reload(): void`
-- `public function run(): void`
-- `public function start(): void`
-- `public function stop(?float $timeout = null): void`
 
 ## `Renesans\Runtime\WorkerInterface`
 

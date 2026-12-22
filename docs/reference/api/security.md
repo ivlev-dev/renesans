@@ -4,18 +4,7 @@
 
 [← API Reference](index.md)
 
-Namespace: `Renesans\Security`. Публичных типов: 24.
-
-## `Renesans\Security\ClientIpRateLimitKeyResolver`
-
-**final readonly class** · namespace `Renesans\Security`
-
-- Реализует: `Renesans\RateLimit\RateLimitKeyResolverInterface`
-
-**Methods**
-
-- `public function __construct(?Renesans\Security\ClientIpResolver $clientIpResolver = null)`
-- `public function resolve(Psr\Http\Message\ServerRequestInterface $request): string`
+Namespace: `Renesans\Security`. Публичных типов: 22.
 
 ## `Renesans\Security\ClientIpResolver`
 
@@ -327,17 +316,6 @@ _Публичных членов, объявленных в этом типе, �
 **Methods**
 
 - `public function __construct(Renesans\Security\ContentSecurityPolicy|string|null $csp = null, bool $hsts = true, int $hstsMaxAge = 31536000, bool $hstsIncludeSubDomains = true, bool $hstsPreload = false, bool $hstsAlways = false, bool $xContentTypeOptions = true, Renesans\Security\FrameOption|string|null $frameOptions = Renesans\Security\FrameOption::Deny, Renesans\Security\ReferrerPolicy|string|null $referrerPolicy = Renesans\Security\ReferrerPolicy::StrictOriginWhenCrossOrigin, Renesans\Security\PermissionsPolicy|string|null $permissionsPolicy = null, Renesans\Security\CrossOriginOpenerPolicy|string|null $crossOriginOpenerPolicy = Renesans\Security\CrossOriginOpenerPolicy::SameOrigin, Renesans\Security\CrossOriginEmbedderPolicy|string|null $crossOriginEmbedderPolicy = null, Renesans\Security\CrossOriginResourcePolicy|string|null $crossOriginResourcePolicy = Renesans\Security\CrossOriginResourcePolicy::SameOrigin, Renesans\Security\XssProtection|string|false|null $xssProtection = Renesans\Security\XssProtection::Disabled, bool $removeServerHeader = true, bool $removePoweredBy = true, array $customHeaders = [], array $cspNonceDirectives = [], bool $overrideExisting = false)`
-
-## `Renesans\Security\SecurityServiceProvider`
-
-**final class** · namespace `Renesans\Security`
-
-- Реализует: `Renesans\Application\ServiceProviderInterface`
-
-**Methods**
-
-- `public function boot(Renesans\Application\Application $app): void`
-- `public function register(Renesans\Application\Application $app): void`
 
 ## `Renesans\Security\TrustedProxies`
 

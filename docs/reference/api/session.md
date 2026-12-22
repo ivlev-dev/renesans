@@ -4,7 +4,7 @@
 
 [← API Reference](index.md)
 
-Namespace: `Renesans\Session`. Публичных типов: 14.
+Namespace: `Renesans\Session`. Публичных типов: 13.
 
 ## `Renesans\Session\FileSessionStore`
 
@@ -186,17 +186,6 @@ _Публичных членов, объявленных в этом типе, �
 
 - `public function __construct(string $cookieName = 'renesans_session', int $cookieLifetime = 0, int $idleTimeout = 1800, int $absoluteTimeout = 86400, bool $secure = true, bool $httpOnly = true, Renesans\Cookie\SameSite $sameSite = Renesans\Cookie\SameSite::Lax, string $path = '/', ?string $domain = null, bool $partitioned = false, ?Renesans\Cookie\CookieSigner $signer = null, int $gcProbability = 2, int $idBytes = 32)`
 - `public static function default(): Renesans\Session\SessionOptions`
-
-## `Renesans\Session\SessionServiceProvider`
-
-**final class** · namespace `Renesans\Session`
-
-- Реализует: `Renesans\Application\ServiceProviderInterface`
-
-**Methods**
-
-- `public function boot(Renesans\Application\Application $app): void`
-- `public function register(Renesans\Application\Application $app): void`
 
 ## `Renesans\Session\SessionStoreException`
 

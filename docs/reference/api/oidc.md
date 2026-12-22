@@ -22,7 +22,7 @@ Namespace: `Renesans\Oidc\Client`, `Renesans\Oidc\Exception`, `Renesans\Oidc\Pro
 
 **Methods**
 
-- `public function __construct(Psr\Http\Client\ClientInterface $httpClient, ?Renesans\Oidc\Client\DiscoveryCacheInterface $cache = null, ?Closure $clock = null, ?Renesans\Oidc\Client\ProviderMetadata $metadata = null)`
+- `public function __construct(Psr\Http\Client\ClientInterface $httpClient, ?Renesans\Oidc\Client\DiscoveryCacheInterface $cache = null, ?Closure $clock = null, ?Renesans\Oidc\Client\ProviderMetadata $metadata = null, array $allowedEndpointHosts = [], bool $allowInsecureHttp = false)`
 - `public function discover(string $issuer, int $ttlSeconds = 3600, bool $refresh = false): Renesans\Oidc\Client\ProviderMetadata`
 
 ## `Renesans\Oidc\Client\IdTokenValidator`
@@ -252,7 +252,9 @@ _Публичных членов, объявленных в этом типе, �
 - `public readonly ?int $maxAge`
 - `public readonly ?string $clientSecret`
 - `public readonly ?string $postLogoutRedirectUri`
+- `public readonly array $allowedEndpointHosts`
 - `public readonly array $scopes`
+- `public readonly bool $allowInsecureHttp`
 - `public readonly bool $usePkce`
 - `public readonly int $discoveryTtlSeconds`
 - `public readonly int $leewaySeconds`
@@ -264,7 +266,7 @@ _Публичных членов, объявленных в этом типе, �
 
 **Methods**
 
-- `public function __construct(string $issuer, string $clientId, ?string $clientSecret, string $redirectUri, array $scopes = [0 => 'openid', 1 => 'profile', 2 => 'email'], string $responseType = 'code', bool $usePkce = true, int $leewaySeconds = 30, int $discoveryTtlSeconds = 3600, ?Closure $clock = null, ?int $maxAge = null, ?string $postLogoutRedirectUri = null, ?string $tokenEndpointAuthMethod = null, ?Renesans\Jwt\Key\KeyInterface $dpopKey = null)`
+- `public function __construct(string $issuer, string $clientId, ?string $clientSecret, string $redirectUri, array $scopes = [0 => 'openid', 1 => 'profile', 2 => 'email'], string $responseType = 'code', bool $usePkce = true, int $leewaySeconds = 30, int $discoveryTtlSeconds = 3600, ?Closure $clock = null, ?int $maxAge = null, ?string $postLogoutRedirectUri = null, ?string $tokenEndpointAuthMethod = null, ?Renesans\Jwt\Key\KeyInterface $dpopKey = null, bool $allowInsecureHttp = false, array $allowedEndpointHosts = [])`
 - `public function clock(): ?Closure`
 - `public function now(): int`
 
@@ -315,6 +317,7 @@ _Публичных членов, объявленных в этом типе, �
 - `public readonly ?string $pushedAuthorizationEndpoint`
 - `public readonly ?string $revocationEndpoint`
 - `public readonly ?string $userinfoEndpoint`
+- `public readonly array $allowedEndpointHosts`
 - `public readonly array $authorizationSigningAlgValuesSupported`
 - `public readonly array $claimsSupported`
 - `public readonly array $codeChallengeMethodsSupported`
@@ -326,6 +329,7 @@ _Публичных членов, объявленных в этом типе, �
 - `public readonly array $responseTypesSupported`
 - `public readonly array $subjectTypesSupported`
 - `public readonly array $tokenEndpointAuthMethodsSupported`
+- `public readonly bool $allowInsecureHttp`
 - `public readonly bool $requestParameterSupported`
 - `public readonly bool $requestUriParameterSupported`
 - `public readonly bool $requirePushedAuthorizationRequests`
@@ -336,8 +340,8 @@ _Публичных членов, объявленных в этом типе, �
 
 **Methods**
 
-- `public function __construct(string $issuer, string $authorizationEndpoint, string $tokenEndpoint, string $jwksUri, array $responseTypesSupported = [0 => 'code'], array $subjectTypesSupported = [0 => 'public'], array $idTokenSigningAlgValuesSupported = [0 => 'RS256'], ?string $userinfoEndpoint = null, ?string $revocationEndpoint = null, ?string $endSessionEndpoint = null, ?string $introspectionEndpoint = null, ?array $scopesSupported = null, array $tokenEndpointAuthMethodsSupported = [0 => 'client_secret_basic', 1 => 'client_secret_post', 2 => 'none'], array $codeChallengeMethodsSupported = [0 => 'S256', 1 => 'plain'], array $claimsSupported = [], array $raw = [], ?string $pushedAuthorizationEndpoint = null, ?string $deviceAuthorizationEndpoint = null, array $grantTypesSupported = [0 => 'authorization_code', 1 => 'refresh_token', 2 => 'client_credentials'], array $responseModesSupported = [0 => 'query', 1 => 'fragment', 2 => 'form_post', 3 => 'query.jwt', 4 => 'fragment.jwt', 5 => 'form_post.jwt', 6 => 'jwt'], bool $requestParameterSupported = false, bool $requestUriParameterSupported = false, bool $requirePushedAuthorizationRequests = false, array $authorizationSigningAlgValuesSupported = [], array $dpopSigningAlgValuesSupported = [])`
-- `public static function fromArray(array $data, string $expectedIssuer): Renesans\Oidc\Client\ProviderMetadata`
+- `public function __construct(string $issuer, string $authorizationEndpoint, string $tokenEndpoint, string $jwksUri, array $responseTypesSupported = [0 => 'code'], array $subjectTypesSupported = [0 => 'public'], array $idTokenSigningAlgValuesSupported = [0 => 'RS256'], ?string $userinfoEndpoint = null, ?string $revocationEndpoint = null, ?string $endSessionEndpoint = null, ?string $introspectionEndpoint = null, ?array $scopesSupported = null, array $tokenEndpointAuthMethodsSupported = [0 => 'client_secret_basic', 1 => 'client_secret_post', 2 => 'none'], array $codeChallengeMethodsSupported = [0 => 'S256', 1 => 'plain'], array $claimsSupported = [], array $raw = [], ?string $pushedAuthorizationEndpoint = null, ?string $deviceAuthorizationEndpoint = null, array $grantTypesSupported = [0 => 'authorization_code', 1 => 'refresh_token', 2 => 'client_credentials'], array $responseModesSupported = [0 => 'query', 1 => 'fragment', 2 => 'form_post', 3 => 'query.jwt', 4 => 'fragment.jwt', 5 => 'form_post.jwt', 6 => 'jwt'], bool $requestParameterSupported = false, bool $requestUriParameterSupported = false, bool $requirePushedAuthorizationRequests = false, array $authorizationSigningAlgValuesSupported = [], array $dpopSigningAlgValuesSupported = [], array $allowedEndpointHosts = [], bool $allowInsecureHttp = false)`
+- `public static function fromArray(array $data, string $expectedIssuer, array $allowedEndpointHosts = [], bool $allowInsecureHttp = false): Renesans\Oidc\Client\ProviderMetadata`
 - `public function supportsCodeFlow(): bool`
 - `public function supportsGrantType(string $grantType): bool`
 - `public function supportsResponseMode(string $responseMode): bool`
@@ -594,9 +598,9 @@ _Публичных членов, объявленных в этом типе, �
 
 **Methods**
 
-- `public function __construct(string $issuer, Renesans\Jwt\JwtManager $idTokenManager, Renesans\Oidc\Provider\UserInfoProviderInterface $userInfoProvider, Renesans\Jwt\Key\KeyInterface|Renesans\Jwt\Key\KeySet $jwksKeys, string $signingAlgorithm = 'RS256', int $idTokenTtl = 3600, array $allowedScopes = [0 => 'openid', 1 => 'profile', 2 => 'email'], array $claimsSupported = self::DEFAULT_CLAIMS, string $subjectType = 'public', ?string $authorizationEndpoint = null, ?string $tokenEndpoint = null, ?string $userInfoEndpoint = null, ?string $jwksUri = null, ?string $revocationEndpoint = null, ?string $introspectionEndpoint = null, ?string $endSessionEndpoint = null, string $discoveryCacheControl = 'public, max-age=3600', ?Closure $clock = null, ?string $pushedAuthorizationEndpoint = null, ?string $deviceAuthorizationEndpoint = null, ?string $deviceVerificationEndpoint = null, bool $requirePushedAuthorizationRequests = false)`
+- `public function __construct(string $issuer, Renesans\Jwt\JwtManager $idTokenManager, Renesans\Oidc\Provider\UserInfoProviderInterface $userInfoProvider, Renesans\Jwt\Key\KeyInterface|Renesans\Jwt\Key\KeySet $jwksKeys, string $signingAlgorithm = 'RS256', int $idTokenTtl = 3600, array $allowedScopes = [0 => 'openid', 1 => 'profile', 2 => 'email'], array $claimsSupported = self::DEFAULT_CLAIMS, string $subjectType = 'public', ?string $authorizationEndpoint = null, ?string $tokenEndpoint = null, ?string $userInfoEndpoint = null, ?string $jwksUri = null, ?string $revocationEndpoint = null, ?string $introspectionEndpoint = null, ?string $endSessionEndpoint = null, string $discoveryCacheControl = 'public, max-age=3600', ?Closure $clock = null, ?string $pushedAuthorizationEndpoint = null, ?string $deviceAuthorizationEndpoint = null, ?string $deviceVerificationEndpoint = null, bool $requirePushedAuthorizationRequests = false, bool $allowInsecureHttp = false)`
 - `public function clock(): ?Closure`
-- `public static function fromKey(string $issuer, Renesans\Jwt\Key\KeyInterface $key, Renesans\Oidc\Provider\UserInfoProviderInterface $userInfoProvider, string $signingAlgorithm = 'RS256', ?Closure $clock = null, int $idTokenTtl = 3600, array $allowedScopes = [0 => 'openid', 1 => 'profile', 2 => 'email'], array $claimsSupported = self::DEFAULT_CLAIMS): Renesans\Oidc\Provider\OidcProviderOptions`
+- `public static function fromKey(string $issuer, Renesans\Jwt\Key\KeyInterface $key, Renesans\Oidc\Provider\UserInfoProviderInterface $userInfoProvider, string $signingAlgorithm = 'RS256', ?Closure $clock = null, int $idTokenTtl = 3600, array $allowedScopes = [0 => 'openid', 1 => 'profile', 2 => 'email'], array $claimsSupported = self::DEFAULT_CLAIMS, bool $allowInsecureHttp = false): Renesans\Oidc\Provider\OidcProviderOptions`
 - `public function jwksKeySet(): Renesans\Jwt\Key\KeySet`
 - `public function now(): int`
 
@@ -642,7 +646,12 @@ _Публичных членов, объявленных в этом типе, �
 **Methods**
 
 - `public static function appendQuery(string $uri, array $query): string`
-- `public static function isHttpUrl(string $url): bool`
+- `public static function hostMatches(string $host, string $expected): bool`
+- `public static function hostOf(string $url): ?string`
+- `public static function isHostInPatterns(string $host, array $patterns): bool`
+- `public static function isHttpUrl(string $url, bool $allowInsecureHttp = false): bool`
+- `public static function isLoopbackHost(string $host): bool`
 - `public static function isRedirectUri(string $uri): bool`
-- `public static function normalizeIssuer(string $issuer): string`
+- `public static function normalizeEndpointHosts(array $hosts): array`
+- `public static function normalizeIssuer(string $issuer, bool $allowInsecureHttp = false): string`
 

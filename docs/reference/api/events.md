@@ -4,7 +4,7 @@
 
 [← API Reference](index.md)
 
-Namespace: `Renesans\Events`, `Renesans\Events\Exception`. Публичных типов: 15.
+Namespace: `Renesans\Events`, `Renesans\Events\Exception`. Публичных типов: 14.
 
 ## `Renesans\Events\CallableResolver`
 
@@ -80,18 +80,6 @@ Namespace: `Renesans\Events`, `Renesans\Events\Exception`. Публичных т
 **Methods**
 
 - `public function name(): string`
-
-## `Renesans\Events\EventServiceProvider`
-
-**final class** · namespace `Renesans\Events`
-
-- Реализует: `Renesans\Application\ServiceProviderInterface`
-
-**Methods**
-
-- `public function __construct()`
-- `public function boot(Renesans\Application\Application $app): void`
-- `public function register(Renesans\Application\Application $app): void`
 
 ## `Renesans\Events\EventSubscriberInterface`
 

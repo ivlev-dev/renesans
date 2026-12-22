@@ -4,7 +4,7 @@
 
 [← API Reference](index.md)
 
-Namespace: `Renesans\Features`, `Renesans\Features\Audit`, `Renesans\Features\Store`. Публичных типов: 17.
+Namespace: `Renesans\Features`, `Renesans\Features\Audit`, `Renesans\Features\Store`. Публичных типов: 16.
 
 ## `Renesans\Features\ArrayFeatureStore`
 
@@ -155,17 +155,6 @@ _Публичных членов, объявленных в этом типе, �
 - `public function delete(string $name): void`
 - `public function get(string $name): ?Renesans\Features\FeatureFlag`
 - `public function set(Renesans\Features\FeatureFlag $flag): void`
-
-## `Renesans\Features\FeaturesServiceProvider`
-
-**final class** · namespace `Renesans\Features`
-
-- Реализует: `Renesans\Application\ServiceProviderInterface`
-
-**Methods**
-
-- `public function boot(Renesans\Application\Application $app): void`
-- `public function register(Renesans\Application\Application $app): void`
 
 ## `Renesans\Features\InMemoryFeatureStore`
 

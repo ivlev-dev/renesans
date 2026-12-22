@@ -4,7 +4,21 @@
 
 [← API Reference](index.md)
 
-Namespace: `Renesans\DI`, `Renesans\DI\Attribute`, `Renesans\DI\Exception`. Публичных типов: 13.
+Namespace: `Renesans\DI`, `Renesans\DI\Attribute`, `Renesans\DI\Exception`. Публичных типов: 14.
+
+## `Renesans\DI\ApplicationContextInterface`
+
+**interface** · namespace `Renesans\DI`
+
+Минимальный контракт приложения, необходимый тестовым клиентам и интеграциям: контейнер, конфигурация и управление жизненным циклом boot().
+
+- Расширяет интерфейсы: `Psr\Container\ContainerInterface`
+
+**Methods**
+
+- `public function boot(): void`
+- `public function config(string $key, mixed $default = null): mixed`
+- `public function isBooted(): bool`
 
 ## `Renesans\DI\AsyncDisposableInterface`
 

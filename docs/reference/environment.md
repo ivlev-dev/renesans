@@ -17,6 +17,9 @@
 
 Volumes: `postgres_data`, `mysql_data`, `mongo_data`, `redis_data`, `qdrant_data`, `manticore_data`.
 `php` зависит от healthy-статусов `postgres`, `mysql`, `mongo`, `redis`, `qdrant` и `manticore`.
+Расширение `ext-pcntl` установлено в образе (для `Runtime`, `queue:work`, `schedule:work`,
+`HttpKernel::run()`), но в пакетах `console`/`application`/`event-loop` оно опционально
+(`suggest`): без него ядро работает, а обработчики сигналов/`onSignal()` недоступны.
 Все сервисы имеют healthcheck в `docker-compose.yml`; `docker compose up --wait` ждёт их готовности.
 
 Образ `docker/php/Dockerfile`:
@@ -69,6 +72,7 @@ Volumes: `postgres_data`, `mysql_data`, `mongo_data`, `redis_data`, `qdrant_data
 | `APP_ENV` | `production` | Окружение (`production`/`development`/`testing`; `production` включает `Secure` cookie; `.env.example` явно задаёт `development`) |
 | `APP_DEBUG` | `false` | Флаг отладки (`.env.example` явно задаёт `true`) |
 | `APP_URL` | `http://localhost:8080` | Базовый URL для ссылок в письмах и origin WebAuthn |
+| `APP_KEY` | не задан (2FA fail-closed) | Секрет шифрования TOTP-секретов at rest (`DatabaseTwoFactorStore`/`RedisTwoFactorStore`, ≥32 символа); читается из окружения и не кэшируется в `ConfigCache`; сгенерировать: `php -r "echo bin2hex(random_bytes(32)), PHP_EOL;"` |
 | `HTTP_ADDRESS` | `127.0.0.1:8080` | Адрес HTTP-сервера |
 | `DB_CONNECTION` | `sqlite` | Имя соединения из `config/database.php` |
 | `DB_DATABASE` | `storage/database.sqlite` | Путь к файлу SQLite |
@@ -105,6 +109,12 @@ Volumes: `postgres_data`, `mysql_data`, `mongo_data`, `redis_data`, `qdrant_data
   `REDIS_*` из окружения без встроенных fallback-паролей: при отсутствии обязательной переменной
   или недоступности сервиса соответствующие сценарии помечаются `skipped` с понятной причиной,
   а сценарии без сервисов (SQLite, in-memory, файловые) продолжают выполняться.
+- Тестовый readiness/skip-контракт (`Renesans\Testing\ServiceAvailability`):
+  `RENESANS_TEST_REQUIRE_SERVICES=1|all|<список>` — запретить skip сервисных тестов (CI),
+  `RENESANS_TEST_SKIP_SERVICES=1|all|<список>` — принудительно пропустить,
+  `RENESANS_REQUIRE_EXTENSIONS=1` — требовать расширения окружения (`tests/EnvironmentTest.php`),
+  `CI=true` включает строгий режим окружения. Endpoint-ы сервисов задаются `REDIS_HOST/PORT/DB`,
+  `QDRANT_URL`, `MANTICORE_URL`, `POSTGRES_*`, `MYSQL_*`, `MONGO_*`.
 - Benchmark-контейнер (`benchmarks/docker-compose.yml`): образ `renesans/benchmarks:8.6`,
   сети `bench` и внешняя `renesans_renesans`; получает переменные из корневого `.env` через
   `env_file: ../.env` (включая пароли БД/Redis и `REDIS_DB`); build-arg `INSTALL_OPENSWOOLE`
@@ -129,7 +139,8 @@ Volumes: `postgres_data`, `mysql_data`, `mongo_data`, `redis_data`, `qdrant_data
 ## Ключи конфигурации провайдеров (сводка)
 
 Помимо базовых `app`, `http`, `database`, `cache`, `logging`, `migrations`, `orm` и `redis`,
-ServiceProvider'ы читают следующие секции:
+ServiceProvider'ы из `renesans/application-bindings` (`Renesans\Bindings\<Domain>`) читают
+следующие секции:
 
 | Секция | Провайдер | Назначение |
 |--------|-----------|------------|

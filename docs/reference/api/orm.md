@@ -4,7 +4,7 @@
 
 [← API Reference](index.md)
 
-Namespace: `Renesans\Orm`, `Renesans\Orm\Attribute`, `Renesans\Orm\Collection`, `Renesans\Orm\Command`, `Renesans\Orm\Exception`, `Renesans\Orm\Metadata`, `Renesans\Orm\Metadata\Xml`. Публичных типов: 41.
+Namespace: `Renesans\Orm`, `Renesans\Orm\Attribute`, `Renesans\Orm\Collection`, `Renesans\Orm\Exception`, `Renesans\Orm\Metadata`, `Renesans\Orm\Metadata\Xml`. Публичных типов: 37.
 
 ## `Renesans\Orm\Attribute\Column`
 
@@ -217,51 +217,6 @@ _Публичных членов, объявленных в этом типе, �
 - `public function offsetUnset(mixed $offset): void`
 - `public function remove(mixed $element): mixed`
 - `public function toArray(): array`
-
-## `Renesans\Orm\Command\MakeEntityCommand`
-
-**final class** · namespace `Renesans\Orm\Command`
-
-- Наследует: `Renesans\Console\AbstractCommand`
-- Реализует: `Renesans\Console\CommandInterface`, `Renesans\Console\InteractiveCommandInterface`
-
-**Methods**
-
-- `public function __construct(Renesans\Application\Application $app)`
-- `public function configure(Renesans\Console\InputDefinition $definition): void`
-- `public function description(): string`
-- `public function execute(Renesans\Console\Input $input, Renesans\Console\Output $output): int`
-- `public function name(): string`
-
-## `Renesans\Orm\Command\SchemaCreateCommand`
-
-**final class** · namespace `Renesans\Orm\Command`
-
-- Наследует: `Renesans\Console\AbstractCommand`
-- Реализует: `Renesans\Console\CommandInterface`, `Renesans\Console\InteractiveCommandInterface`
-
-**Methods**
-
-- `public function __construct(Renesans\Application\Application $app)`
-- `public function configure(Renesans\Console\InputDefinition $definition): void`
-- `public function description(): string`
-- `public function execute(Renesans\Console\Input $input, Renesans\Console\Output $output): int`
-- `public function name(): string`
-
-## `Renesans\Orm\Command\SchemaDropCommand`
-
-**final class** · namespace `Renesans\Orm\Command`
-
-- Наследует: `Renesans\Console\AbstractCommand`
-- Реализует: `Renesans\Console\CommandInterface`, `Renesans\Console\InteractiveCommandInterface`
-
-**Methods**
-
-- `public function __construct(Renesans\Application\Application $app)`
-- `public function configure(Renesans\Console\InputDefinition $definition): void`
-- `public function description(): string`
-- `public function execute(Renesans\Console\Input $input, Renesans\Console\Output $output): int`
-- `public function name(): string`
 
 ## `Renesans\Orm\EntityManager`
 
@@ -546,17 +501,6 @@ _Публичных членов, объявленных в этом типе, �
 - `public function getRaw(string $class): array`
 - `public function has(string $class): bool`
 - `public function load(): array`
-
-## `Renesans\Orm\OrmServiceProvider`
-
-**final class** · namespace `Renesans\Orm`
-
-- Реализует: `Renesans\Application\ServiceProviderInterface`
-
-**Methods**
-
-- `public function boot(Renesans\Application\Application $app): void`
-- `public function register(Renesans\Application\Application $app): void`
 
 ## `Renesans\Orm\Paginator`
 

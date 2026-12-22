@@ -165,7 +165,7 @@ _Публичных членов, объявленных в этом типе, �
 
 **Methods**
 
-- `public function __construct(string $host = '127.0.0.1', int $port = 6379, ?string $password = null, ?string $username = null, int $database = 0, float $connectTimeout = 5.0, float $commandTimeout = 30.0, string $clientName = 'renesans-redis', int $maxResponseBytes = self::DEFAULT_MAX_RESPONSE_BYTES, bool $tls = false, ?string $tlsCaFile = null, ?string $tlsCert = null, ?string $tlsKey = null, ?string $tlsPassphrase = null, ?string $tlsPeerName = null, bool $tlsVerifyPeer = true, bool $tlsVerifyPeerName = true, string $tlsMinVersion = '1.2', ?string $auth = null)`
+- `public function __construct(string $host = '127.0.0.1', int $port = 6379, ?string $password = null, ?string $username = null, int $database = 0, float $connectTimeout = 5.0, float $commandTimeout = 30.0, string $clientName = 'renesans-redis', int $maxResponseBytes = self::DEFAULT_MAX_RESPONSE_BYTES, ?bool $tls = null, ?string $tlsCaFile = null, ?string $tlsCert = null, ?string $tlsKey = null, ?string $tlsPassphrase = null, ?string $tlsPeerName = null, bool $tlsVerifyPeer = true, bool $tlsVerifyPeerName = true, string $tlsMinVersion = '1.2', ?string $auth = null)`
 - `public function __debugInfo(): array`
 - `public static function fromArray(array $config): Renesans\Redis\RedisOptions`
 - `public static function fromDsn(string $dsn, array $overrides = []): Renesans\Redis\RedisOptions`

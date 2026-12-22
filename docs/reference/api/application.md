@@ -4,7 +4,7 @@
 
 [← API Reference](index.md)
 
-Namespace: `Renesans\Application`, `Renesans\Application\Events`, `Renesans\Application\Exception`. Публичных типов: 12.
+Namespace: `Renesans\Application`, `Renesans\Application\Events`, `Renesans\Application\Exception`, `Renesans\Application\Runtime`. Публичных типов: 14.
 
 ## `Renesans\Application\AbstractServiceProvider`
 
@@ -21,7 +21,7 @@ Namespace: `Renesans\Application`, `Renesans\Application\Events`, `Renesans\Appl
 
 **final class** · namespace `Renesans\Application`
 
-- Реализует: `Psr\Container\ContainerInterface`
+- Реализует: `Psr\Container\ContainerInterface`, `Renesans\DI\ApplicationContextInterface`
 
 **Methods**
 
@@ -168,6 +168,36 @@ _Публичных членов, объявленных в этом типе, �
 - `public function __construct(Renesans\Application\Application $app, ?Renesans\Http\HttpServer $server = null)`
 - `public function getHttpServer(): Renesans\Http\HttpServer`
 - `public function isRunning(): bool`
+- `public function run(): void`
+- `public function start(): void`
+- `public function stop(?float $timeout = null): void`
+
+## `Renesans\Application\Runtime\HttpServerWorker`
+
+**final class** · namespace `Renesans\Application\Runtime`
+
+- Реализует: `Renesans\Runtime\WorkerInterface`
+
+**Methods**
+
+- `public function __construct(Renesans\Http\HttpServer $server, ?Renesans\EventLoop\EventLoop $loop = null, ?float $gracefulTimeout = null, ?callable $onError = null)`
+- `public function getServer(): Renesans\Http\HttpServer`
+- `public function reload(): void`
+- `public function run(): void`
+- `public function start(): void`
+- `public function stop(?float $timeout = null): void`
+
+## `Renesans\Application\Runtime\TcpServerWorker`
+
+**final class** · namespace `Renesans\Application\Runtime`
+
+- Реализует: `Renesans\Runtime\WorkerInterface`
+
+**Methods**
+
+- `public function __construct(Renesans\Server\TcpServer $server, ?Renesans\EventLoop\EventLoop $loop = null, ?float $gracefulTimeout = null, ?callable $onError = null)`
+- `public function getServer(): Renesans\Server\TcpServer`
+- `public function reload(): void`
 - `public function run(): void`
 - `public function start(): void`
 - `public function stop(?float $timeout = null): void`

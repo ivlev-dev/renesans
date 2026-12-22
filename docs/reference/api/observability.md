@@ -4,7 +4,7 @@
 
 [← API Reference](index.md)
 
-Namespace: `Renesans\Observability`, `Renesans\Observability\AccessLog`, `Renesans\Observability\Dev`, `Renesans\Observability\Exception`, `Renesans\Observability\Health`, `Renesans\Observability\Instrumentation`, `Renesans\Observability\Metrics`, `Renesans\Observability\Otlp`, `Renesans\Observability\Tracing`. Публичных типов: 56.
+Namespace: `Renesans\Observability\AccessLog`, `Renesans\Observability\Dev`, `Renesans\Observability\Exception`, `Renesans\Observability\Health`, `Renesans\Observability\Instrumentation`, `Renesans\Observability\Metrics`, `Renesans\Observability\Otlp`, `Renesans\Observability\Tracing`. Публичных типов: 55.
 
 ## `Renesans\Observability\AccessLog\AccessLogFormat`
 
@@ -544,17 +544,6 @@ _Публичных членов, объявленных в этом типе, �
 - `public function __construct(Renesans\Observability\Metrics\MetricsRegistry $registry)`
 - `public function __invoke(Psr\Http\Message\ServerRequestInterface $request): Psr\Http\Message\ResponseInterface`
 - `public function handle(Psr\Http\Message\ServerRequestInterface $request): Psr\Http\Message\ResponseInterface`
-
-## `Renesans\Observability\ObservabilityServiceProvider`
-
-**final class** · namespace `Renesans\Observability`
-
-- Реализует: `Renesans\Application\ServiceProviderInterface`
-
-**Methods**
-
-- `public function boot(Renesans\Application\Application $app): void`
-- `public function register(Renesans\Application\Application $app): void`
 
 ## `Renesans\Observability\Otlp\OtlpExporter`
 

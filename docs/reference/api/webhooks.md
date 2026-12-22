@@ -4,7 +4,7 @@
 
 [← API Reference](index.md)
 
-Namespace: `Renesans\Webhooks`, `Renesans\Webhooks\Exception`. Публичных типов: 31.
+Namespace: `Renesans\Webhooks`, `Renesans\Webhooks\Exception`. Публичных типов: 34.
 
 ## `Renesans\Webhooks\DeliveryResult`
 
@@ -127,6 +127,16 @@ _Публичных членов, объявленных в этом типе, �
 - `public function pop(?int $now = null): ?Renesans\Webhooks\WebhookDeliveryJob`
 - `public function push(Renesans\Webhooks\WebhookDeliveryJob $job, int $delaySeconds = 0): string`
 
+## `Renesans\Webhooks\InMemoryWebhookReplayStore`
+
+**final class** · namespace `Renesans\Webhooks`
+
+- Реализует: `Renesans\Webhooks\WebhookReplayStoreInterface`
+
+**Methods**
+
+- `public function remember(string $webhookId, int $now, int $ttlSeconds): bool`
+
 ## `Renesans\Webhooks\InMemoryWebhookStore`
 
 **final class** · namespace `Renesans\Webhooks`
@@ -175,17 +185,38 @@ _Публичных членов, объявленных в этом типе, �
 - `public function path(): string`
 - `public function save(Renesans\Webhooks\WebhookEndpoint $endpoint): void`
 
+## `Renesans\Webhooks\SafeWebhookHttpClientInterface`
+
+**interface** · namespace `Renesans\Webhooks`
+
+Marker interface for PSR-18 clients that guarantee non-redirecting webhook delivery. Implementations MUST NOT follow HTTP redirects automatically: every 3xx response (including its Location header) must be returned to the caller as-is, without retrying or forwarding the request to another URL. WebhookDispatcher rejects clients without this marker unless allowUnsafeRedirectingClient is explicitly enabled for local development.
+
+- Расширяет интерфейсы: `Psr\Http\Client\ClientInterface`
+
+_Публичных членов, объявленных в этом типе, нет._
+
 ## `Renesans\Webhooks\SafeWebhookUrlPolicy`
 
 **final class** · namespace `Renesans\Webhooks`
 
-- Реализует: `Renesans\Webhooks\WebhookUrlPolicyInterface`
+- Реализует: `Renesans\Webhooks\WebhookAddressPolicyInterface`, `Renesans\Webhooks\WebhookUrlPolicyInterface`
 
 **Methods**
 
 - `public function __construct(bool $allowPrivate = false, array $allowedHosts = [], bool $resolveDns = true, ?callable $dnsResolver = null)`
 - `public function assertAllowed(string $url): void`
+- `public function isAddressAllowed(string $ip): bool`
 - `public function isAllowed(string $url): bool`
+
+## `Renesans\Webhooks\WebhookAddressPolicyInterface`
+
+**interface** · namespace `Renesans\Webhooks`
+
+Optional extension of WebhookUrlPolicyInterface for connection-time IP validation (DNS rebinding protection / IP pinning).
+
+**Methods**
+
+- `public function isAddressAllowed(string $ip): bool` — Returns true when the resolved IP literal is allowed as a webhook target.
 
 ## `Renesans\Webhooks\WebhookConsumerVerifier`
 
@@ -193,7 +224,7 @@ _Публичных членов, объявленных в этом типе, �
 
 **Methods**
 
-- `public function __construct(Renesans\Webhooks\WebhookSecret|array $secrets, Renesans\Webhooks\WebhookSigner $signer = new \Renesans\Webhooks\WebhookSigner(...), int $tolerance = Renesans\Webhooks\WebhookSigner::DEFAULT_TOLERANCE, ?callable $clock = null)`
+- `public function __construct(Renesans\Webhooks\WebhookSecret|array $secrets, Renesans\Webhooks\WebhookSigner $signer = new \Renesans\Webhooks\WebhookSigner(...), int $tolerance = Renesans\Webhooks\WebhookSigner::DEFAULT_TOLERANCE, ?callable $clock = null, ?Renesans\Webhooks\WebhookReplayStoreInterface $replayStore = null)`
 - `public function verify(string $rawBody, array $headers, ?int $now = null): bool`
 - `public function verifyOrFail(string $rawBody, array $headers, ?int $now = null): void`
 
@@ -305,7 +336,7 @@ Queue-agnostic handler for WebhookDeliveryJob::HANDLER payloads. Register it as 
 
 **Methods**
 
-- `public function __construct(Renesans\Webhooks\WebhookStoreInterface $store, Renesans\Webhooks\WebhookDeliveryStoreInterface $deliveryStore, Psr\Http\Client\ClientInterface $httpClient, ?Renesans\Webhooks\WebhookDeliveryPolicy $policy = null, ?Renesans\Webhooks\WebhookSigner $signer = null, ?Renesans\Webhooks\WebhookUrlPolicyInterface $urlPolicy = null, ?callable $clock = null, ?callable $sleeper = null)`
+- `public function __construct(Renesans\Webhooks\WebhookStoreInterface $store, Renesans\Webhooks\WebhookDeliveryStoreInterface $deliveryStore, Psr\Http\Client\ClientInterface $httpClient, ?Renesans\Webhooks\WebhookDeliveryPolicy $policy = null, ?Renesans\Webhooks\WebhookSigner $signer = null, ?Renesans\Webhooks\WebhookUrlPolicyInterface $urlPolicy = null, ?callable $clock = null, ?callable $sleeper = null, bool $allowUnsafeRedirectingClient = false)`
 - `public function deleteFailed(string $deliveryId): bool`
 - `public function deliverJob(Renesans\Webhooks\WebhookDeliveryJob $job): Renesans\Webhooks\DeliveryResult` — Processes a queued delivery job, continuing its retry budget and persisting dead-letter state on failure. Terminal records are not re-sent.
 - `public function dispatch(string $event, array $data = [], array $options = []): array` — Synchronously delivers an event to all matching enabled endpoints with retries and dead-letter persistence for failed deliveries. Options: \`webhookId\` (explicit event webhook id), \`deliveryId\` (base delivery id; when several endpoints match, \`:&lt;endpointId&gt;\` is appended), \`maxAttempts\` (1-20).
@@ -385,6 +416,16 @@ Adapter for dispatching Renesans\\Events (or any object event) to webhook subscr
 
 - `public function push(Renesans\Webhooks\WebhookDeliveryJob $job, int $delaySeconds = 0): string` — Enqueues a delivery job; returns the queue message id. Implementations should be idempotent by deliveryId.
 
+## `Renesans\Webhooks\WebhookReplayStoreInterface`
+
+**interface** · namespace `Renesans\Webhooks`
+
+Replay/idempotency guard for incoming webhook deliveries. Implementations must atomically record the first occurrence of a webhook id within the TTL window and return false for duplicate deliveries. For multi-worker deployments use a shared backend (Redis SET NX EX, database unique constraint, etc.) instead of InMemoryWebhookReplayStore.
+
+**Methods**
+
+- `public function remember(string $webhookId, int $now, int $ttlSeconds): bool` — Records the webhook id and returns true when it was not seen before, or false when it is a replay within the TTL window.
+
 ## `Renesans\Webhooks\WebhookSecret`
 
 **final class** · namespace `Renesans\Webhooks`
@@ -418,6 +459,7 @@ Adapter for dispatching Renesans\\Events (or any object event) to webhook subscr
 
 **Methods**
 
+- `public function __construct(bool $allowLegacySignatures = false)`
 - `public function headers(Renesans\Webhooks\WebhookSecret $secret, string $webhookId, string $payload, int $timestamp): array`
 - `public function sign(Renesans\Webhooks\WebhookSecret $secret, string $webhookId, string $payload, int $timestamp): string`
 - `public function signature(Renesans\Webhooks\WebhookSecret|array $secrets, string $webhookId, string $payload, int $timestamp): string` — Produces a space-delimited header value with one v1 signature per secret, allowing a receiver to accept both the current and a rotated secret.
@@ -443,15 +485,4 @@ Adapter for dispatching Renesans\\Events (or any object event) to webhook subscr
 
 - `public function assertAllowed(string $url): void`
 - `public function isAllowed(string $url): bool`
-
-## `Renesans\Webhooks\WebhooksServiceProvider`
-
-**final class** · namespace `Renesans\Webhooks`
-
-- Реализует: `Renesans\Application\ServiceProviderInterface`
-
-**Methods**
-
-- `public function boot(Renesans\Application\Application $app): void`
-- `public function register(Renesans\Application\Application $app): void`
 

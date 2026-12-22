@@ -4,7 +4,7 @@
 
 [← API Reference](index.md)
 
-Namespace: `Renesans\WebSocket`, `Renesans\WebSocket\Broadcast`, `Renesans\WebSocket\Exception`, `Renesans\WebSocket\Hub`. Публичных типов: 26.
+Namespace: `Renesans\WebSocket`, `Renesans\WebSocket\Broadcast`, `Renesans\WebSocket\Exception`, `Renesans\WebSocket\Hub`. Публичных типов: 25.
 
 ## `Renesans\WebSocket\Broadcast\InMemoryBroadcastBridge`
 
@@ -167,6 +167,7 @@ _Публичных членов, объявленных в этом типе, �
 
 **Properties**
 
+- `public readonly bool $allowAnonymous`
 - `public readonly bool $presenceEvents`
 - `public readonly int $maxMetadataBytes`
 - `public readonly int $maxParticipantIdBytes`
@@ -178,7 +179,7 @@ _Публичных членов, объявленных в этом типе, �
 
 **Methods**
 
-- `public function __construct(int $maxRoomsPerConnection = 32, int $maxRoomSize = 1000, int $maxRooms = 10000, int $maxRoomNameBytes = 128, int $maxParticipantIdBytes = 128, int $maxMetadataBytes = 8192, bool $presenceEvents = false, string $broadcastChannel = 'renesans:websocket:broadcast')`
+- `public function __construct(int $maxRoomsPerConnection = 32, int $maxRoomSize = 1000, int $maxRooms = 10000, int $maxRoomNameBytes = 128, int $maxParticipantIdBytes = 128, int $maxMetadataBytes = 8192, bool $presenceEvents = false, string $broadcastChannel = 'renesans:websocket:broadcast', bool $allowAnonymous = false)`
 
 ## `Renesans\WebSocket\Hub\InMemoryPresenceStore`
 
@@ -388,15 +389,4 @@ Room presence storage. Implementations may be backed by shared storage (for exam
 - `public function handleUpgrade(Psr\Http\Message\ServerRequestInterface $request, Renesans\Http\UpgradeContext $context): Psr\Http\Message\ResponseInterface` — Middleware-aware handshake handler. Runs inside HttpServer's PSR-15 pipeline, so global middleware can reject or modify the upgrade request before the 101 response is sent.
 - `public function onConnection(callable $handler): Renesans\WebSocket\WebSocketServer`
 - `public function onHandshake(callable $handler): Renesans\WebSocket\WebSocketServer` — Registers a pre-upgrade validator/authenticator. Return a response (for example 401 or 403) to reject the handshake before the 101 response is sent; return null to allow it.
-
-## `Renesans\WebSocket\WebSocketServiceProvider`
-
-**final class** · namespace `Renesans\WebSocket`
-
-- Реализует: `Renesans\Application\ServiceProviderInterface`
-
-**Methods**
-
-- `public function boot(Renesans\Application\Application $app): void`
-- `public function register(Renesans\Application\Application $app): void`
 

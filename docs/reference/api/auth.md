@@ -4,7 +4,7 @@
 
 [← API Reference](index.md)
 
-Namespace: `Renesans\Auth`, `Renesans\Auth\Audit`, `Renesans\Auth\Rbac`. Публичных типов: 79.
+Namespace: `Renesans\Auth`, `Renesans\Auth\Rbac`. Публичных типов: 64.
 
 ## `Renesans\Auth\ApiToken`
 
@@ -127,190 +127,6 @@ _Публичных членов, объявленных в этом типе, �
 - `public function save(Renesans\Auth\ApiToken $token): void`
 - `public function touchLastUsed(string $id, int $lastUsedAt): void`
 
-## `Renesans\Auth\Audit\AuditAction`
-
-**final class** · namespace `Renesans\Auth\Audit`
-
-**Cases / Constants**
-
-- `public const string ACTOR_ANONYMOUS = 'anonymous'`
-- `public const string ACTOR_API_TOKEN = 'api_token'`
-- `public const string ACTOR_SYSTEM = 'system'`
-- `public const string ACTOR_USER = 'user'`
-- `public const string API_TOKEN_ISSUED = 'api_token.issued'`
-- `public const string API_TOKEN_REVOKED = 'api_token.revoked'`
-- `public const string API_TOKEN_REVOKED_ALL = 'api_token.revoked_all'`
-- `public const string API_TOKEN_ROTATED = 'api_token.rotated'`
-- `public const string AUTH_LOGIN_FAILED = 'auth.login.failed'`
-- `public const string AUTH_LOGIN_SUCCESS = 'auth.login.success'`
-- `public const string AUTH_LOGOUT = 'auth.logout'`
-- `public const string PASSWORD_CHANGED = 'password.changed'`
-- `public const string PASSWORD_RESET_COMPLETED = 'password.reset.completed'`
-- `public const string PASSWORD_RESET_FAILED = 'password.reset.failed'`
-- `public const string PASSWORD_RESET_REQUESTED = 'password.reset.requested'`
-- `public const string RBAC_PERMISSION_IMPLICATIONS_UPDATED = 'rbac.permission.implications_updated'`
-- `public const string RBAC_ROLE_ADDED = 'rbac.role.added'`
-- `public const string RBAC_ROLE_PARENTS_UPDATED = 'rbac.role.parents_updated'`
-- `public const string RBAC_ROLE_PERMISSIONS_UPDATED = 'rbac.role.permissions_updated'`
-- `public const string RBAC_ROLE_PERMISSION_GRANTED = 'rbac.role.permission_granted'`
-- `public const string RBAC_ROLE_PERMISSION_REVOKED = 'rbac.role.permission_revoked'`
-- `public const string RBAC_ROLE_REMOVED = 'rbac.role.removed'`
-- `public const string SESSION_INVALIDATED = 'session.invalidated'`
-- `public const string TWO_FACTOR_DISABLED = 'two_factor.disabled'`
-- `public const string TWO_FACTOR_ENABLED = 'two_factor.enabled'`
-- `public const string TWO_FACTOR_VERIFY_FAILED = 'two_factor.verify_failed'`
-- `public const string WEBAUTHN_AUTHENTICATED = 'webauthn.authenticated'`
-- `public const string WEBAUTHN_AUTH_FAILED = 'webauthn.auth_failed'`
-- `public const string WEBAUTHN_REGISTERED = 'webauthn.registered'`
-- `public const string WEBAUTHN_REGISTRATION_FAILED = 'webauthn.registration_failed'`
-- `public const string WEBAUTHN_REMOVED = 'webauthn.removed'`
-- `public const string WEBAUTHN_REMOVE_FAILED = 'webauthn.remove_failed'`
-
-## `Renesans\Auth\Audit\AuditEvent`
-
-**final readonly class** · namespace `Renesans\Auth\Audit`
-
-**Properties**
-
-- `public readonly ?string $actorId`
-- `public readonly ?string $ip`
-- `public readonly ?string $requestId`
-- `public readonly ?string $resource`
-- `public readonly array $metadata`
-- `public readonly int $timestamp`
-- `public readonly string $action`
-- `public readonly string $actorType`
-- `public readonly string $outcome`
-
-**Methods**
-
-- `public function __construct(int $timestamp, ?string $actorId, string $actorType, string $action, ?string $resource = null, ?string $ip = null, ?string $requestId = null, string $outcome = Renesans\Auth\Audit\AuditOutcome::SUCCESS, array $metadata = [])`
-- `public function toArray(): array`
-- `public function withMetadata(array $metadata): Renesans\Auth\Audit\AuditEvent`
-
-## `Renesans\Auth\Audit\AuditLogInterface`
-
-**interface** · namespace `Renesans\Auth\Audit`
-
-**Methods**
-
-- `public function record(Renesans\Auth\Audit\AuditEvent $event): void`
-
-## `Renesans\Auth\Audit\AuditLogReaderInterface`
-
-**interface** · namespace `Renesans\Auth\Audit`
-
-- Расширяет интерфейсы: `Renesans\Auth\Audit\AuditLogInterface`
-
-**Methods**
-
-- `public function find(Renesans\Auth\Audit\AuditQuery $query = new \Renesans\Auth\Audit\AuditQuery(...)): array`
-- `public function stream(Renesans\Auth\Audit\AuditQuery $query = new \Renesans\Auth\Audit\AuditQuery(...)): iterable`
-
-## `Renesans\Auth\Audit\AuditOutcome`
-
-**final class** · namespace `Renesans\Auth\Audit`
-
-**Cases / Constants**
-
-- `public const string DENIED = 'denied'`
-- `public const string FAILURE = 'failure'`
-- `public const string SUCCESS = 'success'`
-
-## `Renesans\Auth\Audit\AuditQuery`
-
-**final readonly class** · namespace `Renesans\Auth\Audit`
-
-**Properties**
-
-- `public readonly ?int $limit`
-- `public readonly ?int $since`
-- `public readonly ?int $until`
-- `public readonly ?string $action`
-- `public readonly ?string $actorId`
-- `public readonly ?string $outcome`
-- `public readonly ?string $resource`
-- `public readonly int $offset`
-
-**Methods**
-
-- `public function __construct(?string $action = null, ?string $actorId = null, ?string $outcome = null, ?string $resource = null, ?int $since = null, ?int $until = null, ?int $limit = null, int $offset = 0)`
-- `public function matches(Renesans\Auth\Audit\AuditEvent $event): bool`
-
-## `Renesans\Auth\Audit\AuditTrail`
-
-**final class** · namespace `Renesans\Auth\Audit`
-
-**Methods**
-
-- `public function __construct(Renesans\Auth\Audit\AuditLogInterface $log = new \Renesans\Auth\Audit\NullAuditLog(...), ?Closure $clock = null)`
-- `public function log(): Renesans\Auth\Audit\AuditLogInterface`
-- `public function now(): int`
-- `public function record(string $action, string $outcome = Renesans\Auth\Audit\AuditOutcome::SUCCESS, ?string $actorId = null, string $actorType = Renesans\Auth\Audit\AuditAction::ACTOR_SYSTEM, ?Psr\Http\Message\ServerRequestInterface $request = null, ?string $resource = null, array $metadata = []): Renesans\Auth\Audit\AuditEvent`
-- `public static function resolve(Renesans\Auth\Audit\AuditLogInterface|Renesans\Auth\Audit\AuditTrail|null $audit, ?Closure $clock = null): Renesans\Auth\Audit\AuditTrail`
-
-## `Renesans\Auth\Audit\CallableAuditLog`
-
-**final class** · namespace `Renesans\Auth\Audit`
-
-- Реализует: `Renesans\Auth\Audit\AuditLogInterface`
-
-**Methods**
-
-- `public function __construct(callable $sink)`
-- `public function record(Renesans\Auth\Audit\AuditEvent $event): void`
-
-## `Renesans\Auth\Audit\InMemoryAuditLog`
-
-**final class** · namespace `Renesans\Auth\Audit`
-
-- Реализует: `Renesans\Auth\Audit\AuditLogInterface`, `Renesans\Auth\Audit\AuditLogReaderInterface`
-
-**Methods**
-
-- `public function all(): array`
-- `public function clear(): void`
-- `public function count(): int`
-- `public function find(Renesans\Auth\Audit\AuditQuery $query = new \Renesans\Auth\Audit\AuditQuery(...)): array`
-- `public function record(Renesans\Auth\Audit\AuditEvent $event): void`
-- `public function stream(Renesans\Auth\Audit\AuditQuery $query = new \Renesans\Auth\Audit\AuditQuery(...)): iterable`
-
-## `Renesans\Auth\Audit\NullAuditLog`
-
-**final class** · namespace `Renesans\Auth\Audit`
-
-- Реализует: `Renesans\Auth\Audit\AuditLogInterface`, `Renesans\Auth\Audit\AuditLogReaderInterface`
-
-**Methods**
-
-- `public function find(Renesans\Auth\Audit\AuditQuery $query = new \Renesans\Auth\Audit\AuditQuery(...)): array`
-- `public function record(Renesans\Auth\Audit\AuditEvent $event): void`
-- `public function stream(Renesans\Auth\Audit\AuditQuery $query = new \Renesans\Auth\Audit\AuditQuery(...)): iterable`
-
-## `Renesans\Auth\Audit\PsrAuditLogger`
-
-**final class** · namespace `Renesans\Auth\Audit`
-
-- Реализует: `Renesans\Auth\Audit\AuditLogInterface`
-
-**Methods**
-
-- `public function __construct(Psr\Log\LoggerInterface $logger, string $level = Psr\Log\LogLevel::INFO, string $failureLevel = Psr\Log\LogLevel::WARNING)`
-- `public function record(Renesans\Auth\Audit\AuditEvent $event): void`
-
-## `Renesans\Auth\Audit\SensitiveDataMasker`
-
-**final class** · namespace `Renesans\Auth\Audit`
-
-**Cases / Constants**
-
-- `public const string REDACTED = '[REDACTED]'`
-
-**Methods**
-
-- `public static function maskMetadata(array $metadata): array`
-- `public static function maskString(string $value): string`
-
 ## `Renesans\Auth\AuthContext`
 
 **final readonly class** · namespace `Renesans\Auth`
@@ -427,7 +243,7 @@ _Публичных членов, объявленных в этом типе, �
 
 **Methods**
 
-- `public function __construct(Renesans\Auth\EmailVerificationStoreInterface $store, Renesans\Auth\UserProviderInterface $provider, Renesans\Auth\EmailVerificationOptions $options = new \Renesans\Auth\EmailVerificationOptions(...), ?Closure $clock = null, ?callable $onVerified = null)`
+- `public function __construct(Renesans\Auth\EmailVerificationStoreInterface $store, Renesans\Auth\UserProviderInterface $provider, Renesans\Auth\EmailVerificationOptions $options = new \Renesans\Auth\EmailVerificationOptions(...), ?Closure $clock = null, ?callable $onVerified = null, Renesans\Auth\Audit\AuditLogInterface|Renesans\Auth\Audit\AuditTrail|null $audit = null)`
 - `public function gc(int $now): int`
 - `public function now(): int`
 - `public function options(): Renesans\Auth\EmailVerificationOptions`
@@ -624,6 +440,7 @@ _Публичных членов, объявленных в этом типе, �
 **Methods**
 
 - `public function all(): array`
+- `public function consume(string $selector, string $validatorHash, int $now): Renesans\Auth\RememberTokenConsumeResult`
 - `public function count(): int`
 - `public function delete(string $selector): void`
 - `public function deleteForUser(string $userId): void`
@@ -682,60 +499,6 @@ _Публичных членов, объявленных в этом типе, �
 - `public function logout(Psr\Http\Message\ServerRequestInterface $request): void`
 - `public function now(): int`
 - `public function principalClaim(): string`
-
-## `Renesans\Auth\PasskeyAuthenticationResult`
-
-**final readonly class** · namespace `Renesans\Auth`
-
-**Properties**
-
-- `public readonly Renesans\Auth\UserInterface $user`
-- `public readonly Renesans\WebAuthn\AuthenticatedCredential $credential`
-- `public readonly bool $remember`
-
-**Methods**
-
-- `public function __construct(Renesans\WebAuthn\AuthenticatedCredential $credential, Renesans\Auth\UserInterface $user, bool $remember = false)`
-- `public function credential(): Renesans\WebAuthn\AuthenticatedCredential`
-- `public function remember(): bool`
-- `public function user(): Renesans\Auth\UserInterface`
-- `public function userId(): string`
-
-## `Renesans\Auth\PasskeyAuthenticator`
-
-**final class** · namespace `Renesans\Auth`
-
-- Наследует: `Renesans\Auth\PasskeyLoginService`
-
-_Публичных членов, объявленных в этом типе, нет._
-
-## `Renesans\Auth\PasskeyException`
-
-**final class** · namespace `Renesans\Auth`
-
-- Наследует: `Renesans\Auth\AuthException`
-- Реализует: `Stringable`, `Throwable`
-
-_Публичных членов, объявленных в этом типе, нет._
-
-## `Renesans\Auth\PasskeyLoginService`
-
-**class** · namespace `Renesans\Auth`
-
-**Methods**
-
-- `public function __construct(Renesans\WebAuthn\WebAuthnManager $webauthn, Renesans\Auth\UserProviderInterface $provider, Renesans\Auth\AuthManager $authManager, ?Closure $clock = null, ?Renesans\WebAuthn\CredentialStoreInterface $credentialStore = null, Renesans\Auth\Audit\AuditLogInterface|Renesans\Auth\Audit\AuditTrail|null $audit = null)`
-- `public function beginAuthentication(?string $userId = null, ?array $allowCredentialIds = null): Renesans\WebAuthn\AuthenticationOptions`
-- `public function beginRegistration(string $userId, string $userName, string $displayName, ?array $excludeCredentialIds = []): Renesans\WebAuthn\RegistrationOptions`
-- `public function beginRegistrationForUser(Renesans\Auth\UserInterface $user, ?array $excludeCredentialIds = []): Renesans\WebAuthn\RegistrationOptions`
-- `public function finishAuthentication(Psr\Http\Message\ServerRequestInterface $request, Renesans\WebAuthn\AuthenticationResponse $response, bool $remember = false): Renesans\Auth\PasskeyAuthenticationResult`
-- `public function finishAuthenticationFromJson(Psr\Http\Message\ServerRequestInterface $request, array|string $json, bool $remember = false): Renesans\Auth\PasskeyAuthenticationResult`
-- `public function finishRegistration(Renesans\WebAuthn\RegistrationResponse $response): Renesans\WebAuthn\RegisteredCredential`
-- `public function finishRegistrationFromJson(array|string $json): Renesans\WebAuthn\RegisteredCredential`
-- `public function now(): int`
-- `public function registerPasskeyForUser(Renesans\Auth\UserInterface $user, ?array $excludeCredentialIds = []): Renesans\WebAuthn\RegistrationOptions`
-- `public function removePasskey(string $credentialId, ?string $userId = null): bool`
-- `public function webauthn(): Renesans\WebAuthn\WebAuthnManager`
 
 ## `Renesans\Auth\PasswordAuthenticator`
 
@@ -1085,6 +848,7 @@ Adapter that exposes a Renesans\\Database\\ConnectionInterface compatible connec
 **Methods**
 
 - `public function __construct(Renesans\Redis\RedisClient $redis, string $prefix = 'renesans:auth:remember:', ?Closure $clock = null)`
+- `public function consume(string $selector, string $validatorHash, int $now): Renesans\Auth\RememberTokenConsumeResult`
 - `public function count(): int`
 - `public function delete(string $selector): void`
 - `public function deleteForUser(string $userId): void`
@@ -1177,12 +941,37 @@ Adapter that exposes a Renesans\\Database\\ConnectionInterface compatible connec
 - `public function getValidatorHash(): string`
 - `public function isExpired(int $now): bool`
 
+## `Renesans\Auth\RememberTokenConsumeResult`
+
+**final readonly class** · namespace `Renesans\Auth`
+
+**Cases / Constants**
+
+- `public const string STATUS_CONSUMED = 'consumed'`
+- `public const string STATUS_REJECTED = 'rejected'`
+- `public const string STATUS_REUSE = 'reuse'`
+
+**Properties**
+
+- `public readonly ?Renesans\Auth\RememberToken $token`
+- `public readonly ?string $reusedUserId`
+- `public readonly string $status`
+
+**Methods**
+
+- `public static function consumed(Renesans\Auth\RememberToken $token): Renesans\Auth\RememberTokenConsumeResult`
+- `public function isConsumed(): bool`
+- `public function isReuse(): bool`
+- `public static function rejected(): Renesans\Auth\RememberTokenConsumeResult`
+- `public static function reused(string $userId): Renesans\Auth\RememberTokenConsumeResult`
+
 ## `Renesans\Auth\RememberTokenStoreInterface`
 
 **interface** · namespace `Renesans\Auth`
 
 **Methods**
 
+- `public function consume(string $selector, string $validatorHash, int $now): Renesans\Auth\RememberTokenConsumeResult` — Atomically consumes a token only when the selector exists, is not expired and the validator hash matches. Implementations must record consumed selectors long enough to detect replay and report reuse with the user id.
 - `public function delete(string $selector): void`
 - `public function deleteForUser(string $userId): void`
 - `public function find(string $selector): ?Renesans\Auth\RememberToken`

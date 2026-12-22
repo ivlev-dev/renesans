@@ -1220,6 +1220,7 @@ QUIC v1 connection state machine for client and server over datagram transport. 
 - `public function congestionWindow(): int`
 - `public function flush(?float $now = null): array`
 - `public function initiatePathChallenge(?string $data = null): array`
+- `public function isAddressValidated(): bool`
 - `public function isClosed(): bool`
 - `public function isConnected(): bool`
 - `public function isEarlyDataAccepted(): bool`
@@ -1285,7 +1286,7 @@ UDP server binding QUIC connections per peer address.
 
 **Methods**
 
-- `public function __construct(string $address, string $certificate, OpenSSLAsymmetricKey|string $privateKey, ?Renesans\Quic\Transport\TransportParameters $parameters = null, int $signatureScheme = Renesans\Quic\Tls\CertificateVerify::ECDSA_SECP256R1_SHA256, string $alpn = 'h3', bool $requireRetry = false, ?Renesans\Quic\Tls\CertificateValidator $clientCertificateValidator = null, ?Renesans\Quic\Tls\ServerTicketStore $ticketStore = null, ?string $retrySecret = null, int $retryTokenTtl = 60, ?string $statelessResetSecret = null)`
+- `public function __construct(string $address, string $certificate, OpenSSLAsymmetricKey|string $privateKey, ?Renesans\Quic\Transport\TransportParameters $parameters = null, int $signatureScheme = Renesans\Quic\Tls\CertificateVerify::ECDSA_SECP256R1_SHA256, string $alpn = 'h3', bool $requireRetry = true, ?Renesans\Quic\Tls\CertificateValidator $clientCertificateValidator = null, ?Renesans\Quic\Tls\ServerTicketStore $ticketStore = null, ?string $retrySecret = null, int $retryTokenTtl = 60, ?string $statelessResetSecret = null, int $maxConnections = 1024, int $maxConnectionsPerPeer = 8, float $rateLimitPerSecond = 100.0, int $rateLimitBurst = 200, ?Closure $clock = null)`
 - `public function connections(): array`
 - `public function getAddress(): string`
 - `public function getHost(): string`
@@ -1364,9 +1365,9 @@ X.509 trust store and chain/hostname validator for TLS 1.3 client handshakes. Pu
 
 **Methods**
 
-- `public function __construct(array $trustedCertificatesPem, array $crlsPem = [], array $allowedPolicies = [], Renesans\Quic\Tls\Internal\RevocationTransport|callable|null $revocationFetcher = null, bool $strictRevocation = false, ?Renesans\Quic\Tls\Internal\RevocationCache $revocationCache = null)`
-- `public static function fromFile(string $path): Renesans\Quic\Tls\CertificateValidator`
-- `public static function fromPem(string $pem, array $crlsPem = [], array $allowedPolicies = [], Renesans\Quic\Tls\Internal\RevocationTransport|callable|null $revocationFetcher = null, bool $strictRevocation = false, ?Renesans\Quic\Tls\Internal\RevocationCache $revocationCache = null): Renesans\Quic\Tls\CertificateValidator`
+- `public function __construct(array $trustedCertificatesPem, array $crlsPem = [], array $allowedPolicies = [], Renesans\Quic\Tls\Internal\RevocationTransport|callable|null $revocationFetcher = null, bool $strictRevocation = false, ?Renesans\Quic\Tls\Internal\RevocationCache $revocationCache = null, bool $allowCommonNameFallback = false, bool $allowInsecureRevocationUrls = false)`
+- `public static function fromFile(string $path, bool $allowCommonNameFallback = false, bool $allowInsecureRevocationUrls = false): Renesans\Quic\Tls\CertificateValidator`
+- `public static function fromPem(string $pem, array $crlsPem = [], array $allowedPolicies = [], Renesans\Quic\Tls\Internal\RevocationTransport|callable|null $revocationFetcher = null, bool $strictRevocation = false, ?Renesans\Quic\Tls\Internal\RevocationCache $revocationCache = null, bool $allowCommonNameFallback = false, bool $allowInsecureRevocationUrls = false): Renesans\Quic\Tls\CertificateValidator`
 - `public static function fromSystemStore(): Renesans\Quic\Tls\CertificateValidator`
 - `public function validate(Renesans\Quic\Tls\CertificateMessage $certificate, string $hostname, ?int $now = null, string $purpose = 'server', ?string $ocspResponseDer = null): void`
 - `public function validateChain(Renesans\Quic\Tls\CertificateMessage $certificate, ?int $now = null, string $purpose = 'server', ?string $ocspResponseDer = null): void`
@@ -1710,11 +1711,13 @@ TLS 1.3 PreSharedKey client extension codec (RFC 8446 Section 4.2.11).
 
 **Methods**
 
-- `public function __construct(?Renesans\Quic\Tls\EarlyDataReplayCache $replayCache = null, ?Closure $clock = null)`
+- `public function __construct(?Renesans\Quic\Tls\EarlyDataReplayCache $replayCache = null, ?Closure $clock = null, bool $requireSharedReplayCache = false)`
 - `public function consumeEarlyData(string $ticket): bool` — Atomically consumes the single allowed 0-RTT use of a ticket. 1-RTT PSK resumption remains available after this call; only early data is rejected on replay.
+- `public static function forMultiWorker(Renesans\Quic\Tls\EarlyDataReplayCache $replayCache, ?Closure $clock = null): Renesans\Quic\Tls\ServerTicketStore` — Creates a fail-closed ticket store for multi-worker/multi-node deployments. Pass a shared backend such as Internal\\RedisEarlyDataReplayCache (SET NX PX).
 - `public function get(string $ticket): ?array`
 - `public function remove(string $ticket): void`
 - `public function store(string $ticket, string $psk, int $lifetime, int $maxEarlyData = 0): void`
+- `public function usesSharedReplayCache(): bool` — Whether 0-RTT replay protection uses a backend shared across workers/processes.
 
 ## `Renesans\Quic\Tls\Tls13Client`
 
@@ -2007,7 +2010,7 @@ Optional datagram capability for a WebTransport-over-HTTP/2 transport.
 
 **final class** · namespace `Renesans\Quic\WebTransport\Http2`
 
-Incremental HTTP/2 wire connection built directly on the renesans/http2 frame and HPACK codec. The connection performs the client/server preface and SETTINGS handshake, tracks HPACK header blocks with CONTINUATION assembly, implements stream and connection flow control, emits WINDOW\_UPDATE/RST\_STREAM/GOAWAY and exposes frame callbacks for upper-layer protocols such as WebTransport. Reads and writes are driven by explicit pump() calls over a non-blocking duplex ByteTransport.
+Incremental HTTP/2 wire connection built on the shared renesans/http2 connection layer (SETTINGS state, stream registry, flow control, header block assembly and frame validation).
 
 **Methods**
 
@@ -2018,6 +2021,7 @@ Incremental HTTP/2 wire connection built directly on the renesans/http2 frame an
 - `public function endStream(int $streamId): void`
 - `public function failureCode(): ?Renesans\Http2\ErrorCode`
 - `public function failureMessage(): string`
+- `public function flowControl(): Renesans\Http2\Connection\FlowControl`
 - `public function hasStream(int $streamId): bool`
 - `public function isClosed(): bool`
 - `public function isClosing(): bool`
@@ -2117,7 +2121,7 @@ Coroutine/EventLoop server-side entry point for WebTransport over HTTP/2 built o
 
 **final class** · namespace `Renesans\Quic\WebTransport\Http2`
 
-Transport-independent WebTransport-over-HTTP/2 session following draft-ietf-webtrans-http2-16. One HTTP/2 extended CONNECT stream carries all WebTransport capsules: logical streams (QUIC-style stream IDs), datagrams, flow control, resets and session close/drain. Logical WebTransport streams never map to separate HTTP/2 streams.
+Transport-independent WebTransport-over-HTTP/2 session following draft-ietf-webtrans-http2-16. One HTTP/2 extended CONNECT stream carries all WebTransport capsules: logical streams (QUIC-style stream IDs), datagrams, flow control, resets and session close/drain. Logical WebTransport streams never map to separate HTTP/2 streams. This class is the public session facade; protocol state and mechanics are delegated to internal collaborators in the Internal namespace.
 
 **Cases / Constants**
 

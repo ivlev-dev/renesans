@@ -34,7 +34,7 @@ _Публичных членов, объявленных в этом типе, �
 
 **Methods**
 
-- `public function __construct(string $baseUrl = 'http://qdrant:6333', ?string $apiKey = null, ?Renesans\Http\Client\HttpClient $http = null, ?Renesans\Http\Client\HttpClientOptions $options = null)`
+- `public function __construct(string $baseUrl = 'https://qdrant:6333', ?string $apiKey = null, ?Renesans\Http\Client\HttpClient $http = null, ?Renesans\Http\Client\HttpClientOptions $options = null, bool $allowInsecureHttp = false)`
 - `public function close(): void`
 - `public function collectionExists(string $name): bool`
 - `public function createCollection(string $name, int $vectorSize, string $distance = 'Cosine', array $options = []): bool`

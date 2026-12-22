@@ -4,7 +4,7 @@
 
 [← API Reference](index.md)
 
-Namespace: `Renesans\Logger`, `Renesans\Logger\Exception`. Публичных типов: 8.
+Namespace: `Renesans\Logger`, `Renesans\Logger\Exception`. Публичных типов: 7.
 
 ## `Renesans\Logger\Exception\LoggerException`
 
@@ -85,17 +85,6 @@ _Публичных членов, объявленных в этом типе, �
 - `public function notice(Stringable|string $message, array $context = []): void`
 - `public function warning(Stringable|string $message, array $context = []): void`
 - `public function withChannel(string $channel): Renesans\Logger\Logger`
-
-## `Renesans\Logger\LoggerServiceProvider`
-
-**final class** · namespace `Renesans\Logger`
-
-- Реализует: `Renesans\Application\ServiceProviderInterface`
-
-**Methods**
-
-- `public function boot(Renesans\Application\Application $app): void`
-- `public function register(Renesans\Application\Application $app): void`
 
 ## `Renesans\Logger\StreamHandler`
 

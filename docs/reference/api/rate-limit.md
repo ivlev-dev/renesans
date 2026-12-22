@@ -28,6 +28,17 @@ Namespace: `Renesans\RateLimit`. Публичных типов: 18.
 - `public function __construct(array $trustedProxies = [])`
 - `public function resolve(Psr\Http\Message\ServerRequestInterface $request): string`
 
+## `Renesans\RateLimit\ClientIpRateLimitKeyResolver`
+
+**final readonly class** · namespace `Renesans\RateLimit`
+
+- Реализует: `Renesans\RateLimit\RateLimitKeyResolverInterface`
+
+**Methods**
+
+- `public function __construct(?Renesans\Security\ClientIpResolver $clientIpResolver = null)`
+- `public function resolve(Psr\Http\Message\ServerRequestInterface $request): string`
+
 ## `Renesans\RateLimit\InMemoryRateLimitStore`
 
 **final class** · namespace `Renesans\RateLimit`
@@ -157,17 +168,6 @@ _Публичных членов, объявленных в этом типе, �
 
 - `public function __construct(string $key, int $maxAttempts, int $decaySeconds, Renesans\RateLimit\RateLimitAlgorithm $algorithm = Renesans\RateLimit\RateLimitAlgorithm::FixedWindow, int $cost = 1)`
 - `public function bucketKey(string $subject): string`
-
-## `Renesans\RateLimit\RateLimitServiceProvider`
-
-**final class** · namespace `Renesans\RateLimit`
-
-- Реализует: `Renesans\Application\ServiceProviderInterface`
-
-**Methods**
-
-- `public function boot(Renesans\Application\Application $app): void`
-- `public function register(Renesans\Application\Application $app): void`
 
 ## `Renesans\RateLimit\RateLimitStoreException`
 

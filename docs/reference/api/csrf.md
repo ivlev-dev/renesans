@@ -4,7 +4,7 @@
 
 [← API Reference](index.md)
 
-Namespace: `Renesans\Csrf`. Публичных типов: 7.
+Namespace: `Renesans\Csrf`. Публичных типов: 6.
 
 ## `Renesans\Csrf\CsrfException`
 
@@ -57,17 +57,6 @@ _Публичных членов, объявленных в этом типе, �
 
 - `public function __construct(string $headerName = 'X-CSRF-Token', string $fieldName = '_token', array $protectedMethods = [0 => 'POST', 1 => 'PUT', 2 => 'PATCH', 3 => 'DELETE'], array $exceptPaths = [], ?Closure $skipWhen = null, bool $acceptJsonToken = false, int $failureStatusCode = 403, string $failureMessage = 'Invalid CSRF token')`
 - `public static function default(): Renesans\Csrf\CsrfOptions`
-
-## `Renesans\Csrf\CsrfServiceProvider`
-
-**final class** · namespace `Renesans\Csrf`
-
-- Реализует: `Renesans\Application\ServiceProviderInterface`
-
-**Methods**
-
-- `public function boot(Renesans\Application\Application $app): void`
-- `public function register(Renesans\Application\Application $app): void`
 
 ## `Renesans\Csrf\CsrfToken`
 

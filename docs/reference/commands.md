@@ -14,8 +14,10 @@
 | `make ps` | Список контейнеров |
 | `make composer ARGS="install"` | Composer внутри контейнера `php` |
 | `make test [ARGS=...]` | PHPUnit (`--testsuite=DI`, `--filter=...`) |
-| `make analyse [ARGS=...]` | PHPStan level 8 (`packages/orm/src`) |
+| `make analyse [ARGS=...]` | PHPStan level 8 (по `phpstan.neon`; можно передать пути в `ARGS`, например `packages/orm/src`) |
 | `make deps-check` | Проверка зависимостей пакетов (`scripts/check-package-dependencies.php`) |
+| `make cs` / `make cs-fix` | PHP-CS-Fixer PSR-12 по всему проекту (`--dry-run` / исправление) |
+| `make docs-api` | Перегенерация API reference (`scripts/generate-api-reference.php`) |
 | `make bench-build` | Собрать benchmark-образ |
 | `make bench-deps` | `composer install` в benchmark-контейнере |
 | `make bench-up` / `make bench-down` | Запустить / остановить benchmark-контейнер |
@@ -29,7 +31,9 @@
 
 ## Консоль фреймворка
 
-Корневая консоль `bin/console` и `skeleton/bin/console` используют `ConsoleKernel`. Встроенные
+Корневая консоль `bin/console` и `skeleton/bin/console` используют
+`Renesans\Bindings\Console\ConsoleKernel` из `renesans/application-bindings` (там же живут
+ServiceProvider'ы `Renesans\Bindings\<Domain>` и прикладные команды). Встроенные
 команды:
 
 ```bash
@@ -76,7 +80,10 @@ php bin/console help migrate
 | `list`, `help` | — | Встроенные команды консоли |
 
 `queue:*` и `schedule:*` регистрируются автоматически при подключении
-`QueueServiceProvider` / `SchedulerServiceProvider` (добавляются в `console.commands` без дублей).
+`Renesans\Bindings\Queue\QueueServiceProvider` /
+`Renesans\Bindings\Scheduler\SchedulerServiceProvider` (добавляются в `console.commands` без
+дублей). `ext-pcntl` для `queue:work`/`schedule:work` опционален (`suggest`): без него сигналы
+не перехватываются, graceful shutdown недоступен.
 Подробности, конфигурация и systemd/supervisor — в
 [`docs/guides/queue-scheduler.md`](../guides/queue-scheduler.md).
 
@@ -102,17 +109,35 @@ docker compose exec -T php ./vendor/bin/phpunit -c skeleton/phpunit.xml
 ```
 
 `make deps-check` (или `composer deps:check`) сверяет ссылки `Renesans\...` в `packages/*/src`
-с `require` манифестов, проверяет `ext-*` для критичных расширений, ищет циклы в графе
+с `require`/`suggest` манифестов, проверяет `ext-*` для критичных расширений, ищет циклы в графе
 `require` и не пропускает новые зависимости на `renesans/application`/`renesans/console`.
+Baseline слоёв пуст: единственный интеграционный пакет с такими зависимостями —
+`renesans/application-bindings`; `renesans/redis` подключён через `suggest` в 13 пакетах.
 Тот же скрипт выполняется в CI job `composer-validate`.
+
+Проверка API reference и покрытия:
+
+```bash
+php scripts/generate-api-reference.php      # или make docs-api; CI проверяет отсутствие drift
+php scripts/check-coverage.php --coverage=coverage.xml --min-total=20 --min-critical=10
+php scripts/check-package-dependencies.php
+```
+
+CI `docs` собирает MkDocs в strict-режиме (`mkdocs build --strict --config-file docs/mkdocs.yml`),
+`static-analysis` запускает PHPStan level 8 (без `packages/*/tests`), API-drift и PHP-CS-Fixer
+для всего проекта, `tests` — PHPUnit + coverage-гейт + skeleton-тесты.
 
 ## Бенчмарки и пороги
 
 ```bash
 docker compose -f benchmarks/docker-compose.yml run --rm bench php bin/run-all.php --quick
 docker compose -f benchmarks/docker-compose.yml run --rm bench php bin/run-packages.php --only=core --quick
+# --only=... пишет частичный packages-<only>-latest.json, не перезаписывая packages-latest.json
 docker compose -f benchmarks/docker-compose.yml run --rm bench php bin/run-http2.php --quick
+docker compose -f benchmarks/docker-compose.yml run --rm bench php bin/run-http-features.php --quick
+docker compose -f benchmarks/docker-compose.yml run --rm bench php bin/run-http-client.php --h2c --quick
 docker compose -f benchmarks/docker-compose.yml run --rm bench php bin/run-servers.php --quick
+php benchmarks/bin/run-micro.php --self-test
 php benchmarks/bin/check-thresholds.php
 php benchmarks/bin/check-thresholds.php --quick
 php benchmarks/bin/check-thresholds.php --json
@@ -120,4 +145,6 @@ php benchmarks/bin/check-thresholds.php --json
 
 Полный синтаксис чекера — в [`benchmarks/THRESHOLDS.md`](../../benchmarks/THRESHOLDS.md).
 В CI `.github/workflows/ci.yml` job `thresholds-check` выполняет quick-прогоны всех групп
-бенчмарков и проверяет свежие отчёты `benchmarks/results/*-latest.json` через `check-thresholds.php`.
+бенчмарков (включая HTTP-клиент с `--h2c`) и проверяет свежие отчёты
+`benchmarks/results/*-latest.json` через `check-thresholds.php --quick`; `run-packages.php --only=...`
+пишет частичный `packages-<only>-latest.json` и не перезаписывает `packages-latest.json`.

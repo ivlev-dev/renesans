@@ -35,7 +35,7 @@ _Публичных членов, объявленных в этом типе, �
 
 **Methods**
 
-- `public function __construct(string $baseUrl = 'http://manticore:9308', ?Renesans\Http\Client\HttpClient $http = null, ?Renesans\Http\Client\HttpClientOptions $options = null)`
+- `public function __construct(string $baseUrl = 'https://manticore:9308', ?Renesans\Http\Client\HttpClient $http = null, ?Renesans\Http\Client\HttpClientOptions $options = null, bool $allowInsecureHttp = false)`
 - `public function close(): void`
 - `public function createTable(string $table, array $columns, array $options = []): void`
 - `public function delete(string $table, array|int $ids): void`

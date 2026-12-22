@@ -4,7 +4,7 @@
 
 [← API Reference](index.md)
 
-Namespace: `Renesans\Cache`, `Renesans\Cache\Exception`, `Renesans\Cache\Store`. Публичных типов: 14.
+Namespace: `Renesans\Cache`, `Renesans\Cache\Exception`, `Renesans\Cache\Store`. Публичных типов: 13.
 
 ## `Renesans\Cache\CacheItem`
 
@@ -45,17 +45,6 @@ Namespace: `Renesans\Cache`, `Renesans\Cache\Exception`, `Renesans\Cache\Store`.
 - `public function hasItem(mixed $key): bool`
 - `public function save(mixed $item): bool`
 - `public function saveDeferred(mixed $item): bool`
-
-## `Renesans\Cache\CacheServiceProvider`
-
-**final class** · namespace `Renesans\Cache`
-
-- Реализует: `Renesans\Application\ServiceProviderInterface`
-
-**Methods**
-
-- `public function boot(Renesans\Application\Application $app): void`
-- `public function register(Renesans\Application\Application $app): void`
 
 ## `Renesans\Cache\Exception\CacheException`
 

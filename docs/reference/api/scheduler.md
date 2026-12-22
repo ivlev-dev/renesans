@@ -4,61 +4,7 @@
 
 [← API Reference](index.md)
 
-Namespace: `Renesans\Scheduler`, `Renesans\Scheduler\Command`, `Renesans\Scheduler\Exception`. Публичных типов: 19.
-
-## `Renesans\Scheduler\Command\CommandUtils`
-
-**final class** · namespace `Renesans\Scheduler\Command`
-
-**Methods**
-
-- `public static function nullableFloatOption(Renesans\Console\Input $input, string $name): ?float`
-- `public static function nullableIntOption(Renesans\Console\Input $input, string $name): ?int`
-- `public static function runInCoroutine(Renesans\Application\Application $app, callable $callback): mixed`
-- `public static function scheduler(Renesans\Application\Application $app): Renesans\Scheduler\Scheduler`
-
-## `Renesans\Scheduler\Command\ScheduleListCommand`
-
-**final class** · namespace `Renesans\Scheduler\Command`
-
-- Наследует: `Renesans\Console\AbstractCommand`
-- Реализует: `Renesans\Console\CommandInterface`, `Renesans\Console\InteractiveCommandInterface`
-
-**Methods**
-
-- `public function __construct(Renesans\Application\Application $app)`
-- `public function description(): string`
-- `public function execute(Renesans\Console\Input $input, Renesans\Console\Output $output): int`
-- `public function name(): string`
-
-## `Renesans\Scheduler\Command\ScheduleRunCommand`
-
-**final class** · namespace `Renesans\Scheduler\Command`
-
-- Наследует: `Renesans\Console\AbstractCommand`
-- Реализует: `Renesans\Console\CommandInterface`, `Renesans\Console\InteractiveCommandInterface`
-
-**Methods**
-
-- `public function __construct(Renesans\Application\Application $app)`
-- `public function description(): string`
-- `public function execute(Renesans\Console\Input $input, Renesans\Console\Output $output): int`
-- `public function name(): string`
-
-## `Renesans\Scheduler\Command\ScheduleWorkCommand`
-
-**final class** · namespace `Renesans\Scheduler\Command`
-
-- Наследует: `Renesans\Console\AbstractCommand`
-- Реализует: `Renesans\Console\CommandInterface`, `Renesans\Console\InteractiveCommandInterface`
-
-**Methods**
-
-- `public function __construct(Renesans\Application\Application $app)`
-- `public function configure(Renesans\Console\InputDefinition $definition): void`
-- `public function description(): string`
-- `public function execute(Renesans\Console\Input $input, Renesans\Console\Output $output): int`
-- `public function name(): string`
+Namespace: `Renesans\Scheduler`, `Renesans\Scheduler\Exception`. Публичных типов: 14.
 
 ## `Renesans\Scheduler\CronExpression`
 
@@ -214,17 +160,6 @@ _Публичных членов, объявленных в этом типе, �
 **Methods**
 
 - `public function __construct(float $tickIntervalSeconds = 1.0, ?int $maxIterations = null, ?float $maxRuntimeSeconds = null, bool $runImmediately = true)`
-
-## `Renesans\Scheduler\SchedulerServiceProvider`
-
-**final class** · namespace `Renesans\Scheduler`
-
-- Реализует: `Renesans\Application\ServiceProviderInterface`
-
-**Methods**
-
-- `public function boot(Renesans\Application\Application $app): void`
-- `public function register(Renesans\Application\Application $app): void`
 
 ## `Renesans\Scheduler\SchedulerStoreInterface`
 

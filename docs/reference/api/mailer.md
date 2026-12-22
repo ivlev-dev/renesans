@@ -4,7 +4,7 @@
 
 [← API Reference](index.md)
 
-Namespace: `Renesans\Mailer`, `Renesans\Mailer\Dkim`, `Renesans\Mailer\Exception`, `Renesans\Mailer\Notification`, `Renesans\Mailer\Notification\Channel`, `Renesans\Mailer\Template`, `Renesans\Mailer\Transport`. Публичных типов: 45.
+Namespace: `Renesans\Mailer`, `Renesans\Mailer\Dkim`, `Renesans\Mailer\Exception`, `Renesans\Mailer\Notification`, `Renesans\Mailer\Notification\Channel`, `Renesans\Mailer\Template`, `Renesans\Mailer\Transport`. Публичных типов: 44.
 
 ## `Renesans\Mailer\Address`
 
@@ -239,17 +239,6 @@ Fluent message definition whose subject and bodies are rendered from templates (
 - `public function sendTemplate(Renesans\Mailer\MailMessage $message): Renesans\Mailer\Message` — Render a template-based message, send it through the transport and return the rendered Message.
 - `public function template(): Renesans\Mailer\MailMessage`
 - `public function transport(): Renesans\Mailer\Transport\TransportInterface`
-
-## `Renesans\Mailer\MailerServiceProvider`
-
-**final class** · namespace `Renesans\Mailer`
-
-- Реализует: `Renesans\Application\ServiceProviderInterface`
-
-**Methods**
-
-- `public function boot(Renesans\Application\Application $app): void`
-- `public function register(Renesans\Application\Application $app): void`
 
 ## `Renesans\Mailer\Message`
 

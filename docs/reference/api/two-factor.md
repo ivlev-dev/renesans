@@ -224,7 +224,7 @@ _Публичных членов, объявленных в этом типе, �
 
 **Methods**
 
-- `public function __construct(Renesans\Redis\RedisClient $redis, string $prefix = 'renesans:two_factor:', ?Closure $clock = null)`
+- `public function __construct(Renesans\Redis\RedisClient|Renesans\TwoFactor\Internal\RedisTwoFactorBackendInterface $redis, string $prefix = 'renesans:two_factor:', ?Closure $clock = null, ?callable $encrypt = null, ?callable $decrypt = null)`
 - `public function clearPendingRecoveryCodes(string $userId): void`
 - `public function clearPendingSecret(string $userId): void`
 - `public function delete(string $userId): void`

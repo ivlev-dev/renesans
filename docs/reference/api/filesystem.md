@@ -4,7 +4,7 @@
 
 [← API Reference](index.md)
 
-Namespace: `Renesans\Filesystem`, `Renesans\Filesystem\Exception`, `Renesans\Filesystem\S3`, `Renesans\Filesystem\Upload`. Публичных типов: 25.
+Namespace: `Renesans\Filesystem`, `Renesans\Filesystem\Exception`, `Renesans\Filesystem\S3`, `Renesans\Filesystem\Upload`. Публичных типов: 24.
 
 ## `Renesans\Filesystem\Exception\FileNotFoundException`
 
@@ -156,17 +156,6 @@ _Публичных членов, объявленных в этом типе, �
 - `public function url(string $path, ?int $ttl = null): string`
 - `public function writeStream(string $path, Psr\Http\Message\StreamInterface $stream, array $options = []): void`
 
-## `Renesans\Filesystem\FilesystemServiceProvider`
-
-**final class** · namespace `Renesans\Filesystem`
-
-- Реализует: `Renesans\Application\ServiceProviderInterface`
-
-**Methods**
-
-- `public function boot(Renesans\Application\Application $app): void`
-- `public function register(Renesans\Application\Application $app): void`
-
 ## `Renesans\Filesystem\LocalFilesystem`
 
 **final class** · namespace `Renesans\Filesystem`
@@ -244,6 +233,7 @@ _Публичных членов, объявленных в этом типе, �
 - `public readonly ?string $endpoint`
 - `public readonly ?string $publicBaseUrl`
 - `public readonly ?string $sessionToken`
+- `public readonly bool $allowInsecureHttp`
 - `public readonly bool $pathStyle`
 - `public readonly bool $useSsl`
 - `public readonly string $accessKey`
@@ -255,7 +245,7 @@ _Публичных членов, объявленных в этом типе, �
 
 **Methods**
 
-- `public function __construct(string $bucket, string $accessKey, string $secretKey, string $region = 'us-east-1', ?string $endpoint = null, ?string $sessionToken = null, bool $pathStyle = true, string $prefix = '', ?string $publicBaseUrl = null, bool $useSsl = true, string $defaultAcl = '')`
+- `public function __construct(string $bucket, string $accessKey, string $secretKey, string $region = 'us-east-1', ?string $endpoint = null, ?string $sessionToken = null, bool $pathStyle = true, string $prefix = '', ?string $publicBaseUrl = null, bool $useSsl = true, string $defaultAcl = '', bool $allowInsecureHttp = false)`
 - `public function normalizedPrefix(): string`
 - `public function resolvedEndpoint(): string`
 

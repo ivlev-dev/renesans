@@ -4,7 +4,7 @@
 
 [← API Reference](index.md)
 
-Namespace: `Renesans\Console`, `Renesans\Console\Command`, `Renesans\Console\Exception`, `Renesans\Console\Generator`. Публичных типов: 27.
+Namespace: `Renesans\Console`, `Renesans\Console\Command`, `Renesans\Console\Exception`. Публичных типов: 17.
 
 ## `Renesans\Console\AbstractCommand`
 
@@ -25,21 +25,6 @@ Namespace: `Renesans\Console`, `Renesans\Console\Command`, `Renesans\Console\Exc
 
 **Methods**
 
-- `public function configure(Renesans\Console\InputDefinition $definition): void`
-- `public function description(): string`
-- `public function execute(Renesans\Console\Input $input, Renesans\Console\Output $output): int`
-- `public function name(): string`
-
-## `Renesans\Console\Command\AboutCommand`
-
-**final class** · namespace `Renesans\Console\Command`
-
-- Наследует: `Renesans\Console\AbstractCommand`
-- Реализует: `Renesans\Console\CommandInterface`, `Renesans\Console\InteractiveCommandInterface`
-
-**Methods**
-
-- `public function __construct(Renesans\Application\Application $app)`
 - `public function configure(Renesans\Console\InputDefinition $definition): void`
 - `public function description(): string`
 - `public function execute(Renesans\Console\Input $input, Renesans\Console\Output $output): int`
@@ -76,93 +61,6 @@ Namespace: `Renesans\Console`, `Renesans\Console\Command`, `Renesans\Console\Exc
 - `public function name(): string`
 - `public function render(Renesans\Console\Output $output): void`
 
-## `Renesans\Console\Command\MakeCommandCommand`
-
-**final class** · namespace `Renesans\Console\Command`
-
-- Наследует: `Renesans\Console\Generator\AbstractGeneratorCommand`
-- Реализует: `Renesans\Console\CommandInterface`, `Renesans\Console\InteractiveCommandInterface`
-
-**Methods**
-
-- `public function description(): string`
-- `public function name(): string`
-
-## `Renesans\Console\Command\MakeControllerCommand`
-
-**final class** · namespace `Renesans\Console\Command`
-
-- Наследует: `Renesans\Console\Generator\AbstractGeneratorCommand`
-- Реализует: `Renesans\Console\CommandInterface`, `Renesans\Console\InteractiveCommandInterface`
-
-**Methods**
-
-- `public function description(): string`
-- `public function name(): string`
-
-## `Renesans\Console\Command\MakeMiddlewareCommand`
-
-**final class** · namespace `Renesans\Console\Command`
-
-- Наследует: `Renesans\Console\Generator\AbstractGeneratorCommand`
-- Реализует: `Renesans\Console\CommandInterface`, `Renesans\Console\InteractiveCommandInterface`
-
-**Methods**
-
-- `public function description(): string`
-- `public function name(): string`
-
-## `Renesans\Console\Command\MakeProviderCommand`
-
-**final class** · namespace `Renesans\Console\Command`
-
-- Наследует: `Renesans\Console\Generator\AbstractGeneratorCommand`
-- Реализует: `Renesans\Console\CommandInterface`, `Renesans\Console\InteractiveCommandInterface`
-
-**Methods**
-
-- `public function description(): string`
-- `public function name(): string`
-
-## `Renesans\Console\Command\MakeRequestCommand`
-
-**final class** · namespace `Renesans\Console\Command`
-
-- Наследует: `Renesans\Console\Generator\AbstractGeneratorCommand`
-- Реализует: `Renesans\Console\CommandInterface`, `Renesans\Console\InteractiveCommandInterface`
-
-**Methods**
-
-- `public function description(): string`
-- `public function name(): string`
-
-## `Renesans\Console\Command\MakeTestCommand`
-
-**final class** · namespace `Renesans\Console\Command`
-
-- Наследует: `Renesans\Console\Generator\AbstractGeneratorCommand`
-- Реализует: `Renesans\Console\CommandInterface`, `Renesans\Console\InteractiveCommandInterface`
-
-**Methods**
-
-- `public function description(): string`
-- `public function name(): string`
-
-## `Renesans\Console\Command\RouteListCommand`
-
-**final class** · namespace `Renesans\Console\Command`
-
-- Наследует: `Renesans\Console\AbstractCommand`
-- Реализует: `Renesans\Console\CommandInterface`, `Renesans\Console\InteractiveCommandInterface`
-
-**Methods**
-
-- `public function __construct(Renesans\Application\Application $app)`
-- `public function configure(Renesans\Console\InputDefinition $definition): void`
-- `public function description(): string`
-- `public function execute(Renesans\Console\Input $input, Renesans\Console\Output $output): int`
-- `public function name(): string`
-
 ## `Renesans\Console\Console`
 
 **final class** · namespace `Renesans\Console`
@@ -175,16 +73,6 @@ Namespace: `Renesans\Console`, `Renesans\Console\Command`, `Renesans\Console\Exc
 - `public function commands(): array`
 - `public function get(string $name): Renesans\Console\CommandInterface`
 - `public function has(string $name): bool`
-- `public function run(?array $argv = null, ?Renesans\Console\Output $output = null, ?Renesans\Console\Interaction $interaction = null): int`
-
-## `Renesans\Console\ConsoleKernel`
-
-**final class** · namespace `Renesans\Console`
-
-**Methods**
-
-- `public function __construct(Renesans\Application\Application $app, ?Renesans\Console\Console $console = null)`
-- `public function getConsole(): Renesans\Console\Console`
 - `public function run(?array $argv = null, ?Renesans\Console\Output $output = null, ?Renesans\Console\Interaction $interaction = null): int`
 
 ## `Renesans\Console\Exception\CommandNotFoundException`
@@ -213,19 +101,6 @@ _Публичных членов, объявленных в этом типе, �
 - Реализует: `Stringable`, `Throwable`
 
 _Публичных членов, объявленных в этом типе, нет._
-
-## `Renesans\Console\Generator\AbstractGeneratorCommand`
-
-**abstract class** · namespace `Renesans\Console\Generator`
-
-- Наследует: `Renesans\Console\AbstractCommand`
-- Реализует: `Renesans\Console\CommandInterface`, `Renesans\Console\InteractiveCommandInterface`
-
-**Methods**
-
-- `public function __construct(Renesans\Application\Application $app)`
-- `public function configure(Renesans\Console\InputDefinition $definition): void`
-- `public function execute(Renesans\Console\Input $input, Renesans\Console\Output $output): int`
 
 ## `Renesans\Console\Input`
 

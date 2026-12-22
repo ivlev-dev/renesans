@@ -31,15 +31,15 @@ Compiles the effective configuration into a single PHP file that can be loaded w
 **Methods**
 
 - `public static function clear(string $cachePath): bool` — Removes the cache file. Returns true when a file was actually deleted.
-- `public static function collectSources(string $configDirectory): array`
-- `public static function compile(string $configDirectory, ?Renesans\Config\Env $env, string $cachePath): array` — Compiles the configuration directory and writes the cache file.
+- `public static function collectSources(string $configDirectory, ?string $envFile = null): array`
+- `public static function compile(string $configDirectory, ?Renesans\Config\Env $env, string $cachePath, ?string $envFile = null): array` — Compiles the configuration directory and writes the cache file.
 - `public static function defaultPath(string $basePath): string`
 - `public static function exists(string $cachePath): bool`
-- `public static function isFresh(string $cachePath, string $configDirectory): bool`
+- `public static function isFresh(string $cachePath, string $configDirectory, ?string $envFile = null): bool`
 - `public static function load(string $cachePath): Renesans\Config\Config`
-- `public static function loadIfFresh(string $cachePath, string $configDirectory): ?Renesans\Config\Config` — Loads the cache only when every config/\*.php source still matches the compiled state.
+- `public static function loadIfFresh(string $cachePath, string $configDirectory, ?string $envFile = null): ?Renesans\Config\Config` — Loads the cache only when every config/\*.php source still matches the compiled state.
 - `public static function store(Renesans\Config\Config $config, string $cachePath, ?array $sources = null): void`
-- `public static function storeCompiled(Renesans\Config\Config $config, string $cachePath, string $configDirectory): void`
+- `public static function storeCompiled(Renesans\Config\Config $config, string $cachePath, string $configDirectory, ?string $envFile = null): void`
 
 ## `Renesans\Config\Dotenv`
 

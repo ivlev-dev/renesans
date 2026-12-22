@@ -16,7 +16,10 @@
 
 Кроме `*-latest.json`, каждый runner сохраняет копию с меткой времени (`run-*`, `http2-run-*`,
 `servers-*` и т.п.). В отчётах бывают секции `skipped`, `warnings`, `failures`, `leftover_servers`;
-недоступный рантайм помечается `skipped` с причиной.
+недоступный рантайм помечается `skipped` с причиной. `run-packages.php --only=core,database`
+запускает выбранные группы и пишет частичный отчёт `packages-<only>-latest.json`, **не**
+перезаписывая полный `packages-latest.json`; такой отчёт не участвует в штатной проверке порогов
+(его можно проверить точечно через `--file=...`, ожидая `MISSING` по остальным группам).
 
 ## Запуск
 
@@ -45,7 +48,13 @@ docker compose -f benchmarks/docker-compose.yml run --rm bench php bin/run-serve
 
 `bin/run-packages.php` требует поднятый основной стек (`make up`) для групп с БД/Redis/поиском.
 `bin/run-all.php` поддерживает `--runtimes=...`, `--duration`, `--connections`, `--warmup`,
-`--skip-wrk`, `--skip-pingpong`, `--timeout`.
+`--skip-wrk`, `--skip-pingpong`, `--timeout`. `bin/run-http-client.php` принимает `--h2c` для
+HTTP/2 prior-knowledge клиента (CI запускает quick-прогон с `--h2c`). `bin/run-micro.php`
+поддерживает `--self-test` (проверяет медиану: для нечётного `--rounds` — центральный элемент,
+для чётного — среднее двух центральных значений) и `--rounds=N`; quick-профиль QUIC/WebTransport
+использует 3 раунда, полный — 5. `run-servers.php` допускает отсутствие OpenSwoole
+(`ws_echo_openswoole` помечается `skipped`/`MISSING` при `INSTALL_OPENSWOOLE=0` или отсутствии
+расширения).
 
 ## Пороговые проверки
 
@@ -60,6 +69,12 @@ docker compose exec -T php php benchmarks/bin/check-thresholds.php
 
 Статусы: `PASS`, `WARN` (`warn_only`), `MISSING` (разрешённые `allow_missing`/`allow_skipped`
 отсутствующие или пропущенные записи), `FAIL`. Код возврата `0`, если нет `FAIL`, иначе `1`.
+Для `latest.json` и `servers-latest.json` заданы отдельные `quick_min_ops_per_sec` (~50% от
+full-порогов, full `min_ops_per_sec` не изменён); при `--quick` проверяется quick-порог. В
+`thresholds.json` `ws_echo_openswoole` и `dev_server_watcher_*` допускают `skipped`/`missing`.
+Пороги/бенчмарки рассчитаны на JIT-паритет: `opcache.enable_cli=1`,
+`opcache.jit=tracing`, `opcache.jit_buffer_size=128M` (так настроен benchmark-образ; локально
+запускайте с теми же опциями для сопоставимых результатов).
 
 Контролируемые группы порогов (`benchmarks/thresholds.json`):
 

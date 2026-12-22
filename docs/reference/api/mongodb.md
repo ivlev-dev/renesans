@@ -238,7 +238,7 @@ _Публичных членов, объявленных в этом типе, �
 
 **Methods**
 
-- `public function __construct(string $host = '127.0.0.1', int $port = 27017, string $username = '', string $password = '', string $authSource = 'admin', string $defaultDatabase = 'test', float $connectTimeout = 5.0, float $requestTimeout = 30.0, string $appName = 'renesans-mongodb', bool $tls = false, ?string $tlsCaFile = null, ?string $tlsCertificateKeyFile = null, ?string $tlsCertificateKeyFilePassword = null, bool $tlsAllowInvalidCertificates = false, bool $tlsInsecure = false, ?bool $tlsDisableOcspEndpointCheck = null, ?bool $tlsDisableOCSPEndpointCheck = null, float $serverSelectionTimeout = 30.0)`
+- `public function __construct(string $host = '127.0.0.1', int $port = 27017, string $username = '', string $password = '', string $authSource = 'admin', string $defaultDatabase = 'test', float $connectTimeout = 5.0, float $requestTimeout = 30.0, string $appName = 'renesans-mongodb', ?bool $tls = null, ?string $tlsCaFile = null, ?string $tlsCertificateKeyFile = null, ?string $tlsCertificateKeyFilePassword = null, bool $tlsAllowInvalidCertificates = false, bool $tlsInsecure = false, ?bool $tlsDisableOcspEndpointCheck = null, ?bool $tlsDisableOCSPEndpointCheck = null, float $serverSelectionTimeout = 30.0)`
 - `public function __debugInfo(): array`
 - `public static function fromDsn(string $dsn): Renesans\MongoDb\MongoClientOptions`
 - `public static function fromUri(string $uri): Renesans\MongoDb\MongoClientOptions`

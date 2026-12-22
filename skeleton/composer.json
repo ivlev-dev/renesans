@@ -103,6 +103,7 @@
         "renesans/database-sqlite": "^0.1.0",
         "renesans/dev-server": "^0.1.0",
         "renesans/di": "^0.1.0",
+        "renesans/encryption": "^0.1.0",
         "renesans/event-loop": "^0.1.0",
         "renesans/http": "^0.1.0",
         "renesans/http-message": "^0.1.0",

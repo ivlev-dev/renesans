@@ -8,49 +8,43 @@ use Closure;
 use InvalidArgumentException;
 use JsonException;
 use Renesans\Redis\RedisClient;
+use Renesans\TwoFactor\Internal\RedisClientTwoFactorBackend;
+use Renesans\TwoFactor\Internal\RedisTwoFactorBackendInterface;
+use Renesans\TwoFactor\Internal\SecretCipher;
 use Renesans\TwoFactor\Internal\VerificationStoreInterface;
 
 final class RedisTwoFactorStore implements TwoFactorStoreInterface, VerificationStoreInterface
 {
-    private const string SAVE_FIELD_SCRIPT = <<<'LUA'
-redis.call('HSET', KEYS[1], ARGV[1], ARGV[2], 'updated_at', ARGV[3])
-redis.call('HSETNX', KEYS[1], 'created_at', ARGV[3])
-return 1
-LUA;
+    private readonly RedisTwoFactorBackendInterface $redis;
 
-    private const string CLEAR_FIELD_SCRIPT = <<<'LUA'
-redis.call('HDEL', KEYS[1], ARGV[1])
-redis.call('HSET', KEYS[1], 'updated_at', ARGV[2])
-return 1
-LUA;
-
-    private const string ENABLE_SCRIPT = <<<'LUA'
-if redis.call('HEXISTS', KEYS[1], 'secret') == 0 then
-    return 0
-end
-redis.call('HSET', KEYS[1], 'enabled', '1', 'enabled_at', ARGV[1], 'updated_at', ARGV[1])
-return 1
-LUA;
-
-    private const string DISABLE_SCRIPT = <<<'LUA'
-redis.call('HDEL', KEYS[1], 'enabled', 'enabled_at')
-redis.call('HSET', KEYS[1], 'updated_at', ARGV[1])
-return 1
-LUA;
+    private readonly SecretCipher $cipher;
 
     private readonly Closure $clock;
 
     private readonly string $prefix;
 
+    /**
+     * @param (Closure(): int)|null $clock
+     * @param (callable(string, string): string)|null $encrypt Encrypts (plaintext, AAD) -> ciphertext.
+     * @param (callable(string, string): string)|null $decrypt Decrypts (ciphertext, AAD) -> plaintext.
+     *
+     * Both callbacks are required to store or read TOTP secrets. Pass callbacks backed by
+     * Renesans\Encryption\Encrypter (or another AEAD implementation) with a key stored outside
+     * Redis. Without callbacks secret operations fail closed instead of storing plaintext.
+     */
     public function __construct(
-        private readonly RedisClient $redis,
+        RedisClient|RedisTwoFactorBackendInterface $redis,
         string $prefix = 'renesans:two_factor:',
         ?Closure $clock = null,
+        ?callable $encrypt = null,
+        ?callable $decrypt = null,
     ) {
         if ($prefix === '' || str_contains($prefix, "\0")) {
             throw new InvalidArgumentException('Redis two-factor prefix must be a non-empty string without null bytes.');
         }
 
+        $this->redis = $redis instanceof RedisClient ? new RedisClientTwoFactorBackend($redis) : $redis;
+        $this->cipher = new SecretCipher($encrypt, $decrypt);
         $this->prefix = $prefix;
         $this->clock = $clock ?? static fn (): int => time();
     }
@@ -59,19 +53,23 @@ LUA;
     {
         self::assertUserId($userId);
         self::assertSecret($secretBytes);
-        $this->saveField($this->key($userId), 'secret', base64_encode($secretBytes));
+        $this->saveField(
+            $this->key($userId),
+            'secret',
+            $this->cipher->seal($secretBytes, $userId, 'secret'),
+        );
     }
 
     public function getSecret(string $userId): ?string
     {
         self::assertUserId($userId);
-        $encoded = $this->redis->hget($this->key($userId), 'secret');
+        $stored = $this->redis->hget($this->key($userId), 'secret');
 
-        if ($encoded === null) {
+        if ($stored === null) {
             return null;
         }
 
-        return self::decodeSecret($encoded);
+        return $this->cipher->open($stored, $userId, 'secret');
     }
 
     public function getEnabledSecret(string $userId): ?string
@@ -83,32 +81,36 @@ LUA;
             return null;
         }
 
-        $encoded = $values[1] ?? null;
+        $stored = $values[1] ?? null;
 
-        if ($encoded === null) {
+        if ($stored === null) {
             return null;
         }
 
-        return self::decodeSecret($encoded);
+        return $this->cipher->open($stored, $userId, 'secret');
     }
 
     public function storePendingSecret(string $userId, string $secretBytes): void
     {
         self::assertUserId($userId);
         self::assertSecret($secretBytes);
-        $this->saveField($this->key($userId), 'pending_secret', base64_encode($secretBytes));
+        $this->saveField(
+            $this->key($userId),
+            'pending_secret',
+            $this->cipher->seal($secretBytes, $userId, 'pending_secret'),
+        );
     }
 
     public function getPendingSecret(string $userId): ?string
     {
         self::assertUserId($userId);
-        $encoded = $this->redis->hget($this->key($userId), 'pending_secret');
+        $stored = $this->redis->hget($this->key($userId), 'pending_secret');
 
-        if ($encoded === null) {
+        if ($stored === null) {
             return null;
         }
 
-        return self::decodeSecret($encoded);
+        return $this->cipher->open($stored, $userId, 'pending_secret');
     }
 
     public function clearPendingSecret(string $userId): void
@@ -175,9 +177,8 @@ LUA;
     public function enable(string $userId): void
     {
         self::assertUserId($userId);
-        $result = $this->redis->eval(self::ENABLE_SCRIPT, [$this->key($userId)], [(string) $this->now()]);
 
-        if ((int) $result !== 1) {
+        if (!$this->redis->enable($this->key($userId), $this->now())) {
             throw new TwoFactorException('Cannot enable two-factor authentication without a stored secret.');
         }
     }
@@ -185,7 +186,7 @@ LUA;
     public function disable(string $userId): void
     {
         self::assertUserId($userId);
-        $this->redis->eval(self::DISABLE_SCRIPT, [$this->key($userId)], [(string) $this->now()]);
+        $this->redis->disable($this->key($userId), $this->now());
     }
 
     public function isEnabled(string $userId): bool
@@ -198,25 +199,17 @@ LUA;
     public function delete(string $userId): void
     {
         self::assertUserId($userId);
-        $this->redis->del($this->key($userId));
+        $this->redis->delete($this->key($userId));
     }
 
     private function saveField(string $key, string $field, string $value): void
     {
-        $this->redis->eval(
-            self::SAVE_FIELD_SCRIPT,
-            [$key],
-            [$field, $value, (string) $this->now()],
-        );
+        $this->redis->saveField($key, $field, $value, $this->now());
     }
 
     private function clearField(string $key, string $field): void
     {
-        $this->redis->eval(
-            self::CLEAR_FIELD_SCRIPT,
-            [$key],
-            [$field, (string) $this->now()],
-        );
+        $this->redis->clearField($key, $field, $this->now());
     }
 
     private function key(string $userId): string
@@ -227,17 +220,6 @@ LUA;
     private function now(): int
     {
         return ($this->clock)();
-    }
-
-    private static function decodeSecret(string $encoded): string
-    {
-        $decoded = base64_decode($encoded, true);
-
-        if ($decoded === false || $decoded === '') {
-            throw new TwoFactorException('Stored two-factor secret is corrupted.');
-        }
-
-        return $decoded;
     }
 
     /**

@@ -176,7 +176,7 @@ docker compose exec -T php php skeleton/bin/console migrate:rollback
 | `POST /auth/2fa/confirm` | `{"code"}` | `200 {"enabled":true,"recovery_codes":[...]}` (коды один раз) |
 | `POST /auth/2fa/disable` | `{"code"}` | `200 {"enabled":false}` |
 
-Секреты, pending-состояние, recovery-коды и защита от повторного использования TOTP-шага хранятся в SQL-таблицах `app_two_factor_*`. Секреты и recovery-коды в ответе `enroll`/`confirm` используют сессию: plain recovery-коды временно лежат в сессии между `enroll` и `confirm`, поэтому подтверждать нужно в той же сессии.
+Секреты, pending-состояние, recovery-коды и защита от повторного использования TOTP-шага хранятся в SQL-таблицах `app_two_factor_*`. Активный и pending TOTP-секреты шифруются at rest через `Renesans\Encryption\Encrypter` (XChaCha20-Poly1305) с ключом из `APP_KEY` и AAD, привязанным к `userId` и полю; без `APP_KEY` (минимум 32 символа) операции с 2FA завершаются понятной ошибкой конфигурации, plaintext не записывается. Секреты и recovery-коды в ответе `enroll`/`confirm` используют сессию: plain recovery-коды временно лежат в сессии между `enroll` и `confirm`, поэтому подтверждать нужно в той же сессии.
 
 ### Passkeys (WebAuthn)
 
@@ -269,6 +269,7 @@ curl -s "$BASE/api/me" -H "X-API-Key: rnsp_..."
 | `APP_ENV` | `production` | Окружение (`production` включает `Secure` cookie; `.env.example` явно задаёт `development` для локального запуска) |
 | `APP_DEBUG` | `false` | Флаг отладки (`.env.example` явно задаёт `true` для dev) |
 | `APP_URL` | `http://localhost:8080` | Базовый URL для ссылок в письмах и origin WebAuthn |
+| `APP_KEY` | не задан (fail-closed при использовании 2FA) | Секрет шифрования TOTP-секретов at rest (минимум 32 символа); читается из окружения и не попадает в config-cache. Сгенерировать: `php -r "echo bin2hex(random_bytes(32)), PHP_EOL;"` |
 | `HTTP_ADDRESS` | `127.0.0.1:8080` | Адрес HTTP-сервера |
 | `DB_CONNECTION` | `sqlite` | Соединение из `config/database.php`: `sqlite`, `pgsql`/`postgres`/`postgresql`, `mysql`/`mariadb` |
 | `DB_HOST`, `DB_PORT` | `127.0.0.1`, `5432`/`3306` | Хост и порт PostgreSQL/MySQL |

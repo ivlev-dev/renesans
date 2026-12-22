@@ -14,7 +14,7 @@ composer require renesans/auth-storage-two-factor
 
 Namespace `Renesans\AuthStorage\TwoFactor`:
 
-- `DatabaseTwoFactorStore` — `Renesans\TwoFactor\TwoFactorStoreInterface`
+- `DatabaseTwoFactorStore` — `Renesans\TwoFactor\TwoFactorStoreInterface`; активный и pending TOTP-секреты шифруются at rest callbacks `encrypt`/`decrypt` (AAD = `userId` + поле), без callbacks операции с секретами fail-closed (`TwoFactorException`), plaintext/base64 не пишутся
 - `DatabaseRecoveryCodeStore` — `Renesans\TwoFactor\RecoveryCodeStoreInterface`
 - `DatabaseTimeStepStore` — `Renesans\TwoFactor\TimeStepStoreInterface`
 

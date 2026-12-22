@@ -262,19 +262,20 @@ $remaining = $recoveryCodeManager->verifyAndConsume($input, $storedHashes, $inde
 - `enable(string $userId): void`, `disable(string $userId): void`, `isEnabled(string $userId): bool`;
 - `delete(string $userId): void` — удаляет секрет, pending-состояние, recovery-хеши и статус.
 
-`InMemoryTwoFactorStore` — реализация в памяти для тестов/примеров. `enable()` без сохранённого секрета бросает `TwoFactorException`. Секреты хранятся как raw bytes и не должны логироваться. В persistent-хранилище (например, `DatabaseTwoFactorStore` из `renesans/auth-storage-two-factor`) TOTP-секреты должны шифроваться приложением через `Renesans\Encryption\Encrypter` с ключом вне БД; plaintext/base64 в БД недопустимы. `TwoFactorManager` не смешивает активный и pending-секреты: новый enrollment не меняет активный секрет до `confirmEnrollment()`.
+`InMemoryTwoFactorStore` — реализация в памяти для тестов/примеров. `enable()` без сохранённого секрета бросает `TwoFactorException`. Секреты хранятся как raw bytes и не должны логироваться. В persistent-хранилищах (`DatabaseTwoFactorStore` из `renesans/auth-storage-two-factor`, `RedisTwoFactorStore`) TOTP-секреты шифруются приложением через `Renesans\Encryption\Encrypter` с ключом вне БД/Redis и AAD, привязанным к `userId` и полю (`secret`/`pending_secret`); plaintext/base64 в хранилище недопустимы. `TwoFactorManager` не смешивает активный и pending-секреты: новый enrollment не меняет активный секрет до `confirmEnrollment()`.
 
 ### Redis-хранилища
 
 Пакет поставляет три реализации поверх `renesans/redis` (`RedisClient`):
 
-- `RedisTwoFactorStore(RedisClient $redis, string $prefix = 'renesans:two_factor:', ?Closure $clock = null)` — хранит состояние пользователя в Redis-хэше с префиксом `prefix . $userId`: `secret` и `pending_secret` в base64, `pending_recovery_codes` в JSON, `enabled`, `enabled_at`, `created_at`, `updated_at`. `enable()` атомарно проверяет наличие секрета через Lua и бросает `TwoFactorException`, если секрета нет. Секреты не попадают в исключения и логи. `getSecret()`/`getPendingSecret()` при повреждённых base64-данных бросают `TwoFactorException`; `getPendingRecoveryCodes()` валидирует JSON-список.
+- `RedisTwoFactorStore(RedisClient $redis, string $prefix = 'renesans:two_factor:', ?Closure $clock = null, ?callable $encrypt = null, ?callable $decrypt = null)` — хранит состояние пользователя в Redis-хэше с префиксом `prefix . $userId`: `secret` и `pending_secret` в виде AEAD-шифротекста (callbacks `encrypt(string $plaintext, string $aad): string` / `decrypt(string $ciphertext, string $aad): string`, например методы `Renesans\Encryption\Encrypter`; AAD — `userId` + поле), `pending_recovery_codes` в JSON, `enabled`, `enabled_at`, `created_at`, `updated_at`. Без callbacks операции с секретами fail-closed (`TwoFactorException`), plaintext/base64 не пишутся; при неверном ключе/повреждённом шифротексте или legacy base64 `getSecret()`/`getPendingSecret()`/`getEnabledSecret()` бросают `TwoFactorException`. `enable()` атомарно проверяет наличие секрета через Lua и бросает `TwoFactorException`, если секрета нет. Секреты не попадают в исключения и логи; `getPendingRecoveryCodes()` валидирует JSON-список.
 - `RedisRecoveryCodeStore(RedisClient $redis, RecoveryCodeManager $manager, string $prefix = 'renesans:recovery_codes:')` — хранит JSON-список уже захэшированных recovery-кодов по ключу `prefix . $userId`. `consume()` проверяет код через `RecoveryCodeManager` и удаляет совпавший хэш атомарным compare-and-swap Lua-скриптом (`GET` + сравнение + `SET`/`DEL`), поэтому один код нельзя погасить дважды при гонке. Поддерживает `store/get/consume/count/regenerate/clear/has`; при повреждённом JSON бросает `RecoveryCodeException`.
 - `RedisTimeStepStore(RedisClient $redis, string $prefix = 'renesans:time_step:', ?Closure $clock = null)` — replay-защита TOTP. Хранит монотонный `lastUsed` по ключу (`last:<key>`), использованный шаг (`used:<key>:<step>` со значением `expiresAt` и TTL до истечения) и индекс истечения в sorted set (`expiry`). `reserve()` атомарно через Lua отклоняет шаг `<= lastUsed`, уже занятый/неистёкший шаг и `expiresAt <= now`. `cleanup(int $now)` удаляет истёкшие записи через индекс и возвращает количество удалённых, сохраняя `lastUsed`; `lastUsed(string $key): ?int`, `clear()` очищает все ключи префикса.
 
 Пример сборки `TwoFactorManager` с Redis-хранилищами:
 
 ```php
+use Renesans\\Encryption\\Encrypter;
 use Renesans\\Redis\\RedisClient;
 use Renesans\\TwoFactor\\RedisRecoveryCodeStore;
 use Renesans\\TwoFactor\\RedisTimeStepStore;
@@ -284,7 +285,14 @@ use Renesans\\TwoFactor\\Totp;
 use Renesans\\TwoFactor\\TotpManager;
 use Renesans\\TwoFactor\\TwoFactorManager;
 
-$snapshotStore = new RedisTwoFactorStore($redis, 'app:2fa:', $clock);
+$encrypter = Encrypter::fromSecret($appKey, 'default'); // $appKey — секрет вне Redis, >= 32 символов
+$snapshotStore = new RedisTwoFactorStore(
+    $redis,
+    'app:2fa:',
+    $clock,
+    static fn (string $plaintext, string $aad): string => $encrypter->encrypt($plaintext, $aad),
+    static fn (string $ciphertext, string $aad): string => $encrypter->decrypt($ciphertext, $aad),
+);
 $recoveryCodeManager = new RecoveryCodeManager($hasher, $options->recoveryOptions());
 $recoveryStore = new RedisRecoveryCodeStore($redis, $recoveryCodeManager, 'app:2fa:recovery:');
 $timeStepStore = new RedisTimeStepStore($redis, 'app:2fa:time_step:', $clock);
@@ -487,7 +495,7 @@ CookieMiddleware (при использовании cookies)
 Дополнительно покрыты:
 
 - сквозной `attempt()` flow (`failed`, немедленный логин без 2FA с remember-cookie, pending challenge без аутентификации, verify TOTP/recovery-кода, лимит попыток, истёкший challenge, verify до `attempt`, повторный verify, работа через `SessionMiddleware`);
-- Redis-хранилища с реальным Redis (`redis` из `docker-compose.yml`): `RedisTwoFactorStore` (base64/JSON, префиксы, атомарный `enable`, повреждённые данные), `RedisRecoveryCodeStore` (одноразовость и атомарный consume, в том числе конкурентный через корутины), `RedisTimeStepStore` (TTL/expiry-индекс, cleanup, clear, конкурентный reserve шага, отклонение старых шагов) и полный login flow поверх Redis.
+- `RedisTwoFactorStore` unit-тестами на in-memory backend (шифрование at rest/AAD/неверный ключ/отсутствие callbacks/отсутствие plaintext, префиксы, атомарный `enable`, повреждённые данные); Redis-интеграционные тесты (`RedisTwoFactorFlowTest`, `RedisRecoveryCodeStoreTest`, `RedisTimeStepStoreTest`) требуют реальный Redis (`redis` из `docker-compose.yml`) и пропускаются, если он недоступен: полный login flow, одноразовость и атомарный consume recovery-кодов, TTL/expiry-индекс и конкурентный reserve шага.
 
 ```bash
 docker compose exec -T php ./vendor/bin/phpunit --testsuite TwoFactor

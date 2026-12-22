@@ -17,6 +17,7 @@ use Renesans\Auth\RememberMeManager;
 use Renesans\Auth\RememberMeOptions;
 use Renesans\Auth\SessionGuard;
 use Renesans\Cookie\CookieJar;
+use Renesans\Encryption\Encrypter;
 use Renesans\Http\Message\Response;
 use Renesans\Http\Message\ServerRequest;
 use Renesans\Session\InMemorySessionStore;
@@ -53,7 +54,14 @@ final class RedisTwoFactorFlowTest extends RedisTwoFactorTestCase
             $hasher = $this->fastHasher();
             $options = new TwoFactorOptions(clock: $clock);
             $client = $this->createClient();
-            $twoFactorStore = new RedisTwoFactorStore($client, $this->keyPrefix . 'factor:', $clock);
+            $encrypter = Encrypter::fromSecret('renesans-two-factor-flow-test-secret-0123456789', 'test-key');
+            $twoFactorStore = new RedisTwoFactorStore(
+                $client,
+                $this->keyPrefix . 'factor:',
+                $clock,
+                static fn (string $plaintext, string $aad): string => $encrypter->encrypt($plaintext, $aad),
+                static fn (string $payload, string $aad): string => $encrypter->decrypt($payload, $aad),
+            );
             $recoveryManager = new RecoveryCodeManager($hasher, $options->recoveryOptions());
             $recoveryStore = new RedisRecoveryCodeStore($client, $recoveryManager, $this->keyPrefix . 'recovery:');
             $timeStepStore = new RedisTimeStepStore($client, $this->keyPrefix . 'time_step:', $clock);
@@ -200,7 +208,14 @@ final class RedisTwoFactorFlowTest extends RedisTwoFactorTestCase
             $hasher = $this->fastHasher();
             $options = new TwoFactorOptions(clock: $clock, recoveryCount: 4);
             $client = $this->createClient();
-            $twoFactorStore = new RedisTwoFactorStore($client, $this->keyPrefix . 'factor:', $clock);
+            $encrypter = Encrypter::fromSecret('renesans-two-factor-flow-test-secret-0123456789', 'test-key');
+            $twoFactorStore = new RedisTwoFactorStore(
+                $client,
+                $this->keyPrefix . 'factor:',
+                $clock,
+                static fn (string $plaintext, string $aad): string => $encrypter->encrypt($plaintext, $aad),
+                static fn (string $payload, string $aad): string => $encrypter->decrypt($payload, $aad),
+            );
             $recoveryManager = new RecoveryCodeManager($hasher, $options->recoveryOptions());
             $recoveryStore = new RedisRecoveryCodeStore($client, $recoveryManager, $this->keyPrefix . 'recovery:');
             $timeStepStore = new RedisTimeStepStore($client, $this->keyPrefix . 'time_step:', $clock);

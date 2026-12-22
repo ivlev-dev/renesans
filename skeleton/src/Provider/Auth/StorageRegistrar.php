@@ -21,6 +21,7 @@ use Renesans\Auth\EmailVerificationStoreInterface;
 use Renesans\Auth\PasswordResetStoreInterface;
 use Renesans\Auth\RememberTokenStoreInterface;
 use Renesans\DI\Container;
+use Renesans\Encryption\Encrypter;
 use Renesans\Password\PasswordHasher;
 use Renesans\TwoFactor\RecoveryCodeManager;
 use Renesans\TwoFactor\RecoveryCodeOptions;
@@ -76,8 +77,32 @@ final class StorageRegistrar
         });
         $container->alias(EmailVerificationStoreInterface::class, DatabaseEmailVerificationStore::class);
 
+        $container->singleton(Encrypter::class, static function () use ($app): Encrypter {
+            $key = trim($app->env('APP_KEY', '') ?? '');
+
+            if (strlen($key) < 32) {
+                throw new InvalidArgumentException(
+                    "Configuration 'APP_KEY' must be set to at least 32 characters to encrypt two-factor secrets at rest.",
+                );
+            }
+
+            return Encrypter::fromSecret($key, 'default');
+        });
+
         $container->singleton(DatabaseTwoFactorStore::class, static function () use ($container, $tablePrefix): DatabaseTwoFactorStore {
-            return new DatabaseTwoFactorStore(ConfigHelper::connection($container), $tablePrefix);
+            $encrypter = $container->get(Encrypter::class);
+
+            if (!$encrypter instanceof Encrypter) {
+                throw new InvalidArgumentException('Encrypter service is invalid.');
+            }
+
+            return new DatabaseTwoFactorStore(
+                ConfigHelper::connection($container),
+                $tablePrefix,
+                null,
+                static fn (string $plaintext, string $aad): string => $encrypter->encrypt($plaintext, $aad),
+                static fn (string $ciphertext, string $aad): string => $encrypter->decrypt($ciphertext, $aad),
+            );
         });
         $container->alias(TwoFactorStoreInterface::class, DatabaseTwoFactorStore::class);
 

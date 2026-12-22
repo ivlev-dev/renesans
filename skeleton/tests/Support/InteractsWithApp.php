@@ -48,6 +48,7 @@ trait InteractsWithApp
             'APP_ENV' => 'testing',
             'APP_DEBUG' => 'true',
             'APP_URL' => 'http://localhost',
+            'APP_KEY' => 'skeleton-test-app-key-0123456789abcdef',
             'DB_CONNECTION' => 'sqlite',
             'DB_DATABASE' => $databasePath,
             'SESSION_PATH' => $sessionDirectory,

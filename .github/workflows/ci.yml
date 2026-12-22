@@ -141,7 +141,18 @@ jobs:
         run: docker compose exec -T php composer install --no-interaction --prefer-dist --no-progress
 
       - name: Запустить PHPUnit с покрытием (PCOV)
-        run: docker compose exec -T php php -d pcov.enabled=1 -d pcov.directory=/app ./vendor/bin/phpunit --colors=never --coverage-clover=coverage.xml
+        run: >
+          docker compose exec -T
+          -e CI=true
+          -e RENESANS_REQUIRE_EXTENSIONS=1
+          -e RENESANS_TEST_REQUIRE_SERVICES=1
+          php php -d pcov.enabled=1 -d pcov.directory=/app ./vendor/bin/phpunit
+          --colors=never --coverage-clover=coverage.xml
+
+      - name: Проверить порог покрытия
+        run: >
+          docker compose exec -T php php scripts/check-coverage.php
+          --coverage=coverage.xml --min-total=20 --min-critical=10
 
       - name: Запустить тесты skeleton
         run: docker compose exec -T php ./vendor/bin/phpunit -c skeleton/phpunit.xml --colors=never
@@ -205,11 +216,45 @@ jobs:
       - name: Запустить PHPStan
         run: docker run --rm -v "$GITHUB_WORKSPACE:/app" -w /app "$PHP_IMAGE" ./vendor/bin/phpstan analyse --memory-limit=1G --no-progress
 
-      - name: Проверить стиль кода (PHP-CS-Fixer, PSR-12)
+      - name: Проверить свежесть API reference
+        run: |
+          docker run --rm -v "$GITHUB_WORKSPACE:/app" -w /app "$PHP_IMAGE" sh -c '
+            set -e
+            php scripts/generate-api-reference.php
+            if [ -n "$(git status --porcelain -- docs/reference/api)" ]; then
+              git diff -- docs/reference/api || true
+              git status --short -- docs/reference/api
+              echo "API reference устарел: выполните php scripts/generate-api-reference.php"
+              exit 1
+            fi
+          '
+
+      - name: Проверить стиль кода (PHP-CS-Fixer, весь проект)
         run: >
           docker run --rm -v "$GITHUB_WORKSPACE:/app" -w /app "$PHP_IMAGE"
           ./vendor/bin/php-cs-fixer fix --config=.php-cs-fixer.dist.php
-          --dry-run --diff --path-mode=intersection skeleton/src benchmarks/src
+          --dry-run --diff --using-cache=no
+
+  docs:
+    name: Сборка документации (mkdocs --strict)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Получить репозиторий
+        uses: actions/checkout@v4
+
+      - name: Настроить Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: docs/requirements.txt
+
+      - name: Установить mkdocs-material
+        run: pip install -r docs/requirements.txt
+
+      - name: Собрать документацию в strict-режиме
+        run: mkdocs build --strict --config-file docs/mkdocs.yml --site-dir "$RUNNER_TEMP/site"
 
   thresholds-check:
     name: Пороги производительности (свежие quick-отчёты)
@@ -298,8 +343,8 @@ jobs:
       - name: HTTP-функции (quick)
         run: docker compose -f benchmarks/docker-compose.yml run --rm bench php bin/run-http-features.php --quick
 
-      - name: HTTP-клиент (quick)
-        run: docker compose -f benchmarks/docker-compose.yml run --rm bench php bin/run-http-client.php --quick
+      - name: HTTP-клиент (quick, h2c)
+        run: docker compose -f benchmarks/docker-compose.yml run --rm bench php bin/run-http-client.php --h2c --quick
 
       - name: Серверные бенчмарки (quick)
         run: docker compose -f benchmarks/docker-compose.yml run --rm bench php bin/run-servers.php --quick

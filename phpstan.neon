@@ -9,8 +9,9 @@ parameters:
 	tmpDir: .phpstan.cache
 	excludePaths:
 		- vendor
-		- skeleton/vendor (?)
-		- benchmarks/vendor (?)
+		# Тесты пакетов дают 1485 ошибок в 400 файлах (PHPStan level 8); включать
+		# packages/*/tests нужно отдельным проходом после чистки тестов, чтобы не
+		# ломать CI и не конфликтовать с параллельными правками.
 		- packages/*/tests
 
 	ignoreErrors:

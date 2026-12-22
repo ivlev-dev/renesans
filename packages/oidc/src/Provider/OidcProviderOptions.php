@@ -110,9 +110,10 @@ readonly class OidcProviderOptions
         ?string $deviceAuthorizationEndpoint = null,
         ?string $deviceVerificationEndpoint = null,
         bool $requirePushedAuthorizationRequests = false,
+        bool $allowInsecureHttp = false,
     ) {
         try {
-            $normalizedIssuer = Url::normalizeIssuer($issuer);
+            $normalizedIssuer = Url::normalizeIssuer($issuer, $allowInsecureHttp);
         } catch (\InvalidArgumentException $exception) {
             throw new InvalidConfigurationException($exception->getMessage(), 0, $exception);
         }
@@ -164,16 +165,16 @@ readonly class OidcProviderOptions
         $this->allowedScopes = $allowedScopes;
         $this->claimsSupported = $claimsSupported;
         $this->subjectType = $subjectType;
-        $this->authorizationEndpoint = self::resolveEndpoint($authorizationEndpoint, $normalizedIssuer . '/authorize', 'authorizationEndpoint');
-        $this->tokenEndpoint = self::resolveEndpoint($tokenEndpoint, $normalizedIssuer . '/token', 'tokenEndpoint');
-        $this->userInfoEndpoint = self::resolveEndpoint($userInfoEndpoint, $normalizedIssuer . '/userinfo', 'userInfoEndpoint');
-        $this->jwksUri = self::resolveEndpoint($jwksUri, $normalizedIssuer . '/.well-known/jwks.json', 'jwksUri');
-        $this->revocationEndpoint = self::resolveEndpoint($revocationEndpoint, $normalizedIssuer . '/revoke', 'revocationEndpoint');
-        $this->introspectionEndpoint = self::resolveEndpoint($introspectionEndpoint, $normalizedIssuer . '/introspect', 'introspectionEndpoint');
-        $this->endSessionEndpoint = self::resolveEndpoint($endSessionEndpoint, $normalizedIssuer . '/logout', 'endSessionEndpoint');
-        $this->pushedAuthorizationEndpoint = self::resolveEndpoint($pushedAuthorizationEndpoint, $normalizedIssuer . '/par', 'pushedAuthorizationEndpoint');
-        $this->deviceAuthorizationEndpoint = self::resolveEndpoint($deviceAuthorizationEndpoint, $normalizedIssuer . '/device', 'deviceAuthorizationEndpoint');
-        $this->deviceVerificationEndpoint = self::resolveEndpoint($deviceVerificationEndpoint, $normalizedIssuer . '/device/verify', 'deviceVerificationEndpoint');
+        $this->authorizationEndpoint = self::resolveEndpoint($authorizationEndpoint, $normalizedIssuer . '/authorize', 'authorizationEndpoint', $allowInsecureHttp);
+        $this->tokenEndpoint = self::resolveEndpoint($tokenEndpoint, $normalizedIssuer . '/token', 'tokenEndpoint', $allowInsecureHttp);
+        $this->userInfoEndpoint = self::resolveEndpoint($userInfoEndpoint, $normalizedIssuer . '/userinfo', 'userInfoEndpoint', $allowInsecureHttp);
+        $this->jwksUri = self::resolveEndpoint($jwksUri, $normalizedIssuer . '/.well-known/jwks.json', 'jwksUri', $allowInsecureHttp);
+        $this->revocationEndpoint = self::resolveEndpoint($revocationEndpoint, $normalizedIssuer . '/revoke', 'revocationEndpoint', $allowInsecureHttp);
+        $this->introspectionEndpoint = self::resolveEndpoint($introspectionEndpoint, $normalizedIssuer . '/introspect', 'introspectionEndpoint', $allowInsecureHttp);
+        $this->endSessionEndpoint = self::resolveEndpoint($endSessionEndpoint, $normalizedIssuer . '/logout', 'endSessionEndpoint', $allowInsecureHttp);
+        $this->pushedAuthorizationEndpoint = self::resolveEndpoint($pushedAuthorizationEndpoint, $normalizedIssuer . '/par', 'pushedAuthorizationEndpoint', $allowInsecureHttp);
+        $this->deviceAuthorizationEndpoint = self::resolveEndpoint($deviceAuthorizationEndpoint, $normalizedIssuer . '/device', 'deviceAuthorizationEndpoint', $allowInsecureHttp);
+        $this->deviceVerificationEndpoint = self::resolveEndpoint($deviceVerificationEndpoint, $normalizedIssuer . '/device/verify', 'deviceVerificationEndpoint', $allowInsecureHttp);
         $this->requirePushedAuthorizationRequests = $requirePushedAuthorizationRequests;
         $this->discoveryCacheControl = $discoveryCacheControl;
         $this->clock = $clock;
@@ -193,6 +194,7 @@ readonly class OidcProviderOptions
         int $idTokenTtl = 3600,
         array $allowedScopes = ['openid', 'profile', 'email'],
         array $claimsSupported = self::DEFAULT_CLAIMS,
+        bool $allowInsecureHttp = false,
     ): self {
         $algorithm = Algorithm::tryFrom($signingAlgorithm);
 
@@ -213,6 +215,7 @@ readonly class OidcProviderOptions
             allowedScopes: $allowedScopes,
             claimsSupported: $claimsSupported,
             clock: $clock,
+            allowInsecureHttp: $allowInsecureHttp,
         );
     }
 
@@ -238,18 +241,26 @@ readonly class OidcProviderOptions
         return $this->clock;
     }
 
-    private static function resolveEndpoint(?string $configured, string $default, string $name): string
-    {
+    private static function resolveEndpoint(
+        ?string $configured,
+        string $default,
+        string $name,
+        bool $allowInsecureHttp,
+    ): string {
         if ($configured === null || $configured === '') {
-            if (!Url::isHttpUrl($default)) {
+            if (!Url::isHttpUrl($default, $allowInsecureHttp)) {
                 throw new InvalidConfigurationException(sprintf('Unable to derive %s from issuer', $name));
             }
 
             return $default;
         }
 
-        if (!Url::isHttpUrl($configured)) {
-            throw new InvalidConfigurationException(sprintf('%s must be an absolute HTTP(S) URL', $name));
+        if (!Url::isHttpUrl($configured, $allowInsecureHttp)) {
+            throw new InvalidConfigurationException(sprintf(
+                '%s must be an absolute HTTPS URL without userinfo/fragment%s',
+                $name,
+                $allowInsecureHttp ? ' (HTTP is allowed only for loopback hosts)' : '',
+            ));
         }
 
         return $configured;

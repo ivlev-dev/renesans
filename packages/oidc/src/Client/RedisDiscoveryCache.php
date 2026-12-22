@@ -91,7 +91,12 @@ final class RedisDiscoveryCache implements DiscoveryCacheInterface
         }
 
         try {
-            $metadata = ProviderMetadata::fromArray($entry['metadata'], $entry['issuer']);
+            $metadata = ProviderMetadata::fromArray(
+                $entry['metadata'],
+                $entry['issuer'],
+                $entry['allowedEndpointHosts'],
+                $entry['allowInsecureHttp'],
+            );
         } catch (Throwable) {
             unset($this->decodedCache[$key]);
             $this->redis->del($key);
@@ -189,6 +194,8 @@ final class RedisDiscoveryCache implements DiscoveryCacheInterface
             $body = json_encode([
                 'issuer' => $metadata->issuer,
                 'metadata' => $metadata->toArray(),
+                'allowed_endpoint_hosts' => $metadata->allowedEndpointHosts,
+                'allow_insecure_http' => $metadata->allowInsecureHttp,
             ], JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES);
             self::$bodyCache[$metadata] = $body;
         }
@@ -210,7 +217,13 @@ final class RedisDiscoveryCache implements DiscoveryCacheInterface
     }
 
     /**
-     * @return array{issuer: string, metadata: array<string, mixed>, expiresAt: int}|null
+     * @return array{
+     *     issuer: string,
+     *     metadata: array<string, mixed>,
+     *     expiresAt: int,
+     *     allowedEndpointHosts: array<array-key, mixed>,
+     *     allowInsecureHttp: bool
+     * }|null
      */
     private function decode(string $payload): ?array
     {
@@ -227,12 +240,22 @@ final class RedisDiscoveryCache implements DiscoveryCacheInterface
         $issuer = $decoded['issuer'] ?? null;
         $metadata = $decoded['metadata'] ?? null;
         $expiresAt = $decoded['expires_at'] ?? null;
+        $allowedEndpointHosts = $decoded['allowed_endpoint_hosts'] ?? [];
+        $allowInsecureHttp = $decoded['allow_insecure_http'] ?? false;
 
         if (!is_string($issuer) || trim($issuer) === '') {
             return null;
         }
 
         if (!is_int($expiresAt)) {
+            return null;
+        }
+
+        if (!is_array($allowedEndpointHosts)) {
+            return null;
+        }
+
+        if (!is_bool($allowInsecureHttp)) {
             return null;
         }
 
@@ -251,6 +274,8 @@ final class RedisDiscoveryCache implements DiscoveryCacheInterface
             'issuer' => $issuer,
             'metadata' => $metadata,
             'expiresAt' => $expiresAt,
+            'allowedEndpointHosts' => $allowedEndpointHosts,
+            'allowInsecureHttp' => $allowInsecureHttp,
         ];
     }
 

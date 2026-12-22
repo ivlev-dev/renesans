@@ -16,6 +16,8 @@ use function Renesans\Coroutine\async;
 
 abstract class RedisOidcTestCase extends OidcTestCase
 {
+    private static ?bool $redisAvailable = null;
+
     protected EventLoop $loop;
 
     protected string $redisPrefix = '';
@@ -25,13 +27,50 @@ abstract class RedisOidcTestCase extends OidcTestCase
 
     protected function setUp(): void
     {
+        if (!self::isRedisAvailable()) {
+            $this->markTestSkipped('Redis server is not available');
+        }
+
         $this->loop = new EventLoop();
         Loop::set($this->loop);
         $this->redisPrefix = 'renesans:oidc:test:' . bin2hex(random_bytes(6)) . ':';
     }
 
+    private static function isRedisAvailable(): bool
+    {
+        if (self::$redisAvailable !== null) {
+            return self::$redisAvailable;
+        }
+
+        $host = \getenv('REDIS_HOST') ?: 'redis';
+        $port = (int) (\getenv('REDIS_PORT') ?: 6379);
+        $errno = 0;
+        $errstr = '';
+        $socket = @\stream_socket_client(
+            'tcp://' . $host . ':' . $port,
+            $errno,
+            $errstr,
+            0.5,
+        );
+
+        if (\is_resource($socket)) {
+            \fclose($socket);
+            self::$redisAvailable = true;
+
+            return true;
+        }
+
+        self::$redisAvailable = false;
+
+        return false;
+    }
+
     protected function tearDown(): void
     {
+        if (!isset($this->loop)) {
+            return;
+        }
+
         foreach ($this->clients as $client) {
             try {
                 $client->close();

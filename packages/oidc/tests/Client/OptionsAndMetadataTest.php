@@ -193,6 +193,20 @@ final class OptionsAndMetadataTest extends OidcTestCase
         } catch (DiscoveryException) {
             self::addToAssertionCount(1);
         }
+
+        try {
+            ProviderMetadata::fromArray(['authorization_endpoint' => 'http://op.example.com/authorize'] + $valid, $issuer);
+            self::fail('Expected plain HTTP endpoint rejection');
+        } catch (DiscoveryException) {
+            self::addToAssertionCount(1);
+        }
+
+        try {
+            ProviderMetadata::fromArray(['authorization_endpoint' => 'https://evil.example.com/authorize'] + $valid, $issuer);
+            self::fail('Expected cross-host endpoint rejection');
+        } catch (DiscoveryException) {
+            self::addToAssertionCount(1);
+        }
     }
 
     #[Test]
@@ -301,7 +315,7 @@ final class OptionsAndMetadataTest extends OidcTestCase
             self::addToAssertionCount(1);
         }
 
-        $failing = new class implements ClientInterface {
+        $failing = new class () implements ClientInterface {
             public function sendRequest(RequestInterface $request): ResponseInterface
             {
                 throw new class ('network down') extends \RuntimeException implements ClientExceptionInterface {
@@ -388,5 +402,222 @@ final class OptionsAndMetadataTest extends OidcTestCase
 
         self::assertSame($first, $second);
         self::assertSame(1, $http->requestCount());
+    }
+
+    #[Test]
+    public function optionsRequireHttpsAndAllowLoopbackHttpOnlyWithExplicitFlag(): void
+    {
+        $this->assertOidcOptionsRejected(static fn (): OidcOptions => new OidcOptions(
+            'http://op.example.com',
+            'client-1',
+            null,
+            'https://client.example/callback',
+        ));
+        $this->assertOidcOptionsRejected(static fn (): OidcOptions => new OidcOptions(
+            'http://localhost:8080',
+            'client-1',
+            null,
+            'https://client.example/callback',
+        ));
+        $this->assertOidcOptionsRejected(static fn (): OidcOptions => new OidcOptions(
+            'http://op.example.com',
+            'client-1',
+            null,
+            'https://client.example/callback',
+            allowInsecureHttp: true,
+        ));
+        $this->assertOidcOptionsRejected(static fn (): OidcOptions => new OidcOptions(
+            'https://user:pass@op.example.com',
+            'client-1',
+            null,
+            'https://client.example/callback',
+        ));
+        $this->assertOidcOptionsRejected(static fn (): OidcOptions => new OidcOptions(
+            'https://op.example.com#fragment',
+            'client-1',
+            null,
+            'https://client.example/callback',
+        ));
+
+        $localhost = new OidcOptions(
+            'http://localhost:8080/',
+            'client-1',
+            null,
+            'http://localhost:3000/callback',
+            allowInsecureHttp: true,
+            allowedEndpointHosts: ['api.localhost'],
+        );
+        self::assertSame('http://localhost:8080', $localhost->issuer);
+        self::assertTrue($localhost->allowInsecureHttp);
+        self::assertSame(['api.localhost'], $localhost->allowedEndpointHosts);
+
+        $loopbackV4 = new OidcOptions(
+            'http://127.0.0.1:9000',
+            'client-1',
+            null,
+            'https://client.example/callback',
+            allowInsecureHttp: true,
+        );
+        self::assertSame('http://127.0.0.1:9000', $loopbackV4->issuer);
+    }
+
+    #[Test]
+    public function metadataRejectsHttpEndpointsByDefaultAndAllowsFlaggedLoopback(): void
+    {
+        $issuer = 'https://op.example.com';
+        $data = $this->providerMetadata()->toArray();
+        $httpToken = $data;
+        $httpToken['token_endpoint'] = 'http://op.example.com/token';
+
+        try {
+            ProviderMetadata::fromArray($httpToken, $issuer);
+            self::fail('Expected HTTP token endpoint rejection');
+        } catch (DiscoveryException) {
+            self::addToAssertionCount(1);
+        }
+
+        $httpIssuer = 'http://op.example.com';
+        $httpIssuerData = array_merge($data, [
+            'issuer' => $httpIssuer,
+            'authorization_endpoint' => $httpIssuer . '/authorize',
+            'token_endpoint' => $httpIssuer . '/token',
+            'jwks_uri' => $httpIssuer . '/jwks',
+        ]);
+
+        try {
+            ProviderMetadata::fromArray($httpIssuerData, $httpIssuer);
+            self::fail('Expected HTTP issuer rejection');
+        } catch (DiscoveryException) {
+            self::addToAssertionCount(1);
+        }
+
+        $localhostMetadata = ProviderMetadata::fromArray(
+            [
+                'issuer' => 'http://localhost:8080',
+                'authorization_endpoint' => 'http://localhost:8080/authorize',
+                'token_endpoint' => 'http://localhost:8080/token',
+                'jwks_uri' => 'http://localhost:8080/jwks',
+                'userinfo_endpoint' => 'http://api.localhost:8080/userinfo',
+                'response_types_supported' => ['code'],
+                'subject_types_supported' => ['public'],
+                'id_token_signing_alg_values_supported' => ['RS256'],
+            ],
+            'http://localhost:8080',
+            ['api.localhost'],
+            true,
+        );
+        self::assertSame('http://localhost:8080', $localhostMetadata->issuer);
+        self::assertTrue($localhostMetadata->allowInsecureHttp);
+        self::assertSame(['api.localhost'], $localhostMetadata->allowedEndpointHosts);
+
+        $noFlag = $data;
+        $noFlag['userinfo_endpoint'] = 'http://localhost:8080/userinfo';
+        try {
+            ProviderMetadata::fromArray($noFlag, $issuer);
+            self::fail('Expected non-loopback issuer to reject loopback endpoint');
+        } catch (DiscoveryException) {
+            self::addToAssertionCount(1);
+        }
+    }
+
+    #[Test]
+    public function metadataRejectsUserinfoFragmentAndUntrustedEndpointHosts(): void
+    {
+        $issuer = 'https://op.example.com';
+        $valid = $this->providerMetadata()->toArray();
+
+        foreach ([
+            ['authorization_endpoint' => 'https://user:pass@op.example.com/authorize'],
+            ['authorization_endpoint' => 'https://op.example.com/authorize#frag'],
+            ['token_endpoint' => 'https://evil.example.com/token'],
+            ['jwks_uri' => 'https://evil.example.com/jwks'],
+            ['userinfo_endpoint' => 'https://127.0.0.1/userinfo'],
+            ['device_authorization_endpoint' => 'https://evil.example.com/device'],
+            ['issuer' => 'https://user:pass@op.example.com'],
+        ] as $override) {
+            try {
+                ProviderMetadata::fromArray($override + $valid, $issuer);
+                self::fail('Expected metadata rejection for ' . implode(', ', array_keys($override)));
+            } catch (DiscoveryException) {
+                self::addToAssertionCount(1);
+            }
+        }
+
+        $crossHost = ProviderMetadata::fromArray(
+            [
+                'token_endpoint' => 'https://oauth2.googleapis.com/token',
+            ] + $valid,
+            $issuer,
+            ['oauth2.googleapis.com'],
+        );
+        self::assertSame('https://oauth2.googleapis.com/token', $crossHost->tokenEndpoint);
+
+        $wildcard = ProviderMetadata::fromArray(
+            [
+                'jwks_uri' => 'https://keys.cdn.example.com/jwks',
+            ] + $valid,
+            $issuer,
+            ['*.example.com'],
+        );
+        self::assertSame('https://keys.cdn.example.com/jwks', $wildcard->jwksUri);
+    }
+
+    #[Test]
+    public function discoveryRequiresHttpsExceptExplicitLoopbackOptIn(): void
+    {
+        $http = new FakeHttpClient();
+        $discovery = new DiscoveryClient($http, null, $this->clock());
+
+        try {
+            $discovery->discover('http://op.example.com');
+            self::fail('Expected HTTP issuer rejection in production mode');
+        } catch (DiscoveryException) {
+            self::addToAssertionCount(1);
+        }
+        self::assertSame(0, $http->requestCount());
+
+        $localhost = 'http://localhost:8080';
+        $document = [
+            'issuer' => $localhost,
+            'authorization_endpoint' => $localhost . '/authorize',
+            'token_endpoint' => $localhost . '/token',
+            'jwks_uri' => $localhost . '/jwks',
+            'response_types_supported' => ['code'],
+            'subject_types_supported' => ['public'],
+            'id_token_signing_alg_values_supported' => ['RS256'],
+        ];
+        $http->enqueue($this->jsonResponse($document));
+        $allowed = new DiscoveryClient($http, null, $this->clock(), allowInsecureHttp: true);
+        $metadata = $allowed->discover($localhost);
+        self::assertSame($localhost, $metadata->issuer);
+        self::assertSame($localhost . '/authorize', $metadata->authorizationEndpoint);
+
+        $http->enqueue($this->jsonResponse($document));
+        try {
+            $discovery->discover($localhost);
+            self::fail('Expected localhost HTTP discovery rejection without flag');
+        } catch (DiscoveryException) {
+            self::addToAssertionCount(1);
+        }
+
+        $http->enqueue($this->jsonResponse([
+            'token_endpoint' => 'https://evil.example.com/token',
+        ] + $this->providerMetadata()->toArray()));
+        try {
+            $discovery->discover('https://op.example.com');
+            self::fail('Expected untrusted endpoint host rejection');
+        } catch (DiscoveryException) {
+            self::addToAssertionCount(1);
+        }
+    }
+
+    private function assertOidcOptionsRejected(callable $factory): void
+    {
+        try {
+            $factory();
+            self::fail('Expected InvalidConfigurationException');
+        } catch (InvalidConfigurationException) {
+            $this->addToAssertionCount(1);
+        }
     }
 }

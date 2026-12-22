@@ -46,6 +46,13 @@ readonly class OidcOptions
 
     public ?KeyInterface $dpopKey;
 
+    public bool $allowInsecureHttp;
+
+    /**
+     * @var list<string>
+     */
+    public array $allowedEndpointHosts;
+
     /**
      * @var (Closure(): int)|null
      */
@@ -53,6 +60,7 @@ readonly class OidcOptions
 
     /**
      * @param list<string> $scopes
+     * @param array<array-key, mixed> $allowedEndpointHosts
      * @param (Closure(): int)|null $clock
      */
     public function __construct(
@@ -70,9 +78,12 @@ readonly class OidcOptions
         ?string $postLogoutRedirectUri = null,
         ?string $tokenEndpointAuthMethod = null,
         ?KeyInterface $dpopKey = null,
+        bool $allowInsecureHttp = false,
+        array $allowedEndpointHosts = [],
     ) {
         try {
-            $normalizedIssuer = Url::normalizeIssuer($issuer);
+            $normalizedIssuer = Url::normalizeIssuer($issuer, $allowInsecureHttp);
+            $normalizedEndpointHosts = Url::normalizeEndpointHosts($allowedEndpointHosts);
         } catch (\InvalidArgumentException $exception) {
             throw new InvalidConfigurationException($exception->getMessage(), 0, $exception);
         }
@@ -140,6 +151,8 @@ readonly class OidcOptions
         $this->postLogoutRedirectUri = $postLogoutRedirectUri;
         $this->tokenEndpointAuthMethod = $method;
         $this->dpopKey = $dpopKey;
+        $this->allowInsecureHttp = $allowInsecureHttp;
+        $this->allowedEndpointHosts = $normalizedEndpointHosts;
         $this->clock = $clock;
     }
 

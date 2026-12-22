@@ -69,6 +69,8 @@ class OidcClient
             $httpClient,
             new InMemoryDiscoveryCache($this->clock),
             $this->clock,
+            allowedEndpointHosts: $this->options->allowedEndpointHosts,
+            allowInsecureHttp: $this->options->allowInsecureHttp,
         );
         $this->stateStore = $stateStore ?? new InMemoryOidcAuthorizationStateStore();
         $this->jwksFetcher = $jwksFetcher ?? new JwksFetcher($httpClient, $this->clock);

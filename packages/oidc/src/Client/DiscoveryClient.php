@@ -21,11 +21,16 @@ class DiscoveryClient
      */
     private array $normalizedIssuers = [];
 
+    /**
+     * @param array<array-key, mixed> $allowedEndpointHosts
+     */
     public function __construct(
         private readonly ClientInterface $httpClient,
         private readonly ?DiscoveryCacheInterface $cache = null,
         ?Closure $clock = null,
         private readonly ?ProviderMetadata $metadata = null,
+        private readonly array $allowedEndpointHosts = [],
+        private readonly bool $allowInsecureHttp = false,
     ) {
         $this->clock = $clock;
     }
@@ -36,18 +41,20 @@ class DiscoveryClient
             throw new DiscoveryException('Discovery TTL must be positive');
         }
 
+        try {
+            $normalizedIssuer = $this->normalizedIssuers[$issuer]
+                ??= Url::normalizeIssuer($issuer, $this->allowInsecureHttp);
+            Url::normalizeEndpointHosts($this->allowedEndpointHosts);
+        } catch (\InvalidArgumentException $exception) {
+            throw new DiscoveryException($exception->getMessage(), 0, $exception);
+        }
+
         if ($this->metadata !== null) {
-            if (rtrim($this->metadata->issuer, '/') !== rtrim($issuer, '/')) {
+            if (rtrim($this->metadata->issuer, '/') !== rtrim($normalizedIssuer, '/')) {
                 throw new DiscoveryException('Injected metadata issuer does not match the expected issuer');
             }
 
             return $this->metadata;
-        }
-
-        try {
-            $normalizedIssuer = $this->normalizedIssuers[$issuer] ??= Url::normalizeIssuer($issuer);
-        } catch (\InvalidArgumentException $exception) {
-            throw new DiscoveryException($exception->getMessage(), 0, $exception);
         }
 
         if (!$refresh && $this->cache !== null) {
@@ -82,7 +89,12 @@ class DiscoveryClient
             throw new DiscoveryException('Discovery response is not a valid JSON object');
         }
 
-        $metadata = ProviderMetadata::fromArray($decoded, $normalizedIssuer);
+        $metadata = ProviderMetadata::fromArray(
+            $decoded,
+            $normalizedIssuer,
+            $this->allowedEndpointHosts,
+            $this->allowInsecureHttp,
+        );
 
         if ($this->cache !== null) {
             $this->cache->set($normalizedIssuer, $metadata, $this->now() + $ttlSeconds);

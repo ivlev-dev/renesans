@@ -97,6 +97,13 @@ readonly class ProviderMetadata
     public array $raw;
 
     /**
+     * @var list<string>
+     */
+    public array $allowedEndpointHosts;
+
+    public bool $allowInsecureHttp;
+
+    /**
      * @param list<string> $responseTypesSupported
      * @param list<string> $subjectTypesSupported
      * @param list<string> $idTokenSigningAlgValuesSupported
@@ -109,6 +116,7 @@ readonly class ProviderMetadata
      * @param list<string> $responseModesSupported
      * @param list<string> $authorizationSigningAlgValuesSupported
      * @param list<string> $dpopSigningAlgValuesSupported
+     * @param array<array-key, mixed> $allowedEndpointHosts
      */
     public function __construct(
         string $issuer,
@@ -136,16 +144,43 @@ readonly class ProviderMetadata
         bool $requirePushedAuthorizationRequests = false,
         array $authorizationSigningAlgValuesSupported = [],
         array $dpopSigningAlgValuesSupported = [],
+        array $allowedEndpointHosts = [],
+        bool $allowInsecureHttp = false,
     ) {
         try {
-            $normalizedIssuer = Url::normalizeIssuer($issuer);
+            $normalizedIssuer = Url::normalizeIssuer($issuer, $allowInsecureHttp);
+            $allowedHosts = Url::normalizeEndpointHosts($allowedEndpointHosts);
         } catch (InvalidArgumentException $exception) {
             throw new DiscoveryException($exception->getMessage(), 0, $exception);
         }
 
-        self::assertHttpUrl($authorizationEndpoint, 'authorization_endpoint');
-        self::assertHttpUrl($tokenEndpoint, 'token_endpoint');
-        self::assertHttpUrl($jwksUri, 'jwks_uri');
+        $issuerHost = Url::hostOf($normalizedIssuer);
+
+        if ($issuerHost === null) {
+            throw new DiscoveryException('Issuer must contain a host');
+        }
+
+        self::assertEndpointUrl(
+            $authorizationEndpoint,
+            'authorization_endpoint',
+            $issuerHost,
+            $allowedHosts,
+            $allowInsecureHttp,
+        );
+        self::assertEndpointUrl(
+            $tokenEndpoint,
+            'token_endpoint',
+            $issuerHost,
+            $allowedHosts,
+            $allowInsecureHttp,
+        );
+        self::assertEndpointUrl(
+            $jwksUri,
+            'jwks_uri',
+            $issuerHost,
+            $allowedHosts,
+            $allowInsecureHttp,
+        );
 
         foreach ([
             'userinfo_endpoint' => $userinfoEndpoint,
@@ -156,7 +191,13 @@ readonly class ProviderMetadata
             'device_authorization_endpoint' => $deviceAuthorizationEndpoint,
         ] as $name => $value) {
             if ($value !== null) {
-                self::assertHttpUrl($value, $name);
+                self::assertEndpointUrl(
+                    $value,
+                    $name,
+                    $issuerHost,
+                    $allowedHosts,
+                    $allowInsecureHttp,
+                );
             }
         }
 
@@ -215,30 +256,37 @@ readonly class ProviderMetadata
         $this->codeChallengeMethodsSupported = $codeChallengeMethodsSupported;
         $this->claimsSupported = $claimsSupported;
         $this->raw = $raw;
+        $this->allowedEndpointHosts = $allowedHosts;
+        $this->allowInsecureHttp = $allowInsecureHttp;
     }
 
     /**
      * @param array<string, mixed> $data
+     * @param array<array-key, mixed> $allowedEndpointHosts
      */
-    public static function fromArray(array $data, string $expectedIssuer): self
-    {
+    public static function fromArray(
+        array $data,
+        string $expectedIssuer,
+        array $allowedEndpointHosts = [],
+        bool $allowInsecureHttp = false,
+    ): self {
         $issuer = self::requiredString($data, 'issuer');
-        $expected = self::normalizeExpectedIssuer($expectedIssuer);
-        $actual = self::normalizeActualIssuer($issuer);
+        $expected = self::normalizeExpectedIssuer($expectedIssuer, $allowInsecureHttp);
+        $actual = self::normalizeActualIssuer($issuer, $allowInsecureHttp);
 
         if ($actual !== $expected) {
             throw new DiscoveryException('Discovery issuer does not match the expected issuer');
         }
 
-        $authorizationEndpoint = self::requiredUrl($data, 'authorization_endpoint');
-        $tokenEndpoint = self::requiredUrl($data, 'token_endpoint');
-        $jwksUri = self::requiredUrl($data, 'jwks_uri');
-        $userinfoEndpoint = self::optionalUrl($data, 'userinfo_endpoint');
-        $revocationEndpoint = self::optionalUrl($data, 'revocation_endpoint');
-        $endSessionEndpoint = self::optionalUrl($data, 'end_session_endpoint');
-        $introspectionEndpoint = self::optionalUrl($data, 'introspection_endpoint');
-        $pushedAuthorizationEndpoint = self::optionalUrl($data, 'pushed_authorization_request_endpoint');
-        $deviceAuthorizationEndpoint = self::optionalUrl($data, 'device_authorization_endpoint');
+        $authorizationEndpoint = self::requiredUrl($data, 'authorization_endpoint', $allowInsecureHttp);
+        $tokenEndpoint = self::requiredUrl($data, 'token_endpoint', $allowInsecureHttp);
+        $jwksUri = self::requiredUrl($data, 'jwks_uri', $allowInsecureHttp);
+        $userinfoEndpoint = self::optionalUrl($data, 'userinfo_endpoint', $allowInsecureHttp);
+        $revocationEndpoint = self::optionalUrl($data, 'revocation_endpoint', $allowInsecureHttp);
+        $endSessionEndpoint = self::optionalUrl($data, 'end_session_endpoint', $allowInsecureHttp);
+        $introspectionEndpoint = self::optionalUrl($data, 'introspection_endpoint', $allowInsecureHttp);
+        $pushedAuthorizationEndpoint = self::optionalUrl($data, 'pushed_authorization_request_endpoint', $allowInsecureHttp);
+        $deviceAuthorizationEndpoint = self::optionalUrl($data, 'device_authorization_endpoint', $allowInsecureHttp);
 
         $responseTypes = self::requiredStringList($data, 'response_types_supported');
         $subjectTypes = self::requiredStringList($data, 'subject_types_supported');
@@ -285,6 +333,8 @@ readonly class ProviderMetadata
             requirePushedAuthorizationRequests: $requirePar,
             authorizationSigningAlgValuesSupported: $authorizationSigningAlgs,
             dpopSigningAlgValuesSupported: $dpopSigningAlgs,
+            allowedEndpointHosts: $allowedEndpointHosts,
+            allowInsecureHttp: $allowInsecureHttp,
         );
     }
 
@@ -385,18 +435,22 @@ readonly class ProviderMetadata
         return in_array($grantType, $this->grantTypesSupported, true);
     }
 
-    private static function normalizeExpectedIssuer(string $issuer): string
+    private static function normalizeExpectedIssuer(string $issuer, bool $allowInsecureHttp): string
     {
         try {
-            return Url::normalizeIssuer($issuer);
+            return Url::normalizeIssuer($issuer, $allowInsecureHttp);
         } catch (InvalidArgumentException $exception) {
             throw new DiscoveryException($exception->getMessage(), 0, $exception);
         }
     }
 
-    private static function normalizeActualIssuer(string $issuer): string
+    private static function normalizeActualIssuer(string $issuer, bool $allowInsecureHttp): string
     {
-        return rtrim($issuer, '/');
+        try {
+            return Url::normalizeIssuer($issuer, $allowInsecureHttp);
+        } catch (InvalidArgumentException $exception) {
+            throw new DiscoveryException($exception->getMessage(), 0, $exception);
+        }
     }
 
     /**
@@ -414,10 +468,10 @@ readonly class ProviderMetadata
     /**
      * @param array<string, mixed> $data
      */
-    private static function requiredUrl(array $data, string $name): string
+    private static function requiredUrl(array $data, string $name, bool $allowInsecureHttp): string
     {
         $value = self::requiredString($data, $name);
-        self::assertHttpUrl($value, $name);
+        self::assertHttpUrl($value, $name, $allowInsecureHttp);
 
         return $value;
     }
@@ -425,7 +479,7 @@ readonly class ProviderMetadata
     /**
      * @param array<string, mixed> $data
      */
-    private static function optionalUrl(array $data, string $name): ?string
+    private static function optionalUrl(array $data, string $name, bool $allowInsecureHttp): ?string
     {
         if (!array_key_exists($name, $data) || $data[$name] === null) {
             return null;
@@ -435,7 +489,7 @@ readonly class ProviderMetadata
             throw new DiscoveryException(sprintf('Discovery field "%s" must be a non-empty URL string', $name));
         }
 
-        self::assertHttpUrl($data[$name], $name);
+        self::assertHttpUrl($data[$name], $name, $allowInsecureHttp);
 
         return $data[$name];
     }
@@ -527,10 +581,41 @@ readonly class ProviderMetadata
         }
     }
 
-    private static function assertHttpUrl(string $value, string $name): void
+    private static function assertHttpUrl(string $value, string $name, bool $allowInsecureHttp): void
     {
-        if (!Url::isHttpUrl($value)) {
-            throw new DiscoveryException(sprintf('Discovery field "%s" must be an absolute HTTP(S) URL', $name));
+        if (!Url::isHttpUrl($value, $allowInsecureHttp)) {
+            throw new DiscoveryException(sprintf(
+                'Discovery field "%s" must be an absolute HTTPS URL without userinfo/fragment%s',
+                $name,
+                $allowInsecureHttp ? ' (HTTP is allowed only for loopback hosts)' : '',
+            ));
+        }
+    }
+
+    /**
+     * @param list<string> $allowedHosts
+     */
+    private static function assertEndpointUrl(
+        string $value,
+        string $name,
+        string $issuerHost,
+        array $allowedHosts,
+        bool $allowInsecureHttp,
+    ): void {
+        self::assertHttpUrl($value, $name, $allowInsecureHttp);
+
+        $host = Url::hostOf($value);
+
+        if ($host === null) {
+            throw new DiscoveryException(sprintf('Discovery field "%s" must contain a valid host', $name));
+        }
+
+        if (!Url::hostMatches($host, $issuerHost) && !Url::isHostInPatterns($host, $allowedHosts)) {
+            throw new DiscoveryException(sprintf(
+                'Discovery field "%s" host "%s" is not the issuer host and is not in allowedEndpointHosts',
+                $name,
+                $host,
+            ));
         }
     }
 }

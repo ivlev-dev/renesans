@@ -53,8 +53,10 @@ final class FakeHttpClientTest extends TestCase
 
         self::assertCount(4, $client->requests());
         self::assertSame(4, $client->requestCount());
-        self::assertSame('PATCH', $client->lastRequest()?->getMethod());
-        self::assertSame('https://api.example.com/check/predicate', (string) $client->lastRequest()?->getUri());
+        $lastRequest = $client->lastRequest();
+        self::assertNotNull($lastRequest);
+        self::assertSame('PATCH', $lastRequest->getMethod());
+        self::assertSame('https://api.example.com/check/predicate', (string) $lastRequest->getUri());
     }
 
     #[Test]
@@ -128,8 +130,10 @@ final class FakeHttpClientTest extends TestCase
         self::assertSame('https://api.example.com/items?dry=1', (string) $recorded->getUri());
         self::assertSame('application/json', $recorded->getHeaderLine('Content-Type'));
         self::assertSame('trace-1', $recorded->getHeaderLine('X-Trace'));
-        self::assertSame('{"name":"Widget"}', (string) $recorded->getBody());
-        self::assertSame('{"name":"Widget"}', (string) $recorded->getBody());
+        $firstBody = (string) $recorded->getBody();
+        self::assertSame('{"name":"Widget"}', $firstBody);
+        $secondBody = (string) $recorded->getBody();
+        self::assertSame($firstBody, $secondBody);
 
         $client->assertSent(static function (RequestInterface $request): bool {
             return $request->getMethod() === 'POST'

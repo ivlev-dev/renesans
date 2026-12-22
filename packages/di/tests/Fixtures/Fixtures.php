@@ -77,7 +77,7 @@ final class ServiceWithVariadic
 
     public function __construct(LoggerInterface ...$loggers)
     {
-        $this->loggers = $loggers;
+        $this->loggers = array_values($loggers);
     }
 }
 

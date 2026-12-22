@@ -206,7 +206,7 @@ final class OpenApiRequestValidatorTest extends TestCase
     }
 
     /**
-     * @param array<string, mixed> $body
+     * @param array<string, mixed> $overrides
      * @return array<string, mixed>
      */
     private function validBody(array $overrides = []): array

@@ -300,10 +300,6 @@ final class EnvTest extends TestCase
     {
         $current = getenv();
 
-        if (!is_array($current)) {
-            return;
-        }
-
         foreach ($current as $name => $value) {
             if (!array_key_exists($name, $this->originalEnv)
                 && !array_key_exists($name, $this->originalServer)

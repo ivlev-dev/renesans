@@ -60,7 +60,7 @@ final class FeatureAuditTest extends TestCase
                 $case();
                 self::fail('Expected invalid audit event data to fail');
             } catch (InvalidArgumentException) {
-                self::assertTrue(true);
+                self::addToAssertionCount(1);
             }
         }
     }
@@ -176,7 +176,7 @@ final class FeatureAuditTest extends TestCase
         self::assertCount(1, $events);
         self::assertSame(9, $events[0]->timestamp);
 
-        $failing = new class implements FeatureAuditLogInterface {
+        $failing = new class () implements FeatureAuditLogInterface {
             public function record(FeatureAuditEvent $event): void
             {
                 throw new RuntimeException('audit down');
@@ -192,7 +192,8 @@ final class FeatureAuditTest extends TestCase
             self::assertSame('audit down', $error->getMessage());
         }
 
-        self::assertNotNull($store->get('gamma'));
-        self::assertFalse($store->get('gamma')?->enabled);
+        $stored = $store->get('gamma');
+        self::assertNotNull($stored);
+        self::assertFalse($stored->enabled);
     }
 }

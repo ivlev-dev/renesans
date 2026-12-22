@@ -34,7 +34,7 @@ final class RuleOrder
     /**
      * @param list<RuleItem> $items
      * @param list<list<RuleItem>> $matrix
-     * @param list<RuleItem> $validItems
+     * @param list<list<RuleItem>> $validItems
      */
     public function __construct(
         #[Each([new Valid()])]

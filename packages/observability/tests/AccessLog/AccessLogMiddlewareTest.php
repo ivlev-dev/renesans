@@ -236,21 +236,21 @@ final class AccessLogMiddlewareTest extends TestCase
             new AccessLogOptions(level: 'invalid-level');
             self::fail('Invalid level must fail');
         } catch (InvalidArgumentException) {
-            self::assertTrue(true);
+            self::addToAssertionCount(1);
         }
 
         try {
             new AccessLogOptions(excludePaths: ['']);
             self::fail('Empty excluded path must fail');
         } catch (InvalidArgumentException) {
-            self::assertTrue(true);
+            self::addToAssertionCount(1);
         }
 
         try {
             new AccessLogOptions(trustedProxies: ['']);
             self::fail('Empty trusted proxy must fail');
         } catch (InvalidArgumentException) {
-            self::assertTrue(true);
+            self::addToAssertionCount(1);
         }
 
         $this->expectException(InvalidArgumentException::class);

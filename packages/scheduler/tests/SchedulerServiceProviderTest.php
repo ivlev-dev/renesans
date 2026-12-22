@@ -279,7 +279,7 @@ final class SchedulerServiceProviderTest extends TestCase
                 $app->get(Scheduler::class);
                 self::fail('Expected InvalidSchedulerException for invalid scheduler configuration');
             } catch (InvalidSchedulerException) {
-                self::assertTrue(true);
+                self::addToAssertionCount(1);
             } finally {
                 if (!$app->isShutdown()) {
                     try {

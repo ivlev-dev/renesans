@@ -35,7 +35,7 @@ final class MemoryGcTest extends CoroutineTestCase
         $futures = [];
 
         for ($i = 0; $i < 2_000; $i++) {
-            $futures[] = Coroutine::createOn($this->loop, static fn(): int => $i)->getFuture();
+            $futures[] = Coroutine::createOn($this->loop, static fn (): int => $i)->getFuture();
         }
 
         $this->runLoop(5.0);
@@ -70,7 +70,7 @@ final class MemoryGcTest extends CoroutineTestCase
         $payload = new \stdClass();
         $payload->value = 42;
         $weak = \WeakReference::create($payload);
-        $future = Coroutine::createOn($this->loop, static fn(object $value): int => $value->value, $payload)->getFuture();
+        $future = Coroutine::createOn($this->loop, static fn (\stdClass $value): int => $value->value, $payload)->getFuture();
         unset($payload);
         $this->runLoop(1.0);
         $this->assertSame(42, $future->await());
@@ -85,7 +85,7 @@ final class MemoryGcTest extends CoroutineTestCase
         $future = Coroutine::createOn($this->loop, function (): int {
             for ($i = 0; $i < 500; $i++) {
                 $deferred = new Deferred($this->loop);
-                $mapped = $deferred->getFuture()->map(static fn(int $value): int => $value + 1);
+                $mapped = $deferred->getFuture()->map(static fn (int $value): int => $value + 1);
                 $deferred->resolve($i);
                 $this->assertSame($i + 1, $mapped->await());
             }
@@ -112,7 +112,7 @@ final class MemoryGcTest extends CoroutineTestCase
             $channel->send($payload);
         });
         $consumer = Coroutine::createOn($this->loop, static function () use ($channel, $mutex): mixed {
-            return $mutex->synchronized(static fn(): mixed => $channel->receive());
+            return $mutex->synchronized(static fn (): mixed => $channel->receive());
         });
         $this->runLoop(2.0);
         $this->assertSame($payload, $consumer->getFuture()->await());
@@ -131,11 +131,11 @@ final class MemoryGcTest extends CoroutineTestCase
         $weak = \WeakReference::create($payload);
 
         for ($i = 0; $i < 100; $i++) {
-            $group->spawn(static fn(object $value): int => $value instanceof \stdClass ? 1 : 0, $payload);
+            $group->spawn(static fn (object $value): int => $value instanceof \stdClass ? 1 : 0, $payload);
         }
 
         unset($payload);
-        $result = Coroutine::createOn($this->loop, static fn(): array => $group->await())->getFuture();
+        $result = Coroutine::createOn($this->loop, static fn (): array => $group->await())->getFuture();
         $this->runLoop(5.0);
         $this->assertCount(100, $result->await());
         unset($group, $result);

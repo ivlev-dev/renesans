@@ -36,6 +36,19 @@ final class FakeHttpClient implements ClientInterface
         return ($this->handler)($request);
     }
 
+    /**
+     * @return list<RequestInterface>
+     */
+    public function requests(): array
+    {
+        return $this->requests;
+    }
+
+    public function clearRequests(): void
+    {
+        $this->requests = [];
+    }
+
     public function lastRequest(): RequestInterface
     {
         $request = end($this->requests);

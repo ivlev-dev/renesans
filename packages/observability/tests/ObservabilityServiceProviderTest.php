@@ -479,7 +479,7 @@ final class ObservabilityServiceProviderTest extends TestCase
                 $app->get(AccessLogMiddleware::class);
                 self::fail('Expected ObservabilityException for config: ' . json_encode($config));
             } catch (ObservabilityException) {
-                self::assertTrue(true);
+                self::addToAssertionCount(1);
             } finally {
                 if (!$app->isShutdown()) {
                     try {

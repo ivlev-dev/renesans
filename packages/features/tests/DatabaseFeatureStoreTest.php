@@ -137,13 +137,15 @@ final class DatabaseFeatureStoreTest extends RuntimeTestCase
             self::assertTrue($store->cacheEnabled());
 
             $store->set(new FeatureFlag('alpha', true, 'A'));
-            self::assertSame('A', $store->get('alpha')?->description);
+            $alpha = $this->flag($store, 'alpha');
+            self::assertSame('A', $alpha->description);
 
             $connection->execute(
                 'UPDATE features SET config = ? WHERE name = ?',
                 [FeatureFlagJson::encodeConfig(new FeatureFlag('alpha', true, 'External')), 'alpha'],
             );
-            self::assertSame('A', $store->get('alpha')?->description);
+            $alpha = $this->flag($store, 'alpha');
+            self::assertSame('A', $alpha->description);
 
             self::assertNull($store->get('beta'));
             $connection->execute(
@@ -153,17 +155,19 @@ final class DatabaseFeatureStoreTest extends RuntimeTestCase
             self::assertNull($store->get('beta'));
 
             $store->set(new FeatureFlag('gamma', false));
-            self::assertSame('External', $store->get('alpha')?->description);
-            self::assertSame('B', $store->get('beta')?->description);
+            self::assertSame('External', $this->flag($store, 'alpha')->description);
+            self::assertSame('B', $this->flag($store, 'beta')->description);
 
             $store->set(new FeatureFlag('alpha', true, 'Fresh'));
-            self::assertSame('Fresh', $store->get('alpha')?->description);
+            $alpha = $this->flag($store, 'alpha');
+            self::assertSame('Fresh', $alpha->description);
 
             $connection->execute(
                 'UPDATE features SET config = ? WHERE name = ?',
                 [FeatureFlagJson::encodeConfig(new FeatureFlag('alpha', true, 'External2')), 'alpha'],
             );
-            self::assertSame('Fresh', $store->get('alpha')?->description);
+            $alpha = $this->flag($store, 'alpha');
+            self::assertSame('Fresh', $alpha->description);
 
             $all = $store->all();
             self::assertCount(3, $all);
@@ -174,23 +178,23 @@ final class DatabaseFeatureStoreTest extends RuntimeTestCase
                 'UPDATE features SET config = ? WHERE name = ?',
                 [FeatureFlagJson::encodeConfig(new FeatureFlag('alpha', true, 'External3')), 'alpha'],
             );
-            self::assertSame('External2', $store->get('alpha')?->description);
+            self::assertSame('External2', $this->flag($store, 'alpha')->description);
             self::assertSame('External2', $store->all()['alpha']->description);
 
             $now = 110.1;
-            self::assertSame('External3', $store->get('alpha')?->description);
+            self::assertSame('External3', $this->flag($store, 'alpha')->description);
 
             $store->invalidateCache();
-            self::assertSame('External3', $store->get('alpha')?->description);
+            self::assertSame('External3', $this->flag($store, 'alpha')->description);
 
             $uncached = new DatabaseFeatureStore($connection, 'features', 0.0);
             self::assertFalse($uncached->cacheEnabled());
-            self::assertSame('External3', $uncached->get('alpha')?->description);
+            self::assertSame('External3', $this->flag($uncached, 'alpha')->description);
             $connection->execute(
                 'UPDATE features SET config = ? WHERE name = ?',
                 [FeatureFlagJson::encodeConfig(new FeatureFlag('alpha', true, 'External4')), 'alpha'],
             );
-            self::assertSame('External4', $uncached->get('alpha')?->description);
+            self::assertSame('External4', $this->flag($uncached, 'alpha')->description);
 
             $uncached->set(new FeatureFlag('delta', true));
             self::assertNotNull($uncached->get('delta'));
@@ -219,7 +223,7 @@ final class DatabaseFeatureStoreTest extends RuntimeTestCase
                 $case();
                 self::fail('Expected invalid database store configuration to fail');
             } catch (FeatureStoreException) {
-                self::assertTrue(true);
+                self::addToAssertionCount(1);
             }
         }
 
@@ -245,7 +249,7 @@ final class DatabaseFeatureStoreTest extends RuntimeTestCase
                 $store->all();
                 self::fail('Corrupt row must fail while listing');
             } catch (FeatureStoreException) {
-                self::assertTrue(true);
+                self::addToAssertionCount(1);
             }
 
             $connection->execute('DELETE FROM features WHERE name = ?', ['broken']);
@@ -314,6 +318,14 @@ final class DatabaseFeatureStoreTest extends RuntimeTestCase
         self::assertStringContainsString('`custom_flags`', (new DatabaseFeatureStore(new RecordingConnection('sqlite'), 'custom_flags'))->schemaSql('mysql'));
     }
 
+    private function flag(DatabaseFeatureStore $store, string $name): FeatureFlag
+    {
+        $flag = $store->get($name);
+        self::assertNotNull($flag);
+
+        return $flag;
+    }
+
     #[Test]
     public function itDecodesBooleanColumnsFromDifferentDrivers(): void
     {
@@ -326,9 +338,9 @@ final class DatabaseFeatureStoreTest extends RuntimeTestCase
         );
         $store = new DatabaseFeatureStore($connection, 'features', 0.0);
 
-        self::assertTrue($store->get('bool-flag')?->enabled);
-        self::assertFalse($store->get('bool-flag')?->enabled);
-        self::assertTrue($store->get('bool-flag')?->enabled);
+        self::assertTrue($this->flag($store, 'bool-flag')->enabled);
+        self::assertFalse($this->flag($store, 'bool-flag')->enabled);
+        self::assertTrue($this->flag($store, 'bool-flag')->enabled);
         self::assertSame('features', $store->tableName());
         self::assertSame($connection, $store->connection());
         self::assertCount(3, $connection->queries);

@@ -324,14 +324,14 @@ final class EventDispatcherTest extends TestCase
             $dispatcher->hasListeners('');
             self::fail('Expected invalid event exception');
         } catch (InvalidEventException) {
-            self::assertTrue(true);
+            self::addToAssertionCount(1);
         }
 
         try {
             new NamedEvent('   ');
             self::fail('Expected invalid event exception');
         } catch (InvalidEventException) {
-            self::assertTrue(true);
+            self::addToAssertionCount(1);
         }
     }
 
@@ -395,6 +395,7 @@ final class EventDispatcherTest extends TestCase
         }
 
         for ($run = 0; $run < 3; $run++) {
+            /** @var list<int> $calls */
             $calls = [];
             $dispatcher->dispatch(new NamedEvent('bulk'));
             self::assertCount(600, $calls);
@@ -738,6 +739,11 @@ final class RequiredConstructorListenerFixture
 {
     public function __construct(private readonly string $required)
     {
+    }
+
+    public function required(): string
+    {
+        return $this->required;
     }
 
     public function __invoke(): void

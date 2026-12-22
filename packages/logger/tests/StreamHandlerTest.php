@@ -182,6 +182,7 @@ final class StreamHandlerTest extends TestCase
         $path = $this->tempFile();
         file_put_contents($path, '');
         $stream = fopen($path, 'r');
+        self::assertIsResource($stream);
         $handler = new StreamHandler($stream);
 
         try {

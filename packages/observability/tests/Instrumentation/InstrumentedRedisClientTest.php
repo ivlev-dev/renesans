@@ -130,7 +130,7 @@ final class InstrumentedRedisClientTest extends TestCase
             $client->get('secret-key');
             self::fail('Expected CoroutineRequiredException outside coroutine');
         } catch (CoroutineRequiredException) {
-            self::assertTrue(true);
+            self::addToAssertionCount(1);
         }
 
         $metrics = $registry->render();
@@ -150,7 +150,7 @@ final class InstrumentedRedisClientTest extends TestCase
             $client->get('secret-key');
             self::fail('Expected CoroutineRequiredException outside coroutine');
         } catch (CoroutineRequiredException) {
-            self::assertTrue(true);
+            self::addToAssertionCount(1);
         }
 
         self::assertStringContainsString('redis_commands_total{command="GET",status="error"} 1', $registry->render());
@@ -175,7 +175,7 @@ final class InstrumentedRedisClientTest extends TestCase
                 $call();
                 self::fail('Expected CoroutineRequiredException outside coroutine for ' . $command);
             } catch (CoroutineRequiredException) {
-                self::assertTrue(true);
+                self::addToAssertionCount(1);
             }
         }
 
@@ -208,7 +208,7 @@ final class InstrumentedRedisClientTest extends TestCase
             $client->command('PING');
             self::fail('Expected CoroutineRequiredException outside coroutine');
         } catch (CoroutineRequiredException) {
-            self::assertTrue(true);
+            self::addToAssertionCount(1);
         }
 
         self::assertSame(['before:PING', 'error:PING'], $seen);
@@ -219,7 +219,7 @@ final class InstrumentedRedisClientTest extends TestCase
             $client->command('PING');
             self::fail('Expected CoroutineRequiredException outside coroutine');
         } catch (CoroutineRequiredException) {
-            self::assertTrue(true);
+            self::addToAssertionCount(1);
         }
 
         self::assertSame(['before:PING', 'error:PING'], $seen);
@@ -248,7 +248,7 @@ final class InstrumentedRedisClientTest extends TestCase
             $client->ping();
             self::fail('Expected CoroutineRequiredException outside coroutine');
         } catch (CoroutineRequiredException) {
-            self::assertTrue(true);
+            self::addToAssertionCount(1);
         }
     }
 }

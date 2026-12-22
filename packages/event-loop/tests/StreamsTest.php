@@ -36,7 +36,7 @@ final class StreamsTest extends TestCase
         $this->streams[] = $pair[0];
         $this->streams[] = $pair[1];
 
-        return $pair;
+        return [$pair[0], $pair[1]];
     }
 
     #[Test]
@@ -272,7 +272,7 @@ final class StreamsTest extends TestCase
         $loop = new EventLoop();
 
         $this->expectException(\InvalidArgumentException::class);
-        $loop->onReadable('not-a-stream', static function (): void {
+        (new \ReflectionMethod($loop, 'onReadable'))->invoke($loop, 'not-a-stream', static function (): void {
         });
     }
 
@@ -335,8 +335,10 @@ final class StreamsTest extends TestCase
     #[Test]
     public function listeningSocketWatcherStaysActiveAcrossAccepts(): void
     {
+        $errno = 0;
+        $errstr = '';
         $server = \stream_socket_server('tcp://127.0.0.1:0', $errno, $errstr);
-        $this->assertIsResource($server, $errstr);
+        $this->assertIsResource($server, $errstr ?? '');
         $this->streams[] = $server;
         $address = \stream_socket_get_name($server, false);
         $this->assertIsString($address);
@@ -350,16 +352,20 @@ final class StreamsTest extends TestCase
             }
         });
 
+        $errno = 0;
+        $errstr = '';
         $first = \stream_socket_client("tcp://{$address}", $errno, $errstr, 2);
-        $this->assertIsResource($first, $errstr);
+        $this->assertIsResource($first, $errstr ?? '');
         $this->streams[] = $first;
 
         $this->assertTrue($loop->runOnce(Duration::fromMilliseconds(200)));
         $this->assertTrue($watcher->isActive());
         $this->assertCount(1, $accepted);
 
+        $errno = 0;
+        $errstr = '';
         $second = \stream_socket_client("tcp://{$address}", $errno, $errstr, 2);
-        $this->assertIsResource($second, $errstr);
+        $this->assertIsResource($second, $errstr ?? '');
         $this->streams[] = $second;
 
         $this->assertTrue($loop->runOnce(Duration::fromMilliseconds(200)));

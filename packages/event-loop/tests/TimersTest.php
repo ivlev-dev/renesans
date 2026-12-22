@@ -128,7 +128,7 @@ final class TimersTest extends TestCase
             $tags[] = $tag;
 
             if ($count === 3) {
-                $timer->cancel();
+                $timer?->cancel();
             }
         }, 'tag');
 
@@ -136,7 +136,6 @@ final class TimersTest extends TestCase
 
         $this->assertSame(3, $count);
         $this->assertSame(['tag', 'tag', 'tag'], $tags);
-        $this->assertNotNull($timer);
         $this->assertFalse($timer->isActive());
         $this->assertTrue($loop->isIdle());
     }
@@ -150,7 +149,7 @@ final class TimersTest extends TestCase
 
         $timer = $loop->repeat(0.002, static function (int $a, string $b) use (&$received, &$timer): void {
             $received[] = [$a, $b];
-            $timer->cancel();
+            $timer?->cancel();
         }, 7, 'x');
 
         $loop->run();

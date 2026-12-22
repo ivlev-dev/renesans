@@ -51,6 +51,6 @@ abstract class ContainerTestCase extends TestCase
         $this->loop->run();
         $result = $guarded->await();
 
-        return is_array($result) ? array_values($result) : [];
+        return array_values($result);
     }
 }

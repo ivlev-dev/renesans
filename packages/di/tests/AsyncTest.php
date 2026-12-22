@@ -106,7 +106,7 @@ final class AsyncTest extends ContainerTestCase
             $missing->await();
             self::fail('Expected NotFoundException');
         } catch (NotFoundException) {
-            self::assertTrue(true);
+            self::addToAssertionCount(1);
         }
 
         $container->factory('broken.factory', static function (): mixed {
@@ -188,7 +188,7 @@ final class AsyncTest extends ContainerTestCase
         $callbacks = [];
 
         for ($i = 0; $i < 12; $i++) {
-            $callbacks[] = static fn(): mixed => $container->get('shared.singleton');
+            $callbacks[] = static fn (): mixed => $container->get('shared.singleton');
         }
 
         $results = $this->runConcurrently($callbacks);
@@ -261,8 +261,8 @@ final class AsyncTest extends ContainerTestCase
             return $deferred->getFuture();
         }, Lifetime::Singleton);
 
-        $first = Coroutine::create(static fn(): mixed => $container->get('slow.singleton'));
-        $second = Coroutine::create(static fn(): mixed => $container->get('slow.singleton'));
+        $first = Coroutine::create(static fn (): mixed => $container->get('slow.singleton'));
+        $second = Coroutine::create(static fn (): mixed => $container->get('slow.singleton'));
         Coroutine::create(static function () use ($first): void {
             delay(0.005);
             $first->cancel();
@@ -279,7 +279,7 @@ final class AsyncTest extends ContainerTestCase
             $first->getFuture()->await();
             self::fail('Expected cancellation');
         } catch (OperationCancelledException) {
-            self::assertTrue(true);
+            self::addToAssertionCount(1);
         }
     }
 

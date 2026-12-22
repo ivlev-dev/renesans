@@ -94,7 +94,7 @@ final class DatabasePresenceCheckerTest extends TestCase
     public function rejectsUnsupportedDrivers(): void
     {
         foreach (['oracle', 'mssql', 'pool', '', '   '] as $driver) {
-            self::assertInvalidArgument(
+            $this->assertInvalidArgument(
                 static fn (): DatabasePresenceChecker => new DatabasePresenceChecker(
                     new RecordingConnection([], $driver),
                 ),
@@ -128,12 +128,12 @@ final class DatabasePresenceCheckerTest extends TestCase
             $connection = new RecordingConnection([], 'sqlite');
             $checker = new DatabasePresenceChecker($connection);
 
-            self::assertInvalidArgument(static fn (): bool => $checker->exists($identifier, 'email', 'x'));
-            self::assertInvalidArgument(static fn (): bool => $checker->exists('users', $identifier, 'x'));
-            self::assertInvalidArgument(
+            $this->assertInvalidArgument(static fn (): bool => $checker->exists($identifier, 'email', 'x'));
+            $this->assertInvalidArgument(static fn (): bool => $checker->exists('users', $identifier, 'x'));
+            $this->assertInvalidArgument(
                 static fn (): bool => $checker->exists('users', 'email', 'x', $identifier, 1),
             );
-            self::assertInvalidArgument(
+            $this->assertInvalidArgument(
                 static fn (): int => $checker->count('users', 'email', 'x', $identifier, 1),
             );
 
@@ -225,11 +225,11 @@ final class DatabasePresenceCheckerTest extends TestCase
                 $connection = new RecordingConnection([], 'sqlite');
                 $checker = new DatabasePresenceChecker($connection);
 
-                self::assertInvalidArgument(
+                $this->assertInvalidArgument(
                     static fn (): bool => $checker->exists('users', 'email', $invalidValue),
                     'must be a scalar or null',
                 );
-                self::assertInvalidArgument(
+                $this->assertInvalidArgument(
                     static fn (): bool => $checker->exists('users', 'email', 'x', 'id', $invalidValue),
                     'must be a scalar or null',
                 );
@@ -303,12 +303,12 @@ final class DatabasePresenceCheckerTest extends TestCase
                 $checker->count('users', 'email', 'a@example.com');
                 self::fail('Expected UnexpectedValueException');
             } catch (UnexpectedValueException) {
-                self::addToAssertionCount(1);
+                $this->addToAssertionCount(1);
             }
         }
     }
 
-    private static function assertInvalidArgument(callable $callback, string $messagePart = ''): void
+    private function assertInvalidArgument(callable $callback, string $messagePart = ''): void
     {
         try {
             $callback();
@@ -318,7 +318,7 @@ final class DatabasePresenceCheckerTest extends TestCase
                 self::assertStringContainsString($messagePart, $exception->getMessage());
             }
 
-            self::assertTrue(true);
+            $this->addToAssertionCount(1);
         } catch (Throwable $throwable) {
             self::fail('Expected InvalidArgumentException, got ' . $throwable::class . ': ' . $throwable->getMessage());
         }

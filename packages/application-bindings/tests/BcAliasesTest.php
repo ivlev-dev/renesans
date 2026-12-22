@@ -41,12 +41,17 @@ final class BcAliasesTest extends TestCase
         foreach (self::ALIASES as $legacy => $current) {
             self::assertTrue(class_exists($legacy), 'Legacy provider missing: ' . $legacy);
             self::assertTrue(class_exists($current), 'Current provider missing: ' . $current);
-            self::assertTrue(is_a($legacy, $current, true), $legacy . ' must alias ' . $current);
-            self::assertTrue(is_a($legacy, ServiceProviderInterface::class, true));
+            self::assertTrue(self::isAliasOf($legacy, $current), $legacy . ' must alias ' . $current);
+            self::assertTrue(self::isAliasOf($legacy, ServiceProviderInterface::class));
         }
 
         $legacy = new \Renesans\Security\SecurityServiceProvider();
         self::assertInstanceOf(SecurityServiceProvider::class, $legacy);
         self::assertInstanceOf(\Renesans\Security\SecurityServiceProvider::class, new SecurityServiceProvider());
+    }
+
+    private static function isAliasOf(string $legacy, string $current): bool
+    {
+        return is_a($legacy, $current, true);
     }
 }

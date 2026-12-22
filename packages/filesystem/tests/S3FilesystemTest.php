@@ -119,14 +119,14 @@ final class S3FilesystemTest extends TestCase
                 $filesystem->get($path);
                 self::fail('Expected FileNotFoundException');
             } catch (FileNotFoundException) {
-                self::assertTrue(true);
+                self::addToAssertionCount(1);
             }
 
             try {
                 $filesystem->read($path);
                 self::fail('Expected FileNotFoundException');
             } catch (FileNotFoundException) {
-                self::assertTrue(true);
+                self::addToAssertionCount(1);
             }
         }
     }
@@ -204,7 +204,7 @@ final class S3FilesystemTest extends TestCase
             $filesystem->size('missing.txt');
             self::fail('Expected FileNotFoundException');
         } catch (FileNotFoundException) {
-            self::assertTrue(true);
+            self::addToAssertionCount(1);
         }
 
         try {
@@ -239,9 +239,9 @@ final class S3FilesystemTest extends TestCase
         $this->assertValidSignature($copyRequest, 'AKID', 'SECRET', 'us-east-1');
 
         $filesystem->move('a.txt', 'b.txt');
-        self::assertCount(3, $client->requests);
-        $moveCopy = $client->requests[1];
-        $moveDelete = $client->requests[2];
+        self::assertCount(3, $client->requests());
+        $moveCopy = $client->requests()[1];
+        $moveDelete = $client->requests()[2];
         self::assertSame('PUT', $moveCopy->getMethod());
         self::assertSame('/test-bucket/b.txt', $moveCopy->getUri()->getPath());
         self::assertSame('DELETE', $moveDelete->getMethod());
@@ -256,7 +256,7 @@ final class S3FilesystemTest extends TestCase
             $notFound->copy('missing.txt', 'copy.txt');
             self::fail('Expected FileNotFoundException');
         } catch (FileNotFoundException) {
-            self::assertTrue(true);
+            self::addToAssertionCount(1);
         }
 
         $errorXml = $this->filesystem(new FakeHttpClient(static fn (): ResponseInterface => new Response(
@@ -291,18 +291,18 @@ final class S3FilesystemTest extends TestCase
             return new Response(200, [], '<DeleteResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/"></DeleteResult>');
         });
         $filesystem = $this->filesystem($client);
-        $client->requests = [];
+        $client->clearRequests();
 
         self::assertTrue($filesystem->delete('a.txt'));
         self::assertSame('DELETE', $client->lastRequest()->getMethod());
         self::assertFalse($filesystem->delete('missing.txt'));
         self::assertFalse($filesystem->delete(['a.txt', 'missing.txt']));
 
-        $client->requests = [];
+        $client->clearRequests();
         self::assertTrue($filesystem->deleteDirectory('docs'));
-        self::assertCount(2, $client->requests);
+        self::assertCount(2, $client->requests());
 
-        $listRequest = $client->requests[0];
+        $listRequest = $client->requests()[0];
         self::assertSame('GET', $listRequest->getMethod());
         self::assertSame('/test-bucket', $listRequest->getUri()->getPath());
         $listQuery = [];
@@ -312,7 +312,7 @@ final class S3FilesystemTest extends TestCase
         self::assertArrayNotHasKey('delimiter', $listQuery);
         $this->assertValidSignature($listRequest, 'AKID', 'SECRET', 'us-east-1');
 
-        $deleteRequest = $client->requests[1];
+        $deleteRequest = $client->requests()[1];
         self::assertSame('POST', $deleteRequest->getMethod());
         self::assertSame('/test-bucket', $deleteRequest->getUri()->getPath());
         self::assertSame('delete=', $deleteRequest->getUri()->getQuery());
@@ -355,7 +355,7 @@ final class S3FilesystemTest extends TestCase
             ['key' => 'docs/', 'size' => 0],
         ], ['docs/'])));
         $filesystem = $this->filesystem($client);
-        $client->requests = [];
+        $client->clearRequests();
 
         $items = iterator_to_array($filesystem->listContents());
         $paths = array_map(static fn (FileMetadata $m): string => $m->path, $items);
@@ -385,7 +385,7 @@ final class S3FilesystemTest extends TestCase
             ['key' => 'uploads/docs/x.txt', 'size' => 2],
         ], ['uploads/docs/sub/'])));
         $filesystem = $this->filesystem($client, ['prefix' => 'uploads']);
-        $client->requests = [];
+        $client->clearRequests();
 
         $items = iterator_to_array($filesystem->listContents('docs'));
         $paths = array_map(static fn (FileMetadata $m): string => $m->path, $items);
@@ -413,22 +413,22 @@ final class S3FilesystemTest extends TestCase
             ], [], true, 'tok'));
         });
         $filesystem = $this->filesystem($client);
-        $client->requests = [];
+        $client->clearRequests();
 
         $items = iterator_to_array($filesystem->listContents('', true));
         $paths = array_map(static fn (FileMetadata $m): string => $m->path, $items);
         self::assertSame(['a.txt', 'sub/b.txt'], $paths);
-        self::assertCount(2, $client->requests);
+        self::assertCount(2, $client->requests());
 
         $firstQuery = [];
-        parse_str($client->requests[0]->getUri()->getQuery(), $firstQuery);
+        parse_str($client->requests()[0]->getUri()->getQuery(), $firstQuery);
         self::assertSame('2', $firstQuery['list-type']);
         self::assertArrayNotHasKey('delimiter', $firstQuery);
 
         $secondQuery = [];
-        parse_str($client->requests[1]->getUri()->getQuery(), $secondQuery);
+        parse_str($client->requests()[1]->getUri()->getQuery(), $secondQuery);
         self::assertSame('tok', $secondQuery['continuation-token']);
-        $this->assertValidSignature($client->requests[1], 'AKID', 'SECRET', 'us-east-1');
+        $this->assertValidSignature($client->requests()[1], 'AKID', 'SECRET', 'us-east-1');
     }
 
     public function testMakeDirectory(): void
@@ -445,7 +445,7 @@ final class S3FilesystemTest extends TestCase
         $this->assertValidSignature($request, 'AKID', 'SECRET', 'us-east-1');
 
         self::assertTrue($filesystem->makeDirectory(''));
-        self::assertCount(1, $client->requests);
+        self::assertCount(1, $client->requests());
     }
 
     public function testUrlsAndPresignedUrls(): void
@@ -470,7 +470,8 @@ final class S3FilesystemTest extends TestCase
         self::assertSame('20231114T221320Z', $query['X-Amz-Date']);
         self::assertSame('3600', $query['X-Amz-Expires']);
         self::assertSame('host', $query['X-Amz-SignedHeaders']);
-        self::assertMatchesRegularExpression('/^[0-9a-f]{64}$/', (string) $query['X-Amz-Signature']);
+        self::assertIsString($query['X-Amz-Signature']);
+        self::assertMatchesRegularExpression('/^[0-9a-f]{64}$/', $query['X-Amz-Signature']);
 
         $relativeUrl = $filesystem->temporaryUrl('a.txt', 120);
         parse_str((string) parse_url($relativeUrl, PHP_URL_QUERY), $relativeQuery);
@@ -490,7 +491,7 @@ final class S3FilesystemTest extends TestCase
                 $filesystem->temporaryUrl('a.txt', $expires);
                 self::fail('Expected InvalidConfigurationException');
             } catch (InvalidConfigurationException) {
-                self::assertTrue(true);
+                self::addToAssertionCount(1);
             }
         }
     }
@@ -537,7 +538,7 @@ final class S3FilesystemTest extends TestCase
             new S3Options(bucket: 'bucket', accessKey: 'key', secretKey: 'secret', endpoint: 'http://minio:9000');
             self::fail('Expected InvalidConfigurationException for plaintext S3 endpoint');
         } catch (InvalidConfigurationException) {
-            self::assertTrue(true);
+            self::addToAssertionCount(1);
         }
 
         try {
@@ -550,28 +551,28 @@ final class S3FilesystemTest extends TestCase
             );
             self::fail('Expected InvalidConfigurationException for credentials in URL');
         } catch (InvalidConfigurationException) {
-            self::assertTrue(true);
+            self::addToAssertionCount(1);
         }
 
         try {
             new S3Options(bucket: '', accessKey: 'key', secretKey: 'secret');
             self::fail('Expected InvalidConfigurationException');
         } catch (InvalidConfigurationException) {
-            self::assertTrue(true);
+            self::addToAssertionCount(1);
         }
 
         try {
             new S3Options(bucket: 'bucket', accessKey: 'key', secretKey: 'secret', prefix: '../escape');
             self::fail('Expected InvalidConfigurationException');
         } catch (InvalidConfigurationException) {
-            self::assertTrue(true);
+            self::addToAssertionCount(1);
         }
 
         try {
             $this->filesystem(new FakeHttpClient(static fn (): ResponseInterface => new Response(200)), ['endpoint' => 'ftp://example.com']);
             self::fail('Expected InvalidConfigurationException');
         } catch (InvalidConfigurationException) {
-            self::assertTrue(true);
+            self::addToAssertionCount(1);
         }
 
         $this->expectException(InvalidConfigurationException::class);

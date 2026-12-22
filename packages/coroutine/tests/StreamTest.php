@@ -8,6 +8,7 @@ use PHPUnit\Framework\Attributes\Test;
 use Renesans\Coroutine\CancellationSource;
 use Renesans\Coroutine\Coroutine;
 use Renesans\Coroutine\Exception\OperationCancelledException;
+
 use function Renesans\Coroutine\async;
 use function Renesans\Coroutine\await;
 use function Renesans\Coroutine\awaitReadable;
@@ -43,7 +44,7 @@ final class StreamTest extends CoroutineTestCase
         $this->streams[] = $pair[0];
         $this->streams[] = $pair[1];
 
-        return $pair;
+        return [$pair[0], $pair[1]];
     }
 
     #[Test]

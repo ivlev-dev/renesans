@@ -288,7 +288,7 @@ final class ValidatorTest extends TestCase
         $validator = new Validator();
         $valid = new User(name: 'Alice', email: 'alice@example.com');
         $validator->validateOrThrow($valid);
-        self::assertTrue(true);
+        self::addToAssertionCount(1);
 
         try {
             $validator->validateOrThrow(new User(name: null, email: 'bad'));
@@ -314,7 +314,7 @@ final class ValidatorTest extends TestCase
         $dto = new GroupedDto(name: 'Alice', nickname: null, always: 'yes', repeated: 'r');
 
         $validator->validateOrThrow($dto, ['create']);
-        self::assertTrue(true);
+        self::addToAssertionCount(1);
 
         $this->expectException(ValidationException::class);
         $validator->validateOrThrow($dto, ['update']);

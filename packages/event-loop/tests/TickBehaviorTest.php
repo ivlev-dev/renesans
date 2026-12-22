@@ -35,7 +35,7 @@ final class TickBehaviorTest extends TestCase
         $this->streams[] = $pair[0];
         $this->streams[] = $pair[1];
 
-        return $pair;
+        return [$pair[0], $pair[1]];
     }
 
     #[Test]
@@ -240,7 +240,9 @@ final class TickBehaviorTest extends TestCase
             throw new \RuntimeException('signal-boom');
         });
 
-        \posix_kill(\getmypid(), \SIGUSR1);
+        $pid = \getmypid();
+        $this->assertIsInt($pid);
+        \posix_kill($pid, \SIGUSR1);
 
         $this->assertTrue($loop->runOnce(Duration::fromMilliseconds(1000)));
         $this->assertSame([\SIGUSR1], $seen);

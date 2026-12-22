@@ -198,7 +198,9 @@ final class RequestBuilderTest extends TestCase
         self::assertStringContainsString('name="title"', $body);
         self::assertStringContainsString('name="documents[]"; filename="one.txt"', $body);
         self::assertStringContainsString('name="documents[]"; filename="two.txt"', $body);
-        self::assertSame('Report', $request->getParsedBody()['title'] ?? null);
+        $parsedBody = $request->getParsedBody();
+        self::assertIsArray($parsedBody);
+        self::assertSame('Report', $parsedBody['title'] ?? null);
     }
 
     #[Test]
@@ -261,8 +263,10 @@ final class RequestBuilderTest extends TestCase
         self::assertSame('yes', $testRequest->header('X-Test'));
         self::assertSame(['yes'], $testRequest->headerValues('X-Test'));
         self::assertSame('yes', $testRequest->headerLine('X-Test'));
-        self::assertSame('{"name":"Widget"}', $testRequest->body());
-        self::assertSame('{"name":"Widget"}', $testRequest->body());
+        $firstBody = $testRequest->body();
+        self::assertSame('{"name":"Widget"}', $firstBody);
+        $secondBody = $testRequest->body();
+        self::assertSame($firstBody, $secondBody);
         self::assertSame('Widget', $testRequest->json('name'));
         self::assertSame(['name' => 'Widget'], $testRequest->json());
         self::assertSame(['name' => 'Widget'], $testRequest->parsedBody());

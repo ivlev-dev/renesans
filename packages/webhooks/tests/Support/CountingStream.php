@@ -45,7 +45,7 @@ final class CountingStream implements StreamInterface, Stringable
         return null;
     }
 
-    public function getSize(): ?int
+    public function getSize(): int
     {
         return strlen($this->content);
     }

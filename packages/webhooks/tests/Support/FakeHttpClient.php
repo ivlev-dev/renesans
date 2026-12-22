@@ -11,18 +11,15 @@ use Renesans\Webhooks\SafeWebhookHttpClientInterface;
 
 final class FakeHttpClient implements ClientInterface, SafeWebhookHttpClientInterface
 {
-    /** @var list<ResponseInterface|\Throwable|callable(RequestInterface): ResponseInterface> */
+    /** @var list<mixed> */
     private array $queue = [];
 
     /** @var list<RequestInterface> */
     private array $requests = [];
 
-    /**
-     * @param ResponseInterface|\Throwable|callable(RequestInterface): ResponseInterface ...$responses
-     */
     public function __construct(mixed ...$responses)
     {
-        $this->queue = $responses;
+        $this->queue = array_values($responses);
     }
 
     public function queue(mixed $response): self

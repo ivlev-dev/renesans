@@ -14,9 +14,11 @@ final class XmlOrderDto
     #[XmlAttribute]
     public int $id;
 
+    /** @var list<string> */
     #[XmlList('item')]
     public array $items = [];
 
+    /** @var list<string> */
     #[XmlList('link', 'links')]
     public array $links = [];
 

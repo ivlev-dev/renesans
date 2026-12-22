@@ -465,7 +465,7 @@ final class InotifyWatcherTest extends TestCase
         $watcher = new InotifyWatcher([$this->temp->path()]);
         unset($watcher);
 
-        self::assertTrue(true);
+        self::addToAssertionCount(1);
     }
 
     #[Test]

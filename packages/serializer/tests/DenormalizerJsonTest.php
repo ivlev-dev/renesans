@@ -77,6 +77,7 @@ final class DenormalizerJsonTest extends TestCase
             'tags' => [],
         ], UserDto::class);
 
+        self::assertInstanceOf(UserDto::class, $user);
         self::assertSame(1, $user->id);
         self::assertSame('Bob', $user->name);
         self::assertNull($user->email);
@@ -98,6 +99,7 @@ final class DenormalizerJsonTest extends TestCase
             'active' => 'false',
         ], UserDto::class);
 
+        self::assertInstanceOf(UserDto::class, $user);
         self::assertSame(42, $user->id);
         self::assertSame('123', $user->name);
         self::assertSame('', $user->email);
@@ -110,6 +112,7 @@ final class DenormalizerJsonTest extends TestCase
         $denormalizer = new Denormalizer();
         $user = $denormalizer->denormalize(['user_name' => 'NoId'], UserDto::class);
 
+        self::assertInstanceOf(UserDto::class, $user);
         self::assertSame('NoId', $user->name);
         self::assertFalse((new ReflectionProperty(UserDto::class, 'id'))->isInitialized($user));
         self::assertTrue((new ReflectionProperty(UserDto::class, 'status'))->isInitialized($user));
@@ -142,8 +145,9 @@ final class DenormalizerJsonTest extends TestCase
         self::assertSame(5, $dto->getId());
         self::assertSame('John', $dto->getName());
         self::assertSame('ABC', $dto->getBaseCode());
-        self::assertInstanceOf(DateTimeImmutable::class, $dto->getCreatedAt());
-        self::assertSame('2024-01-02T03:04:05+00:00', $dto->getCreatedAt()?->format(DATE_ATOM));
+        $createdAt = $dto->getCreatedAt();
+        self::assertInstanceOf(DateTimeImmutable::class, $createdAt);
+        self::assertSame('2024-01-02T03:04:05+00:00', $createdAt->format(DATE_ATOM));
     }
 
     #[Test]
@@ -307,6 +311,7 @@ final class DenormalizerJsonTest extends TestCase
 
         foreach (['42' => 42, '+7' => 7, '-0' => 0, '000' => 0, ' -12 ' => -12] as $raw => $expected) {
             $dto = $denormalizer->denormalize(['id' => $raw, 'user_name' => 'A'], UserDto::class);
+            self::assertInstanceOf(UserDto::class, $dto);
             self::assertSame($expected, $dto->id);
         }
 

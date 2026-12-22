@@ -71,7 +71,7 @@ final class ConstraintsTest extends TestCase
             $result = $validator->validateValue($value, $constraint, 'field');
             self::assertFalse($result->isValid());
             self::assertSame('not_blank', $result->firstViolation()?->code);
-            self::assertSame(NotBlank::class, $result->firstViolation()?->constraintClass);
+            self::assertSame(NotBlank::class, $result->firstViolation()->constraintClass);
         }
 
         foreach (['a', '  a  ', '0', 0, 0.0, false, true, ['a'], new \stdClass()] as $value) {
@@ -98,7 +98,7 @@ final class ConstraintsTest extends TestCase
 
         $tooShort = $validator->validateValue('ab', $constraint, 'field');
         self::assertSame('length', $tooShort->firstViolation()?->code);
-        self::assertSame(Length::class, $tooShort->firstViolation()?->constraintClass);
+        self::assertSame(Length::class, $tooShort->firstViolation()->constraintClass);
 
         $tooLong = $validator->validateValue('abcdef', $constraint, 'field');
         self::assertSame('length', $tooLong->firstViolation()?->code);
@@ -154,14 +154,14 @@ final class ConstraintsTest extends TestCase
             new Length(min: -1);
             self::fail('Expected exception');
         } catch (InvalidArgumentException) {
-            self::assertTrue(true);
+            self::addToAssertionCount(1);
         }
 
         try {
             new Length(max: -1);
             self::fail('Expected exception');
         } catch (InvalidArgumentException) {
-            self::assertTrue(true);
+            self::addToAssertionCount(1);
         }
 
         $this->expectException(InvalidArgumentException::class);
@@ -182,7 +182,7 @@ final class ConstraintsTest extends TestCase
             $result = $validator->validateValue($value, $constraint, 'field');
             self::assertFalse($result->isValid());
             self::assertSame('range', $result->firstViolation()?->code);
-            self::assertSame(Range::class, $result->firstViolation()?->constraintClass);
+            self::assertSame(Range::class, $result->firstViolation()->constraintClass);
         }
     }
 
@@ -244,7 +244,7 @@ final class ConstraintsTest extends TestCase
             $result = $validator->validateValue($value, $constraint, 'email');
             self::assertFalse($result->isValid());
             self::assertSame('email', $result->firstViolation()?->code);
-            self::assertSame(Email::class, $result->firstViolation()?->constraintClass);
+            self::assertSame(Email::class, $result->firstViolation()->constraintClass);
         }
     }
 
@@ -296,7 +296,7 @@ final class ConstraintsTest extends TestCase
             $result = $validator->validateValue($value, $constraint, 'site');
             self::assertFalse($result->isValid());
             self::assertSame('url', $result->firstViolation()?->code);
-            self::assertSame(Url::class, $result->firstViolation()?->constraintClass);
+            self::assertSame(Url::class, $result->firstViolation()->constraintClass);
         }
     }
 
@@ -321,7 +321,7 @@ final class ConstraintsTest extends TestCase
             $result = $validator->validateValue($value, $constraint, 'code');
             self::assertFalse($result->isValid());
             self::assertSame('regex', $result->firstViolation()?->code);
-            self::assertSame(Regex::class, $result->firstViolation()?->constraintClass);
+            self::assertSame(Regex::class, $result->firstViolation()->constraintClass);
         }
     }
 
@@ -357,7 +357,7 @@ final class ConstraintsTest extends TestCase
             $result = $validator->validateValue($value, $constraint, 'status');
             self::assertFalse($result->isValid());
             self::assertSame('choice', $result->firstViolation()?->code);
-            self::assertSame(Choice::class, $result->firstViolation()?->constraintClass);
+            self::assertSame(Choice::class, $result->firstViolation()->constraintClass);
         }
     }
 
@@ -396,7 +396,7 @@ final class ConstraintsTest extends TestCase
             $result = $validator->validateValue($value, $constraint, 'amount');
             self::assertFalse($result->isValid());
             self::assertSame('numeric', $result->firstViolation()?->code);
-            self::assertSame(Numeric::class, $result->firstViolation()?->constraintClass);
+            self::assertSame(Numeric::class, $result->firstViolation()->constraintClass);
         }
     }
 
@@ -424,7 +424,7 @@ final class ConstraintsTest extends TestCase
             $result = $validator->validateValue($value, $constraint, 'quantity');
             self::assertFalse($result->isValid());
             self::assertSame('integer', $result->firstViolation()?->code);
-            self::assertSame(Integer::class, $result->firstViolation()?->constraintClass);
+            self::assertSame(Integer::class, $result->firstViolation()->constraintClass);
         }
     }
 
@@ -452,7 +452,7 @@ final class ConstraintsTest extends TestCase
             $result = $validator->validateValue($value, $constraint, 'price');
             self::assertFalse($result->isValid());
             self::assertSame('positive', $result->firstViolation()?->code);
-            self::assertSame(Positive::class, $result->firstViolation()?->constraintClass);
+            self::assertSame(Positive::class, $result->firstViolation()->constraintClass);
         }
     }
 
@@ -488,7 +488,7 @@ final class ConstraintsTest extends TestCase
             $result = $validator->validateValue($value, $constraint, 'active');
             self::assertFalse($result->isValid());
             self::assertSame('boolean', $result->firstViolation()?->code);
-            self::assertSame(Boolean::class, $result->firstViolation()?->constraintClass);
+            self::assertSame(Boolean::class, $result->firstViolation()->constraintClass);
         }
     }
 
@@ -514,7 +514,7 @@ final class ConstraintsTest extends TestCase
             $result = $validator->validateValue($value, $constraint, 'createdAt');
             self::assertFalse($result->isValid());
             self::assertSame('datetime', $result->firstViolation()?->code);
-            self::assertSame(DateTime::class, $result->firstViolation()?->constraintClass);
+            self::assertSame(DateTime::class, $result->firstViolation()->constraintClass);
         }
     }
 
@@ -556,7 +556,7 @@ final class ConstraintsTest extends TestCase
             $result = $validator->validateValue($value, $constraint, 'id');
             self::assertFalse($result->isValid());
             self::assertSame('uuid', $result->firstViolation()?->code);
-            self::assertSame(Uuid::class, $result->firstViolation()?->constraintClass);
+            self::assertSame(Uuid::class, $result->firstViolation()->constraintClass);
         }
     }
 
@@ -583,7 +583,7 @@ final class ConstraintsTest extends TestCase
             $result = $validator->validateValue($value, $constraint, 'items');
             self::assertFalse($result->isValid());
             self::assertSame('count', $result->firstViolation()?->code);
-            self::assertSame(Count::class, $result->firstViolation()?->constraintClass);
+            self::assertSame(Count::class, $result->firstViolation()->constraintClass);
         }
     }
 
@@ -610,14 +610,14 @@ final class ConstraintsTest extends TestCase
             new Count(min: -1);
             self::fail('Expected exception');
         } catch (InvalidArgumentException) {
-            self::assertTrue(true);
+            self::addToAssertionCount(1);
         }
 
         try {
             new Count(min: 1, max: -1);
             self::fail('Expected exception');
         } catch (InvalidArgumentException) {
-            self::assertTrue(true);
+            self::addToAssertionCount(1);
         }
 
         $this->expectException(InvalidArgumentException::class);
@@ -671,7 +671,7 @@ final class ConstraintsTest extends TestCase
             $result = $validator->validateValue($value, $constraint, 'field');
             self::assertFalse($result->isValid());
             self::assertSame('each', $result->firstViolation()?->code);
-            self::assertSame(Each::class, $result->firstViolation()?->constraintClass);
+            self::assertSame(Each::class, $result->firstViolation()->constraintClass);
         }
     }
 
@@ -690,7 +690,7 @@ final class ConstraintsTest extends TestCase
             new Each([]);
             self::fail('Expected exception');
         } catch (InvalidArgumentException) {
-            self::assertTrue(true);
+            self::addToAssertionCount(1);
         }
 
         $this->expectException(InvalidArgumentException::class);

@@ -176,8 +176,10 @@ final class TestResponseTest extends TestCase
         self::assertSame('', $stream->getContents());
 
         $testResponse = new TestResponse($response);
-        self::assertSame('payload', $testResponse->body());
-        self::assertSame('payload', $testResponse->body());
+        $firstBody = $testResponse->body();
+        self::assertSame('payload', $firstBody);
+        $secondBody = $testResponse->body();
+        self::assertSame($firstBody, $secondBody);
 
         $stream->rewind();
         self::assertSame('payload', $stream->getContents());

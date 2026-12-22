@@ -127,7 +127,6 @@ final class OtlpExporterTest extends TestCase
         $payload = $exporter->buildPayload([$span]);
         self::assertIsArray($payload['resourceSpans']);
         $resourceSpans = $payload['resourceSpans'];
-        self::assertIsArray($resourceSpans);
         self::assertIsArray($resourceSpans[0]);
         self::assertIsArray($resourceSpans[0]['resource']);
         self::assertSame(
@@ -281,7 +280,7 @@ final class OtlpExporterTest extends TestCase
                 $case();
                 self::fail('Invalid options must fail');
             } catch (InvalidArgumentException) {
-                self::assertTrue(true);
+                self::addToAssertionCount(1);
             }
         }
     }
@@ -327,7 +326,7 @@ final class OtlpExporterTest extends TestCase
             $exporter->toJson([$badUtf8]);
             self::fail('Invalid UTF-8 attribute must fail JSON encoding');
         } catch (JsonException) {
-            self::assertTrue(true);
+            self::addToAssertionCount(1);
         }
 
         $infinite = new Span('inf', SpanKind::Internal, $context, null, 1.0);
@@ -339,14 +338,14 @@ final class OtlpExporterTest extends TestCase
                 $exporter->buildPayload([$span]);
                 self::fail('Non-finite double must fail payload building');
             } catch (InvalidArgumentException) {
-                self::assertTrue(true);
+                self::addToAssertionCount(1);
             }
 
             try {
                 $exporter->toJson([$span]);
                 self::fail('Non-finite double must fail JSON building');
-            } catch (InvalidArgumentException) {
-                self::assertTrue(true);
+            } catch (\Throwable $error) {
+                self::assertInstanceOf(InvalidArgumentException::class, $error);
             }
         }
     }

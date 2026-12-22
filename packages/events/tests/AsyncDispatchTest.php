@@ -255,6 +255,9 @@ final class AsyncDispatchTest extends TestCase
         return $this->awaitFuture(async($callback), $timeout);
     }
 
+    /**
+     * @param Future<mixed> $future
+     */
     private function awaitFuture(Future $future, float $timeout = 2.0): mixed
     {
         $deadline = \hrtime(true) + (int) ($timeout * 1_000_000_000);

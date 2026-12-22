@@ -197,7 +197,8 @@ final class LoggerServiceProviderTest extends TestCase
         $logger->info('hello');
 
         $handlers = $logger->getHandlers();
-        self::assertTrue(is_resource($this->handlerStream($handlers[0])));
+        $handlerStream = $this->handlerStream($handlers[0]);
+        self::assertTrue(is_resource($handlerStream));
         $app->shutdown();
 
         self::assertFalse(is_resource($this->handlerStream($handlers[0])));
@@ -255,8 +256,8 @@ final class LoggerServiceProviderTest extends TestCase
             try {
                 $app->get(Logger::class);
                 self::fail('Expected LoggerException for config: ' . json_encode($config));
-            } catch (LoggerException) {
-                self::addToAssertionCount(1);
+            } catch (\Throwable $error) {
+                self::assertInstanceOf(LoggerException::class, $error);
             }
         }
     }

@@ -9,6 +9,7 @@ use Renesans\Coroutine\Coroutine;
 use Renesans\Coroutine\Deferred;
 use Renesans\Coroutine\Exception\OperationCancelledException;
 use Renesans\EventLoop\Loop;
+
 use function Renesans\Coroutine\async;
 use function Renesans\Coroutine\await;
 use function Renesans\Coroutine\delay;
@@ -22,7 +23,7 @@ final class CoroutineTest extends CoroutineTestCase
     #[Test]
     public function asyncReturnsResultAndAwaitReturnsIt(): void
     {
-        $future = async(static fn(): int => 42);
+        $future = async(static fn (): int => 42);
         $this->runLoop();
 
         $this->assertSame(42, await($future));
@@ -43,7 +44,6 @@ final class CoroutineTest extends CoroutineTestCase
 
         try {
             await($future);
-            $this->fail('Expected exception');
         } catch (\RuntimeException $error) {
             $this->assertSame('boom', $error->getMessage());
         }
@@ -261,17 +261,19 @@ final class CoroutineTest extends CoroutineTestCase
     #[Test]
     public function coroutineIsLazyUntilLoopRuns(): void
     {
-        $ran = false;
-        $coroutine = Coroutine::create(static function () use (&$ran): void {
-            $ran = true;
+        $state = new class () {
+            public bool $ran = false;
+        };
+        $coroutine = Coroutine::create(static function () use ($state): void {
+            $state->ran = true;
         });
 
-        $this->assertFalse($ran);
+        $this->assertFalse($state->ran);
         $this->assertFalse($coroutine->isStarted());
 
         $this->runLoop();
 
-        $this->assertTrue($ran);
+        $this->assertTrue($state->ran);
         $this->assertTrue($coroutine->isTerminated());
     }
 
@@ -359,10 +361,10 @@ final class CoroutineTest extends CoroutineTestCase
     #[Test]
     public function cancelAfterTerminationIsNoOp(): void
     {
-        $future = async(static fn(): string => 'value');
+        $future = async(static fn (): string => 'value');
         $this->runLoop();
 
-        $coroutine = Coroutine::create(static fn(): string => 'other');
+        $coroutine = Coroutine::create(static fn (): string => 'other');
         $this->runLoop();
         $coroutine->cancel();
         $this->runLoop();

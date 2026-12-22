@@ -8,6 +8,7 @@ use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
+use Psr\Http\Server\MiddlewareInterface;
 use Renesans\Auth\AuthMiddleware;
 use Renesans\Cookie\CookieMiddleware;
 use Renesans\Csrf\CsrfMiddleware;
@@ -93,7 +94,7 @@ final class IntegrationTest extends TestCase
     }
 
     /**
-     * @return list<object>
+     * @return list<MiddlewareInterface>
      */
     private function middleware(AuthTestKit $kit): array
     {
@@ -131,11 +132,9 @@ final class IntegrationTest extends TestCase
         self::assertSame(['field' => 'value'], $submit->json('received'));
         self::assertNotNull($client->csrfToken());
         self::assertSame(64, strlen((string) $client->csrfToken()));
-        self::assertNotNull($client->cookie('renesans_session'));
-        self::assertSame($client->csrfToken(), $client->lastRequest()?->getHeaderLine('X-CSRF-Token'));
-
         $sessionCookie = $client->cookie('renesans_session');
         self::assertNotNull($sessionCookie);
+        self::assertSame($client->csrfToken(), $client->lastRequest()?->getHeaderLine('X-CSRF-Token'));
         $badClient = TestClient::fromRouter($router, $middleware, clock: $kit->clock())
             ->withCsrf('/auth/csrf')
             ->withCsrfToken('invalid-token')

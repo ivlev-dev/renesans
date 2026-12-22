@@ -8,6 +8,7 @@ use PHPUnit\Framework\Attributes\Test;
 use Renesans\Coroutine\CancellationSource;
 use Renesans\Coroutine\Channel;
 use Renesans\Coroutine\Future;
+
 use function Renesans\Coroutine\async;
 use function Renesans\Coroutine\await;
 use function Renesans\Coroutine\delay;
@@ -19,13 +20,14 @@ final class StressTest extends CoroutineTestCase
     #[Test]
     public function tenThousandCoroutinesWithDelayZeroComplete(): void
     {
+        /** @var list<Future<int>> $futures */
         $futures = [];
         $sum = 0;
 
         for ($i = 0; $i < 10_000; $i++) {
             $futures[] = async(static function () use ($i): int {
                 delay(0);
-                return $i;
+                return self::intValue($i);
             });
         }
 
@@ -142,5 +144,10 @@ final class StressTest extends CoroutineTestCase
         }
 
         $this->assertLoopIdle();
+    }
+
+    private static function intValue(int $value): int
+    {
+        return $value;
     }
 }

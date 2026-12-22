@@ -82,7 +82,11 @@ final class SignalProvider extends AbstractServiceProvider
     public function boot(Application $app): void
     {
         $app->getLoop()->delay(0.1, static function (): void {
-            \posix_kill(\getmypid(), \SIGTERM);
+            $pid = \getmypid();
+
+            if ($pid !== false) {
+                \posix_kill($pid, \SIGTERM);
+            }
         });
     }
 }

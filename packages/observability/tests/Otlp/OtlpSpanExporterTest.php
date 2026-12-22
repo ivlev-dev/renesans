@@ -185,7 +185,7 @@ final class OtlpSpanExporterTest extends TestCase
                 new OtlpSpanExporter($exporter, $batchSize, $maxQueueSize);
                 self::fail('Invalid batch configuration must fail');
             } catch (InvalidArgumentException) {
-                self::assertTrue(true);
+                self::addToAssertionCount(1);
             }
         }
     }

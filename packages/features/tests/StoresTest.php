@@ -79,12 +79,14 @@ final class StoresTest extends TestCase
         self::assertTrue($store->get('bool_on')?->enabled);
         self::assertFalse($store->get('bool_off')?->enabled);
         self::assertSame(25, $store->get('rollout')?->rolloutPercentage);
-        self::assertSame('config', $store->get('config')?->name);
-        self::assertSame('Configured', $store->get('config')?->description);
-        self::assertSame(50, $store->get('config')?->rolloutPercentage);
-        self::assertSame(['a' => 100], $store->get('config')?->variants);
-        self::assertSame(['alice'], $store->get('config')?->allowList);
-        self::assertSame(['bob'], $store->get('config')?->denyList);
+        $config = $store->get('config');
+        self::assertNotNull($config);
+        self::assertSame('config', $config->name);
+        self::assertSame('Configured', $config->description);
+        self::assertSame(50, $config->rolloutPercentage);
+        self::assertSame(['a' => 100], $config->variants);
+        self::assertSame(['alice'], $config->allowList);
+        self::assertSame(['bob'], $config->denyList);
         self::assertFalse($store->get('explicit')?->enabled);
         self::assertTrue($store->get('object')?->enabled);
 
@@ -147,7 +149,7 @@ final class StoresTest extends TestCase
                 (new JsonFileFeatureStore($path))->all();
                 self::fail('Corrupt store must fail: ' . $name);
             } catch (FeatureStoreException) {
-                self::assertTrue(true);
+                self::addToAssertionCount(1);
             }
         }
 

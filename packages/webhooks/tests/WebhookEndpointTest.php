@@ -106,18 +106,20 @@ final class WebhookEndpointTest extends TestCase
             ['id' => 'has space'],
         ];
 
+        $reflection = new \ReflectionClass(WebhookEndpoint::class);
+
         foreach ($invalid as $overrides) {
             try {
-                new WebhookEndpoint(
-                    id: $overrides['id'] ?? 'ep-1',
-                    url: 'https://example.com/hook',
-                    secret: $secret,
-                    events: $overrides['events'] ?? ['user.created'],
-                    headers: $overrides['headers'] ?? [],
-                    description: $overrides['description'] ?? null,
-                    createdAt: $overrides['createdAt'] ?? 0,
-                    updatedAt: $overrides['updatedAt'] ?? 0,
-                );
+                $reflection->newInstanceArgs([
+                    'id' => $overrides['id'] ?? 'ep-1',
+                    'url' => 'https://example.com/hook',
+                    'secret' => $secret,
+                    'events' => $overrides['events'] ?? ['user.created'],
+                    'headers' => $overrides['headers'] ?? [],
+                    'description' => $overrides['description'] ?? null,
+                    'createdAt' => $overrides['createdAt'] ?? 0,
+                    'updatedAt' => $overrides['updatedAt'] ?? 0,
+                ]);
                 self::fail('Expected invalid endpoint for ' . json_encode($overrides));
             } catch (InvalidWebhookEndpointException) {
                 $this->addToAssertionCount(1);

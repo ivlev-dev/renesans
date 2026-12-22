@@ -54,6 +54,7 @@ final class TransitionTest extends StateMachineTestCase
         $this->assertSame($second, $machine->getLastTransition());
 
         $third = $machine->fire('finish');
+        $this->assertNotNull($third);
         $this->assertSame('done', $machine->getState());
         $this->assertTrue($machine->isFinal());
         $this->assertSame($third, $machine->getLastTransition());
@@ -164,8 +165,8 @@ final class TransitionTest extends StateMachineTestCase
             ->state('idle')
             ->state('high')
             ->state('low')
-            ->transition('idle', 'high', 'go', static fn(): bool => false, priority: 10)
-            ->transition('idle', 'low', 'go', static fn(): bool => true, priority: 1)
+            ->transition('idle', 'high', 'go', static fn (): bool => false, priority: 10)
+            ->transition('idle', 'low', 'go', static fn (): bool => true, priority: 1)
             ->build();
 
         $result = $machine->fire('go');
@@ -239,10 +240,11 @@ final class TransitionTest extends StateMachineTestCase
             ->build();
 
         $result = $machine->fire('anything', 42);
+        self::assertNotNull($result);
 
-        $this->assertSame('fallback', $result?->to);
-        $this->assertSame('*', $result?->event);
-        $this->assertSame('idle --*--> fallback', $result?->getName());
+        $this->assertSame('fallback', $result->to);
+        $this->assertSame('*', $result->event);
+        $this->assertSame('idle --*--> fallback', $result->getName());
     }
 
     #[Test]
@@ -518,8 +520,9 @@ final class TransitionTest extends StateMachineTestCase
         }
 
         $this->assertSame('b', $machine->getState());
-        $this->assertNotNull($machine->getLastTransition());
-        $this->assertSame('b', $machine->getLastTransition()?->to);
+        $lastTransition = $machine->getLastTransition();
+        $this->assertNotNull($lastTransition);
+        $this->assertSame('b', $lastTransition->to);
         $this->assertSame(['exit', 'action', 'entry'], $log);
     }
 
@@ -530,8 +533,8 @@ final class TransitionTest extends StateMachineTestCase
             ->state('a')
             ->state('b')
             ->state('c')
-            ->transition('a', 'b', 'go', static fn(): int => 1, priority: 2)
-            ->transition('a', 'c', 'go', static fn(): int => 0, priority: 1)
+            ->transition('a', 'b', 'go', static fn (): int => 1, priority: 2)
+            ->transition('a', 'c', 'go', static fn (): int => 0, priority: 1)
             ->build();
 
         $result = $machine->fire('go');

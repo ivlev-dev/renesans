@@ -28,7 +28,7 @@ final class CacheBehaviorTest extends TestCase
         self::assertSame(['GenericDto', 'AddressDto'], array_keys($generator->components()));
 
         self::assertSame([], $generator->schemaForTypeName('MissingClass'));
-        self::assertSame([], $generator->schemaForTypeName('MissingClass'));
+        self::assertCount(0, $generator->schemaForTypeName('MissingClass'));
         self::assertCount(2, $generator->diagnostics());
 
         self::assertSame(

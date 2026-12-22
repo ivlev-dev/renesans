@@ -242,7 +242,7 @@ final class FeaturesServiceProviderTest extends TestCase
     #[Test]
     public function supportsCustomStoreInstancesServicesAndContainerOverrides(): void
     {
-        $customStore = new InMemoryFeatureStore([new FeatureFlag('custom', true)]);
+        $customStore = new InMemoryFeatureStore(['custom' => new FeatureFlag('custom', true)]);
         $app = $this->app([
             'features' => [
                 'store' => $customStore,
@@ -256,7 +256,7 @@ final class FeaturesServiceProviderTest extends TestCase
         self::assertFalse($manager->isEnabled('ignored'));
         $app->shutdown();
 
-        $serviceStore = new InMemoryFeatureStore([new FeatureFlag('service', true)]);
+        $serviceStore = new InMemoryFeatureStore(['service' => new FeatureFlag('service', true)]);
         $base = $this->tempDirectory();
         $app = new Application($base, new Config([
             'features' => [
@@ -272,7 +272,7 @@ final class FeaturesServiceProviderTest extends TestCase
         self::assertTrue($manager->isEnabled('service'));
         $app->shutdown();
 
-        $driverStore = new InMemoryFeatureStore([new FeatureFlag('driver', true)]);
+        $driverStore = new InMemoryFeatureStore(['driver' => new FeatureFlag('driver', true)]);
         $base = $this->tempDirectory();
         $app = new Application($base, new Config([
             'features' => [
@@ -290,7 +290,7 @@ final class FeaturesServiceProviderTest extends TestCase
         self::assertSame($driverStore, $manager->store());
         $app->shutdown();
 
-        $overrideStore = new InMemoryFeatureStore([new FeatureFlag('override', true)]);
+        $overrideStore = new InMemoryFeatureStore(['override' => new FeatureFlag('override', true)]);
         $overrideContext = new FeatureContext(['id' => 'override']);
         $base = $this->tempDirectory();
         $app = new Application($base, new Config([
@@ -354,7 +354,7 @@ final class FeaturesServiceProviderTest extends TestCase
                 $app->get(FeatureContext::class);
                 self::fail('Expected FeatureException for config: ' . json_encode($config));
             } catch (FeatureException) {
-                self::assertTrue(true);
+                self::addToAssertionCount(1);
             } finally {
                 if (!$app->isShutdown()) {
                     try {

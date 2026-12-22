@@ -59,8 +59,8 @@ final class DatabasePresenceCheckerSqliteIntegrationTest extends TestCase
         self::assertFalse($missing->isValid());
         self::assertTrue($missing->hasViolation('email'));
         self::assertSame('exists', $missing->firstViolation()?->code);
-        self::assertSame(Exists::class, $missing->firstViolation()?->constraintClass);
-        self::assertSame('This value does not exist.', $missing->firstViolation()?->message);
+        self::assertSame(Exists::class, $missing->firstViolation()->constraintClass);
+        self::assertSame('This value does not exist.', $missing->firstViolation()->message);
 
         $fresh = $this->validator->validate(new DatabaseUniqueUserDto(email: 'carol@example.com'));
         self::assertTrue($fresh->isValid());
@@ -69,8 +69,8 @@ final class DatabasePresenceCheckerSqliteIntegrationTest extends TestCase
         self::assertFalse($duplicate->isValid());
         self::assertTrue($duplicate->hasViolation('email'));
         self::assertSame('unique', $duplicate->firstViolation()?->code);
-        self::assertSame(Unique::class, $duplicate->firstViolation()?->constraintClass);
-        self::assertSame('This value has already been taken.', $duplicate->firstViolation()?->message);
+        self::assertSame(Unique::class, $duplicate->firstViolation()->constraintClass);
+        self::assertSame('This value has already been taken.', $duplicate->firstViolation()->message);
 
         $editingSelf = $this->validator->validate(new DatabaseUniqueUserDto(id: 1, email: 'alice@example.com'));
         self::assertTrue($editingSelf->isValid());
@@ -126,7 +126,9 @@ final class DatabasePresenceCheckerSqliteIntegrationTest extends TestCase
     #[Test]
     public function rejectsInjectionInIdentifiersAtRuntime(): void
     {
-        $before = (int) $this->pdo->query('SELECT COUNT(*) FROM users')->fetchColumn();
+        $beforeStatement = $this->pdo->query('SELECT COUNT(*) FROM users');
+        self::assertNotFalse($beforeStatement);
+        $before = (int) $beforeStatement->fetchColumn();
 
         try {
             $this->checker->exists('users; DROP TABLE users', 'email', 'alice@example.com');
@@ -142,7 +144,9 @@ final class DatabasePresenceCheckerSqliteIntegrationTest extends TestCase
             self::addToAssertionCount(1);
         }
 
-        $after = (int) $this->pdo->query('SELECT COUNT(*) FROM users')->fetchColumn();
+        $afterStatement = $this->pdo->query('SELECT COUNT(*) FROM users');
+        self::assertNotFalse($afterStatement);
+        $after = (int) $afterStatement->fetchColumn();
         self::assertSame($before, $after);
         self::assertSame(3, $after);
     }

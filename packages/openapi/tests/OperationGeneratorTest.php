@@ -25,17 +25,20 @@ final class GeneratorProbeDto
 #[ApiSecurity('classAuth', ['read'])]
 final class GeneratorFallbackController
 {
+    /** @return array<string, mixed> */
     #[ApiTag('method-tag')]
     public function methodTagged(): array
     {
         return [];
     }
 
+    /** @return array<string, mixed> */
     public function classTagged(): array
     {
         return [];
     }
 
+    /** @return array<string, mixed> */
     #[ApiTag('method-tag2')]
     #[ApiSecurity('methodAuth', ['write'])]
     public function methodSecurity(): array
@@ -43,11 +46,13 @@ final class GeneratorFallbackController
         return [];
     }
 
+    /** @return array<string, mixed> */
     public function implicitDto(GeneratorProbeDto $payload, int $limit = 5): array
     {
         return [];
     }
 
+    /** @return array<string, mixed> */
     public function attributeParams(
         #[ApiParam(name: 'id', in: 'path', type: 'integer', description: 'Id', deprecated: true)]
         int $id,
@@ -57,6 +62,7 @@ final class GeneratorFallbackController
         return [];
     }
 
+    /** @return array<string, mixed> */
     public function invalidParam(
         #[ApiParam(name: 'x', in: 'invalid', type: 'string')]
         string $x,

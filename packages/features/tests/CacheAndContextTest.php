@@ -69,12 +69,16 @@ final class CacheAndContextTest extends TestCase
         $store = new JsonFileFeatureStore($path);
 
         $store->set(new FeatureFlag('alpha', true, 'Alpha'));
-        self::assertTrue($store->get('alpha')?->enabled);
-        self::assertSame('Alpha', $store->get('alpha')?->description);
+        $flag = $store->get('alpha');
+        self::assertNotNull($flag);
+        self::assertTrue($flag->enabled);
+        self::assertSame('Alpha', $flag->description);
 
         $store->set(new FeatureFlag('alpha', false, 'Beta'));
-        self::assertFalse($store->get('alpha')?->enabled);
-        self::assertSame('Beta', $store->get('alpha')?->description);
+        $flag = $store->get('alpha');
+        self::assertNotNull($flag);
+        self::assertFalse($flag->enabled);
+        self::assertSame('Beta', $flag->description);
 
         $writer = new JsonFileFeatureStore($path);
         $writer->set(new FeatureFlag('alpha', true, 'Changed externally with longer description'));

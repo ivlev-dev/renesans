@@ -12,6 +12,13 @@ use Time\Duration;
 
 final class SignalsTest extends TestCase
 {
+    private static function sendSignal(int $signal): void
+    {
+        $pid = \getmypid();
+        self::assertIsInt($pid);
+        \posix_kill($pid, $signal);
+    }
+
     #[Test]
     public function signalDeliveredDuringRun(): void
     {
@@ -29,11 +36,10 @@ final class SignalsTest extends TestCase
             $loop->stop();
         });
 
-        \posix_kill(\getmypid(), \SIGUSR1);
+        self::sendSignal(\SIGUSR1);
         $loop->run();
 
         $this->assertSame([\SIGUSR1], $received);
-        $this->assertNotNull($watcher);
         $this->assertFalse($watcher->isActive());
         $this->assertSame([\SIGUSR1], $watcher->getSignals());
 
@@ -55,7 +61,7 @@ final class SignalsTest extends TestCase
 
         $this->assertFalse($loop->isIdle());
 
-        \posix_kill(\getmypid(), \SIGUSR1);
+        self::sendSignal(\SIGUSR1);
         $result = $loop->runOnce(Duration::fromMilliseconds(500));
 
         $this->assertTrue($result);
@@ -75,7 +81,7 @@ final class SignalsTest extends TestCase
         });
 
         $loop->delay(0.005, static function (): void {
-            \posix_kill(\getmypid(), \SIGUSR1);
+            self::sendSignal(\SIGUSR1);
         });
 
         $result = $loop->runOnce(Duration::fromMilliseconds(500));
@@ -104,7 +110,7 @@ final class SignalsTest extends TestCase
             $loop->stop();
         });
 
-        \posix_kill(\getmypid(), \SIGUSR1);
+        self::sendSignal(\SIGUSR1);
         $loop->runOnce(Duration::fromMilliseconds(500));
 
         $this->assertSame(1, $first);
@@ -115,7 +121,7 @@ final class SignalsTest extends TestCase
         $this->assertTrue($watcherB->isActive());
         $this->assertFalse($loop->isIdle());
 
-        \posix_kill(\getmypid(), \SIGUSR1);
+        self::sendSignal(\SIGUSR1);
         $loop->runOnce(Duration::fromMilliseconds(500));
 
         $this->assertSame(1, $first);
@@ -139,8 +145,8 @@ final class SignalsTest extends TestCase
 
         $this->assertSame([\SIGUSR1, \SIGUSR2], $watcher->getSignals());
 
-        \posix_kill(\getmypid(), \SIGUSR1);
-        \posix_kill(\getmypid(), \SIGUSR2);
+        self::sendSignal(\SIGUSR1);
+        self::sendSignal(\SIGUSR2);
         $loop->runOnce(Duration::fromMilliseconds(500));
 
         $this->assertSame([\SIGUSR1, \SIGUSR2], $received);
@@ -167,7 +173,7 @@ final class SignalsTest extends TestCase
         $watcher->cancel();
         $this->assertFalse($watcher->isActive());
 
-        \posix_kill(\getmypid(), \SIGUSR2);
+        self::sendSignal(\SIGUSR2);
         $loop->runOnce(Duration::fromMilliseconds(500));
 
         $this->assertSame([\SIGUSR2], $received);
@@ -210,7 +216,7 @@ final class SignalsTest extends TestCase
         $loop = new EventLoop();
 
         $this->expectException(\InvalidArgumentException::class);
-        $loop->onSignal(['SIGUSR1'], static function (): void {
+        (new \ReflectionMethod($loop, 'onSignal'))->invoke($loop, ['SIGUSR1'], static function (): void {
         });
     }
 

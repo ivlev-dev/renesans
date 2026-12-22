@@ -150,6 +150,7 @@ final class DenormalizerInternalComponentsTest extends TestCase
         $readonlyName = $this->plan($readonly, 'name');
         self::assertFalse($readonlyName->directAssign);
         $readonlyObject = $readonly['reflection']->newInstanceWithoutConstructor();
+        self::assertInstanceOf(ReadonlyDto::class, $readonlyObject);
         ($readonlyName->setter)($readonlyObject, 'Ada');
         self::assertSame('Ada', $readonlyObject->name);
 
@@ -158,6 +159,7 @@ final class DenormalizerInternalComponentsTest extends TestCase
         self::assertSame('full_name', $privateName->key);
         self::assertFalse($privateName->directAssign);
         $privateObject = $private['reflection']->newInstanceWithoutConstructor();
+        self::assertInstanceOf(PrivateDto::class, $privateObject);
         ($privateName->setter)($privateObject, 'John');
         self::assertSame('John', $privateObject->getName());
 
@@ -478,6 +480,7 @@ final class DenormalizerInternalComponentsTest extends TestCase
             'user_name' => 'A',
             'address' => ['street' => 'Main', 'city' => 'Paris', 'ignored' => true],
         ], UserDto::class, false, '');
+        self::assertInstanceOf(UserDto::class, $nested);
         self::assertInstanceOf(AddressDto::class, $nested->address);
         self::assertSame('Main', $nested->address->street);
 
@@ -512,6 +515,9 @@ final class DenormalizerInternalComponentsTest extends TestCase
         }
     }
 
+    /**
+     * @param class-string $class
+     */
     private function property(string $class, string $name): \ReflectionProperty
     {
         return new \ReflectionProperty($class, $name);
@@ -629,6 +635,7 @@ final class InternalSpecialDto
 {
     public object $obj;
 
+    /** @var iterable<array-key, mixed> */
     public iterable $iter;
 }
 

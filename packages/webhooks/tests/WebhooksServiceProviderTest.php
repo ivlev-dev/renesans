@@ -492,6 +492,9 @@ final class WebhooksServiceProviderTest extends TestCase
                 return 'user.created';
             }
 
+            /**
+             * @return array<string, mixed>
+             */
             public function payload(): array
             {
                 return ['id' => 1];

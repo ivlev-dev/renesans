@@ -22,6 +22,7 @@ final class XmlUserDto
 
     public string $name;
 
+    /** @var list<TagDto> */
     #[XmlList('tag', 'tags')]
     #[CollectionOf(TagDto::class)]
     public array $tags = [];

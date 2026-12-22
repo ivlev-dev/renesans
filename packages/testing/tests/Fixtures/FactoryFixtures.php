@@ -38,6 +38,7 @@ class FactoryUser
     #[Column(type: 'datetime', nullable: true)]
     private ?DateTimeImmutable $createdAt = null;
 
+    /** @var array<string, mixed>|null */
     #[Column(type: 'json', nullable: true)]
     private ?array $meta = null;
 
@@ -86,9 +87,23 @@ class FactoryUser
         return $this->createdAt;
     }
 
+    /**
+     * @return array<string, mixed>|null
+     */
     public function getMeta(): ?array
     {
         return $this->meta;
+    }
+
+    /**
+     * @param array<string, mixed>|null $meta
+     */
+    public function hydrate(?int $id, ?string $email, ?DateTimeImmutable $createdAt, ?array $meta): void
+    {
+        $this->id = $id;
+        $this->email = $email;
+        $this->createdAt = $createdAt;
+        $this->meta = $meta;
     }
 
     public function getPosts(): Collection
@@ -152,6 +167,13 @@ class FactoryPost
     {
         return $this->tags;
     }
+
+    public function hydrate(?int $id, ?string $body, ?FactoryUser $author): void
+    {
+        $this->id = $id;
+        $this->body = $body;
+        $this->author = $author;
+    }
 }
 
 #[Entity(table: 'factory_tags')]
@@ -185,6 +207,11 @@ class FactoryTag
     public function getPosts(): Collection
     {
         return $this->posts;
+    }
+
+    public function hydrate(?int $id): void
+    {
+        $this->id = $id;
     }
 }
 

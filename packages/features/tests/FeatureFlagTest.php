@@ -74,7 +74,7 @@ final class FeatureFlagTest extends TestCase
                 $case();
                 self::fail('Invalid flag must fail');
             } catch (InvalidFeatureFlagException) {
-                self::assertTrue(true);
+                self::addToAssertionCount(1);
             }
         }
     }
@@ -109,7 +109,7 @@ final class FeatureFlagTest extends TestCase
                 FeatureFlag::fromArray($data);
                 self::fail('Invalid array must fail');
             } catch (InvalidFeatureFlagException) {
-                self::assertTrue(true);
+                self::addToAssertionCount(1);
             }
         }
     }

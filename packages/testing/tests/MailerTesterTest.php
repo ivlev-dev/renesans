@@ -20,11 +20,14 @@ final class MailerTesterTest extends TestCase
     public function fakeMailerSendsMessagesAndTracksRecipients(): void
     {
         $mailer = new FakeMailer();
-        self::assertNull($mailer->last());
-        self::assertNull($mailer->lastRendered());
+        $initialLast = $mailer->last();
+        self::assertNull($initialLast);
+        $initialRendered = $mailer->lastRendered();
+        self::assertNull($initialRendered);
         self::assertSame(0, $mailer->count());
         self::assertSame([], $mailer->messages());
-        self::assertSame([], $mailer->rendered());
+        $initialRenderedList = $mailer->rendered();
+        self::assertSame([], $initialRenderedList);
 
         $mailer->message()
             ->to('user@example.com', 'User')
@@ -37,12 +40,13 @@ final class MailerTesterTest extends TestCase
 
         self::assertSame(1, $mailer->count());
         self::assertSame(1, count($mailer->messages()));
-        self::assertSame(1, count($mailer->rendered()));
+        $rendered = $mailer->rendered();
+        self::assertCount(1, $rendered);
         $last = $mailer->last();
         self::assertInstanceOf(Message::class, $last);
         self::assertSame('Welcome', $last->subject);
         self::assertSame('no-reply@example.com', $last->from->email);
-        self::assertStringContainsString('Subject: Welcome', $mailer->lastRendered() ?? '');
+        self::assertStringContainsString('Subject: Welcome', $rendered[0]);
         self::assertSame($last, $mailer->lastFor('user@example.com'));
         self::assertSame($last, $mailer->lastFor(new Address('copy@example.com')));
         self::assertSame($last, $mailer->lastFor('Somebody <HIDDEN@example.com>'));
@@ -61,8 +65,10 @@ final class MailerTesterTest extends TestCase
             ->send();
 
         self::assertSame(2, $mailer->count());
-        self::assertSame('second@example.com', $mailer->last()?->to[0]->email);
-        self::assertSame('custom@example.com', $mailer->last()?->from->email);
+        $secondMessage = $mailer->last();
+        self::assertNotNull($secondMessage);
+        self::assertSame('second@example.com', $secondMessage->to[0]->email);
+        self::assertSame('custom@example.com', $secondMessage->from->email);
         self::assertSame('second@example.com', $mailer->lastFor('second@example.com')?->to[0]->email);
 
         $mailer->clear();
@@ -193,12 +199,13 @@ final class MailerTesterTest extends TestCase
         $firstLinks = $mailer->extractLinks();
         self::assertSame(['https://first.example.com/a', 'https://first.example.com/b'], $firstLinks);
         self::assertSame($firstLinks, $mailer->extractLinks());
+        $firstTokens = $mailer->extractTokens('/https:\/\/[^\s"<>]+/');
         self::assertSame(
             ['https://first.example.com/a', 'https://first.example.com/b'],
-            $mailer->extractTokens('/https:\/\/[^\s"<>]+/'),
+            $firstTokens,
         );
         self::assertSame(
-            ['https://first.example.com/a', 'https://first.example.com/b'],
+            $firstTokens,
             $mailer->extractTokens('/https:\/\/[^\s"<>]+/'),
         );
 

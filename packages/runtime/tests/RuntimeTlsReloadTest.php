@@ -137,7 +137,7 @@ final class RuntimeTlsReloadTest extends RuntimeTestCase
         \stream_set_timeout($stream, 2);
         $params = \stream_context_get_params($stream);
         $certificate = $params['options']['ssl']['peer_certificate'] ?? null;
-        $parsed = \is_object($certificate) ? \openssl_x509_parse($certificate) : false;
+        $parsed = $certificate instanceof \OpenSSLCertificate ? \openssl_x509_parse($certificate) : false;
         $subject = \is_array($parsed) && \is_array($parsed['subject'] ?? null) ? $parsed['subject'] : [];
         $commonName = \is_string($subject['CN'] ?? null) ? $subject['CN'] : '';
 
@@ -182,7 +182,13 @@ final class RuntimeTlsReloadTest extends RuntimeTestCase
         $body = '';
 
         while (\strlen($body) < $length) {
-            $chunk = \fread($stream, $length - \strlen($body));
+            $remaining = $length - \strlen($body);
+
+            if ($remaining <= 0) {
+                break;
+            }
+
+            $chunk = \fread($stream, $remaining);
 
             if ($chunk === false || $chunk === '') {
                 throw new \RuntimeException('TLS connection closed before body');

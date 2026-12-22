@@ -41,8 +41,10 @@ final class DatabaseCatalogTest extends TestCase
 
         self::assertSame(['en', 'ru'], $catalog->locales());
         self::assertSame(0, $source->loads);
-        self::assertSame('Hello :name', $catalog->get('en', 'messages.hello'));
-        self::assertSame('Hello :name', $catalog->get('en', 'messages.hello'));
+        $hello = $catalog->get('en', 'messages.hello');
+        self::assertSame('Hello :name', $hello);
+        $helloAgain = $catalog->get('en', 'messages.hello');
+        self::assertSame($hello, $helloAgain);
         self::assertSame(1, $source->loads);
         self::assertTrue($catalog->has('ru', 'messages.hello'));
         self::assertFalse($catalog->has('en', 'messages.missing'));
@@ -87,7 +89,7 @@ final class DatabaseCatalogTest extends TestCase
             $invalidType->get('en', 'key');
             self::fail('Expected InvalidCatalogException');
         } catch (InvalidCatalogException) {
-            self::assertTrue(true);
+            self::addToAssertionCount(1);
         }
 
         $invalidStructure = new DatabaseCatalog(static fn (string $locale): array => ['key' => 123]);
@@ -95,7 +97,7 @@ final class DatabaseCatalogTest extends TestCase
             $invalidStructure->get('en', 'key');
             self::fail('Expected InvalidCatalogException');
         } catch (InvalidCatalogException) {
-            self::assertTrue(true);
+            self::addToAssertionCount(1);
         }
 
         $version = new DatabaseCatalog(static fn (string $locale): array => ['key' => 'value']);
@@ -103,7 +105,7 @@ final class DatabaseCatalogTest extends TestCase
             $version->get('../en', 'key');
             self::fail('Expected InvalidCatalogException');
         } catch (InvalidCatalogException) {
-            self::assertTrue(true);
+            self::addToAssertionCount(1);
         }
     }
 }

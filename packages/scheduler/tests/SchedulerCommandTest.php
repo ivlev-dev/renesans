@@ -242,7 +242,9 @@ final class SchedulerCommandTest extends TestCase
                     'expression' => '* * * * *',
                     'handler' => static function () use (&$calls): void {
                         $calls++;
-                        posix_kill(getmypid(), SIGTERM);
+                        $pid = getmypid();
+                        self::assertIsInt($pid);
+                        posix_kill($pid, SIGTERM);
                     },
                 ],
             ],

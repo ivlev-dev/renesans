@@ -97,17 +97,17 @@ final class SchedulerTest extends TestCase
         }
 
         foreach ([
-            static fn() => $scheduler->add('', '* * * * *', static function (): void {
+            static fn () => $scheduler->add('', '* * * * *', static function (): void {
             }),
-            static fn() => $scheduler->add('bad tz', '* * * * *', static function (): void {
+            static fn () => $scheduler->add('bad tz', '* * * * *', static function (): void {
             }, 'Not/A_Zone'),
-            static fn() => $scheduler->add('bad ttl', '* * * * *', static function (): void {
+            static fn () => $scheduler->add('bad ttl', '* * * * *', static function (): void {
             }, null, true, 0),
-            static fn() => $scheduler->daily('bad hour', static function (): void {
+            static fn () => $scheduler->daily('bad hour', static function (): void {
             }, 24, 0),
-            static fn() => $scheduler->daily('bad minute', static function (): void {
+            static fn () => $scheduler->daily('bad minute', static function (): void {
             }, 0, 60),
-            static fn() => new Scheduler(null, null, null, null, 'Not/A_Zone'),
+            static fn () => new Scheduler(null, null, null, null, 'Not/A_Zone'),
         ] as $callback) {
             try {
                 $callback();
@@ -122,7 +122,7 @@ final class SchedulerTest extends TestCase
             });
             self::fail('Expected invalid cron exception');
         } catch (InvalidCronExpressionException) {
-            self::assertTrue(true);
+            self::addToAssertionCount(1);
         }
     }
 
@@ -392,7 +392,7 @@ final class SchedulerTest extends TestCase
             new InMemorySchedulerStore(),
             $this->loop,
             null,
-            fn(): int => $this->utcTimestamp('2025-06-15 10:00:00'),
+            fn (): int => $this->utcTimestamp('2025-06-15 10:00:00'),
         );
         $calls = 0;
         $stopScheduler->everyMinute('stop-task', static function () use ($stopScheduler, &$calls): void {
@@ -416,16 +416,16 @@ final class SchedulerTest extends TestCase
         self::assertTrue($defaults->runImmediately);
 
         $invalid = [
-            static fn() => new SchedulerOptions(tickIntervalSeconds: 0.0),
-            static fn() => new SchedulerOptions(tickIntervalSeconds: -1.0),
-            static fn() => new SchedulerOptions(tickIntervalSeconds: INF),
-            static fn() => new SchedulerOptions(tickIntervalSeconds: NAN),
-            static fn() => new SchedulerOptions(maxIterations: 0),
-            static fn() => new SchedulerOptions(maxIterations: -1),
-            static fn() => new SchedulerOptions(maxRuntimeSeconds: 0.0),
-            static fn() => new SchedulerOptions(maxRuntimeSeconds: -0.5),
-            static fn() => new SchedulerOptions(maxRuntimeSeconds: INF),
-            static fn() => new SchedulerOptions(maxRuntimeSeconds: NAN),
+            static fn () => new SchedulerOptions(tickIntervalSeconds: 0.0),
+            static fn () => new SchedulerOptions(tickIntervalSeconds: -1.0),
+            static fn () => new SchedulerOptions(tickIntervalSeconds: INF),
+            static fn () => new SchedulerOptions(tickIntervalSeconds: NAN),
+            static fn () => new SchedulerOptions(maxIterations: 0),
+            static fn () => new SchedulerOptions(maxIterations: -1),
+            static fn () => new SchedulerOptions(maxRuntimeSeconds: 0.0),
+            static fn () => new SchedulerOptions(maxRuntimeSeconds: -0.5),
+            static fn () => new SchedulerOptions(maxRuntimeSeconds: INF),
+            static fn () => new SchedulerOptions(maxRuntimeSeconds: NAN),
         ];
 
         foreach ($invalid as $factory) {
@@ -451,6 +451,9 @@ final class SchedulerTest extends TestCase
         return $this->awaitFuture(async($callback), $timeout);
     }
 
+    /**
+     * @param Future<mixed> $future
+     */
     private function awaitFuture(Future $future, float $timeout = 2.0): mixed
     {
         $deadline = \hrtime(true) + (int) ($timeout * 1_000_000_000);
@@ -498,6 +501,9 @@ final class SyncJobFixture implements JobInterface
 
 final class AsyncJobFixture implements JobInterface
 {
+    /**
+     * @return Future<void>
+     */
     public function handle(): Future
     {
         return async(static function (): void {

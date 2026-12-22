@@ -84,30 +84,33 @@ final class LoopContextTest extends TestCase
     {
         $default = Loop::get();
         $scoped = new EventLoop();
-        $queueCalled = false;
-        $defaultCalled = false;
+        $state = new class () {
+            public bool $queueCalled = false;
 
-        Loop::scoped($scoped, static function () use ($scoped, &$queueCalled): void {
-            Loop::queue(static function () use (&$queueCalled): void {
-                $queueCalled = true;
+            public bool $defaultCalled = false;
+        };
+
+        Loop::scoped($scoped, static function () use ($scoped, $state): void {
+            Loop::queue(static function () use ($state): void {
+                $state->queueCalled = true;
             });
 
             self::assertSame($scoped, Loop::get());
         });
 
-        Loop::queue(static function () use (&$defaultCalled): void {
-            $defaultCalled = true;
+        Loop::queue(static function () use ($state): void {
+            $state->defaultCalled = true;
         });
 
-        $this->assertFalse($queueCalled);
+        $this->assertFalse($state->queueCalled);
         $this->assertTrue($scoped->runOnce());
-        $this->assertTrue($queueCalled);
-        $this->assertFalse($defaultCalled);
+        $this->assertTrue($state->queueCalled);
+        $this->assertFalse($state->defaultCalled);
         $this->assertTrue($scoped->isIdle());
         $this->assertFalse($default->isIdle());
 
         $this->assertTrue($default->runOnce());
-        $this->assertTrue($defaultCalled);
+        $this->assertTrue($state->defaultCalled);
         $this->assertTrue($default->isIdle());
     }
 

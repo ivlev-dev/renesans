@@ -12,6 +12,7 @@ use Renesans\Features\Tests\Support\FakeRedisServer;
 use Renesans\Features\Tests\Support\RuntimeTestCase;
 use Renesans\Redis\RedisClient;
 use Renesans\Redis\RedisOptions;
+use Throwable;
 
 final class RedisFeatureStoreTest extends RuntimeTestCase
 {
@@ -129,7 +130,7 @@ final class RedisFeatureStoreTest extends RuntimeTestCase
                 $store->all();
                 self::fail('Corrupt Redis payload must fail while listing');
             } catch (FeatureStoreException) {
-                self::assertTrue(true);
+                self::addToAssertionCount(1);
             }
         });
     }
@@ -170,7 +171,7 @@ final class RedisFeatureStoreTest extends RuntimeTestCase
                 $case();
                 self::fail('Expected invalid Redis store configuration to fail');
             } catch (FeatureStoreException) {
-                self::assertTrue(true);
+                self::addToAssertionCount(1);
             }
         }
     }
@@ -261,7 +262,7 @@ final class RedisFeatureStoreTest extends RuntimeTestCase
         $flag = new FeatureFlag('real-redis-flag', true, 'Real Redis', 10, ['a' => 100], ['alice'], ['bob']);
 
         try {
-            $this->runCoroutine(function () use ($store, $client, $prefix, $flag): void {
+            $this->runCoroutine(function () use ($store, $flag): void {
                 $store->set($flag);
                 self::assertEquals($flag, $store->get($flag->name));
                 self::assertEquals([$flag->name => $flag], $store->all());

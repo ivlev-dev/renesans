@@ -231,7 +231,7 @@ final class InstrumentationServiceProviderTest extends TestCase
                 $app->get($serviceId);
                 self::fail('Expected ObservabilityException for config: ' . json_encode($config));
             } catch (ObservabilityException) {
-                self::assertTrue(true);
+                self::addToAssertionCount(1);
             } finally {
                 if (!$app->isShutdown()) {
                     try {

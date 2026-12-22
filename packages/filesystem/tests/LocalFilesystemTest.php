@@ -180,7 +180,8 @@ final class LocalFilesystemTest extends TestCase
         $query = [];
         parse_str((string) parse_url($url, PHP_URL_QUERY), $query);
         self::assertSame((string) $expiresAt, $query['expires']);
-        self::assertTrue($signer->verify('folder/a b.txt', (string) $query['signature'], $expiresAt, $expiresAt - 1));
+        self::assertIsString($query['signature']);
+        self::assertTrue($signer->verify('folder/a b.txt', $query['signature'], $expiresAt, $expiresAt - 1));
 
         $dateUrl = $filesystem->temporaryUrl('folder/a b.txt', new DateTimeImmutable('+' . '1 hour'));
         self::assertStringContainsString('signature=', $dateUrl);
@@ -208,7 +209,7 @@ final class LocalFilesystemTest extends TestCase
                 $filesystem->get($path);
                 self::fail('Expected InvalidPathException for ' . $path);
             } catch (InvalidPathException) {
-                self::assertTrue(true);
+                self::addToAssertionCount(1);
             }
         }
 
@@ -245,49 +246,49 @@ final class LocalFilesystemTest extends TestCase
             $filesystem->read('missing.txt');
             self::fail('Expected FileNotFoundException');
         } catch (FileNotFoundException) {
-            self::assertTrue(true);
+            self::addToAssertionCount(1);
         }
 
         try {
             $filesystem->get('missing.txt');
             self::fail('Expected FileNotFoundException');
         } catch (FileNotFoundException) {
-            self::assertTrue(true);
+            self::addToAssertionCount(1);
         }
 
         try {
             $filesystem->size('missing.txt');
             self::fail('Expected FileNotFoundException');
         } catch (FileNotFoundException) {
-            self::assertTrue(true);
+            self::addToAssertionCount(1);
         }
 
         try {
             $filesystem->lastModified('missing.txt');
             self::fail('Expected FileNotFoundException');
         } catch (FileNotFoundException) {
-            self::assertTrue(true);
+            self::addToAssertionCount(1);
         }
 
         try {
             $filesystem->mimeType('missing.txt');
             self::fail('Expected FileNotFoundException');
         } catch (FileNotFoundException) {
-            self::assertTrue(true);
+            self::addToAssertionCount(1);
         }
 
         try {
             $filesystem->listContents('missing');
             self::fail('Expected FileNotFoundException');
         } catch (FileNotFoundException) {
-            self::assertTrue(true);
+            self::addToAssertionCount(1);
         }
 
         try {
             $filesystem->putFile('x.txt', $this->root . '/missing-source.txt');
             self::fail('Expected FileNotFoundException');
         } catch (FileNotFoundException) {
-            self::assertTrue(true);
+            self::addToAssertionCount(1);
         }
 
         $filesystem->makeDirectory('dir');
@@ -295,14 +296,14 @@ final class LocalFilesystemTest extends TestCase
             $filesystem->get('dir');
             self::fail('Expected UnableToReadFileException');
         } catch (UnableToReadFileException) {
-            self::assertTrue(true);
+            self::addToAssertionCount(1);
         }
 
         try {
             $filesystem->put('dir', 'x');
             self::fail('Expected UnableToWriteFileException');
         } catch (UnableToWriteFileException) {
-            self::assertTrue(true);
+            self::addToAssertionCount(1);
         }
 
         $this->expectException(InvalidConfigurationException::class);
@@ -327,7 +328,6 @@ final class LocalFilesystemTest extends TestCase
         self::assertSame('text/plain', $listed[0]->mimeType);
 
         $png = base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', true);
-        self::assertIsString($png);
         $filesystem->put('data.bin', $png);
 
         self::assertSame('image/png', $filesystem->mimeType('data.bin'));

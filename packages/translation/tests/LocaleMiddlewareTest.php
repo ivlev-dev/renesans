@@ -114,8 +114,10 @@ final class LocaleMiddlewareTest extends TestCase
         $middleware = new LocaleMiddleware($translator, defaultLocale: 'en');
 
         $middleware->process(new ServerRequest('GET', '/'), $handler);
-        self::assertSame('en', $handler->request?->getAttribute('locale'));
-        $scoped = $handler->request?->getAttribute('translator');
+        $request = $handler->request;
+        self::assertNotNull($request);
+        self::assertSame('en', $request->getAttribute('locale'));
+        $scoped = $request->getAttribute('translator');
         self::assertInstanceOf(Translator::class, $scoped);
         self::assertSame('en', $scoped->getLocale());
         self::assertSame('ru', $translator->getBaseLocale());
@@ -125,8 +127,10 @@ final class LocaleMiddlewareTest extends TestCase
             new ServerRequest('GET', '/', ['Accept-Language' => 'ja;q=0.9']),
             $handler,
         );
-        self::assertSame('ru', $handler->request?->getAttribute('locale'));
-        $scoped = $handler->request?->getAttribute('translator');
+        $request = $handler->request;
+        self::assertNotNull($request);
+        self::assertSame('ru', $request->getAttribute('locale'));
+        $scoped = $request->getAttribute('translator');
         self::assertInstanceOf(Translator::class, $scoped);
         self::assertSame('ru', $scoped->getLocale());
         self::assertSame('ru', $translator->getBaseLocale());
@@ -149,21 +153,33 @@ final class LocaleMiddlewareTest extends TestCase
         );
 
         $middleware->process($request, $handler);
-        self::assertSame('ru', $handler->request?->getAttribute('request_locale'));
-        self::assertSame('ru', $handler->request?->getAttribute('translator')?->getLocale());
+        $handled = $handler->request;
+        self::assertNotNull($handled);
+        self::assertSame('ru', $handled->getAttribute('request_locale'));
+        $scoped = $handled->getAttribute('translator');
+        self::assertInstanceOf(Translator::class, $scoped);
+        self::assertSame('ru', $scoped->getLocale());
         self::assertSame('en', $translator->getBaseLocale());
 
         $cookieOnly = (new ServerRequest('GET', '/', ['Accept-Language' => 'de']))
             ->withCookieParams(['locale' => 'ru']);
         $middleware->process($cookieOnly, $handler);
-        self::assertSame('ru', $handler->request?->getAttribute('request_locale'));
-        self::assertSame('ru', $handler->request?->getAttribute('translator')?->getLocale());
+        $handled = $handler->request;
+        self::assertNotNull($handled);
+        self::assertSame('ru', $handled->getAttribute('request_locale'));
+        $scoped = $handled->getAttribute('translator');
+        self::assertInstanceOf(Translator::class, $scoped);
+        self::assertSame('ru', $scoped->getLocale());
         self::assertSame('en', $translator->getBaseLocale());
 
         $headerOnly = new ServerRequest('GET', '/?lang=unsupported', ['Accept-Language' => 'de']);
         $middleware->process($headerOnly, $handler);
-        self::assertSame('de', $handler->request?->getAttribute('request_locale'));
-        self::assertSame('de', $handler->request?->getAttribute('translator')?->getLocale());
+        $handled = $handler->request;
+        self::assertNotNull($handled);
+        self::assertSame('de', $handled->getAttribute('request_locale'));
+        $scoped = $handled->getAttribute('translator');
+        self::assertInstanceOf(Translator::class, $scoped);
+        self::assertSame('de', $scoped->getLocale());
         self::assertSame('en', $translator->getBaseLocale());
     }
 
@@ -183,8 +199,10 @@ final class LocaleMiddlewareTest extends TestCase
             new ServerRequest('GET', '/', ['Accept-Language' => 'ru-RU, en;q=0.5']),
             $handler,
         );
-        self::assertSame('ru', $handler->request?->getAttribute('locale'));
-        $scoped = $handler->request?->getAttribute('translator');
+        $request = $handler->request;
+        self::assertNotNull($request);
+        self::assertSame('ru', $request->getAttribute('locale'));
+        $scoped = $request->getAttribute('translator');
         self::assertInstanceOf(Translator::class, $scoped);
         self::assertSame('ru', $scoped->getLocale());
         self::assertSame('en', $translator->getBaseLocale());
@@ -328,7 +346,7 @@ final class LocaleMiddlewareTest extends TestCase
                 $factory();
                 self::fail('Expected InvalidArgumentException');
             } catch (InvalidArgumentException) {
-                self::assertTrue(true);
+                self::addToAssertionCount(1);
             }
         }
     }

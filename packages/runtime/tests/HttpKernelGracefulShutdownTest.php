@@ -24,8 +24,10 @@ final class HttpKernelGracefulShutdownTest extends RuntimeTestCase
             $this->waitForHttp($address);
             $boundAddress = $address;
 
+            $errno = 0;
+            $errstr = '';
             $client = @\stream_socket_client('tcp://' . $boundAddress, $errno, $errstr, 1.0);
-            $this->assertIsResource($client, $errstr);
+            $this->assertIsResource($client, $errstr ?? '');
             \fwrite($client, "GET /slow HTTP/1.1\r\nHost: {$boundAddress}\r\nConnection: close\r\n\r\n");
             \usleep(50000);
 

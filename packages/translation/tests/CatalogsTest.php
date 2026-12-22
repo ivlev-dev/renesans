@@ -71,10 +71,10 @@ final class CatalogsTest extends TestCase
 
         foreach ($invalid as $catalogs) {
             try {
-                new ArrayCatalog($catalogs);
+                (new \ReflectionClass(ArrayCatalog::class))->newInstanceArgs([$catalogs]);
                 self::fail('Invalid catalog must fail');
             } catch (InvalidCatalogException) {
-                self::assertTrue(true);
+                self::addToAssertionCount(1);
             }
         }
     }
@@ -117,7 +117,7 @@ final class CatalogsTest extends TestCase
             $catalog->get('en', 'a');
             self::fail('Broken JSON must fail');
         } catch (InvalidCatalogException) {
-            self::assertTrue(true);
+            self::addToAssertionCount(1);
         }
 
         file_put_contents($path, json_encode(['a' => 123], JSON_THROW_ON_ERROR));

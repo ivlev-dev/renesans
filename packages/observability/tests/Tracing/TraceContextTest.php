@@ -158,7 +158,7 @@ final class TraceContextTest extends TestCase
                 new SpanContext($traceId, $spanId);
                 self::fail('Invalid context must fail');
             } catch (InvalidArgumentException) {
-                self::assertTrue(true);
+                self::addToAssertionCount(1);
             }
         }
 
@@ -167,7 +167,7 @@ final class TraceContextTest extends TestCase
                 new SpanContext(self::TRACE_ID, self::SPAN_ID, $flags);
                 self::fail('Invalid flags must fail');
             } catch (InvalidArgumentException) {
-                self::assertTrue(true);
+                self::addToAssertionCount(1);
             }
         }
 
@@ -175,7 +175,7 @@ final class TraceContextTest extends TestCase
             new SpanContext(self::TRACE_ID, self::SPAN_ID, 0, 'Invalid State');
             self::fail('Invalid state must fail');
         } catch (InvalidArgumentException) {
-            self::assertTrue(true);
+            self::addToAssertionCount(1);
         }
     }
 

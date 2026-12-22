@@ -34,7 +34,7 @@ final class RouteListCommandTest extends TestCase
     }
 
     /**
-     * @param list<list<string>> $tokens
+     * @param list<string> $argv
      * @return array{code: int, stdout: string, stderr: string}
      */
     private function runRouteList(Application $app, array $argv): array

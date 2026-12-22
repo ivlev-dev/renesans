@@ -11,6 +11,7 @@ use Renesans\Http\Message\ServerRequest;
 use Renesans\Serializer\Exception\MalformedPayloadException;
 use Renesans\Serializer\Exception\MappingException;
 use Renesans\Serializer\Exception\UnsupportedMediaTypeException;
+use Renesans\Serializer\Denormalizer;
 use Renesans\Serializer\RequestMapper;
 use Renesans\Serializer\Tests\Fixtures\AddressDto;
 use Renesans\Serializer\Tests\Fixtures\StatusEnum;
@@ -158,7 +159,7 @@ final class RequestMapperTest extends TestCase
         $mapper = new RequestMapper($validator);
 
         self::assertSame($validator, $mapper->getValidator());
-        self::assertNotNull($mapper->getDenormalizer());
+        self::assertInstanceOf(Denormalizer::class, $mapper->getDenormalizer());
     }
 
     #[Test]

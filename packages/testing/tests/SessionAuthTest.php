@@ -147,7 +147,7 @@ final class SessionAuthTest extends TestCase
 
         self::assertSame('fixed-session-id', $session->id());
         self::assertSame(42, $session->get('user_id'));
-        self::assertNotNull($session->getCsrfToken());
+        self::assertSame(64, strlen($session->getCsrfToken()));
         self::assertSame('fixed-session-id', $cookie->value);
         self::assertSame(1000 + 3600, $cookie->expiresAt?->getTimestamp());
         self::assertSame($cookie->value, $helper->cookieFor($session)->value);

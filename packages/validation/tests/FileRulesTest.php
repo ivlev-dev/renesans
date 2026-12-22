@@ -46,8 +46,6 @@ final class FileRulesTest extends TestCase
             'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
             true,
         );
-        self::assertIsString($bytes);
-
         return $bytes;
     }
 
@@ -84,7 +82,7 @@ final class FileRulesTest extends TestCase
             $result = $validator->validateValue($value, $file, 'attachment');
             self::assertFalse($result->isValid());
             self::assertSame('file', $result->firstViolation()?->code);
-            self::assertSame('This value must be a valid file.', $result->firstViolation()?->message);
+            self::assertSame('This value must be a valid file.', $result->firstViolation()->message);
         }
     }
 
@@ -112,7 +110,7 @@ final class FileRulesTest extends TestCase
             $result = $validator->validateValue($value, $image, 'avatar');
             self::assertFalse($result->isValid());
             self::assertSame('image', $result->firstViolation()?->code);
-            self::assertSame('This value must be a valid image.', $result->firstViolation()?->message);
+            self::assertSame('This value must be a valid image.', $result->firstViolation()->message);
         }
     }
 
@@ -139,20 +137,20 @@ final class FileRulesTest extends TestCase
         $result = $validator->validateValue($textPath, new Mimes(['image/*'], message: 'Allowed: {{mimes}}; got {{value}}'), 'photo');
         self::assertFalse($result->isValid());
         self::assertSame('mimes', $result->firstViolation()?->code);
-        self::assertSame('Allowed: image/*; got ' . $textPath, $result->firstViolation()?->message);
+        self::assertSame('Allowed: image/*; got ' . $textPath, $result->firstViolation()->message);
 
         try {
             new Mimes([]);
             self::fail('Expected InvalidArgumentException');
         } catch (InvalidArgumentException) {
-            self::assertTrue(true);
+            self::addToAssertionCount(1);
         }
 
         try {
             new Mimes(['']);
             self::fail('Expected InvalidArgumentException');
         } catch (InvalidArgumentException) {
-            self::assertTrue(true);
+            self::addToAssertionCount(1);
         }
     }
 
@@ -178,7 +176,7 @@ final class FileRulesTest extends TestCase
         $result = $validator->validateValue($path, new MaxSize('1K'), 'document');
         self::assertFalse($result->isValid());
         self::assertSame('max_size', $result->firstViolation()?->code);
-        self::assertSame('The file size must not exceed 1K.', $result->firstViolation()?->message);
+        self::assertSame('The file size must not exceed 1K.', $result->firstViolation()->message);
 
         $nonFile = $validator->validateValue($this->dir . '/missing', new MaxSize(10), 'document');
         self::assertFalse($nonFile->isValid());
@@ -189,7 +187,7 @@ final class FileRulesTest extends TestCase
                 new MaxSize($invalid);
                 self::fail('Expected InvalidArgumentException for ' . $invalid);
             } catch (InvalidArgumentException) {
-                self::assertTrue(true);
+                self::addToAssertionCount(1);
             }
         }
 
@@ -197,7 +195,7 @@ final class FileRulesTest extends TestCase
             new MaxSize(-1);
             self::fail('Expected InvalidArgumentException');
         } catch (InvalidArgumentException) {
-            self::assertTrue(true);
+            self::addToAssertionCount(1);
         }
     }
 
@@ -225,12 +223,12 @@ final class FileRulesTest extends TestCase
                 return UPLOAD_ERR_OK;
             }
 
-            public function getClientFilename(): ?string
+            public function getClientFilename(): string
             {
                 return 'unknown.bin';
             }
 
-            public function getClientMediaType(): ?string
+            public function getClientMediaType(): string
             {
                 return 'application/octet-stream';
             }
@@ -243,7 +241,7 @@ final class FileRulesTest extends TestCase
         $result = $validator->validateValue($unknownSizeUpload, new MaxSize(1024), 'upload');
         self::assertFalse($result->isValid());
         self::assertSame('max_size', $result->firstViolation()?->code);
-        self::assertSame('The file size could not be determined.', $result->firstViolation()?->message);
+        self::assertSame('The file size could not be determined.', $result->firstViolation()->message);
 
         $custom = $validator->validateValue(
             $unknownSizeUpload,

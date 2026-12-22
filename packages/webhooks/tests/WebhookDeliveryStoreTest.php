@@ -149,9 +149,11 @@ final class WebhookDeliveryStoreTest extends TestCase
         $updated = $a->withAttempt(2, 160, 503, 'HTTP 503', false, 140, 'busy');
         $store->save($updated);
         self::assertSame(3, $store->count());
-        self::assertSame(2, $store->find('delivery-a')?->attempts);
-        self::assertSame(140, $store->find('delivery-a')?->updatedAt);
-        self::assertSame(503, $store->find('delivery-a')?->lastStatusCode);
+        $stored = $store->find('delivery-a');
+        self::assertNotNull($stored);
+        self::assertSame(2, $stored->attempts);
+        self::assertSame(140, $stored->updatedAt);
+        self::assertSame(503, $stored->lastStatusCode);
 
         self::assertTrue($store->deleteFailed('delivery-a'));
         self::assertFalse($store->deleteFailed('delivery-a'));

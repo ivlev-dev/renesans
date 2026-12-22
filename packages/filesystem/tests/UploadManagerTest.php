@@ -79,7 +79,6 @@ final class UploadManagerTest extends TestCase
     public function testStoresPngWithMimeWildcard(): void
     {
         $png = base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', true);
-        self::assertIsString($png);
         $stored = $this->manager->store(
             $this->uploaded($png, 'image.png', UPLOAD_ERR_OK, 'image/png'),
             'images',
@@ -266,7 +265,7 @@ final class UploadManagerTest extends TestCase
                 );
                 self::fail('Expected InvalidUploadException for status ' . $status);
             } catch (InvalidUploadException) {
-                self::assertTrue(true);
+                self::addToAssertionCount(1);
             }
         }
 
@@ -278,7 +277,7 @@ final class UploadManagerTest extends TestCase
                 );
                 self::fail('Expected UploadTooLargeException for status ' . $status);
             } catch (UploadTooLargeException) {
-                self::assertTrue(true);
+                self::addToAssertionCount(1);
             }
         }
     }
@@ -315,7 +314,7 @@ final class UploadManagerTest extends TestCase
             UploadOptions::fromArray(['unknown' => true]);
             self::fail('Expected InvalidConfigurationException');
         } catch (InvalidConfigurationException) {
-            self::assertTrue(true);
+            self::addToAssertionCount(1);
         }
 
         $this->expectException(InvalidConfigurationException::class);
@@ -342,7 +341,6 @@ final class UploadManagerTest extends TestCase
         self::assertSame('text/plain', $text->mimeType);
 
         $png = base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', true);
-        self::assertIsString($png);
         $image = $this->manager->store(
             $this->uploaded($png, 'file.bin', UPLOAD_ERR_OK, 'application/octet-stream'),
             'uploads',

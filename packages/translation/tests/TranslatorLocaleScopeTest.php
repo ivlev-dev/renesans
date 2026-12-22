@@ -80,8 +80,8 @@ final class TranslatorLocaleScopeTest extends TestCase
         self::assertSame('Field name is required (en).', $adapter('validation.required', ['field' => 'name']));
 
         try {
-            $translator->runWithLocale('ru', static function (): never {
-                throw new RuntimeException('boom');
+            $translator->runWithLocale('ru', static function (): void {
+                self::throwBoom();
             });
             self::fail('Expected RuntimeException');
         } catch (RuntimeException $exception) {
@@ -90,6 +90,11 @@ final class TranslatorLocaleScopeTest extends TestCase
 
         self::assertSame('en', $translator->getLocale());
         self::assertSame('Hello', $translator->translate('hello'));
+    }
+
+    private static function throwBoom(): void
+    {
+        throw new RuntimeException('boom');
     }
 
     #[Test]

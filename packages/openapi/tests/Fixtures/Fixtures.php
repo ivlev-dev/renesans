@@ -70,6 +70,10 @@ final class AddressDto
 
 final class ConstraintsDto
 {
+    /**
+     * @param array<mixed> $count
+     * @param array<mixed> $each
+     */
     public function __construct(
         #[Required]
         public string $required,
@@ -328,6 +332,7 @@ final class UserController
         return new UserResponse($id, 'x');
     }
 
+    /** @return array<string, mixed> */
     #[ApiOperation(operationId: 'publicPing', security: [])]
     public function publicPing(): array
     {

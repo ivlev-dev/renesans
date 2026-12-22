@@ -275,7 +275,7 @@ final class InteractionTest extends TestCase
                 $context['interaction']->choice('Pick', []);
                 self::fail('Expected exception');
             } catch (InvalidArgumentException) {
-                self::assertTrue(true);
+                self::addToAssertionCount(1);
             }
 
             $this->expectException(InvalidArgumentException::class);

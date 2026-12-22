@@ -27,6 +27,13 @@ final class PrivateDto extends PrivateBaseDto
     #[SerializedName('created_at')]
     private ?DateTimeImmutable $createdAt = null;
 
+    public function __construct(int $id = 0, string $name = '', ?DateTimeImmutable $createdAt = null)
+    {
+        $this->id = $id;
+        $this->name = $name;
+        $this->createdAt = $createdAt;
+    }
+
     public function getId(): int
     {
         return $this->id;

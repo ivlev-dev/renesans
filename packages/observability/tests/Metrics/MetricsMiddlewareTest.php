@@ -230,14 +230,14 @@ final class MetricsMiddlewareTest extends TestCase
             new MetricsMiddlewareOptions(unmatchedRoute: '');
             self::fail('Empty unmatched route must fail');
         } catch (\InvalidArgumentException) {
-            self::assertTrue(true);
+            self::addToAssertionCount(1);
         }
 
         try {
             new MetricsMiddlewareOptions(excludePaths: ['']);
             self::fail('Empty excluded path must fail');
         } catch (\InvalidArgumentException) {
-            self::assertTrue(true);
+            self::addToAssertionCount(1);
         }
 
         $options = new MetricsMiddlewareOptions(normalizePath: static fn (string $path): int => 123);

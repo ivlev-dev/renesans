@@ -99,8 +99,10 @@ final class RuntimeLifecycleTest extends RuntimeTestCase
 
         try {
             $this->waitForHttp($address);
+            $errno = 0;
+            $errstr = '';
             $client = @\stream_socket_client('tcp://' . $address, $errno, $errstr, 1.0);
-            $this->assertIsResource($client, $errstr);
+            $this->assertIsResource($client, $errstr ?? '');
             \fwrite($client, "GET /slow HTTP/1.1\r\nHost: {$address}\r\nConnection: close\r\n\r\n");
             \usleep(50000);
 

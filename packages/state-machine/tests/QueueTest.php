@@ -55,8 +55,9 @@ final class QueueTest extends StateMachineTestCase
         $this->assertSame('go', $outer->event);
         $this->assertNull($nestedResult);
         $this->assertSame('c', $machine->getState());
-        $this->assertNotNull($machine->getLastTransition());
-        $this->assertSame('next', $machine->getLastTransition()?->event);
+        $lastTransition = $machine->getLastTransition();
+        $this->assertNotNull($lastTransition);
+        $this->assertSame('next', $lastTransition->event);
         $this->assertSame([
             'enter:a',
             'exit:a',
@@ -136,8 +137,10 @@ final class QueueTest extends StateMachineTestCase
 
         $this->assertSame('go', $result?->event);
         $this->assertSame('c', $machine->getState());
-        $this->assertSame('from-exit', $machine->getLastTransition()?->event);
-        $this->assertSame('b', $machine->getLastTransition()?->from);
+        $lastTransition = $machine->getLastTransition();
+        $this->assertNotNull($lastTransition);
+        $this->assertSame('from-exit', $lastTransition->event);
+        $this->assertSame('b', $lastTransition->from);
         $this->assertSame([
             'exit:a',
             'action:go',

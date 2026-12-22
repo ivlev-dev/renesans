@@ -51,6 +51,8 @@ abstract class BaseFixture implements FixtureInterface
 
     public function overriddenMethod(): string
     {
+        $this->parentPrivate();
+
         return 'parent';
     }
 
@@ -102,6 +104,10 @@ class TypesFixture
 
     public ?string $nullableProperty = null;
 
+    /**
+     * @param array<array-key, mixed> $a
+     * @param iterable<array-key, mixed> $it
+     */
     public function builtins(
         int $i,
         string $s,
@@ -123,7 +129,7 @@ class TypesFixture
 
     public function union(SimpleA|SimpleB|null $value): SimpleA|SimpleB
     {
-        return $value;
+        return $value ?? throw new \InvalidArgumentException('Value is required');
     }
 
     public function intersection(SimpleA&SimpleB $value): SimpleA&SimpleB
@@ -144,6 +150,9 @@ class TypesFixture
     {
     }
 
+    /**
+     * @param array<array-key, mixed> $arr
+     */
     public function defaults(
         int $int = 1,
         string $str = 'abc',
@@ -162,6 +171,9 @@ class TypesFixture
     {
     }
 
+    /**
+     * @return array<array-key, mixed>
+     */
     public function &returnsReference(): array
     {
         static $data = [];
@@ -172,6 +184,9 @@ class TypesFixture
 
 class PromotedFixture
 {
+    /**
+     * @param array<array-key, mixed> $options
+     */
     public function __construct(
         #[MarkerAttribute('promoted')]
         public readonly string $id,
@@ -180,6 +195,14 @@ class PromotedFixture
         private array $options = ['a' => true],
         public FixtureStatus $status = FixtureStatus::Active,
     ) {
+    }
+
+    /**
+     * @return array<array-key, mixed>
+     */
+    public function options(): array
+    {
+        return $this->options;
     }
 }
 

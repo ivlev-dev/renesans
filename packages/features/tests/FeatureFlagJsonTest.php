@@ -65,7 +65,7 @@ final class FeatureFlagJsonTest extends RuntimeTestCase
                 FeatureFlagJson::decode($json);
                 self::fail('Expected invalid JSON payload to fail: ' . $name);
             } catch (FeatureStoreException) {
-                self::assertTrue(true);
+                self::addToAssertionCount(1);
             }
         }
 
@@ -80,14 +80,14 @@ final class FeatureFlagJsonTest extends RuntimeTestCase
             FeatureFlagJson::decodeConfig('alpha', true, '{"description":123}');
             self::fail('Expected invalid config to fail');
         } catch (FeatureStoreException) {
-            self::assertTrue(true);
+            self::addToAssertionCount(1);
         }
 
         try {
             FeatureFlagJson::decodeConfig('alpha', true, '["x"]');
             self::fail('Expected list config to fail');
         } catch (FeatureStoreException) {
-            self::assertTrue(true);
+            self::addToAssertionCount(1);
         }
     }
 }

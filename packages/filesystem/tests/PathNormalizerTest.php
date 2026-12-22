@@ -73,7 +73,7 @@ final class PathNormalizerTest extends TestCase
                 PathNormalizer::normalize($path);
                 self::fail('Expected InvalidPathException for ' . $path);
             } catch (InvalidPathException) {
-                self::assertTrue(true);
+                self::addToAssertionCount(1);
             }
         }
     }

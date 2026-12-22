@@ -95,7 +95,6 @@ JSON,
 ["\u00e9", "a\"b", "c\\d", "line\nbreak", [1,2], {"k":"[},]{"}, {"a":"\\\""}, -1.2E+3, false, null]
 JSON;
         $expected = json_decode($json, true, 512, JSON_THROW_ON_ERROR);
-        self::assertIsArray($expected);
 
         $decoder = new JsonStreamDecoder();
         $actual = iterator_to_array($decoder->decodeArrayElements(str_split($json)));

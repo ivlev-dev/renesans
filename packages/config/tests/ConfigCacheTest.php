@@ -240,7 +240,7 @@ final class ConfigCacheTest extends TestCase
         self::assertNull(ConfigCache::loadIfFresh($cachePath, $configDirectory));
 
         chmod($cachePath, 0600);
-        self::assertNotNull(ConfigCache::load($cachePath));
+        self::assertSame('renesans', ConfigCache::load($cachePath)->get('app.name'));
     }
 
     #[Test]
@@ -408,7 +408,8 @@ final class ConfigCacheTest extends TestCase
         chmod($cachePath, 0600);
 
         self::assertFalse(ConfigCache::isFresh($cachePath, $configDirectory));
-        self::assertNull(ConfigCache::loadIfFresh($cachePath, $configDirectory));
+        $stale = ConfigCache::loadIfFresh($cachePath, $configDirectory);
+        self::assertNull($stale);
 
         try {
             ConfigCache::load($cachePath);
@@ -419,7 +420,9 @@ final class ConfigCacheTest extends TestCase
 
         ConfigCache::compile($configDirectory, null, $cachePath);
         self::assertTrue(ConfigCache::isFresh($cachePath, $configDirectory));
-        self::assertSame('legacy', ConfigCache::loadIfFresh($cachePath, $configDirectory)?->get('app.name'));
+        $loaded = ConfigCache::loadIfFresh($cachePath, $configDirectory);
+        self::assertNotNull($loaded);
+        self::assertSame('legacy', $loaded->get('app.name'));
     }
 
     #[Test]

@@ -64,6 +64,9 @@ final class DevServerTest extends TestCase
         return $state !== 'Z';
     }
 
+    /**
+     * @param array<string, mixed> $config
+     */
     private function writeSupervisorScript(string $path, array $config): string
     {
         $autoload = dirname(__DIR__, 3) . '/vendor/autoload.php';
@@ -330,7 +333,8 @@ PHP;
                 fn (): bool => is_file($logFile)
                     && str_contains((string) file_get_contents($logFile), 'waiting for file changes'),
             ));
-            self::assertTrue($this->waitUntil(fn (): bool => count($this->readPids($pidFile)) === 1));            $pids = $this->readPids($pidFile);
+            self::assertTrue($this->waitUntil(fn (): bool => count($this->readPids($pidFile)) === 1));
+            $pids = $this->readPids($pidFile);
             $status = proc_get_status($supervisor['process']);
             self::assertTrue($status['running']);
 
@@ -368,7 +372,7 @@ PHP;
         $startedPids = [];
         $createdProcesses = [];
 
-        $watcher = new class implements FileWatcherInterface {
+        $watcher = new class () implements FileWatcherInterface {
             public bool $closed = false;
 
             public ?DevServer $server = null;
@@ -399,7 +403,7 @@ PHP;
         $factory = static function (string|array $command, DevServerOptions $options) use (&$startedPids, &$createdProcesses): ProcessInterface {
             $pid = 1000 + count($createdProcesses) + 1;
             $startedPids[] = $pid;
-            $process = new class($pid) implements ProcessInterface {
+            $process = new class ($pid) implements ProcessInterface {
                 private bool $running = true;
 
                 private ?int $exitCode = null;
@@ -413,7 +417,7 @@ PHP;
                     return $this->running;
                 }
 
-                public function getPid(): ?int
+                public function getPid(): int
                 {
                     return $this->pid;
                 }

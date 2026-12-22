@@ -143,7 +143,7 @@ final class ContainerTest extends ContainerTestCase
         $first = $container->get('logger');
 
         $replacement = new Logger();
-        $container->singleton('logger', static fn(): Logger => $replacement);
+        $container->singleton('logger', static fn (): Logger => $replacement);
 
         self::assertNotSame($first, $container->get('logger'));
         self::assertSame($replacement, $container->get('logger'));
@@ -191,8 +191,10 @@ final class ContainerTest extends ContainerTestCase
             return 'built:' . ($dep instanceof Logger ? 'logger' : 'other');
         }, Lifetime::Singleton);
 
-        self::assertSame('built:logger', $container->get('product'));
-        self::assertSame('built:logger', $container->get('product'));
+        $first = $container->get('product');
+        $second = $container->get('product');
+        self::assertSame('built:logger', $first);
+        self::assertSame('built:logger', $second);
         self::assertSame(1, $calls);
     }
 

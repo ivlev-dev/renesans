@@ -275,12 +275,16 @@ final class TestClientTest extends TestCase
 
         $ok = $client->post('/submit', ['field' => 'value']);
         self::assertSame(200, $ok->status());
-        self::assertSame('token-123', $client->lastRequest()?->getHeaderLine('X-CSRF-Token'));
-        self::assertSame('POST', $client->lastRequest()?->getMethod());
+        $lastRequest = $client->lastRequest();
+        self::assertNotNull($lastRequest);
+        self::assertSame('token-123', $lastRequest->getHeaderLine('X-CSRF-Token'));
+        self::assertSame('POST', $lastRequest->getMethod());
 
         $override = $client->post('/submit', [], ['X-CSRF-Token' => 'manual']);
         self::assertSame(403, $override->status());
-        self::assertSame('manual', $client->lastRequest()?->getHeaderLine('X-CSRF-Token'));
+        $overrideRequest = $client->lastRequest();
+        self::assertNotNull($overrideRequest);
+        self::assertSame('manual', $overrideRequest->getHeaderLine('X-CSRF-Token'));
     }
 
     #[Test]
@@ -319,8 +323,10 @@ final class TestClientTest extends TestCase
         self::assertSame(1, $endpointCalls);
         self::assertSame('auto-token', $client->csrfToken());
         self::assertSame('field=value', $response->json('body'));
-        self::assertSame('POST', $client->lastRequest()?->getMethod());
-        self::assertSame('auto-token', $client->lastRequest()?->getHeaderLine('X-CSRF-Token'));
+        $lastRequest = $client->lastRequest();
+        self::assertNotNull($lastRequest);
+        self::assertSame('POST', $lastRequest->getMethod());
+        self::assertSame('auto-token', $lastRequest->getHeaderLine('X-CSRF-Token'));
 
         self::assertSame(200, $client->put('/submit', ['x' => 1])->status());
         self::assertSame(1, $endpointCalls);
@@ -480,8 +486,10 @@ final class TestClientTest extends TestCase
 
         $builder = (new RequestBuilder('POST', '/echo', 'http://localhost'))
             ->withJson(['value' => 1]);
-        self::assertSame('{"value":1}', $client->send($builder)->body());
-        self::assertSame('{"value":1}', $client->send($builder)->body());
+        $firstBody = $client->send($builder)->body();
+        self::assertSame('{"value":1}', $firstBody);
+        $secondBody = $client->send($builder)->body();
+        self::assertSame($firstBody, $secondBody);
     }
 
     #[Test]
@@ -539,8 +547,11 @@ final class TestClientTest extends TestCase
         $response = $client->get('/echo', ['Cookie' => 'session=explicit-value']);
         self::assertSame('explicit-value', $response->json('session'));
         self::assertSame('dark', $response->json('theme'));
-        self::assertStringContainsString('session=explicit-value', $client->lastRequest()?->getHeaderLine('Cookie') ?? '');
-        self::assertStringContainsString('theme=dark', $client->lastRequest()?->getHeaderLine('Cookie') ?? '');
+        $lastRequest = $client->lastRequest();
+        self::assertNotNull($lastRequest);
+        $cookieHeader = $lastRequest->getHeaderLine('Cookie');
+        self::assertStringContainsString('session=explicit-value', $cookieHeader);
+        self::assertStringContainsString('theme=dark', $cookieHeader);
     }
 
     #[Test]

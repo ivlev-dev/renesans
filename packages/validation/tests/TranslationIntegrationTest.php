@@ -106,18 +106,21 @@ final class TranslationIntegrationTest extends TestCase
 
         $custom = $validator->validateValue(null, new Required(message: 'Custom {{value}}'), 'field');
         self::assertSame('Custom ', $custom->firstViolation()?->message);
-        self::assertSame([], $messageTranslator->calls);
 
         $translated = $validator->validateValue('bad', new Email(), 'contact.email');
         self::assertSame('Translated email for contact.email = bad', $translated->firstViolation()?->message);
-        self::assertSame('validation.email', $messageTranslator->calls[0]['key']);
-        self::assertSame('contact.email', $messageTranslator->calls[0]['replace']['field']);
-        self::assertSame('bad', $messageTranslator->calls[0]['replace']['value']);
+        $calls = $messageTranslator->calls;
+        self::assertCount(1, $calls);
+        self::assertSame('validation.email', $calls[0]['key']);
+        self::assertSame('contact.email', $calls[0]['replace']['field']);
+        self::assertSame('bad', $calls[0]['replace']['value']);
 
         $fallback = $validator->validateValue(null, new Required(), 'title');
         self::assertSame('This value is required.', $fallback->firstViolation()?->message);
-        self::assertSame('validation.required', $messageTranslator->calls[1]['key']);
-        self::assertSame('title', $messageTranslator->calls[1]['replace']['field']);
+        $allCalls = $messageTranslator->calls;
+        self::assertCount(2, $allCalls);
+        self::assertSame('validation.required', $allCalls[1]['key']);
+        self::assertSame('title', $allCalls[1]['replace']['field']);
     }
 
     #[Test]

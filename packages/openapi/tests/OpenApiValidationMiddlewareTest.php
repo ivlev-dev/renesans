@@ -316,9 +316,10 @@ final class OpenApiValidationMiddlewareTest extends TestCase
         $router->get('/users/{id}', [$constructor, 'show']);
 
         $middleware = new OpenApiValidationMiddleware(OpenApiGenerator::fromRouter($router));
-        $called = false;
-        $handler = static function () use (&$called): ResponseInterface {
-            $called = true;
+        $called = new \stdClass();
+        $called->value = false;
+        $handler = static function () use ($called): ResponseInterface {
+            $called->value = true;
 
             return new Response(200, ['Content-Type' => 'application/json'], '{"id":1,"name":"Ivan"}');
         };
@@ -329,7 +330,7 @@ final class OpenApiValidationMiddlewareTest extends TestCase
             $handler,
         );
         self::assertSame(400, $invalid->getStatusCode());
-        self::assertFalse($called);
+        self::assertFalse($called->value);
 
         $valid = $this->dispatch(
             $middleware,
@@ -337,7 +338,7 @@ final class OpenApiValidationMiddlewareTest extends TestCase
             $handler,
         );
         self::assertSame(200, $valid->getStatusCode());
-        self::assertTrue($called);
+        self::assertTrue($called->value);
     }
 
     #[Test]

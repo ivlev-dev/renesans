@@ -76,7 +76,7 @@ final class RuntimeOptionsTest extends TestCase
     {
         foreach (['', '   ', [], ['/usr/bin/php', ''], ['/usr/bin/php', 123], ['/usr/bin/php', null]] as $command) {
             try {
-                new Runtime($command);
+                (new \ReflectionClass(Runtime::class))->newInstance($command);
 
                 if ($command === [] || $command === ['/usr/bin/php', '']) {
                     $this->fail('Expected InvalidArgumentException');

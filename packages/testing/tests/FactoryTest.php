@@ -73,9 +73,7 @@ final class FactoryTest extends TestCase
         if ($connection !== null && !$connection->isClosed()) {
             try {
                 $this->runCoroutine(function () use ($connection): void {
-                    if (!$connection->isClosed()) {
-                        $connection->close();
-                    }
+                    $connection->close();
                 });
             } catch (\Throwable) {
             }
@@ -191,7 +189,7 @@ final class FactoryTest extends TestCase
         } catch (InvalidArgumentException) {
         }
 
-        self::assertTrue(true);
+        self::addToAssertionCount(1);
     }
 
     #[Test]
@@ -322,8 +320,9 @@ final class FactoryTest extends TestCase
             self::assertSame('Persisted', $loaded->getName());
             self::assertSame('persisted@example.com', $loaded->getEmail());
             self::assertSame(33, $loaded->getAge());
-            self::assertInstanceOf(DateTimeImmutable::class, $loaded->getCreatedAt());
-            self::assertSame('UTC', $loaded->getCreatedAt()?->getTimezone()->getName() ?? 'UTC');
+            $createdAt = $loaded->getCreatedAt();
+            self::assertInstanceOf(DateTimeImmutable::class, $createdAt);
+            self::assertSame('UTC', $createdAt->getTimezone()->getName());
             self::assertIsArray($loaded->getMeta());
 
             $many = $factory->createMany(3, ['active' => false]);
@@ -394,16 +393,22 @@ final class FactoryTest extends TestCase
 
             $callablePost = $posts->create([
                 'title' => 'Callable',
-                'author' => static fn (): FactoryUser => $users->create(['name' => 'Callable Author']),
+                'author' => static function () use ($users): FactoryUser {
+                    $author = $users->create(['name' => 'Callable Author']);
+                    self::assertInstanceOf(FactoryUser::class, $author);
+
+                    return $author;
+                },
                 'tags' => [
                     $tags->state(['label' => 'factory-tag-1']),
                     $tags->state(['label' => 'factory-tag-2']),
                 ],
             ]);
             self::assertInstanceOf(FactoryPost::class, $callablePost);
-            self::assertInstanceOf(FactoryUser::class, $callablePost->getAuthor());
-            self::assertNotNull($callablePost->getAuthor()?->getId());
-            self::assertSame('Callable Author', $callablePost->getAuthor()?->getName());
+            $callableAuthor = $callablePost->getAuthor();
+            self::assertInstanceOf(FactoryUser::class, $callableAuthor);
+            self::assertNotNull($callableAuthor->getId());
+            self::assertSame('Callable Author', $callableAuthor->getName());
             self::assertCount(2, $callablePost->getTags());
             self::assertSame(4, (int) $connection->query('SELECT COUNT(*) FROM factory_posts_tags')->scalar());
 
@@ -412,8 +417,9 @@ final class FactoryTest extends TestCase
                 'author' => $users,
             ]);
             self::assertInstanceOf(FactoryPost::class, $factoryPost);
-            self::assertInstanceOf(FactoryUser::class, $factoryPost->getAuthor());
-            self::assertNotNull($factoryPost->getAuthor()?->getId());
+            $factoryAuthor = $factoryPost->getAuthor();
+            self::assertInstanceOf(FactoryUser::class, $factoryAuthor);
+            self::assertNotNull($factoryAuthor->getId());
             self::assertSame(3, (int) $connection->query('SELECT COUNT(*) FROM factory_posts')->scalar());
 
             $made = $posts->make([
@@ -422,8 +428,9 @@ final class FactoryTest extends TestCase
             ]);
             self::assertInstanceOf(FactoryPost::class, $made);
             self::assertNull($made->getId());
-            self::assertInstanceOf(FactoryUser::class, $made->getAuthor());
-            self::assertNull($made->getAuthor()?->getId());
+            $madeAuthor = $made->getAuthor();
+            self::assertInstanceOf(FactoryUser::class, $madeAuthor);
+            self::assertNull($madeAuthor->getId());
             self::assertSame(3, (int) $connection->query('SELECT COUNT(*) FROM factory_posts')->scalar());
         });
     }
@@ -434,11 +441,12 @@ final class FactoryTest extends TestCase
         $this->runCoroutine(function (): void {
             $entityManager = $this->entityManager();
             $registry = new FactoryRegistry($entityManager, new Fake(55));
-            $registry->register(FactoryUser::class, FactoryUserFactory::class);
-            $registry->register(FactoryPost::class, static function () use ($entityManager): Factory {
+            $register = new \ReflectionMethod($registry, 'register');
+            $register->invoke($registry, FactoryUser::class, FactoryUserFactory::class);
+            $register->invoke($registry, FactoryPost::class, static function () use ($entityManager): Factory {
                 return new FactoryPostFactory($entityManager);
             });
-            $registry->register(FactoryTag::class, new FactoryTagFactory($entityManager));
+            $register->invoke($registry, FactoryTag::class, new FactoryTagFactory($entityManager));
 
             self::assertTrue($registry->has(FactoryUser::class));
             self::assertFalse($registry->has(FactoryCode::class));
@@ -467,7 +475,7 @@ final class FactoryTest extends TestCase
             }
 
             try {
-                $registry->register(FactoryCode::class, 'No\\Such\\Factory');
+                $register->invoke($registry, FactoryCode::class, 'No\\Such\\Factory');
                 self::fail('Expected invalid factory class failure');
             } catch (FactoryException $error) {
                 self::assertStringContainsString('must extend', $error->getMessage());

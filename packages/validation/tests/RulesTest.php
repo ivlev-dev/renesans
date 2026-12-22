@@ -45,12 +45,12 @@ final class RulesTest extends TestCase
 
         $inResult = $validator->validateValue('bad', $in, 'status');
         self::assertSame('in', $inResult->firstViolation()?->code);
-        self::assertSame(In::class, $inResult->firstViolation()?->constraintClass);
-        self::assertSame('This value is not in the allowed list.', $inResult->firstViolation()?->message);
+        self::assertSame(In::class, $inResult->firstViolation()->constraintClass);
+        self::assertSame('This value is not in the allowed list.', $inResult->firstViolation()->message);
 
         $notInResult = $validator->validateValue('root', $notIn, 'role');
         self::assertSame('not_in', $notInResult->firstViolation()?->code);
-        self::assertSame(NotIn::class, $notInResult->firstViolation()?->constraintClass);
+        self::assertSame(NotIn::class, $notInResult->firstViolation()->constraintClass);
     }
 
     #[Test]
@@ -82,7 +82,7 @@ final class RulesTest extends TestCase
                 $factory();
                 self::fail('Expected InvalidArgumentException');
             } catch (InvalidArgumentException) {
-                self::assertTrue(true);
+                self::addToAssertionCount(1);
             }
         }
     }
@@ -268,7 +268,7 @@ final class RulesTest extends TestCase
                 $validator->validateValue('x', $constraint);
                 self::fail('Expected LogicException');
             } catch (LogicException) {
-                self::assertTrue(true);
+                self::addToAssertionCount(1);
             }
         }
 
@@ -277,7 +277,7 @@ final class RulesTest extends TestCase
             new Same('field');
             new Different('field');
             new RequiredIf('field');
-            self::assertTrue(true);
+            self::addToAssertionCount(1);
         } catch (InvalidArgumentException) {
             self::fail('Valid constraints must not throw');
         }

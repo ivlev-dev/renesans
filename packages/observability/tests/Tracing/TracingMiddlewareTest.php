@@ -72,8 +72,9 @@ final class TracingMiddlewareTest extends TestCase
         self::assertSame('GET /users/{id}', $span->getName());
         self::assertSame(SpanKind::Server, $span->getKind());
         self::assertSame($incomingTraceId, $span->getContext()->traceId);
-        self::assertSame($incomingSpanId, $span->getParentContext()?->spanId);
-        self::assertSame($incomingSpanId, $span->getParentContext()?->spanId);
+        $parent = $span->getParentContext();
+        self::assertNotNull($parent);
+        self::assertSame($incomingSpanId, $parent->spanId);
         self::assertSame('GET', $span->getAttribute('http.method'));
         self::assertSame('http://example.test/users/42?x=1', $span->getAttribute('http.url'));
         self::assertSame('/users/{id}', $span->getAttribute('http.route'));

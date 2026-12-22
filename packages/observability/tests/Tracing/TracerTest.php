@@ -25,8 +25,6 @@ final class TracerTest extends TestCase
 {
     private const TRACE_ID = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
 
-    private const SPAN_ID = '1111111111111111';
-
     private function provider(
         FakeClock $clock,
         RecordingSpanProcessor $processor,
@@ -64,7 +62,7 @@ final class TracerTest extends TestCase
                 new TraceIdRatioBasedSampler($ratio);
                 self::fail('Invalid ratio must fail');
             } catch (InvalidArgumentException) {
-                self::assertTrue(true);
+                self::addToAssertionCount(1);
             }
         }
     }
@@ -94,7 +92,7 @@ final class TracerTest extends TestCase
         self::assertNull($span->getEndTime());
         self::assertFalse($span->isEnded());
         self::assertNull($span->durationSeconds());
-        self::assertSame([], $processor->spans);
+        self::assertCount(0, $processor->spans);
 
         $clock->advance(2.5);
         $span->end();
@@ -184,7 +182,7 @@ final class TracerTest extends TestCase
             $span->setAttribute('', 'x');
             self::fail('Empty attribute key must fail');
         } catch (InvalidArgumentException) {
-            self::assertTrue(true);
+            self::addToAssertionCount(1);
         }
 
         $this->expectException(InvalidArgumentException::class);
@@ -348,7 +346,7 @@ final class TracerTest extends TestCase
     #[Test]
     public function providerFlushAndShutdownSwallowProcessorExceptions(): void
     {
-        $processor = new class implements \Renesans\Observability\Tracing\SpanProcessorInterface {
+        $processor = new class () implements \Renesans\Observability\Tracing\SpanProcessorInterface {
             public function onEnd(Span $span): void
             {
             }
@@ -368,7 +366,7 @@ final class TracerTest extends TestCase
 
         self::assertFalse($provider->forceFlush());
         $provider->shutdown();
-        self::assertTrue(true);
+        self::addToAssertionCount(1);
     }
 
     #[Test]
@@ -378,7 +376,7 @@ final class TracerTest extends TestCase
             new TracerProvider(null, null, [new stdClass()]);
             self::fail('Invalid processor must fail');
         } catch (InvalidArgumentException) {
-            self::assertTrue(true);
+            self::addToAssertionCount(1);
         }
 
         $provider = new TracerProvider(
@@ -393,14 +391,14 @@ final class TracerTest extends TestCase
             $provider->generateTraceId();
             self::fail('Invalid trace id must fail');
         } catch (InvalidArgumentException) {
-            self::assertTrue(true);
+            self::addToAssertionCount(1);
         }
 
         try {
             $provider->generateSpanId();
             self::fail('Invalid span id must fail');
         } catch (InvalidArgumentException) {
-            self::assertTrue(true);
+            self::addToAssertionCount(1);
         }
     }
 
@@ -457,14 +455,14 @@ final class TracerTest extends TestCase
             $span->setAttribute("\t\n ", 'x');
             self::fail('Whitespace-only attribute key must fail');
         } catch (InvalidArgumentException) {
-            self::assertTrue(true);
+            self::addToAssertionCount(1);
         }
 
         try {
             $span->setAttributes([" \r\n" => 'x']);
             self::fail('Whitespace-only attribute key must fail in bulk');
         } catch (InvalidArgumentException) {
-            self::assertTrue(true);
+            self::addToAssertionCount(1);
         }
 
         $this->expectException(InvalidArgumentException::class);

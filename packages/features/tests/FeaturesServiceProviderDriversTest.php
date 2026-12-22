@@ -213,6 +213,9 @@ final class FeaturesServiceProviderDriversTest extends RuntimeTestCase
         return $connection;
     }
 
+    /**
+     * @param array<string, mixed> $config
+     */
     private function assertRejects(array $config, ?callable $configure = null): void
     {
         $app = $this->app($config, $configure);
@@ -221,7 +224,7 @@ final class FeaturesServiceProviderDriversTest extends RuntimeTestCase
             $app->get(FeatureManager::class);
             self::fail('Expected FeatureException for configuration: ' . var_export($config, true));
         } catch (FeatureException) {
-            self::assertTrue(true);
+            self::addToAssertionCount(1);
         } finally {
             if (!$app->isShutdown()) {
                 try {

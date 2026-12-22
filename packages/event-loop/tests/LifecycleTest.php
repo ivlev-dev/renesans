@@ -41,18 +41,20 @@ final class LifecycleTest extends TestCase
     public function runOnceRespectsTimeout(): void
     {
         $loop = new EventLoop();
-        $called = false;
+        $state = new class () {
+            public bool $called = false;
+        };
 
-        $timer = $loop->delay(0.05, static function () use (&$called): void {
-            $called = true;
+        $timer = $loop->delay(0.05, static function () use ($state): void {
+            $state->called = true;
         });
 
         $this->assertFalse($loop->runOnce(Duration::fromMilliseconds(5)));
-        $this->assertFalse($called);
+        $this->assertFalse($state->called);
         $this->assertTrue($timer->isActive());
 
         $this->assertTrue($loop->runOnce(Duration::fromMilliseconds(500)));
-        $this->assertTrue($called);
+        $this->assertTrue($state->called);
         $this->assertFalse($timer->isActive());
     }
 

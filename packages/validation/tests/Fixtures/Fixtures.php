@@ -72,6 +72,10 @@ final class Item
 
 final class Items
 {
+    /**
+     * @param list<Item> $items
+     * @param list<string> $tags
+     */
     public function __construct(
         #[Valid]
         public array $items = [],

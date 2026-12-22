@@ -326,7 +326,7 @@ final class FilesystemServiceProviderTest extends TestCase
                 $app->boot();
                 $app->get(FilesystemInterface::class);
 
-                $filesystemConfig = $config['filesystem'] ?? null;
+                $filesystemConfig = $config['filesystem'];
 
                 if (
                     is_array($filesystemConfig)
@@ -337,7 +337,7 @@ final class FilesystemServiceProviderTest extends TestCase
 
                 self::fail('Expected InvalidConfigurationException for config: ' . json_encode($config));
             } catch (InvalidConfigurationException) {
-                self::assertTrue(true);
+                self::addToAssertionCount(1);
             } finally {
                 if (!$app->isShutdown()) {
                     try {

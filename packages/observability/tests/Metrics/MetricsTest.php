@@ -69,7 +69,7 @@ final class MetricsTest extends TestCase
                 new Counter($name);
                 self::fail("Name '$name' must be rejected");
             } catch (InvalidArgumentException) {
-                self::assertTrue(true);
+                self::addToAssertionCount(1);
             }
         }
     }
@@ -150,7 +150,7 @@ final class MetricsTest extends TestCase
                 new Histogram('bad_histogram', '', $buckets);
                 self::fail('Buckets must be rejected');
             } catch (InvalidArgumentException) {
-                self::assertTrue(true);
+                self::addToAssertionCount(1);
             }
         }
 
@@ -158,7 +158,7 @@ final class MetricsTest extends TestCase
             new Histogram('bad_histogram', '', ['x']);
             self::fail('Non-numeric bucket must be rejected');
         } catch (InvalidArgumentException) {
-            self::assertTrue(true);
+            self::addToAssertionCount(1);
         }
     }
 
@@ -216,10 +216,10 @@ final class MetricsTest extends TestCase
             ['valid' => "\xFF"],
         ] as $labels) {
             try {
-                $counter->withLabels($labels);
+                (new \ReflectionMethod($counter, 'withLabels'))->invoke($counter, $labels);
                 self::fail('Invalid labels must be rejected');
             } catch (InvalidArgumentException) {
-                self::assertTrue(true);
+                self::addToAssertionCount(1);
             }
         }
 
@@ -229,14 +229,14 @@ final class MetricsTest extends TestCase
             $counter->withLabels(['method' => 'GET', 'extra' => '1']);
             self::fail('Extra label must be rejected');
         } catch (InvalidArgumentException) {
-            self::assertTrue(true);
+            self::addToAssertionCount(1);
         }
 
         try {
             $counter->withLabels(['other' => 'GET']);
             self::fail('Different label name must be rejected');
         } catch (InvalidArgumentException) {
-            self::assertTrue(true);
+            self::addToAssertionCount(1);
         }
     }
 
@@ -335,7 +335,7 @@ final class MetricsTest extends TestCase
             $registry->register(new Gauge('requests_total'));
             self::fail('Duplicate metric must be rejected');
         } catch (InvalidArgumentException) {
-            self::assertTrue(true);
+            self::addToAssertionCount(1);
         }
 
         $this->expectException(InvalidArgumentException::class);
@@ -369,7 +369,7 @@ final class MetricsTest extends TestCase
             $counter->withLabels(['valid' => "\xC3\x28"]);
             self::fail('Invalid UTF-8 sequence must be rejected');
         } catch (InvalidArgumentException) {
-            self::assertTrue(true);
+            self::addToAssertionCount(1);
         }
 
         $first = $counter->withLabels(['method' => 'GET', 'status' => '200']);
@@ -388,7 +388,10 @@ final class MetricsTest extends TestCase
         $counter = new Counter('events_total');
         $counter->withLabels(['name' => 'привет'])->inc(2);
 
-        self::assertSame("events_total{name=\"привет\"} 2\n", substr($counter->render(), strpos($counter->render(), 'events_total{')));
+        $rendered = $counter->render();
+        $offset = strpos($rendered, 'events_total{');
+        self::assertNotFalse($offset);
+        self::assertSame("events_total{name=\"привет\"} 2\n", substr($rendered, $offset));
 
         $gauge = new Gauge('temperature');
         $gauge->set(-5.0);
@@ -412,7 +415,7 @@ final class MetricsTest extends TestCase
             $counter->inc();
             self::fail('Unlabeled increment must fail after labeled handle restored labels');
         } catch (InvalidArgumentException) {
-            self::assertTrue(true);
+            self::addToAssertionCount(1);
         }
     }
 }

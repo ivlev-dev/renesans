@@ -18,6 +18,9 @@ use RuntimeException;
 
 final class LineFormatterTest extends TestCase
 {
+    /**
+     * @param array<string, mixed> $context
+     */
     private function record(
         string $message = 'hello',
         array $context = [],

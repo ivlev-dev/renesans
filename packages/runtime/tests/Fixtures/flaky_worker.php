@@ -14,6 +14,6 @@ if ($count === 0) {
     exit(1);
 }
 
-while (true) {
+for (;;) {
     usleep(100000);
 }

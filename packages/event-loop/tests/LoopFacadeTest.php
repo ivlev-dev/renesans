@@ -78,7 +78,7 @@ final class LoopFacadeTest extends TestCase
             $count++;
 
             if ($count === 2) {
-                $timer->cancel();
+                $timer?->cancel();
             }
         });
 
@@ -177,7 +177,9 @@ final class LoopFacadeTest extends TestCase
             $w->cancel();
         });
 
-        \posix_kill(\getmypid(), \SIGUSR1);
+        $pid = \getmypid();
+        $this->assertIsInt($pid);
+        \posix_kill($pid, \SIGUSR1);
         $this->assertTrue(Loop::runOnce(Duration::fromMilliseconds(500)));
         $this->assertSame([\SIGUSR1], $received);
         $this->assertFalse($watcher->isActive());

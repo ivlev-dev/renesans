@@ -7,6 +7,7 @@ namespace Renesans\StateMachine\Tests;
 use PHPUnit\Framework\Attributes\Test;
 use Renesans\StateMachine\StateMachine;
 use Renesans\StateMachine\TransitionContext;
+
 use function Renesans\Coroutine\async;
 use function Renesans\Coroutine\delay;
 
@@ -37,8 +38,10 @@ final class StressTest extends StateMachineTestCase
 
         $this->assertSame(10_000, $count);
         $this->assertSame('left', $machine->getState());
-        $this->assertSame(1, $machine->getLastTransition()?->order);
-        $this->assertSame('right', $machine->getLastTransition()?->from);
+        $lastTransition = $machine->getLastTransition();
+        $this->assertNotNull($lastTransition);
+        $this->assertSame(1, $lastTransition->order);
+        $this->assertSame('right', $lastTransition->from);
         $this->assertLoopIdle();
     }
 

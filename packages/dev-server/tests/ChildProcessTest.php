@@ -76,7 +76,6 @@ final class ChildProcessTest extends TestCase
             self::assertGreaterThan(0, $pid);
 
             $code = $process->stop(1.0);
-            self::assertIsInt($code);
             self::assertFalse($process->isRunning());
             self::assertFalse(posix_kill($pid, 0) && $this->isAliveNotZombie($pid));
         } finally {
@@ -313,7 +312,9 @@ PHP,
         $this->expectException(InvalidArgumentException::class);
         $this->expectExceptionMessage('stdout must be a stream resource or null');
 
-        new ChildProcess([PHP_BINARY, '-v'], null, [], true, 'not-resource');
+        (new \ReflectionClass(ChildProcess::class))->newInstanceArgs(
+            [[PHP_BINARY, '-v'], null, [], true, 'not-resource'],
+        );
     }
 
     #[Test]

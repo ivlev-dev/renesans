@@ -132,7 +132,7 @@ final class ClientIpResolverTest extends TestCase
                 new ClientIpResolver([$proxy]);
                 self::fail("Proxy '$proxy' must be rejected");
             } catch (InvalidArgumentException) {
-                self::assertTrue(true);
+                self::addToAssertionCount(1);
             }
         }
     }

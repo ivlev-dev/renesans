@@ -27,15 +27,19 @@ final class FunctionMetadataTest extends TestCase
         $first = $metadata->parameters[0];
         self::assertSame('a', $first->name);
         self::assertSame(0, $first->position);
-        self::assertSame('int', $first->type?->name);
-        self::assertTrue($first->type?->isBuiltin);
+        $firstType = $first->type;
+        self::assertNotNull($firstType);
+        self::assertSame('int', $firstType->name);
+        self::assertTrue($firstType->isBuiltin);
         self::assertFalse($first->isOptional);
         self::assertFalse($first->hasDefaultValue);
 
         $second = $metadata->parameters[1];
         self::assertSame('b', $second->name);
-        self::assertSame('string', $second->type?->name);
-        self::assertTrue($second->type?->allowsNull);
+        $secondType = $second->type;
+        self::assertNotNull($secondType);
+        self::assertSame('string', $secondType->name);
+        self::assertTrue($secondType->allowsNull);
         self::assertTrue($second->isOptional);
         self::assertTrue($second->hasDefaultValue);
         self::assertNull($second->defaultValue);

@@ -20,6 +20,7 @@ class UserDto
 
     public bool $active = true;
 
+    /** @var list<TagDto> */
     #[CollectionOf(TagDto::class)]
     public array $tags = [];
 

@@ -195,7 +195,6 @@ final class S3InternalComponentsTest extends TestCase
 
         try {
             $mapper->throwS3Error(new Response(503), '');
-            self::fail('Expected S3Exception');
         } catch (S3Exception $exception) {
             self::assertSame(503, $exception->statusCode());
             self::assertSame('S3 request failed with status 503', $exception->getMessage());

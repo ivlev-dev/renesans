@@ -50,8 +50,10 @@ final class InternalCollaboratorsTest extends ContainerTestCase
             \Renesans\DI\Lifetime::Transient,
         );
 
-        self::assertSame(42, $container->get('factory.value'));
-        self::assertSame(42, $container->get('factory.value'));
+        $first = $container->get('factory.value');
+        $second = $container->get('factory.value');
+        self::assertSame(42, $first);
+        self::assertSame(42, $second);
         self::assertSame(2, $calls);
 
         $recorder = new \Renesans\DI\Tests\Fixtures\DisposalRecorder();

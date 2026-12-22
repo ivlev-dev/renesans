@@ -44,6 +44,10 @@ final class HttpKernelTest extends TestCase
         parent::tearDown();
     }
 
+    /**
+     * @param array<string, mixed> $http
+     * @param array<string, mixed> $appConfig
+     */
     private function makeApp(array $http, array $appConfig = []): Application
     {
         $dir = $this->makeTempDirectory();
@@ -55,7 +59,7 @@ final class HttpKernelTest extends TestCase
 
     private function defaultHandler(): \Closure
     {
-        return static fn(ServerRequestInterface $request): ResponseInterface => new Response(
+        return static fn (ServerRequestInterface $request): ResponseInterface => new Response(
             200,
             ['Content-Type' => 'text/plain'],
             'ok',
@@ -148,7 +152,7 @@ final class HttpKernelTest extends TestCase
             'middleware' => [
                 new TestMiddleware(),
                 new InvokableMiddleware(),
-                static fn(ServerRequestInterface $request, callable $next): ResponseInterface => $next($request),
+                static fn (ServerRequestInterface $request, callable $next): ResponseInterface => $next($request),
                 TestMiddleware::class,
                 'app.middleware',
             ],
@@ -629,7 +633,7 @@ final class HttpKernelTest extends TestCase
         $kernel = new HttpKernel($this->makeApp(['handler' => new TestHandler()]));
         self::assertInstanceOf(ContainerRequestScope::class, $kernel->getHttpServer()->getRequestScope());
 
-        $customScope = new class implements RequestScopeInterface {
+        $customScope = new class () implements RequestScopeInterface {
             public int $calls = 0;
 
             public function run(callable $callback): mixed

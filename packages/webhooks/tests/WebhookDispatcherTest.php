@@ -38,6 +38,10 @@ use RuntimeException;
 
 final class WebhookDispatcherTest extends TestCase
 {
+    /**
+     * @param list<string> $events
+     * @param array<string, string> $headers
+     */
     private function endpoint(
         string $id = 'ep-1',
         array $events = ['user.*'],
@@ -55,6 +59,9 @@ final class WebhookDispatcherTest extends TestCase
         );
     }
 
+    /**
+     * @param array<string, mixed> $overrides
+     */
     private function policy(array $overrides = []): WebhookDeliveryPolicy
     {
         return new WebhookDeliveryPolicy(...array_merge([
@@ -749,7 +756,8 @@ final class WebhookDispatcherTest extends TestCase
         $ctx['delivery']->save($record);
 
         $ctx['clock']->now = 1700000005;
-        self::assertSame([], $ctx['dispatcher']->retryFailed());
+        $initialRetry = $ctx['dispatcher']->retryFailed();
+        self::assertSame([], $initialRetry);
         self::assertSame(0, $http->requestCount());
 
         $ctx['clock']->now = 1700000010;
@@ -1020,6 +1028,9 @@ final class WebhookDispatcherTest extends TestCase
                 return 'user.created';
             }
 
+            /**
+             * @return array<string, mixed>
+             */
             public function payload(): array
             {
                 return ['id' => 11];

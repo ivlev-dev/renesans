@@ -34,6 +34,7 @@ final class ValueNormalizerTest extends TestCase
             ],
             'object' => (object) ['password' => 'obj-password', 'label' => 'obj-label'],
             'json' => new class () implements \JsonSerializable {
+                /** @return array<string, string> */
                 public function jsonSerialize(): array
                 {
                     return ['apiKey' => 'json-key', 'ok' => 'json-ok'];

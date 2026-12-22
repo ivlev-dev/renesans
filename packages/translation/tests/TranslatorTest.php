@@ -89,7 +89,7 @@ final class TranslatorTest extends TestCase
                 $translator->setLocale($locale);
                 self::fail('Locale must be validated: ' . $locale);
             } catch (InvalidCatalogException) {
-                self::assertTrue(true);
+                self::addToAssertionCount(1);
             }
         }
 
@@ -101,16 +101,15 @@ final class TranslatorTest extends TestCase
     public function itThrowsOnUnsupportedPlaceholderValue(): void
     {
         $this->expectException(\Renesans\Translation\TranslationException::class);
-        /** @var array<string, scalar|\Stringable|null> $replace */
-        $replace = ['name' => ['array']];
-        $this->translator()->translate('greeting', $replace);
+        $translator = $this->translator();
+        (new \ReflectionMethod($translator, 'translate'))->invoke($translator, 'greeting', ['name' => ['array']]);
     }
 
     #[Test]
     public function itReplacesStringableAndNullValues(): void
     {
         $translator = $this->translator();
-        $value = new class implements \Stringable {
+        $value = new class () implements \Stringable {
             public function __toString(): string
             {
                 return 'Object';

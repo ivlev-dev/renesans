@@ -131,9 +131,8 @@ function fakeParseCommand(string &$buffer): ?array
 }
 
 /**
- * @param list<string> $args
- * @param array<string, string> $store
- * @param array<string, float> $expiries
+ * @param string $pattern
+ * @param string $value
  */
 function fakeMatchPattern(string $pattern, string $value): bool
 {
@@ -248,7 +247,7 @@ function fakeDispatch(array $args, array &$store, array &$expiries): string
     }
 }
 
-while (true) {
+for (;;) {
     $read = [$server];
 
     foreach ($clients as $client) {

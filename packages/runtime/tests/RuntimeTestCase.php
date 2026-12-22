@@ -91,8 +91,7 @@ abstract class RuntimeTestCase extends TestCase
             1 => ['file', $stdout, 'a'],
             2 => ['file', $stderr, 'a'],
         ];
-        $baseEnv = \getenv();
-        $processEnv = \is_array($baseEnv) ? $baseEnv : [];
+        $processEnv = \getenv();
         $processEnv['RENESANS_TEST_DIR'] = $dir;
 
         foreach ($env as $name => $value) {
@@ -111,7 +110,7 @@ abstract class RuntimeTestCase extends TestCase
 
         $status = \proc_get_status($process);
 
-        if (!\is_int($status['pid']) || $status['pid'] <= 0) {
+        if ($status['pid'] <= 0) {
             throw new \RuntimeException('Failed to read process pid');
         }
 
@@ -154,7 +153,7 @@ abstract class RuntimeTestCase extends TestCase
             $status = \proc_get_status($process);
 
             if (!$status['running']) {
-                return \is_int($status['exitcode']) ? $status['exitcode'] : -1;
+                return $status['exitcode'];
             }
 
             if (\microtime(true) >= $deadline) {
@@ -268,7 +267,7 @@ abstract class RuntimeTestCase extends TestCase
 
         $lines = \file($file, \FILE_IGNORE_NEW_LINES | \FILE_SKIP_EMPTY_LINES);
 
-        return \is_array($lines) ? \array_values($lines) : [];
+        return \is_array($lines) ? $lines : [];
     }
 
     /**

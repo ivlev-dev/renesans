@@ -20,13 +20,15 @@ final class SigV4SignerTest extends TestCase
             'service',
         );
 
+        $timestamp = gmmktime(12, 36, 0, 8, 30, 2015);
+        self::assertIsInt($timestamp);
         $headers = $signer->signRequest(
             'GET',
             '/',
             [],
             ['host' => 'example.amazonaws.com'],
             hash('sha256', ''),
-            gmmktime(12, 36, 0, 8, 30, 2015),
+            $timestamp,
         );
 
         self::assertSame(
@@ -78,12 +80,14 @@ final class SigV4SignerTest extends TestCase
     public function testPresignProducesSignedQuery(): void
     {
         $signer = new SigV4Signer('AKID', 'SECRET', 'us-east-1');
+        $timestamp = gmmktime(12, 36, 0, 8, 30, 2015);
+        self::assertIsInt($timestamp);
         $query = $signer->presign(
             'GET',
             '/bucket/folder/a b.txt',
             ['versionId' => '1'],
             ['host' => 's3.example.com'],
-            gmmktime(12, 36, 0, 8, 30, 2015),
+            $timestamp,
             3600,
         );
 
@@ -119,7 +123,7 @@ final class SigV4SignerTest extends TestCase
             $signer->presign('GET', '/a', [], ['host' => 's3.example.com'], 1_700_000_000, 0);
             self::fail('Expected exception for zero expiry');
         } catch (InvalidArgumentException) {
-            self::assertTrue(true);
+            self::addToAssertionCount(1);
         }
 
         $this->expectException(InvalidArgumentException::class);
@@ -149,7 +153,8 @@ final class SigV4SignerTest extends TestCase
 
         self::assertSame(1, substr_count($query, 'X-Amz-Signature='));
         parse_str($query, $params);
-        self::assertMatchesRegularExpression('/^[0-9a-f]{64}$/', (string) $params['X-Amz-Signature']);
+        self::assertIsString($params['X-Amz-Signature']);
+        self::assertMatchesRegularExpression('/^[0-9a-f]{64}$/', $params['X-Amz-Signature']);
         self::assertNotSame('deadbeef', $params['X-Amz-Signature']);
     }
 
@@ -157,8 +162,9 @@ final class SigV4SignerTest extends TestCase
     {
         $path = '/bucket/folder/a b/файл.txt?x=1';
         $expected = str_replace('%2F', '/', rawurlencode($path));
-        self::assertSame($expected, SigV4Signer::canonicalUri($path));
-        self::assertSame($expected, SigV4Signer::canonicalUri($path));
+        $encoded = SigV4Signer::canonicalUri($path);
+        self::assertSame($expected, $encoded);
+        self::assertSame($encoded, SigV4Signer::canonicalUri($path));
         self::assertSame('/plain/path.txt', SigV4Signer::canonicalUri('/plain/path.txt'));
     }
 }

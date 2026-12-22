@@ -63,6 +63,9 @@ final class WebhookStoreTest extends TestCase
         @rmdir($path);
     }
 
+    /**
+     * @param list<string> $events
+     */
     private function endpoint(string $id, array $events = ['user.*'], bool $enabled = true): WebhookEndpoint
     {
         return new WebhookEndpoint(
@@ -92,7 +95,8 @@ final class WebhookStoreTest extends TestCase
     {
         $store = new InMemoryWebhookStore();
         $this->exerciseEndpointStore($store);
-        self::assertTrue(method_exists($store, 'clear'));
+        $store->clear();
+        self::assertCount(0, $store->list());
     }
 
     #[Test]
@@ -145,8 +149,10 @@ final class WebhookStoreTest extends TestCase
         $disabled = $a->withEnabled(false, 300);
         $store->save($disabled);
         self::assertCount(3, $store->list());
-        self::assertFalse($store->find('ep-a')?->enabled);
-        self::assertSame(300, $store->find('ep-a')?->updatedAt);
+        $disabledFound = $store->find('ep-a');
+        self::assertNotNull($disabledFound);
+        self::assertFalse($disabledFound->enabled);
+        self::assertSame(300, $disabledFound->updatedAt);
         self::assertSame(['ep-c'], array_map(static fn (WebhookEndpoint $e): string => $e->id, $store->listByEvent('user.created')));
 
         self::assertTrue($store->delete('ep-a'));

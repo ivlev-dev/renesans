@@ -55,6 +55,8 @@ final class LossRecoveryTest extends TestCase
             $client->receiveDatagram($datagram);
         }
 
+        // The peer response is ack-eliciting, so the client has a delayed ACK timer.
+        $client->onTimeout($now + 1.0);
         self::assertNull($client->nextTimeout());
         self::assertSame([], $client->onTimeout($now + 10.0));
     }

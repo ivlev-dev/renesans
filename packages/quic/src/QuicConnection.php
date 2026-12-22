@@ -65,6 +65,7 @@ final class QuicConnection
     private const int PACKET_THRESHOLD = 3;
     private const float TIME_THRESHOLD = 1.125;
     private const float GRANULARITY = 0.001;
+    private const float ACK_DELAY = 0.025;
 
     private ?ConnectionId $localConnectionId = null;
 
@@ -156,6 +157,10 @@ final class QuicConnection
     private bool $flushingPending = false;
 
     private bool $ackPending = false;
+
+    private ?float $ackDeadline = null;
+
+    private int $ackSampleCounter = 0;
 
     private float $smoothedRtt = 0.0;
 
@@ -267,7 +272,7 @@ final class QuicConnection
     /** @var list<callable(int, int): void> */
     private array $stopSendingCallbacks = [];
 
-    /** @var array<int, array<int, array{sentAt: float, size: int, frames: list<Frame>}>> */
+    /** @var array<int, array<int, array{sentAt: float|null, size: int, frames: list<Frame>}>> */
     private array $sentPackets = [];
 
     /** @var array<int, int> */
@@ -414,14 +419,13 @@ final class QuicConnection
      */
     public function flush(?float $now = null): array
     {
-        $this->flushPendingPackets($now);
+        if ($this->pendingSendFrames !== []) {
+            $this->flushPendingPackets($now);
+        }
 
-        if ($this->ackPending) {
-            $this->ackPending = false;
-
-            if ($this->outgoingDatagrams === [] && !$this->closed && $this->applicationSecrets() !== null) {
-                $this->sendAckOnlyPacket($now);
-            }
+        if ($this->ackPending && $now !== null && $this->ackDeadline !== null
+            && $now >= $this->ackDeadline && !$this->closed && $this->applicationSecrets() !== null) {
+            $this->sendAckOnlyPacket($now);
         }
 
         $datagrams = $this->outgoingDatagrams;
@@ -439,7 +443,6 @@ final class QuicConnection
             return [];
         }
 
-        $now ??= \microtime(true);
         $this->bytesReceived += \strlen($datagram);
         $first = \ord($datagram[0]);
         $isLong = ($first & 0x80) !== 0;
@@ -558,12 +561,23 @@ final class QuicConnection
         $frames = FrameCodec::decodeAll($payload);
         $ackEliciting = self::framesAreAckEliciting($frames);
 
+        if ($ackEliciting && $level === self::LEVEL_APPLICATION) {
+            $this->ackPending = true;
+
+            if ($this->ackDeadline === null && $now !== null) {
+                $this->ackDeadline = $now + self::ACK_DELAY;
+            }
+        }
+
         foreach ($frames as $frame) {
             $this->handleFrame($level, $frame, $now);
         }
 
-        if ($ackEliciting && $level === self::LEVEL_APPLICATION) {
-            $this->ackPending = true;
+        if ($this->pendingSendFrames === [] && !$this->ackPending) {
+            $datagrams = $this->outgoingDatagrams;
+            $this->outgoingDatagrams = [];
+
+            return $datagrams;
         }
 
         return $this->flush($now);
@@ -1021,6 +1035,11 @@ final class QuicConnection
     public function nextTimeout(?float $now = null): ?float
     {
         $now ??= \microtime(true);
+
+        if ($this->ackPending && $this->ackDeadline === null) {
+            $this->ackDeadline = $now + self::ACK_DELAY;
+        }
+
         $earliest = null;
 
         foreach ($this->sentPackets as $level => $packets) {
@@ -1057,6 +1076,12 @@ final class QuicConnection
                         }
                     }
                 }
+            }
+        }
+
+        if ($this->ackPending) {
+            if ($earliest === null || $this->ackDeadline < $earliest) {
+                $earliest = $this->ackDeadline;
             }
         }
 
@@ -1105,6 +1130,10 @@ final class QuicConnection
         }
 
         $this->flushPendingPackets($now);
+
+        if ($this->ackPending && ($this->ackDeadline === null || $now >= $this->ackDeadline)) {
+            $this->ackDeadline = $now;
+        }
 
         return $this->flush($now);
     }
@@ -1389,6 +1418,21 @@ final class QuicConnection
      */
     private function queuePacket(int $level, array $frames): void
     {
+        if ($level === self::LEVEL_APPLICATION
+            && \count($frames) === 1
+            && ($frames[0] instanceof DatagramFrame || $frames[0] instanceof StreamFrame)
+            && $this->pendingSendFrames === []
+            && $this->pendingMaxData === null
+            && $this->pendingMaxStreamData === []) {
+            if ($this->sendFastApplicationFrame($frames[0])) {
+                return;
+            }
+
+            $this->pendingSendFrames[] = ['level' => $level, 'frames' => $frames];
+
+            return;
+        }
+
         $ackEliciting = self::framesAreAckEliciting($frames);
 
         if ($level === self::LEVEL_APPLICATION && $ackEliciting && $this->pendingSendFrames !== []) {
@@ -1397,7 +1441,7 @@ final class QuicConnection
             return;
         }
 
-        if (!$this->sendPacket($level, $frames)) {
+        if (!$this->sendPacket($level, $frames, null, $ackEliciting)) {
             $this->pendingSendFrames[] = ['level' => $level, 'frames' => $frames];
         }
     }
@@ -1405,9 +1449,28 @@ final class QuicConnection
     /**
      * @param list<Frame> $frames
      */
-    private function sendPacket(int $level, array $frames, ?float $now = null): bool
+    private function sendPacket(int $level, array $frames, ?float $now = null, ?bool $ackEliciting = null): bool
     {
-        $now ??= \microtime(true);
+        $retransmittable = [];
+
+        foreach ($frames as $frame) {
+            if ($frame instanceof CryptoFrame
+                || $frame instanceof StreamFrame
+                || $frame instanceof HandshakeDoneFrame
+                || $frame instanceof ResetStreamFrame
+                || $frame instanceof StopSendingFrame) {
+                $retransmittable[] = $frame;
+            }
+        }
+
+        $ackEliciting ??= self::framesAreAckEliciting($frames);
+        $needsTimestamp = $ackEliciting && $level !== self::LEVEL_EARLY
+            && ($level !== self::LEVEL_APPLICATION || $retransmittable !== []);
+
+        if ($needsTimestamp && $now === null) {
+            $now = \microtime(true);
+        }
+
         $ackPayload = $this->buildAckPayload($level);
         $payload = $ackPayload ?? '';
         $flowPayload = '';
@@ -1426,11 +1489,8 @@ final class QuicConnection
             $payload .= FrameCodec::encode($frame);
         }
 
-        $fullPayload = $payload . $flowPayload;
-        $ackEliciting = self::framesAreAckEliciting($frames);
-
         if ($level === self::LEVEL_APPLICATION && $ackEliciting) {
-            $estimatedSize = \strlen($fullPayload) + 64;
+            $estimatedSize = \strlen($payload) + \strlen($flowPayload) + 64;
 
             if (!$this->canSendApplicationPacket($estimatedSize, $now)) {
                 return false;
@@ -1438,11 +1498,11 @@ final class QuicConnection
         }
 
         if ($flowPayload !== '') {
+            $payload .= $flowPayload;
             $this->pendingMaxData = null;
             $this->pendingMaxStreamData = [];
         }
 
-        $payload = $fullPayload;
         $packetNumber = $this->nextPacketNumber[$level]++;
         $keys = $this->localKeys($level);
         $protected = $this->protectPacket($level, $packetNumber, $payload, $keys);
@@ -1468,17 +1528,7 @@ final class QuicConnection
 
         if ($level === self::LEVEL_APPLICATION && $ackPayload !== null) {
             $this->ackPending = false;
-        }
-        $retransmittable = [];
-
-        foreach ($frames as $frame) {
-            if ($frame instanceof CryptoFrame
-                || $frame instanceof StreamFrame
-                || $frame instanceof HandshakeDoneFrame
-                || $frame instanceof ResetStreamFrame
-                || $frame instanceof StopSendingFrame) {
-                $retransmittable[] = $frame;
-            }
+            $this->ackDeadline = null;
         }
 
         if ($ackEliciting && $level !== self::LEVEL_EARLY) {
@@ -1493,6 +1543,46 @@ final class QuicConnection
                 'frames' => $retransmittable,
             ];
         }
+
+        return true;
+    }
+
+    private function sendFastApplicationFrame(DatagramFrame|StreamFrame $frame): bool
+    {
+        $ackPayload = $this->buildAckPayload(self::LEVEL_APPLICATION);
+        $payload = ($ackPayload ?? '') . FrameCodec::encode($frame);
+        $retransmittable = $frame instanceof StreamFrame;
+        $timestamp = $retransmittable ? \microtime(true) : null;
+
+        if (!$this->canSendApplicationPacket(\strlen($payload) + 64, $timestamp)) {
+            return false;
+        }
+
+        $packetNumber = $this->nextPacketNumber[self::LEVEL_APPLICATION]++;
+        $keys = $this->localKeys(self::LEVEL_APPLICATION);
+        $protected = $this->protectPacket(self::LEVEL_APPLICATION, $packetNumber, $payload, $keys);
+        $packetSize = \strlen($protected);
+
+        if ($this->role === self::ROLE_SERVER && !$this->addressValidated
+            && $this->bytesSent + $packetSize > 3 * $this->bytesReceived) {
+            throw new QuicException('Server anti-amplification limit exceeded before address validation');
+        }
+
+        $this->bytesSent += $packetSize;
+        $this->outgoingDatagrams[] = $protected;
+
+        if ($ackPayload !== null) {
+            $this->ackPending = false;
+            $this->ackDeadline = null;
+        }
+
+        $this->congestion->onPacketSent($packetSize);
+        $this->pacer->onPacketSent($packetSize);
+        $this->sentPackets[self::LEVEL_APPLICATION][$packetNumber] = [
+            'sentAt' => $timestamp,
+            'size' => $packetSize,
+            'frames' => $retransmittable ? [$frame] : [],
+        ];
 
         return true;
     }
@@ -1550,7 +1640,7 @@ final class QuicConnection
         return $size;
     }
 
-    private function canSendApplicationPacket(int $bytes, float $now): bool
+    private function canSendApplicationPacket(int $bytes, ?float $now): bool
     {
         if (!$this->congestion->canSend($bytes)) {
             return false;
@@ -1560,6 +1650,14 @@ final class QuicConnection
 
         if ($rate <= 0.0) {
             return true;
+        }
+
+        if ($now === null) {
+            if ($this->pacer->canSendBurst($bytes)) {
+                return true;
+            }
+
+            $now = \microtime(true);
         }
 
         return $this->pacer->canSend($now, $bytes, $rate);
@@ -1596,6 +1694,7 @@ final class QuicConnection
         $this->bytesSent += $packetSize;
         $this->outgoingDatagrams[] = $protected;
         $this->ackPending = false;
+        $this->ackDeadline = null;
     }
 
     private function protectPacket(int $level, int $packetNumber, string $payload, PacketKeys $keys): string
@@ -2164,85 +2263,145 @@ final class QuicConnection
             return;
         }
 
-        $now ??= \microtime(true);
-        $ranges = [[$ack->largestAcknowledged - $ack->firstAckRange, $ack->largestAcknowledged]];
-        $nextLargest = $ack->largestAcknowledged - $ack->firstAckRange - 2;
+        $largestAcknowledged = $ack->largestAcknowledged;
+        $lowestAcknowledged = $largestAcknowledged - $ack->firstAckRange;
+        $hasExtraRanges = $ack->ackRanges !== [];
 
-        foreach ($ack->ackRanges as $range) {
-            $rangeLargest = $nextLargest - $range['gap'];
-            $rangeSmallest = $rangeLargest - $range['length'];
+        if (!$hasExtraRanges && \count($this->sentPackets[$level]) === 1) {
+            $packetNumber = \array_key_first($this->sentPackets[$level]);
 
-            if ($rangeSmallest < 0) {
-                break;
+            if ($packetNumber >= $lowestAcknowledged && $packetNumber <= $largestAcknowledged) {
+                $packet = $this->sentPackets[$level][$packetNumber];
+                unset($this->sentPackets[$level][$packetNumber]);
+
+                if ($level === self::LEVEL_APPLICATION) {
+                    $this->congestion->onPacketsAcked($packet['size']);
+                }
+
+                $this->pacer->onAck($packet['size']);
+
+                if ($packet['sentAt'] !== null) {
+                    $this->ackSampleCounter++;
+
+                    if (!$this->rttInitialized || $this->ackSampleCounter % 8 === 0) {
+                        $sampleNow = $now ?? \microtime(true);
+                        $this->updateRtt(\max(0.0, $sampleNow - $packet['sentAt']));
+                    }
+                }
+
+                $this->ptoCount[$level] = 0;
+
+                if ($this->pendingSendFrames !== []) {
+                    $this->flushPendingPackets($now);
+                }
+
+                return;
             }
+        }
 
-            $ranges[] = [$rangeSmallest, $rangeLargest];
-            $nextLargest = $rangeSmallest - 2;
+        $ranges = [[$lowestAcknowledged, $largestAcknowledged]];
+
+        if ($hasExtraRanges) {
+            $nextLargest = $lowestAcknowledged - 2;
+
+            foreach ($ack->ackRanges as $range) {
+                $rangeLargest = $nextLargest - $range['gap'];
+                $rangeSmallest = $rangeLargest - $range['length'];
+
+                if ($rangeSmallest < 0) {
+                    break;
+                }
+
+                $ranges[] = [$rangeSmallest, $rangeLargest];
+                $nextLargest = $rangeSmallest - 2;
+            }
         }
 
         $acknowledgedBytes = 0;
-        $latestSample = null;
+        $largestSentAt = null;
 
-        foreach (\array_keys($this->sentPackets[$level]) as $packetNumber) {
-            foreach ($ranges as [$start, $end]) {
-                if ($packetNumber >= $start && $packetNumber <= $end) {
-                    $packet = $this->sentPackets[$level][$packetNumber];
+        foreach ($this->sentPackets[$level] as $packetNumber => $packet) {
+            $acked = $packetNumber >= $lowestAcknowledged && $packetNumber <= $largestAcknowledged;
 
-                    if ($level === self::LEVEL_APPLICATION) {
-                        $this->congestion->onPacketsAcked($packet['size']);
+            if (!$acked && $hasExtraRanges) {
+                foreach ($ranges as $index => [$start, $end]) {
+                    if ($index > 0 && $packetNumber >= $start && $packetNumber <= $end) {
+                        $acked = true;
+                        break;
                     }
-
-                    $acknowledgedBytes += $packet['size'];
-
-                    if ($packetNumber === $ack->largestAcknowledged) {
-                        $latestSample = \max(0.0, $now - $packet['sentAt']);
-                    }
-
-                    unset($this->sentPackets[$level][$packetNumber]);
-
-                    break;
                 }
             }
+
+            if (!$acked) {
+                continue;
+            }
+
+            if ($level === self::LEVEL_APPLICATION) {
+                $this->congestion->onPacketsAcked($packet['size']);
+            }
+
+            $acknowledgedBytes += $packet['size'];
+
+            if ($packetNumber === $largestAcknowledged) {
+                $largestSentAt = $packet['sentAt'];
+            }
+
+            unset($this->sentPackets[$level][$packetNumber]);
         }
 
         if ($acknowledgedBytes > 0) {
             $this->pacer->onAck($acknowledgedBytes);
         }
 
-        if ($latestSample !== null) {
-            $this->updateRtt($latestSample);
+        if ($largestSentAt !== null) {
+            $this->ackSampleCounter++;
+
+            if (!$this->rttInitialized || $this->ackSampleCounter % 8 === 0) {
+                $sampleNow = $now ?? \microtime(true);
+                $this->updateRtt(\max(0.0, $sampleNow - $largestSentAt));
+            }
         }
 
-        $lossDelay = \max(
-            self::TIME_THRESHOLD * \max($this->smoothedRtt, $this->latestRtt),
-            self::GRANULARITY,
-        );
-        $lost = [];
+        if ($this->sentPackets[$level] !== []) {
+            $lossDelay = \max(
+                self::TIME_THRESHOLD * \max($this->smoothedRtt, $this->latestRtt),
+                self::GRANULARITY,
+            );
+            $lossNow = $now;
+            $lost = [];
 
-        foreach ($this->sentPackets[$level] as $packetNumber => $packet) {
-            $packetLost = $packetNumber <= $ack->largestAcknowledged - self::PACKET_THRESHOLD
-                || ($packetNumber <= $ack->largestAcknowledged && $packet['sentAt'] <= $now - $lossDelay);
+            foreach ($this->sentPackets[$level] as $packetNumber => $packet) {
+                $packetLost = $packetNumber <= $largestAcknowledged - self::PACKET_THRESHOLD;
 
-            if (!$packetLost) {
-                continue;
+                if (!$packetLost && $packet['sentAt'] !== null && $packetNumber <= $largestAcknowledged) {
+                    if ($lossNow === null) {
+                        $lossNow = \microtime(true);
+                    }
+
+                    $packetLost = $packet['sentAt'] <= $lossNow - $lossDelay;
+                }
+
+                if (!$packetLost) {
+                    continue;
+                }
+
+                if ($level === self::LEVEL_APPLICATION) {
+                    $this->congestion->onPacketsLost($packet['size']);
+                }
+
+                if ($packet['frames'] !== []) {
+                    $lost[] = [$level, $packet['frames']];
+                }
+
+                unset($this->sentPackets[$level][$packetNumber]);
             }
 
-            if ($level === self::LEVEL_APPLICATION) {
-                $this->congestion->onPacketsLost($packet['size']);
-            }
+            if ($lost !== []) {
+                $this->congestion->onCongestionEvent();
 
-            if ($packet['frames'] !== []) {
-                $lost[] = [$level, $packet['frames']];
-            }
-
-            unset($this->sentPackets[$level][$packetNumber]);
-        }
-
-        if ($lost !== []) {
-            $this->congestion->onCongestionEvent();
-
-            foreach ($lost as [$lostLevel, $frames]) {
-                $this->queuePacket($lostLevel, $frames);
+                foreach ($lost as [$lostLevel, $frames]) {
+                    $this->queuePacket($lostLevel, $frames);
+                }
             }
         }
 
@@ -2250,7 +2409,9 @@ final class QuicConnection
             $this->ptoCount[$level] = 0;
         }
 
-        $this->flushPendingPackets($now);
+        if ($this->pendingSendFrames !== []) {
+            $this->flushPendingPackets($now);
+        }
     }
 
     private function updateRtt(float $sample): void

@@ -50,18 +50,22 @@ final class CongestionLossTest extends TestCase
         $retransmissions = [];
 
         for ($index = 1; $index <= 3; $index++) {
-            foreach ($server->receiveDatagram($datagrams[$index]) as $ack) {
-                $retransmissions = [...$retransmissions, ...$client->receiveDatagram($ack)];
-            }
+            $server->receiveDatagram($datagrams[$index]);
+        }
+
+        foreach ($server->onTimeout(\microtime(true) + 1.0) as $ack) {
+            $retransmissions = [...$retransmissions, ...$client->receiveDatagram($ack)];
         }
 
         self::assertLessThan($initialWindow, $client->congestionWindow());
         self::assertNotEmpty($retransmissions);
 
         foreach ($retransmissions as $datagram) {
-            foreach ($server->receiveDatagram($datagram) as $ack) {
-                $client->receiveDatagram($ack);
-            }
+            $server->receiveDatagram($datagram);
+        }
+
+        foreach ($server->onTimeout(\microtime(true) + 1.0) as $ack) {
+            $client->receiveDatagram($ack);
         }
 
         self::assertSame($payload, $received);
@@ -93,9 +97,11 @@ final class CongestionLossTest extends TestCase
         $retransmissions = [];
 
         foreach ($second as $datagram) {
-            foreach ($server->receiveDatagram($datagram) as $ack) {
-                $retransmissions = [...$retransmissions, ...$client->receiveDatagram($ack)];
-            }
+            $server->receiveDatagram($datagram);
+        }
+
+        foreach ($server->onTimeout(\microtime(true) + 1.0) as $ack) {
+            $retransmissions = [...$retransmissions, ...$client->receiveDatagram($ack)];
         }
 
         self::assertNotEmpty($retransmissions);
@@ -137,6 +143,10 @@ final class CongestionLossTest extends TestCase
 
             foreach ($toServer as $datagram) {
                 $nextToClient = [...$nextToClient, ...$server->receiveDatagram($datagram)];
+            }
+
+            if ($toServer !== []) {
+                $nextToClient = [...$nextToClient, ...$server->onTimeout(\microtime(true) + 1.0)];
             }
 
             foreach ($toClient as $datagram) {

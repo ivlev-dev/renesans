@@ -1069,6 +1069,11 @@ final class Http3Connection
      */
     private function encodeHeaderSection(array $pairs): string
     {
+        if ($this->qpackEncoder === null
+            && ($this->peerSettings[Http3Setting::QPACK_MAX_TABLE_CAPACITY] ?? 0) === 0) {
+            return QPack::encode($pairs, false);
+        }
+
         $block = $this->qpackEncoder()->encode($pairs);
         $this->flushQpackEncoderInstructions();
 

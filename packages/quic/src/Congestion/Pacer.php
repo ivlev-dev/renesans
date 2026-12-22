@@ -13,7 +13,7 @@ final class Pacer
 {
     private float $tokens;
 
-    private float $lastRefill;
+    private ?float $lastRefill;
 
     public function __construct(
         float $capacity = 12_000.0,
@@ -26,7 +26,7 @@ final class Pacer
 
         $this->capacity = $capacity;
         $this->tokens = $capacity;
-        $this->lastRefill = $now ?? \microtime(true);
+        $this->lastRefill = $now;
     }
 
     private float $capacity;
@@ -41,6 +41,11 @@ final class Pacer
         $this->tokens = \min($this->tokens, $this->capacity);
     }
 
+    public function canSendBurst(int $bytes): bool
+    {
+        return $bytes <= 0 || $this->tokens >= (float) $bytes;
+    }
+
     public function onAck(int $acknowledgedBytes): void
     {
         if ($acknowledgedBytes > 0) {
@@ -50,6 +55,12 @@ final class Pacer
 
     private function refill(float $now, float $rate): void
     {
+        if ($this->lastRefill === null) {
+            $this->lastRefill = $now;
+
+            return;
+        }
+
         if ($now > $this->lastRefill && $rate > 0.0) {
             $this->tokens = \min($this->capacity, $this->tokens + ($now - $this->lastRefill) * $rate);
         }

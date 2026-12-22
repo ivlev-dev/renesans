@@ -54,7 +54,7 @@ $loop->run();
 ## Основные классы
 
 - [`EventLoop`](src/EventLoop.php) — самостоятельный экземпляр цикла; конструктор `__construct(Backend $backend = Backend::Auto)`.
-- [`Loop`](src/Loop.php) — статический фасад над циклом по умолчанию: `get()`, `set(EventLoop)`, `reset()`.
+- [`Loop`](src/Loop.php) — статический фасад: `get()`, `scoped(EventLoop, callable, ...$args)`, `set(EventLoop)`, `reset()` и прокси-методы (`queue()`, `defer()`, `delay()`, `repeat()`, `onReadable()`, `onWritable()`, `onStream()`, `onSignal()`, `run()`, `runOnce()`, `stop()`, `isRunning()`).
 - [`Timer`](src/Timer.php) — возвращается из `delay()`/`repeat()`, методы `cancel()`, `isActive()`.
 - [`StreamWatcher`](src/StreamWatcher.php) — возвращается из `onReadable()`/`onWritable()`/`onStream()`, методы `cancel()`, `isActive()`, `getStream()`, `isReadable()`, `isWritable()`, `isOneShot()`.
 - [`SignalWatcher`](src/SignalWatcher.php) — возвращается из `onSignal()`, методы `cancel()`, `isActive()`, `getSignals()`.
@@ -85,7 +85,9 @@ $loop->run();
 - Потоки переводятся в неблокирующий режим. Повторная регистрация `onReadable()` на тот же поток без снятия предыдущего читающего колбэка бросает `LogicException`; `onReadable()` и `onWritable()` на один поток возвращают общий `StreamWatcher`.
 - При `oneShot = true` watcher автоматически снимается после первого срабатывания. При ошибке, hang-up или закрытии потока watcher также снимается.
 - Сигналы используют `pcntl_async_signals(true)` и внутренний pipe; доставка происходит во время работы цикла. После отмены последнего watcher'а для сигнала восстанавливается `SIG_DFL`.
-- Статический фасад `Loop` лениво создаёт экземпляр. Если запускаете несколько независимых сценариев в одном процессе, вызывайте `Loop::reset()` между ними.
+- Статический фасад `Loop` лениво создаёт цикл по умолчанию. Это удобный fallback для кода вне контекста; если запускаете несколько независимых сценариев в одном процессе, используйте `Loop::scoped($loop, $callback, ...$args)` или `Loop::reset()` между ними.
+- `Loop::scoped()` привязывает явный цикл к текущему контексту выполнения (Fiber-локально для кода внутри Fiber): `Loop::get()` и прокси-методы фасада возвращают этот цикл. Вложенные вызовы перекрывают внешний контекст и восстанавливают его после выхода, в том числе при исключении или приостановке Fiber. Другие Fiber сохраняют собственный контекст.
+- `Loop::set()`/`Loop::reset()` управляют только процессным циклом по умолчанию и не перекрывают активный `Loop::scoped()`-контекст. Внутри корутин `renesans/coroutine` `Loop::get()` возвращает цикл этой корутины.
 
 ## Интеграция
 

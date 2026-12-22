@@ -4,15 +4,38 @@ declare(strict_types=1);
 
 namespace Renesans\EventLoop;
 
+use Renesans\EventLoop\Internal\LoopContext;
 use Time\Duration;
 
 final class Loop
 {
     private static ?EventLoop $default = null;
 
+    /**
+     * Returns the loop bound to the current execution context (scoped callback or
+     * coroutine Fiber), falling back to the process-wide default loop.
+     *
+     * The default loop is a convenience for non-coroutine entry points; prefer
+     * {@see self::scoped()} or coroutine-local loops when running independent
+     * scenarios in the same process.
+     */
     public static function get(): EventLoop
     {
-        return self::$default ??= new EventLoop();
+        return LoopContext::current() ?? (self::$default ??= new EventLoop());
+    }
+
+    /**
+     * Runs the callback with an explicit loop bound to the current context.
+     *
+     * Nested calls override the outer loop and restore it afterwards, including
+     * when the callback throws or suspends inside a Fiber/coroutine. Other
+     * Fibers keep their own loop.
+     *
+     * @param mixed ...$args
+     */
+    public static function scoped(EventLoop $loop, callable $callback, mixed ...$args): mixed
+    {
+        return LoopContext::run($loop, $callback, ...$args);
     }
 
     public static function set(EventLoop $loop): void
@@ -31,7 +54,7 @@ final class Loop
      */
     public static function onReadable(mixed $stream, callable $callback, bool $oneShot = false): StreamWatcher
     {
-        return (self::$default ??= new EventLoop())->onReadable($stream, $callback, $oneShot);
+        return self::get()->onReadable($stream, $callback, $oneShot);
     }
 
     /**
@@ -40,7 +63,7 @@ final class Loop
      */
     public static function onWritable(mixed $stream, callable $callback, bool $oneShot = false): StreamWatcher
     {
-        return (self::$default ??= new EventLoop())->onWritable($stream, $callback, $oneShot);
+        return self::get()->onWritable($stream, $callback, $oneShot);
     }
 
     /**
@@ -54,7 +77,7 @@ final class Loop
         ?callable $onWritable,
         bool $oneShot = false,
     ): StreamWatcher {
-        return (self::$default ??= new EventLoop())->onStream($stream, $onReadable, $onWritable, $oneShot);
+        return self::get()->onStream($stream, $onReadable, $onWritable, $oneShot);
     }
 
     /**
@@ -62,7 +85,7 @@ final class Loop
      */
     public static function delay(Duration|int|float $delay, callable $callback, mixed ...$args): Timer
     {
-        return (self::$default ??= new EventLoop())->delay($delay, $callback, ...$args);
+        return self::get()->delay($delay, $callback, ...$args);
     }
 
     /**
@@ -70,7 +93,7 @@ final class Loop
      */
     public static function repeat(Duration|int|float $interval, callable $callback, mixed ...$args): Timer
     {
-        return (self::$default ??= new EventLoop())->repeat($interval, $callback, ...$args);
+        return self::get()->repeat($interval, $callback, ...$args);
     }
 
     /**
@@ -78,7 +101,7 @@ final class Loop
      */
     public static function defer(callable $callback, mixed ...$args): void
     {
-        (self::$default ??= new EventLoop())->defer($callback, ...$args);
+        self::get()->defer($callback, ...$args);
     }
 
     /**
@@ -86,7 +109,7 @@ final class Loop
      */
     public static function queue(callable $callback, mixed ...$args): void
     {
-        (self::$default ??= new EventLoop())->queue($callback, ...$args);
+        self::get()->queue($callback, ...$args);
     }
 
     /**
@@ -100,7 +123,7 @@ final class Loop
 
     public static function run(): void
     {
-        (self::$default ??= new EventLoop())->run();
+        self::get()->run();
     }
 
     public static function runOnce(?Duration $timeout = null): bool
@@ -110,7 +133,7 @@ final class Loop
 
     public static function stop(): void
     {
-        (self::$default ??= new EventLoop())->stop();
+        self::get()->stop();
     }
 
     public static function isRunning(): bool

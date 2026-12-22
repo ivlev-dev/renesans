@@ -61,6 +61,7 @@ use Renesans\Quic\Tls\HandshakeType;
 use Renesans\Quic\Tls\Tls13Extensions;
 use Renesans\Quic\Tls\Tls13KeySchedule;
 use Renesans\Quic\Tls\X25519;
+use Renesans\Quic\Transport\TransportParameters;
 use Renesans\Quic\Tls\X509;
 use Renesans\Redis\RedisClient;
 use Renesans\Redis\RedisOptions;
@@ -536,6 +537,10 @@ $cases = [
             throw new RuntimeException('Failed to create benchmark certificate');
         }
 
+        $serverParameters = TransportParameters::defaults();
+        $serverParameters->initialMaxStreamsBidi = 1000;
+        $serverParameters->initialMaxStreamsUni = 1000;
+
         stats('quic:connection_handshake', static function () use ($pem, $ecKey): void {
             $client = QuicConnection::client();
             $server = QuicConnection::server($pem, $ecKey);
@@ -546,7 +551,7 @@ $cases = [
         }, 50, $rounds);
 
         $httpClient = QuicConnection::client();
-        $httpServer = QuicConnection::server($pem, $ecKey);
+        $httpServer = QuicConnection::server($pem, $ecKey, $serverParameters);
         $serverH3 = new Http3Connection($httpServer, true);
         $clientH3 = new Http3Connection($httpClient, false);
         $serverH3->onRequest(static function (Http3Request $request) use ($serverH3): void {
@@ -561,9 +566,9 @@ $cases = [
             pumpQuicConnections($httpClient, $httpServer);
         }, 100, $rounds);
 
-        $setupWebTransport = static function () use ($pem, $ecKey): array {
+        $setupWebTransport = static function () use ($pem, $ecKey, $serverParameters): array {
             $clientConnection = QuicConnection::client();
-            $serverConnection = QuicConnection::server($pem, $ecKey);
+            $serverConnection = QuicConnection::server($pem, $ecKey, $serverParameters);
             $server3 = new Http3Connection($serverConnection, true);
             $client3 = new Http3Connection($clientConnection, false);
             $serverSession = null;

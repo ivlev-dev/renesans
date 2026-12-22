@@ -23,10 +23,24 @@ final class CertificateSigner
             throw new QuicException('Failed to load TLS signing key');
         }
 
-        $algorithm = TlsSignature::opensslAlgorithm($signatureScheme);
+        $parameters = TlsSignature::parameters($signatureScheme);
         $signature = '';
+        $content = CertificateVerify::signingContent($transcriptHash, $server);
 
-        if (!@\openssl_sign(CertificateVerify::signingContent($transcriptHash, $server), $signature, $key, $algorithm)) {
+        if ($parameters['padding'] === 0) {
+            $signed = @\openssl_sign($content, $signature, $key, $parameters['algorithm']);
+        } else {
+            $signed = @\openssl_sign(
+                $content,
+                $signature,
+                $key,
+                $parameters['algorithm'],
+                $parameters['padding'],
+                $parameters['saltLength'],
+            );
+        }
+
+        if (!$signed) {
             throw new QuicException('Failed to sign TLS CertificateVerify');
         }
 

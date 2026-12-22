@@ -83,6 +83,50 @@ final class QuicUdpIntegrationTest extends TestCase
         self::assertFalse($server->isRunning());
     }
 
+    #[Test]
+    public function performsRetryHandshakeAndEchoOverUdp(): void
+    {
+        [$privateKey, $certificatePem] = self::generateCertificate();
+        $server = new QuicServer('127.0.0.1:0', $certificatePem, $privateKey, requireRetry: true);
+        $serverConnections = 0;
+        $received = [];
+        $server->onConnection(static function (QuicConnection $connection) use (&$serverConnections, &$received): void {
+            $serverConnections++;
+            $connection->onStreamData(static function (int $streamId, string $data, bool $fin) use ($connection, &$received): void {
+                $received[] = [$streamId, $data, $fin];
+                $connection->writeStream($streamId, 'retry-echo:' . $data, $fin);
+            });
+        });
+        $server->start();
+        $client = new QuicClient();
+
+        try {
+            $connection = $client->connect($server->getAddress());
+            $streamData = [];
+            $connection->onStreamData(static function (int $streamId, string $data, bool $fin) use (&$streamData): void {
+                $streamData[] = [$streamId, $data, $fin];
+            });
+
+            $this->waitFor(static function () use ($connection): bool {
+                return $connection->isConnected() && $connection->isHandshakeConfirmed();
+            }, 2.0);
+
+            $streamId = $client->openBidirectionalStream();
+            $client->writeStream($streamId, 'ping', true);
+
+            $this->waitFor(static function () use ($connection, $streamId, &$streamData): bool {
+                return $streamData !== [] && $connection->isStreamFinished($streamId);
+            }, 2.0);
+
+            self::assertSame(1, $serverConnections);
+            self::assertSame([[0, 'ping', true]], $received);
+            self::assertSame([[0, 'retry-echo:ping', true]], $streamData);
+        } finally {
+            $client->stop();
+            $server->stop();
+        }
+    }
+
     private function waitFor(callable $condition, float $timeout): void
     {
         $deadline = \hrtime(true) + (int) ($timeout * 1_000_000_000);

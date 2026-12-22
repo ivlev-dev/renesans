@@ -25,12 +25,21 @@ final class CertificateVerifier
         }
 
         $publicKey = self::publicKeyForCertificate($certificate->entries[0]->certificate);
-        $result = @\openssl_verify(
-            CertificateVerify::signingContent($transcriptHash, $server),
-            $verify->signature,
-            $publicKey,
-            TlsSignature::opensslAlgorithm($verify->signatureScheme),
-        );
+        $parameters = TlsSignature::parameters($verify->signatureScheme);
+        $content = CertificateVerify::signingContent($transcriptHash, $server);
+
+        if ($parameters['padding'] === 0) {
+            $result = @\openssl_verify($content, $verify->signature, $publicKey, $parameters['algorithm']);
+        } else {
+            $result = @\openssl_verify(
+                $content,
+                $verify->signature,
+                $publicKey,
+                $parameters['algorithm'],
+                $parameters['padding'],
+                $parameters['saltLength'],
+            );
+        }
 
         if ($result === -1) {
             while (\openssl_error_string() !== false) {

@@ -8,7 +8,7 @@ use OpenSSLAsymmetricKey;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 use Renesans\Quic\ConnectionId;
-use Renesans\Quic\Packet\InitialPacket;
+use Renesans\Quic\Packet\RetryPacket;
 use Renesans\Quic\Packet\VersionNegotiationPacket;
 use Renesans\Quic\PacketCodec;
 use Renesans\Quic\QuicConnection;
@@ -148,6 +148,70 @@ final class QuicConnectionTest extends TestCase
         self::assertSame(['server-datagram'], $clientDatagrams);
 
         $client->close();
+    }
+
+    #[Test]
+    public function performsRetryAndContinuesHandshakeWithToken(): void
+    {
+        [$privateKey, $certificatePem] = self::generateCertificate();
+        $client = QuicConnection::client();
+        $server = QuicConnection::server($certificatePem, $privateKey, requireRetry: true);
+        $initial = $client->start();
+        self::assertCount(1, $initial);
+
+        $retryDatagrams = $server->receiveDatagram($initial[0]);
+        self::assertCount(1, $retryDatagrams);
+        $retryPacket = PacketCodec::decode($retryDatagrams[0]);
+        self::assertInstanceOf(RetryPacket::class, $retryPacket);
+        self::assertNotSame('', $retryPacket->retryToken);
+        self::assertFalse($server->isConnected());
+
+        $clientRetryOutput = $client->receiveDatagram($retryDatagrams[0]);
+        self::assertNotEmpty($clientRetryOutput);
+
+        $toServer = $clientRetryOutput;
+
+        for ($round = 0; $round < 20 && (!$client->isConnected() || !$server->isConnected()); $round++) {
+            $toClient = [];
+
+            foreach ($toServer as $datagram) {
+                $toClient = [...$toClient, ...$server->receiveDatagram($datagram)];
+            }
+
+            $toServer = [];
+
+            foreach ($toClient as $datagram) {
+                $toServer = [...$toServer, ...$client->receiveDatagram($datagram)];
+            }
+        }
+
+        self::assertTrue($client->isConnected());
+        self::assertTrue($server->isConnected());
+        self::assertTrue($client->isHandshakeConfirmed());
+        self::assertTrue($server->isHandshakeConfirmed());
+        $clientParams = $client->peerTransportParameters();
+        $serverParams = $server->localTransportParameters();
+        self::assertNotNull($clientParams);
+        self::assertNotNull($serverParams);
+        self::assertTrue($retryPacket->sourceConnectionId->equals($clientParams->retrySourceConnectionId ?? new ConnectionId('')));
+        self::assertTrue($retryPacket->sourceConnectionId->equals($serverParams->retrySourceConnectionId ?? new ConnectionId('')));
+        self::assertNotNull($clientParams->originalDestinationConnectionId);
+        self::assertSame(8, $clientParams->originalDestinationConnectionId->length());
+    }
+
+    #[Test]
+    public function rejectsTamperedRetryPacket(): void
+    {
+        [$privateKey, $certificatePem] = self::generateCertificate();
+        $client = QuicConnection::client();
+        $server = QuicConnection::server($certificatePem, $privateKey, requireRetry: true);
+        $initial = $client->start();
+        $retryWire = $server->receiveDatagram($initial[0])[0];
+        $last = \strlen($retryWire) - 1;
+        $retryWire[$last] = \pack('C', \ord($retryWire[$last]) ^ 0x01);
+
+        $this->expectException(QuicException::class);
+        $client->receiveDatagram($retryWire);
     }
 
     #[Test]

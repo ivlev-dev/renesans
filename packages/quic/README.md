@@ -9,7 +9,7 @@ protection AES-128-GCM, Retry integrity, X25519/TLS handshake, QUIC connection �
 Пространство имён: `Renesans\Quic`.
 
 Требования: PHP 8.6, `ext-openssl` (AES-128-GCM/AES-ECB header protection и X25519 fallback),
-пакет `renesans/server` (UDP-транспорт). `ext-sodium` опционален и ускоряет X25519; при его
+пакеты `renesans/server` (UDP-транспорт) и `renesans/event-loop` (таймеры PTO). `ext-sodium` опционален и ускоряет X25519; при его
 отсутствии автоматически используется OpenSSL fallback (`X25519OpenSsl`).
 
 ## Установка
@@ -57,14 +57,37 @@ composer require renesans/quic
   `PacketKeys` (готовы для `PacketCipher`). Проверена взаимная расшифровка application-пакета
   ключами, выведенными из handshake.
 - `CertificateSigner`/`CertificateVerifier`/`TlsSignature` — подпись и проверка
-  `CertificateVerify` через OpenSSL: ECDSA P-256 (SHA-256), ECDSA P-384 (SHA-384), Ed25519.
-- `X509` — преобразования PEM/DER сертификатов (без цепочки доверия).
+  `CertificateVerify` через OpenSSL: ECDSA P-256 (SHA-256), ECDSA P-384 (SHA-384), Ed25519,
+  RSA-PSS RSAE/PSS SHA-256/SHA-384 (`openssl_sign`/`openssl_verify` с PSS padding).
+- `X509` — преобразования PEM/DER сертификатов.
+- `CertificateValidator` — trust store из PEM/файла/системного хранилища, проверка подписи
+  цепочки (leaf → intermediates → trust anchor), сроков действия, Basic Constraints CA,
+  SAN DNS/IP и wildcard (`*.example.com`), fallback на CN. Включается явно:
+  `new Tls13Client(..., certificateValidator: $validator, serverName: 'host')` или
+  `QuicConnection::client(..., certificateValidator: $validator, serverName: 'host')` /
+  `QuicClient::connect(..., certificateValidator: $validator, serverName: 'host')`.
+  Также отправляется SNI (`server_name` extension).
 - `TransportParameters` — кодирование/декодирование QUIC transport parameters (RFC 9000 §18),
   включая `initial_source_connection_id`, `original_destination_connection_id`,
-  `max_datagram_frame_size` (RFC 9221).
+  `retry_source_connection_id`, `max_datagram_frame_size` (RFC 9221).
 - `QuicConnection` — состояние QUIC v1 соединения: Initial/Handshake/1-RTT spaces, защита
-  пакетов, CRYPTO-фрагментация и reassembly, ACK, Version Negotiation, STREAM reassembly,
-  закрытие соединения, callback-события и QUIC DATAGRAM (`sendDatagram`/`onDatagram`).
+  пакетов, CRYPTO-фрагментация и reassembly, ACK-обработка, Version Negotiation, STREAM
+  reassembly, закрытие соединения, callback-события и QUIC DATAGRAM
+  (`sendDatagram`/`onDatagram`).
+  - **Retry:** серверный Retry с токеном и `RetryIntegrity`, проверка `retry_source_connection_id`,
+    повтор ClientHello с новым DCID/ключами; `QuicServer(..., requireRetry: true)`.
+  - **Anti-amplification:** сервер до подтверждения адреса не отправляет больше 3× полученных
+    байт; адрес подтверждается Handshake-пакетом или валидным Retry-токеном.
+  - **Потери/PTO:** ACK удаляет подтверждённые пакеты из `sentPackets`; `nextTimeout()`,
+    `onTimeout()` и `retransmitUnacked()` повторяют CRYPTO/STREAM/HandshakeDone/Reset/Stop;
+    `QuicServer`/`QuicClient` планируют таймеры через `EventLoop::delay()`.
+  - **Flow control:** `MAX_DATA`, `MAX_STREAM_DATA`, `MAX_STREAMS`, проверка лимитов на
+    отправку и приём, автоматическая выдача обновлений окна.
+  - **Reset/stop:** `RESET_STREAM`, `STOP_SENDING`, `resetStream()`, `stopSending()`,
+    `isStreamReset()`; запись в остановленный/сброшенный поток отклоняется.
+  - **Прочее:** подавление duplicate packet numbers, проверка серверных transport parameters
+    (`original_destination_connection_id`, `initial_source_connection_id`,
+    `retry_source_connection_id`).
 - `QuicServer`/`QuicClient` — UDP-обёртки над `renesans/server::UdpSocket` и `QuicConnection`:
   сервер маршрутизирует соединения по peer-адресу, клиент устанавливает QUIC-соединение.
 - `Http3Frame`/`Http3FrameCodec`/`Http3FrameParser`, `Http3Settings`, `Http3Setting`,
@@ -101,20 +124,19 @@ $decoded = PacketCodec::decode($datagram);
 
 ## Что ещё НЕ реализовано
 
-- Валидация цепочки сертификатов/trust store/имени хоста, клиентская аутентификация,
-  RSA-PSS подписи, PSK/0-RTT/session tickets и KeyUpdate. Проверяется только
-  `CertificateVerify` листового сертификата.
-- QUIC: loss detection/retransmission по таймерам, congestion control, PTO, анти-амплификация,
-  connection migration, ротация CID, Retry-state server (есть только `RetryIntegrity`),
-  MAX_DATA/MAX_STREAM_DATA/MAX_STREAMS flow control, coalesced защищённые датаграммы, только
-  QUIC v1 в `QuicConnection` (кодек заголовков умеет v2), только AES-128-GCM.
+- TLS: клиентская аутентификация, PSK/0-RTT/session tickets, KeyUpdate; CRL/OCSP и полная
+  RFC 5280 validation (name constraints, policy, pathLen) не реализованы; `CertificateValidator`
+  нужно подключать явно (по умолчанию проверяется только `CertificateVerify` без trust store).
+- QUIC: congestion control, connection migration, ротация CID, coalesced защищённые
+  датаграммы, только QUIC v1 в `QuicConnection` (кодек заголовков умеет v2), только
+  AES-128-GCM; PTO реализован упрощённо (фиксированный backoff, без separate loss detection).
 - HTTP/3: QPACK dynamic table/Huffman, push/GOAWAY/cancel semantics, полный HTTP/3
   flow control/backpressure, приоритизация; реализован минимальный request/response и
   control SETTINGS.
 - WebTransport: спецификация draft-ietf-webtrans-http3-17 (не финальный RFC);
   не реализованы WT_MAX_DATA/WT_MAX_STREAMS/WT_DATA_BLOCKED flow-control capsules,
-  `RESET_STREAM_AT` и reset propagation, connection migration, буферизация ранних
-  потоков/датаграмм до CONNECT response.
+  `RESET_STREAM_AT` и reset propagation, буферизация ранних потоков/датаграмм до CONNECT
+  response.
 
 ## Пример WebTransport over UDP
 
@@ -158,6 +180,24 @@ $http3->onReady(static function () use ($http3, $client): void {
     });
 });
 ```
+
+## Проверка сертификатов
+
+```php
+use Renesans\Quic\QuicConnection;
+use Renesans\Quic\Tls\CertificateValidator;
+
+$validator = CertificateValidator::fromFile('/etc/ssl/certs/ca-certificates.crt');
+$client = QuicConnection::client(
+    parameters: null,
+    alpn: 'h3',
+    certificateValidator: $validator,
+    serverName: 'api.example.com',
+);
+```
+
+Без `CertificateValidator` клиент проверяет только подпись `CertificateVerify` листовым
+сертификатом — для production нужно передавать trust store и `serverName`.
 
 ## Бенчмарки
 

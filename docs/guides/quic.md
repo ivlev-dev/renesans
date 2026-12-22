@@ -25,11 +25,18 @@
 - `Tls13Client`/`Tls13Server` — state machine 1-RTT handshake (включая фрагментацию CRYPTO
   потока через `HandshakeBuffer`), выдача `EncryptionLevel` для исходящих сообщений и
   `TrafficSecrets` с QUIC `PacketKeys`; проверка `CertificateVerify` и Finished через
-  OpenSSL (ECDSA P-256/P-384, Ed25519).
+  OpenSSL (ECDSA P-256/P-384, Ed25519, RSA-PSS SHA-256/384).
+- `CertificateValidator` — проверка цепочки сертификатов из PEM/файла/системного trust store,
+  сроков действия, CA Basic Constraints, SAN DNS/IP/wildcard и CN; включается явно вместе с
+  `serverName`; SNI (`server_name`) отправляется в ClientHello.
 - `TransportParameters` — QUIC transport parameters RFC 9000 §18 + `max_datagram_frame_size`.
 - `QuicConnection`, `QuicServer`, `QuicClient` — QUIC v1 connection поверх UDP: Initial/Handshake/
   1-RTT packet protection, CRYPTO/STREAM reassembly, ACK, Version Negotiation, DATAGRAM,
   handshake и обмен потоками/датаграммами (проверено интеграционным тестом через loopback UDP).
+  Retry (`requireRetry`), anti-amplification 3×, проверка transport parameters, подавление
+  duplicate PN, PTO/повтор неподтверждённых пакетов (`nextTimeout`/`onTimeout`) с таймерами
+  event loop, flow control (`MAX_DATA`/`MAX_STREAM_DATA`/`MAX_STREAMS`), `RESET_STREAM`/
+  `STOP_SENDING` (`resetStream`/`stopSending`).
 - `Http3Connection`, `Http3FrameParser`, `Http3Settings`, `QPack` — минимальный HTTP/3:
   control SETTINGS, request/response HEADERS/DATA, HTTP Datagrams.
 - `WebTransportSession`/`WebTransportStream` — WebTransport over HTTP/3 draft-17:
@@ -38,11 +45,12 @@
 
 ## Что ещё НЕ реализовано
 
-- Валидация цепочки сертификатов/trust store/имени хоста, клиентская аутентификация, RSA-PSS,
-  KeyUpdate, PSK/0-RTT/session tickets.
-- QUIC: loss detection/retransmission по таймерам, congestion control, PTO, анти-амплификация,
-  connection migration, ротация CID, серверный Retry-state, flow control MAX_DATA/MAX_STREAMS,
-  coalesced защищённые датаграммы, только QUIC v1 и AES-128-GCM в connection.
+- TLS: клиентская аутентификация, PSK/0-RTT/session tickets, KeyUpdate; CRL/OCSP и полная
+  RFC 5280 validation; `CertificateValidator` подключается явно (по умолчанию trust store не
+  проверяется).
+- QUIC: congestion control, connection migration, ротация CID, coalesced защищённые
+  датаграммы, только QUIC v1 и AES-128-GCM в connection; PTO упрощённый (без отдельного
+  loss detection/congestion).
 - HTTP/3: QPACK dynamic table/Huffman, push/GOAWAY/cancel, полный flow control; реализован
   минимальный набор для request/response и WebTransport.
 - WebTransport: draft-ietf-webtrans-http3-17, не финальный RFC; нет flow-control capsules

@@ -225,6 +225,8 @@ final class TlsHandshakeTest extends TestCase
             [CertificateVerify::ECDSA_SECP256R1_SHA256, 'prime256v1', null, 'sha256'],
             [CertificateVerify::ECDSA_SECP384R1_SHA384, 'secp384r1', null, 'sha384'],
             [CertificateVerify::ED25519, null, OPENSSL_KEYTYPE_ED25519, 'null'],
+            [CertificateVerify::RSA_PSS_RSAE_SHA256, null, OPENSSL_KEYTYPE_RSA, 'sha256'],
+            [CertificateVerify::RSA_PSS_RSAE_SHA384, null, OPENSSL_KEYTYPE_RSA, 'sha384'],
         ];
         $hash = \str_repeat("\x42", 32);
 
@@ -245,7 +247,7 @@ final class TlsHandshakeTest extends TestCase
         }
 
         $this->expectException(QuicException::class);
-        CertificateSigner::sign($hash, $privateKey, CertificateVerify::RSA_PSS_RSAE_SHA256, true);
+        CertificateSigner::sign($hash, $privateKey, 0x0401, true);
     }
 
     #[Test]
@@ -263,7 +265,7 @@ final class TlsHandshakeTest extends TestCase
     private static function generateCertificate(?string $curve, ?int $keyType, string $digest): array
     {
         $options = $keyType !== null
-            ? ['private_key_type' => $keyType]
+            ? ['private_key_type' => $keyType] + ($keyType === OPENSSL_KEYTYPE_RSA ? ['private_key_bits' => 2048] : [])
             : ['private_key_type' => OPENSSL_KEYTYPE_EC, 'curve_name' => $curve];
 
         $key = @\openssl_pkey_new($options);

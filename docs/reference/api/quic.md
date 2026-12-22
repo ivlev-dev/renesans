@@ -4,7 +4,7 @@
 
 [← API Reference](index.md)
 
-Namespace: `Renesans\Quic`, `Renesans\Quic\Crypto`, `Renesans\Quic\Frame`, `Renesans\Quic\Http3`, `Renesans\Quic\Packet`, `Renesans\Quic\Tls`, `Renesans\Quic\Transport`, `Renesans\Quic\WebTransport`. Публичных типов: 89.
+Namespace: `Renesans\Quic`, `Renesans\Quic\Crypto`, `Renesans\Quic\Frame`, `Renesans\Quic\Http3`, `Renesans\Quic\Packet`, `Renesans\Quic\Tls`, `Renesans\Quic\Transport`, `Renesans\Quic\WebTransport`. Публичных типов: 90.
 
 ## `Renesans\Quic\ConnectionId`
 
@@ -816,7 +816,7 @@ UDP client wrapping a single QUIC connection.
 **Methods**
 
 - `public function __construct()`
-- `public function connect(string $address, ?Renesans\Quic\Transport\TransportParameters $parameters = null, string $alpn = 'h3'): Renesans\Quic\QuicConnection`
+- `public function connect(string $address, ?Renesans\Quic\Transport\TransportParameters $parameters = null, string $alpn = 'h3', ?Renesans\Quic\Tls\CertificateValidator $certificateValidator = null, ?string $serverName = null): Renesans\Quic\QuicConnection`
 - `public function connection(): ?Renesans\Quic\QuicConnection`
 - `public function flush(): void`
 - `public function getAddress(): string`
@@ -837,29 +837,35 @@ QUIC v1 connection state machine for client and server over datagram transport. 
 
 **Methods**
 
-- `public static function client(?Renesans\Quic\Transport\TransportParameters $parameters = null, string $alpn = 'h3'): Renesans\Quic\QuicConnection`
+- `public static function client(?Renesans\Quic\Transport\TransportParameters $parameters = null, string $alpn = 'h3', ?Renesans\Quic\Tls\CertificateValidator $certificateValidator = null, ?string $serverName = null): Renesans\Quic\QuicConnection`
 - `public function close(int $errorCode = 0, string $reason = ''): array`
 - `public function flush(): array`
 - `public function isClosed(): bool`
 - `public function isConnected(): bool`
 - `public function isHandshakeConfirmed(): bool`
 - `public function isStreamFinished(int $streamId): bool`
+- `public function isStreamReset(int $streamId): bool`
 - `public function localConnectionId(): Renesans\Quic\ConnectionId`
 - `public function localTransportParameters(): ?Renesans\Quic\Transport\TransportParameters`
+- `public function nextTimeout(?float $now = null): ?float`
 - `public function onClose(callable $callback): Renesans\Quic\QuicConnection`
 - `public function onConnected(callable $callback): Renesans\Quic\QuicConnection`
 - `public function onDatagram(callable $callback): Renesans\Quic\QuicConnection`
 - `public function onStreamData(callable $callback): Renesans\Quic\QuicConnection`
+- `public function onTimeout(?float $now = null): array`
 - `public function openBidirectionalStream(): int`
 - `public function openUnidirectionalStream(): int`
 - `public function peerConnectionId(): ?Renesans\Quic\ConnectionId`
 - `public function peerTransportParameters(): ?Renesans\Quic\Transport\TransportParameters`
 - `public function receiveDatagram(string $datagram): array`
 - `public function receivedStreamData(int $streamId): string`
+- `public function resetStream(int $streamId, int $errorCode = 0): void`
+- `public function retransmitUnacked(): array`
 - `public function sendDatagram(string $data): void`
-- `public static function server(string $certificate, OpenSSLAsymmetricKey|string $privateKey, ?Renesans\Quic\Transport\TransportParameters $parameters = null, int $signatureScheme = Renesans\Quic\Tls\CertificateVerify::ECDSA_SECP256R1_SHA256, string $alpn = 'h3'): Renesans\Quic\QuicConnection`
+- `public static function server(string $certificate, OpenSSLAsymmetricKey|string $privateKey, ?Renesans\Quic\Transport\TransportParameters $parameters = null, int $signatureScheme = Renesans\Quic\Tls\CertificateVerify::ECDSA_SECP256R1_SHA256, string $alpn = 'h3', bool $requireRetry = false, ?string $retrySecret = null): Renesans\Quic\QuicConnection`
 - `public function serverCertificate(): ?Renesans\Quic\Tls\CertificateMessage`
 - `public function start(): array` — Starts the client handshake and returns outgoing Initial datagrams.
+- `public function stopSending(int $streamId, int $errorCode = 0): void`
 - `public function writeStream(int $streamId, string $data, bool $fin = false): void`
 
 ## `Renesans\Quic\QuicException`
@@ -879,7 +885,7 @@ UDP server binding QUIC connections per peer address.
 
 **Methods**
 
-- `public function __construct(string $address, string $certificate, OpenSSLAsymmetricKey|string $privateKey, ?Renesans\Quic\Transport\TransportParameters $parameters = null, int $signatureScheme = Renesans\Quic\Tls\CertificateVerify::ECDSA_SECP256R1_SHA256, string $alpn = 'h3')`
+- `public function __construct(string $address, string $certificate, OpenSSLAsymmetricKey|string $privateKey, ?Renesans\Quic\Transport\TransportParameters $parameters = null, int $signatureScheme = Renesans\Quic\Tls\CertificateVerify::ECDSA_SECP256R1_SHA256, string $alpn = 'h3', bool $requireRetry = false)`
 - `public function connections(): array`
 - `public function getAddress(): string`
 - `public function getHost(): string`
@@ -930,6 +936,20 @@ UDP server binding QUIC connections per peer address.
 
 - `public static function sign(string $transcriptHash, OpenSSLAsymmetricKey|string $privateKey, int $signatureScheme, bool $server = true): Renesans\Quic\Tls\CertificateVerify`
 
+## `Renesans\Quic\Tls\CertificateValidator`
+
+**final class** · namespace `Renesans\Quic\Tls`
+
+X.509 trust store and chain/hostname validator for TLS 1.3 client handshakes. Pure OpenSSL extension; no external CA bundle is required unless configured.
+
+**Methods**
+
+- `public function __construct(array $trustedCertificatesPem)`
+- `public static function fromFile(string $path): Renesans\Quic\Tls\CertificateValidator`
+- `public static function fromPem(string $pem): Renesans\Quic\Tls\CertificateValidator`
+- `public static function fromSystemStore(): Renesans\Quic\Tls\CertificateValidator`
+- `public function validate(Renesans\Quic\Tls\CertificateMessage $certificate, string $hostname, ?int $now = null): void`
+
 ## `Renesans\Quic\Tls\CertificateVerifier`
 
 **final class** · namespace `Renesans\Quic\Tls`
@@ -947,6 +967,8 @@ UDP server binding QUIC connections per peer address.
 - `public const int ECDSA_SECP256R1_SHA256 = 1027`
 - `public const int ECDSA_SECP384R1_SHA384 = 1283`
 - `public const int ED25519 = 2055`
+- `public const int RSA_PSS_PSS_SHA256 = 2057`
+- `public const int RSA_PSS_PSS_SHA384 = 2058`
 - `public const int RSA_PSS_RSAE_SHA256 = 2052`
 - `public const int RSA_PSS_RSAE_SHA384 = 2053`
 
@@ -1178,7 +1200,7 @@ Client-side TLS 1.3 1-RTT handshake state machine for QUIC CRYPTO streams.
 
 **Methods**
 
-- `public function __construct(?string $alpn = 'h3', string $quicTransportParameters = '')`
+- `public function __construct(?string $alpn = 'h3', string $quicTransportParameters = '', ?Renesans\Quic\Tls\CertificateValidator $certificateValidator = null, ?string $serverName = null)`
 - `public function applicationSecrets(): ?Renesans\Quic\Tls\TrafficSecrets`
 - `public function handshakeSecrets(): ?Renesans\Quic\Tls\TrafficSecrets`
 - `public function isComplete(): bool`
@@ -1201,9 +1223,11 @@ Client-side TLS 1.3 1-RTT handshake state machine for QUIC CRYPTO streams.
 - `public static function parseAlpn(string $data): array`
 - `public static function parseClientSupportedVersions(string $data): array`
 - `public static function parseClientX25519KeyShare(string $data): ?string`
+- `public static function parseServerName(string $data): ?string`
 - `public static function parseServerSupportedVersion(string $data): int`
 - `public static function parseServerX25519KeyShare(string $data): ?string`
 - `public static function quicTransportParameters(string $parameters): Renesans\Quic\Tls\TlsExtension`
+- `public static function serverName(string $hostname): Renesans\Quic\Tls\TlsExtension`
 - `public static function signatureAlgorithms(array $schemes): Renesans\Quic\Tls\TlsExtension`
 - `public static function supportedGroups(array $groups = [0 => 29]): Renesans\Quic\Tls\TlsExtension`
 - `public static function supportedVersionsClient(): Renesans\Quic\Tls\TlsExtension`
@@ -1274,6 +1298,7 @@ Server-side TLS 1.3 1-RTT handshake state machine for QUIC CRYPTO streams. Suppo
 **Methods**
 
 - `public static function opensslAlgorithm(int $scheme): string|int`
+- `public static function parameters(int $scheme): array`
 
 ## `Renesans\Quic\Tls\TrafficSecrets`
 

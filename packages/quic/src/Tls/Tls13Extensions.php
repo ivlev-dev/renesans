@@ -112,6 +112,37 @@ final class Tls13Extensions
         return new TlsExtension(ExtensionType::ALPN, \pack('n', \strlen($list)) . $list);
     }
 
+    public static function serverName(string $hostname): TlsExtension
+    {
+        $hostname = \trim($hostname);
+
+        if ($hostname === '' || \strlen($hostname) > 255 || \preg_match('/[\x00-\x20]/', $hostname) === 1) {
+            throw new InvalidArgumentException('Invalid SNI hostname');
+        }
+
+        $entry = "\x00" . \pack('n', \strlen($hostname)) . $hostname;
+
+        return new TlsExtension(ExtensionType::SERVER_NAME, \pack('n', \strlen($entry)) . $entry);
+    }
+
+    public static function parseServerName(string $data): ?string
+    {
+        $reader = new TlsReader($data);
+        $names = new TlsReader($reader->readVector16());
+        $reader->assertEnd();
+
+        while ($names->remaining() > 0) {
+            $type = $names->readUint8();
+            $name = $names->readVector16();
+
+            if ($type === 0) {
+                return $name;
+            }
+        }
+
+        return null;
+    }
+
     public static function quicTransportParameters(string $parameters): TlsExtension
     {
         return new TlsExtension(ExtensionType::QUIC_TRANSPORT_PARAMETERS, $parameters);

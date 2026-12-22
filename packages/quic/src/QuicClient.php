@@ -5,6 +5,9 @@ declare(strict_types=1);
 namespace Renesans\Quic;
 
 use InvalidArgumentException;
+use Renesans\Quic\Tls\CertificateValidator;
+use Renesans\EventLoop\Loop;
+use Renesans\EventLoop\Timer;
 use Renesans\Quic\Transport\TransportParameters;
 use Renesans\Server\UdpDatagram;
 use Renesans\Server\UdpSocket;
@@ -20,14 +23,21 @@ final class QuicClient
 
     private ?string $serverAddress = null;
 
+    private ?Timer $timeoutTimer = null;
+
     public function __construct()
     {
         $this->socket = new UdpSocket('127.0.0.1:0');
         $this->socket->onDatagram($this->handleDatagram(...));
     }
 
-    public function connect(string $address, ?TransportParameters $parameters = null, string $alpn = 'h3'): QuicConnection
-    {
+    public function connect(
+        string $address,
+        ?TransportParameters $parameters = null,
+        string $alpn = 'h3',
+        ?CertificateValidator $certificateValidator = null,
+        ?string $serverName = null,
+    ): QuicConnection {
         if ($this->connection !== null) {
             throw new QuicException('QUIC client is already connected');
         }
@@ -37,14 +47,17 @@ final class QuicClient
         }
 
         $this->serverAddress = $address;
-        $this->connection = QuicConnection::client($parameters, $alpn);
+        $connection = QuicConnection::client($parameters, $alpn, $certificateValidator, $serverName);
+        $this->connection = $connection;
         $this->socket->start();
 
-        foreach ($this->connection->start() as $wire) {
+        foreach ($connection->start() as $wire) {
             $this->socket->sendTo($wire, $address);
         }
 
-        return $this->connection;
+        $this->scheduleTimeout();
+
+        return $connection;
     }
 
     public function connection(): ?QuicConnection
@@ -112,6 +125,9 @@ final class QuicClient
 
     public function stop(): void
     {
+        $this->timeoutTimer?->cancel();
+        $this->timeoutTimer = null;
+
         if ($this->connection !== null && !$this->connection->isClosed()) {
             $this->sendDatagrams($this->connection->close());
         }
@@ -152,6 +168,42 @@ final class QuicClient
         foreach ($datagrams as $wire) {
             $this->socket->sendTo($wire, $address);
         }
+
+        $this->scheduleTimeout();
+    }
+
+    private function scheduleTimeout(): void
+    {
+        $this->timeoutTimer?->cancel();
+        $this->timeoutTimer = null;
+        $connection = $this->connection;
+
+        if ($connection === null || $this->serverAddress === null) {
+            return;
+        }
+
+        $timeout = $connection->nextTimeout();
+
+        if ($timeout === null) {
+            return;
+        }
+
+        $this->timeoutTimer = Loop::delay(\max(0.001, $timeout), function (): void {
+            $this->timeoutTimer = null;
+            $connection = $this->connection;
+
+            if ($connection === null) {
+                return;
+            }
+
+            try {
+                $outgoing = $connection->onTimeout();
+            } catch (QuicException) {
+                return;
+            }
+
+            $this->sendDatagrams($outgoing);
+        });
     }
 
     private function requireConnection(): QuicConnection

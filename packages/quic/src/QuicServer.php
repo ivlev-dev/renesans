@@ -7,6 +7,8 @@ namespace Renesans\Quic;
 use InvalidArgumentException;
 use OpenSSLAsymmetricKey;
 use Renesans\Quic\Tls\CertificateVerify;
+use Renesans\EventLoop\Loop;
+use Renesans\EventLoop\Timer;
 use Renesans\Quic\Transport\TransportParameters;
 use Renesans\Server\UdpDatagram;
 use Renesans\Server\UdpSocket;
@@ -26,6 +28,8 @@ final class QuicServer
 
     private bool $running = false;
 
+    private ?Timer $timeoutTimer = null;
+
     /**
      * @param OpenSSLAsymmetricKey|string $privateKey
      */
@@ -36,6 +40,7 @@ final class QuicServer
         private readonly ?TransportParameters $parameters = null,
         private readonly int $signatureScheme = CertificateVerify::ECDSA_SECP256R1_SHA256,
         private readonly string $alpn = 'h3',
+        private readonly bool $requireRetry = false,
     ) {
         if ($this->alpn === '') {
             throw new InvalidArgumentException('ALPN must not be empty');
@@ -66,6 +71,9 @@ final class QuicServer
         if (!$this->running) {
             return;
         }
+
+        $this->timeoutTimer?->cancel();
+        $this->timeoutTimer = null;
 
         foreach ($this->connections as $connection) {
             if (!$connection->isClosed()) {
@@ -119,6 +127,7 @@ final class QuicServer
                 $this->parameters,
                 $this->signatureScheme,
                 $this->alpn,
+                $this->requireRetry,
             );
             $this->connections[$peer] = $connection;
             $created = true;
@@ -145,5 +154,53 @@ final class QuicServer
         if ($connection->isClosed()) {
             unset($this->connections[$peer]);
         }
+
+        $this->scheduleTimeout();
+    }
+
+    private function scheduleTimeout(): void
+    {
+        $this->timeoutTimer?->cancel();
+        $this->timeoutTimer = null;
+
+        if (!$this->running) {
+            return;
+        }
+
+        $earliest = null;
+
+        foreach ($this->connections as $connection) {
+            $timeout = $connection->nextTimeout();
+
+            if ($timeout !== null && ($earliest === null || $timeout < $earliest)) {
+                $earliest = $timeout;
+            }
+        }
+
+        if ($earliest === null) {
+            return;
+        }
+
+        $this->timeoutTimer = Loop::delay(\max(0.001, $earliest), function (): void {
+            $this->timeoutTimer = null;
+
+            if (!$this->running) {
+                return;
+            }
+
+            foreach ($this->connections as $peer => $connection) {
+                try {
+                    $outgoing = $connection->onTimeout();
+                } catch (QuicException) {
+                    continue;
+                }
+
+                foreach ($outgoing as $wire) {
+                    $this->socket->sendTo($wire, $peer);
+                }
+            }
+
+            $this->scheduleTimeout();
+        });
     }
 }

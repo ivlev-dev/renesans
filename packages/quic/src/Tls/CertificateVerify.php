@@ -15,6 +15,8 @@ final readonly class CertificateVerify
     public const int ED25519 = 0x0807;
     public const int RSA_PSS_RSAE_SHA384 = 0x0805;
     public const int ECDSA_SECP384R1_SHA384 = 0x0503;
+    public const int RSA_PSS_PSS_SHA256 = 0x0809;
+    public const int RSA_PSS_PSS_SHA384 = 0x080A;
 
     public function __construct(
         public int $signatureScheme,

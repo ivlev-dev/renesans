@@ -42,9 +42,15 @@ final class Tls13Client
     public function __construct(
         private readonly ?string $alpn = 'h3',
         private readonly string $quicTransportParameters = '',
+        private readonly ?CertificateValidator $certificateValidator = null,
+        private readonly ?string $serverName = null,
     ) {
         if ($this->alpn === '') {
             throw new InvalidArgumentException('ALPN protocol must not be empty');
+        }
+
+        if ($this->certificateValidator !== null && ($this->serverName === null || \trim($this->serverName) === '')) {
+            throw new InvalidArgumentException('Server name is required when certificate validation is enabled');
         }
 
         $this->buffer = new HandshakeBuffer();
@@ -66,12 +72,20 @@ final class Tls13Client
                 CertificateVerify::ECDSA_SECP256R1_SHA256,
                 CertificateVerify::ECDSA_SECP384R1_SHA384,
                 CertificateVerify::ED25519,
+                CertificateVerify::RSA_PSS_RSAE_SHA256,
+                CertificateVerify::RSA_PSS_RSAE_SHA384,
+                CertificateVerify::RSA_PSS_PSS_SHA256,
+                CertificateVerify::RSA_PSS_PSS_SHA384,
             ]),
             Tls13Extensions::keyShareClient($this->keyPair->publicKey),
         ];
 
         if ($this->alpn !== null) {
             $extensions[] = Tls13Extensions::alpn([$this->alpn]);
+        }
+
+        if ($this->serverName !== null) {
+            $extensions[] = Tls13Extensions::serverName($this->serverName);
         }
 
         $extensions[] = Tls13Extensions::quicTransportParameters($this->quicTransportParameters);
@@ -254,6 +268,16 @@ final class Tls13Client
 
         if ($certificate->entries === []) {
             throw new QuicException('Server Certificate message is empty');
+        }
+
+        if ($this->certificateValidator !== null) {
+            $serverName = $this->serverName;
+
+            if ($serverName === null) {
+                throw new QuicException('Server name is required for certificate validation');
+            }
+
+            $this->certificateValidator->validate($certificate, $serverName);
         }
 
         $this->serverCertificate = $certificate;

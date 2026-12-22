@@ -15,7 +15,7 @@ final class TimerQueue
     private int $bucketEntries = 0;
 
     /** @var array<int, int> */
-    private array $interval = [];
+    private array $periods = [];
 
     /** @var array<int, \Closure> */
     private array $callbacks = [];
@@ -44,9 +44,16 @@ final class TimerQueue
         }
 
         $id = ++$this->nextId;
-        $this->interval[$id] = $intervalNs;
         $this->callbacks[$id] = $callback instanceof \Closure ? $callback : \Closure::fromCallable($callback);
-        $this->args[$id] = $args;
+
+        if ($intervalNs > 0) {
+            $this->periods[$id] = $intervalNs;
+        }
+
+        if ($args !== []) {
+            $this->args[$id] = $args;
+        }
+
         $this->addToBucket($now + $delayNs, $id);
 
         return $id;
@@ -54,13 +61,13 @@ final class TimerQueue
 
     public function cancel(int $id): bool
     {
-        if (!isset($this->interval[$id])) {
+        if (!isset($this->callbacks[$id])) {
             return false;
         }
 
-        unset($this->interval[$id], $this->callbacks[$id], $this->args[$id]);
+        unset($this->callbacks[$id], $this->args[$id], $this->periods[$id]);
 
-        if ($this->bucketEntries > \count($this->interval) * 2 + 64) {
+        if ($this->bucketEntries > \count($this->callbacks) * 2 + 64) {
             $this->compactHeap();
         }
 
@@ -69,17 +76,17 @@ final class TimerQueue
 
     public function isActive(int $id): bool
     {
-        return isset($this->interval[$id]);
+        return isset($this->callbacks[$id]);
     }
 
     public function isEmpty(): bool
     {
-        return $this->interval === [];
+        return $this->callbacks === [];
     }
 
     public function count(): int
     {
-        return \count($this->interval);
+        return \count($this->callbacks);
     }
 
     public function nextExpiration(): ?int
@@ -152,7 +159,7 @@ final class TimerQueue
     private function peekTopExpire(): ?int
     {
         $heap = $this->heap;
-        $interval = $this->interval;
+        $callbacks = $this->callbacks;
 
         while (!$heap->isEmpty()) {
             $expire = $heap->top();
@@ -165,7 +172,7 @@ final class TimerQueue
             }
 
             if (\is_int($bucket)) {
-                if (isset($interval[$bucket])) {
+                if (isset($callbacks[$bucket])) {
                     return $expire;
                 }
 
@@ -179,7 +186,7 @@ final class TimerQueue
             $hasActive = false;
 
             foreach ($bucket as $id => $_) {
-                if (isset($interval[$id])) {
+                if (isset($callbacks[$id])) {
                     $hasActive = true;
 
                     break;
@@ -205,8 +212,8 @@ final class TimerQueue
     private function collectDue(int $now, ?array &$meta): array
     {
         $heap = $this->heap;
-        $interval = &$this->interval;
         $callbacks = &$this->callbacks;
+        $periods = &$this->periods;
         $args = &$this->args;
         $readyCallbacks = [];
         $readyArgs = [];
@@ -229,14 +236,14 @@ final class TimerQueue
             if (\is_int($bucket)) {
                 $this->bucketEntries--;
 
-                if (!isset($interval[$bucket])) {
+                if (!isset($callbacks[$bucket])) {
                     continue;
                 }
 
                 $id = $bucket;
-                $period = $interval[$id];
+                $period = $periods[$id] ?? 0;
                 $callback = $callbacks[$id];
-                $arguments = $args[$id];
+                $arguments = $args[$id] ?? [];
 
                 if ($period > 0) {
                     $next = $expire + $period;
@@ -252,7 +259,7 @@ final class TimerQueue
                         $meta[] = [$id, $next, true, $period];
                     }
                 } else {
-                    unset($interval[$id], $callbacks[$id], $args[$id]);
+                    unset($callbacks[$id], $args[$id], $periods[$id]);
 
                     if ($meta !== null) {
                         $meta[] = [$id, $expire, false, 0];
@@ -269,7 +276,7 @@ final class TimerQueue
             $ids = [];
 
             foreach ($bucket as $id => $_) {
-                if (isset($interval[$id])) {
+                if (isset($callbacks[$id])) {
                     $ids[] = $id;
                 }
             }
@@ -279,10 +286,10 @@ final class TimerQueue
             }
 
             foreach ($ids as $id) {
-                $period = $interval[$id];
+                $period = $periods[$id] ?? 0;
                 $periodic = $period > 0;
                 $callback = $callbacks[$id];
-                $arguments = $args[$id];
+                $arguments = $args[$id] ?? [];
 
                 if ($periodic) {
                     $next = $expire + $period;
@@ -298,7 +305,7 @@ final class TimerQueue
                         $meta[] = [$id, $next, true, $period];
                     }
                 } else {
-                    unset($interval[$id], $callbacks[$id], $args[$id]);
+                    unset($callbacks[$id], $args[$id], $periods[$id]);
 
                     if ($meta !== null) {
                         $meta[] = [$id, $expire, false, 0];
@@ -310,7 +317,7 @@ final class TimerQueue
             }
         }
 
-        if ($this->bucketEntries > \count($interval) * 2 + 64) {
+        if ($this->bucketEntries > \count($callbacks) * 2 + 64) {
             $this->compactHeap();
         }
 
@@ -319,7 +326,7 @@ final class TimerQueue
 
     private function compactHeap(): void
     {
-        if ($this->interval === []) {
+        if ($this->callbacks === []) {
             $this->heap = new \SplMinHeap();
             $this->buckets = [];
             $this->bucketEntries = 0;
@@ -327,14 +334,14 @@ final class TimerQueue
             return;
         }
 
-        $interval = $this->interval;
+        $callbacks = $this->callbacks;
         $buckets = [];
         $entries = 0;
         $compact = new \SplMinHeap();
 
         foreach ($this->buckets as $expire => $bucket) {
             if (\is_int($bucket)) {
-                if (!isset($interval[$bucket])) {
+                if (!isset($callbacks[$bucket])) {
                     continue;
                 }
 
@@ -348,7 +355,7 @@ final class TimerQueue
             $active = [];
 
             foreach ($bucket as $id => $_) {
-                if (isset($interval[$id])) {
+                if (isset($callbacks[$id])) {
                     $active[$id] = true;
                 }
             }

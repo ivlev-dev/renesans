@@ -5,10 +5,12 @@ declare(strict_types=1);
 namespace Renesans\Webhooks\Internal;
 
 use Closure;
+use InvalidArgumentException;
 use Psr\Http\Client\ClientInterface;
 use Psr\Http\Message\RequestInterface;
 use Psr\Http\Message\ResponseInterface;
 use Renesans\Http\Client\HttpClient;
+use Renesans\Webhooks\SafeWebhookHttpClientInterface;
 use Renesans\Webhooks\SafeWebhookUrlPolicy;
 use Renesans\Webhooks\WebhookAddressPolicyInterface;
 use Renesans\Webhooks\WebhookUrlPolicyInterface;
@@ -23,19 +25,23 @@ use Throwable;
  * SNI/peer name because the connector uses the validated address only for the
  * TCP connect.
  *
- * Custom PSR-18 clients cannot be forced to disable internal redirects by this
- * package; WebhookDispatcher rejects any 3xx response returned by such a client
- * and does not follow Location. Custom clients should disable redirects and
- * implement WebhookAddressPolicyInterface wiring (or use the default HttpClient).
+ * Any other PSR-18 client must implement SafeWebhookHttpClientInterface (never
+ * follow redirects internally). Clients without that marker are rejected unless
+ * allowUnsafeRedirectingClient is explicitly enabled as an unsafe development
+ * escape hatch; WebhookDispatcher still rejects any 3xx response returned by
+ * such a client and does not follow Location.
  */
-final class WebhookHttpTransport implements ClientInterface
+final class WebhookHttpTransport implements ClientInterface, SafeWebhookHttpClientInterface
 {
     private readonly ClientInterface $client;
 
     private readonly ?HttpClient $ownedClient;
 
-    public function __construct(ClientInterface $client, WebhookUrlPolicyInterface $urlPolicy)
-    {
+    public function __construct(
+        ClientInterface $client,
+        WebhookUrlPolicyInterface $urlPolicy,
+        bool $allowUnsafeRedirectingClient = false,
+    ) {
         if ($client instanceof HttpClient) {
             $filter = self::addressFilter($urlPolicy);
             $options = $client->getOptions()
@@ -46,6 +52,15 @@ final class WebhookHttpTransport implements ClientInterface
             $this->ownedClient = $owned;
 
             return;
+        }
+
+        if (!$client instanceof SafeWebhookHttpClientInterface && !$allowUnsafeRedirectingClient) {
+            throw new InvalidArgumentException(sprintf(
+                'Webhook HTTP client %s does not guarantee non-redirecting behavior; '
+                . 'use Renesans\\Http\\Client\\HttpClient, implement Renesans\\Webhooks\\SafeWebhookHttpClientInterface, '
+                . 'or explicitly opt in with allowUnsafeRedirectingClient: true (unsafe, development only).',
+                get_debug_type($client),
+            ));
         }
 
         $this->client = $client;

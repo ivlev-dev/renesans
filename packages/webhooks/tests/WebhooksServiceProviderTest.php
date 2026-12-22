@@ -547,6 +547,7 @@ final class WebhooksServiceProviderTest extends TestCase
         yield 'endpoints malformed endpoint' => [['webhooks' => ['endpoints' => [['id' => 'bad']]]]];
         yield 'clock not callable' => [['webhooks' => ['clock' => 123]]];
         yield 'sleeper missing service' => [['webhooks' => ['sleeper' => 'missing.sleeper']]];
+        yield 'allow_unsafe_redirecting_client wrong type' => [['webhooks' => ['allow_unsafe_redirecting_client' => 'yes']]];
     }
 
     /**
@@ -574,6 +575,48 @@ final class WebhooksServiceProviderTest extends TestCase
             $app->shutdown();
         } catch (\Throwable) {
         }
+    }
+
+    #[Test]
+    public function rejectsUnsafeCustomHttpClientUnlessExplicitlyAllowed(): void
+    {
+        $unsafe = new class () implements ClientInterface {
+            public function sendRequest(\Psr\Http\Message\RequestInterface $request): \Psr\Http\Message\ResponseInterface
+            {
+                return new Response(204);
+            }
+        };
+
+        $app = new Application(
+            $this->tempDir(),
+            new Config(['webhooks' => ['http_client' => $unsafe]]),
+            new Env(),
+        );
+        $app->register(new WebhooksServiceProvider());
+        $app->boot();
+
+        try {
+            $app->get(WebhookDispatcher::class);
+            self::fail('Expected InvalidArgumentException for unsafe PSR-18 client');
+        } catch (\InvalidArgumentException $error) {
+            self::assertStringContainsString('SafeWebhookHttpClientInterface', $error->getMessage());
+            self::assertStringContainsString('allowUnsafeRedirectingClient', $error->getMessage());
+        } finally {
+            $app->shutdown();
+        }
+
+        $allowed = new Application(
+            $this->tempDir(),
+            new Config(['webhooks' => [
+                'http_client' => $unsafe,
+                'allow_unsafe_redirecting_client' => true,
+            ]]),
+            new Env(),
+        );
+        $allowed->register(new WebhooksServiceProvider());
+        $allowed->boot();
+        self::assertInstanceOf(WebhookDispatcher::class, $allowed->get(WebhookDispatcher::class));
+        $allowed->shutdown();
     }
 
     #[Test]

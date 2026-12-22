@@ -34,6 +34,9 @@ final class WebhookDispatcher
     /**
      * @param (callable(): int)|null $clock Unix timestamp provider (for deterministic tests).
      * @param (callable(int): void)|null $sleeper Delay sleeper between retries.
+     * @param bool $allowUnsafeRedirectingClient Unsafe development-only escape hatch that accepts a
+     *        PSR-18 client without SafeWebhookHttpClientInterface (redirects inside that client are not
+     *        controlled by the dispatcher; 3xx responses are still rejected).
      */
     public function __construct(
         private readonly WebhookStoreInterface $store,
@@ -44,11 +47,16 @@ final class WebhookDispatcher
         ?WebhookUrlPolicyInterface $urlPolicy = null,
         ?callable $clock = null,
         ?callable $sleeper = null,
+        bool $allowUnsafeRedirectingClient = false,
     ) {
         $this->policy = $policy ?? new WebhookDeliveryPolicy();
         $this->signer = $signer ?? new WebhookSigner();
         $this->urlPolicy = $urlPolicy ?? new SafeWebhookUrlPolicy();
-        $this->httpClient = new WebhookHttpTransport($httpClient, $this->urlPolicy);
+        $this->httpClient = new WebhookHttpTransport(
+            $httpClient,
+            $this->urlPolicy,
+            $allowUnsafeRedirectingClient,
+        );
         $this->clock = $clock === null ? static fn (): int => time() : Closure::fromCallable($clock);
         $this->sleeper = $sleeper === null
             ? static function (int $seconds): void {

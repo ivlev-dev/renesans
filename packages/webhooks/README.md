@@ -142,10 +142,23 @@ production используйте отдельное хранилище/шифр
   `peer_name`/SNI. Это закрывает TOCTOU DNS rebinding между проверкой политики и connect;
 - `WebhookDispatcher` считает любой `3xx` ошибкой доставки (`retryable=false`) и не следует
   `Location`; тест гарантирует отсутствие второго запроса на внутренний адрес;
-- для произвольного PSR-18 клиента пакет не может принудительно отключить его внутренние
-  редиректы: такой клиент должен быть настроен без автоматических редиректов сам, а пакет
-  по-прежнему отклоняет возвращённые `3xx`. Для строгой защиты также ограничьте egress на
-  сетевом уровне (firewall/security groups).
+- произвольный PSR-18 клиент не может быть принудительно переведён в non-redirecting режим
+  этим пакетом, поэтому по умолчанию `WebhookDispatcher`/`WebhookHttpTransport` **отклоняют**
+  (`InvalidArgumentException`) клиентов, которые не гарантируют non-redirecting поведение.
+  Безопасны:
+  - `Renesans\Http\Client\HttpClient` — оборачивается в производный клиент с
+    `followRedirects: false`, `maxRedirects: 0` и pinning-фильтром;
+  - любой PSR-18 клиент, реализующий маркер
+    `Renesans\Webhooks\SafeWebhookHttpClientInterface`: он обязан не следовать редиректам
+    внутри себя и возвращать `3xx` как есть (сам `WebhookHttpTransport` тоже реализует этот
+    маркер);
+- явный небезопасный dev-флаг `allowUnsafeRedirectingClient: true` (или конфиг
+  `webhooks.allow_unsafe_redirecting_client => true`) разрешает передать произвольный PSR-18
+  клиент без маркера. Это осознанный компромисс только для локальной разработки/тестов:
+  внутренние редиректы такого клиента диспетчер не контролирует (возвращённые `3xx` всё равно
+  отклоняются без повтора). В production используйте `HttpClient` или реализуйте
+  `SafeWebhookHttpClientInterface`; дополнительно ограничьте egress на сетевом уровне
+  (firewall/security groups).
 
 `WebhooksServiceProvider` создаёт собственный `HttpClient` с `followRedirects: false`,
 `maxRedirects: 0`; диспетчер дополнительно применяет pinning-фильтр.
@@ -316,7 +329,8 @@ return [
             'description' => 'Billing service',
         ],
     ],
-    'http_client' => null, // PSR-18 ClientInterface | id сервиса | null (свой HttpClient)
+    'http_client' => null, // HttpClient | SafeWebhookHttpClientInterface | id сервиса | null (свой HttpClient)
+    'allow_unsafe_redirecting_client' => false, // только dev: разрешить PSR-18 клиент без маркера (небезопасно)
     'http' => [
         'connect_timeout' => 5.0,
         'request_timeout' => 10.0,
@@ -371,8 +385,9 @@ store при `boot()` только если endpoint с таким `id` ещё �
 - Нет автоматической очистки DLQ по TTL/размеру — вызывайте `deleteFailed()`/`listFailed()`.
 - Нет шифрования секретов и payload в JSON-хранилищах на диске (только права `0600`).
 - DNS pinning выполняется только для `Renesans\Http\Client\HttpClient`; произвольный PSR-18
-  клиент должен сам запрещать редиректы (пакет отклоняет возвращённые 3xx, но не видит
-  внутренние редиректы клиента).
+  клиент должен реализовать `SafeWebhookHttpClientInterface` (сам запрещать редиректы) либо
+  использовать небезопасный `allowUnsafeRedirectingClient: true` (только dev). Пакет всегда
+  отклоняет возвращённые `3xx`.
 - `InMemoryWebhookReplayStore` живёт в пределах процесса; для нескольких воркеров нужен общий
   replay-store.
 - JSON-хранилища рассчитаны на умеренный объём; для высоких нагрузок реализуйте интерфейсы

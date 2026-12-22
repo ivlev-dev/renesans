@@ -6,6 +6,8 @@ namespace Renesans\Webhooks\Tests;
 
 use InvalidArgumentException;
 use PHPUnit\Framework\Attributes\Test;
+use Psr\Http\Client\ClientInterface;
+use Psr\Http\Message\ResponseInterface;
 use PHPUnit\Framework\TestCase;
 use Psr\Http\Message\RequestInterface;
 use Renesans\Http\Message\Response;
@@ -414,6 +416,59 @@ final class WebhookDispatcherTest extends TestCase
         self::assertStringContainsString('redirect', $result->error ?? '');
         self::assertSame(1, $http->requestCount());
         self::assertSame([], $ctx['delays']->items);
+    }
+
+    #[Test]
+    public function rejectsUnsafePsr18ClientByDefaultAndAllowsExplicitUnsafeOptIn(): void
+    {
+        $unsafe = new class () implements ClientInterface {
+            public int $calls = 0;
+
+            public function sendRequest(RequestInterface $request): ResponseInterface
+            {
+                $this->calls++;
+
+                return new Response(302, ['Location' => 'http://169.254.169.254/latest/meta-data'], 'moved');
+            }
+        };
+        $store = new InMemoryWebhookStore();
+        $store->save($this->endpoint());
+
+        try {
+            new WebhookDispatcher(
+                store: $store,
+                deliveryStore: new InMemoryWebhookDeliveryStore(),
+                httpClient: $unsafe,
+                policy: $this->policy(),
+                urlPolicy: new SafeWebhookUrlPolicy(allowPrivate: true),
+            );
+            self::fail('Expected InvalidArgumentException for unsafe PSR-18 client');
+        } catch (InvalidArgumentException $error) {
+            self::assertStringContainsString('SafeWebhookHttpClientInterface', $error->getMessage());
+            self::assertStringContainsString('allowUnsafeRedirectingClient', $error->getMessage());
+        }
+
+        self::assertSame(0, $unsafe->calls);
+
+        $dispatcher = new WebhookDispatcher(
+            store: $store,
+            deliveryStore: new InMemoryWebhookDeliveryStore(),
+            httpClient: $unsafe,
+            policy: $this->policy(),
+            urlPolicy: new SafeWebhookUrlPolicy(allowPrivate: true),
+            sleeper: static function (int $seconds): void {
+            },
+            allowUnsafeRedirectingClient: true,
+        );
+        $result = $dispatcher->dispatch('user.created', ['id' => 1])[0];
+
+        self::assertFalse($result->success);
+        self::assertSame(302, $result->statusCode);
+        self::assertSame(1, $result->attempts);
+        self::assertFalse($result->retryable);
+        self::assertTrue($result->terminal);
+        self::assertStringContainsString('redirect', $result->error ?? '');
+        self::assertSame(1, $unsafe->calls);
     }
 
     #[Test]

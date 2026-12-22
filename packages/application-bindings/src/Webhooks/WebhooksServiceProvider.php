@@ -92,6 +92,12 @@ final class WebhooksServiceProvider implements ServiceProviderInterface
                 $httpClient = self::resolveHttpClient($app, $config, $policy);
                 $clock = self::optionalCallable($app, $config['clock'] ?? null, 'webhooks.clock');
                 $sleeper = self::optionalCallable($app, $config['sleeper'] ?? null, 'webhooks.sleeper');
+                $allowUnsafeRedirectingClient = self::boolOption(
+                    $config,
+                    'allow_unsafe_redirecting_client',
+                    false,
+                    'webhooks.allow_unsafe_redirecting_client',
+                );
 
                 return new WebhookDispatcher(
                     store: $store,
@@ -102,6 +108,7 @@ final class WebhooksServiceProvider implements ServiceProviderInterface
                     urlPolicy: $urlPolicy,
                     clock: $clock,
                     sleeper: $sleeper,
+                    allowUnsafeRedirectingClient: $allowUnsafeRedirectingClient,
                 );
             },
         );

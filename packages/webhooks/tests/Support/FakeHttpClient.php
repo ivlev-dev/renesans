@@ -7,8 +7,9 @@ namespace Renesans\Webhooks\Tests\Support;
 use Psr\Http\Client\ClientInterface;
 use Psr\Http\Message\RequestInterface;
 use Psr\Http\Message\ResponseInterface;
+use Renesans\Webhooks\SafeWebhookHttpClientInterface;
 
-final class FakeHttpClient implements ClientInterface
+final class FakeHttpClient implements ClientInterface, SafeWebhookHttpClientInterface
 {
     /** @var list<ResponseInterface|\Throwable|callable(RequestInterface): ResponseInterface> */
     private array $queue = [];

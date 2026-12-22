@@ -4,11 +4,17 @@ declare(strict_types=1);
 
 namespace Renesans\Webhooks\Tests;
 
+use InvalidArgumentException;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
+use Psr\Http\Client\ClientInterface;
+use Psr\Http\Message\RequestInterface;
+use Psr\Http\Message\ResponseInterface;
 use Renesans\Http\Client\HttpClient;
 use Renesans\Http\Client\HttpClientOptions;
 use Renesans\Webhooks\Internal\WebhookHttpTransport;
+use Renesans\Http\Message\Response;
+use Renesans\Webhooks\SafeWebhookHttpClientInterface;
 use Renesans\Webhooks\SafeWebhookUrlPolicy;
 use Renesans\Webhooks\Tests\Support\FakeHttpClient;
 
@@ -68,5 +74,32 @@ final class WebhookHttpTransportTest extends TestCase
         $fake = new FakeHttpClient();
         $wrapped = new WebhookHttpTransport($fake, $policy);
         self::assertSame($fake, $wrapped->getEffectiveClient());
+        self::assertInstanceOf(SafeWebhookHttpClientInterface::class, $wrapped);
+    }
+
+    #[Test]
+    public function rejectsCustomClientsWithoutSafeMarkerUnlessExplicitlyOptedIn(): void
+    {
+        $client = new class () implements ClientInterface {
+            public function sendRequest(RequestInterface $request): ResponseInterface
+            {
+                return new Response(302, ['Location' => 'http://169.254.169.254/latest/meta-data'], 'moved');
+            }
+        };
+
+        try {
+            new WebhookHttpTransport($client, new SafeWebhookUrlPolicy());
+            self::fail('Expected InvalidArgumentException for unsafe PSR-18 client');
+        } catch (InvalidArgumentException $error) {
+            self::assertStringContainsString('SafeWebhookHttpClientInterface', $error->getMessage());
+            self::assertStringContainsString('allowUnsafeRedirectingClient', $error->getMessage());
+        }
+
+        $transport = new WebhookHttpTransport(
+            $client,
+            new SafeWebhookUrlPolicy(),
+            allowUnsafeRedirectingClient: true,
+        );
+        self::assertSame($client, $transport->getEffectiveClient());
     }
 }

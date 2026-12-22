@@ -4,6 +4,11 @@ declare(strict_types=1);
 
 namespace Renesans\Quic\Http3;
 
+use Renesans\Quic\Http3\Internal\Http3HeaderSupport;
+use Renesans\Quic\Http3\Internal\Http3PushManager;
+use Renesans\Quic\Http3\Internal\Http3QpackController;
+use Renesans\Quic\Http3\Internal\Http3WriteScheduler;
+use Renesans\Quic\Http3\Internal\VarIntReader;
 use Renesans\Quic\QuicConnection;
 use Renesans\Quic\QuicException;
 use Renesans\Quic\VarInt;
@@ -15,6 +20,12 @@ use Renesans\Quic\WebTransport\WebTransportSession;
  */
 final class Http3Connection
 {
+    private readonly Http3WriteScheduler $writes;
+
+    private readonly Http3QpackController $qpack;
+
+    private readonly Http3PushManager $pushes;
+
     private const int KIND_PENDING = 0;
     private const int KIND_CONTROL = 1;
     private const int KIND_REQUEST = 2;
@@ -86,51 +97,6 @@ final class Http3Connection
 
     private ?bool $webTransportSupported = null;
 
-    private ?QPackEncoder $qpackEncoder = null;
-
-    private ?QPackDecoder $qpackDecoder = null;
-
-    private ?int $qpackEncoderStreamId = null;
-
-    private ?int $qpackDecoderStreamId = null;
-
-    /** @var array<int, array{payload: string, kind: string, pushId: ?int}> Stream ID => blocked section. */
-    private array $blockedHeaderBlocks = [];
-
-    /** @var array<int, Http3Push> Push ID => push state. */
-    private array $pushes = [];
-
-    /** @var array<int, int> Push stream ID => push ID. */
-    private array $pushStreams = [];
-
-    /** @var array<int, int> Push ID => push stream ID. */
-    private array $pushStreamIds = [];
-
-    /** @var array<int, array{streamId: int, data: string, fin: bool}> Push ID => early stream data before PUSH_PROMISE. */
-    private array $pendingPushStreams = [];
-
-    /** @var list<callable(Http3Push): void> */
-    private array $pushPromiseCallbacks = [];
-
-    /** @var list<callable(Http3Push): void> */
-    private array $pushCallbacks = [];
-
-    private int $nextPushId = 0;
-
-    private ?int $peerMaxPushId = null;
-
-    private int $localMaxPushId = self::DEFAULT_MAX_PUSH_ID;
-
-    private bool $sentMaxPushId = false;
-
-    /** @var array<int, Http3Priority> Stream ID => local/active priority. */
-    private array $streamPriorities = [];
-
-    /** @var list<array{streamId: int, data: string, fin: bool, priority: Http3Priority, sequence: int}> */
-    private array $pendingWrites = [];
-
-    private int $pendingWriteSequence = 0;
-
     private ?int $localGoAwayStreamId = null;
 
     private int $localGoAwayErrorCode = 0;
@@ -159,6 +125,7 @@ final class Http3Connection
         private readonly bool $isServer,
         ?array $settings = null,
     ) {
+        $this->writes = new Http3WriteScheduler();
         $this->localSettings = $settings ?? [
             Http3Setting::ENABLE_CONNECT_PROTOCOL => 1,
             Http3Setting::H3_DATAGRAM => 1,
@@ -167,6 +134,14 @@ final class Http3Connection
             Http3Setting::WT_INITIAL_MAX_STREAMS_BIDI => 100,
             Http3Setting::WT_INITIAL_MAX_DATA => 1_048_576,
         ];
+        $this->qpack = new Http3QpackController(
+            $this->quic,
+            $this->localSettings[Http3Setting::QPACK_MAX_TABLE_CAPACITY] ?? 0,
+            function (int $streamId): void {
+                $this->streamKinds[$streamId] = self::KIND_IGNORED;
+            },
+        );
+        $this->pushes = new Http3PushManager(self::DEFAULT_MAX_PUSH_ID);
         $this->quic->onStreamData($this->handleStreamData(...));
         $this->quic->onDatagram($this->handleDatagram(...));
         $this->quic->onStreamReset(function (int $streamId, int $errorCode, ?int $reliableSize): void {
@@ -279,11 +254,11 @@ final class Http3Connection
             $pairs[] = [':protocol', $protocol];
         }
 
-        foreach ($this->normalizeHeaders($headers) as $pair) {
+        foreach (Http3HeaderSupport::normalize($headers) as $pair) {
             $pairs[] = $pair;
         }
 
-        $bytes = Http3FrameCodec::encodeFrame(Http3FrameType::HEADERS, $this->encodeHeaderSection($pairs));
+        $bytes = Http3FrameCodec::encodeFrame(Http3FrameType::HEADERS, $this->qpack->encodeHeaderSection($pairs, $this->peerSettings));
 
         if ($body !== '') {
             $bytes .= Http3FrameCodec::encodeFrame(Http3FrameType::DATA, $body);
@@ -313,11 +288,11 @@ final class Http3Connection
     ): void {
         $pairs = [[':status', (string) $status]];
 
-        foreach ($this->normalizeHeaders($headers) as $pair) {
+        foreach (Http3HeaderSupport::normalize($headers) as $pair) {
             $pairs[] = $pair;
         }
 
-        $bytes = Http3FrameCodec::encodeFrame(Http3FrameType::HEADERS, $this->encodeHeaderSection($pairs));
+        $bytes = Http3FrameCodec::encodeFrame(Http3FrameType::HEADERS, $this->qpack->encodeHeaderSection($pairs, $this->peerSettings));
 
         if ($body !== '') {
             $bytes .= Http3FrameCodec::encodeFrame(Http3FrameType::DATA, $body);
@@ -365,7 +340,7 @@ final class Http3Connection
             throw new Http3Exception('PUSH_PROMISE references an unknown request stream');
         }
 
-        if ($this->peerMaxPushId === null || $this->nextPushId > $this->peerMaxPushId) {
+        if (!$this->pushes->canSendPush()) {
             throw new Http3Exception('Peer has not allowed HTTP/3 server push');
         }
 
@@ -373,31 +348,32 @@ final class Http3Connection
             throw new Http3Exception('Pushed response must have a valid :status');
         }
 
-        $pushId = $this->nextPushId++;
+        $pushId = $this->pushes->allocatePushId();
+        $scheme = $schemeHttps ? 'https' : 'http';
         $promisePairs = [
             [':method', $method],
-            [':scheme', $schemeHttps ? 'https' : 'http'],
+            [':scheme', $scheme],
             [':authority', $authority],
             [':path', $path],
         ];
 
-        foreach ($this->normalizeHeaders($headers) as $pair) {
+        foreach (Http3HeaderSupport::normalize($headers) as $pair) {
             $promisePairs[] = $pair;
         }
 
         $responsePairs = [[':status', (string) $status]];
 
-        foreach ($this->normalizeHeaders($responseHeaders) as $pair) {
+        foreach (Http3HeaderSupport::normalize($responseHeaders) as $pair) {
             $responsePairs[] = $pair;
         }
 
         $promiseFrame = Http3FrameCodec::encodeFrame(
             Http3FrameType::PUSH_PROMISE,
-            VarInt::encode($pushId) . $this->encodeHeaderSection($promisePairs),
+            VarInt::encode($pushId) . $this->qpack->encodeHeaderSection($promisePairs, $this->peerSettings),
         );
         $pushBytes = Http3FrameCodec::encodeFrame(
             Http3FrameType::HEADERS,
-            $this->encodeHeaderSection($responsePairs),
+            $this->qpack->encodeHeaderSection($responsePairs, $this->peerSettings),
         );
 
         if ($body !== '') {
@@ -413,26 +389,22 @@ final class Http3Connection
         );
         $this->quic->writeStream($requestStreamId, $promiseFrame, false);
 
-        $priority = $this->priorityFromPairs($promisePairs) ?? Http3Priority::default();
-        $push = new Http3Push(
+        $priority = Http3HeaderSupport::priorityFromPairs($promisePairs) ?? Http3Priority::default();
+        $this->pushes->recordOutgoingPush(
             $pushId,
             $requestStreamId,
             $method,
             $path,
             $authority,
-            $schemeHttps ? 'https' : 'http',
-            $this->regularHeaders($promisePairs),
+            $scheme,
+            Http3HeaderSupport::regular($promisePairs),
             $priority,
+            $pushStreamId,
+            $status,
+            Http3HeaderSupport::regular($responsePairs),
+            $body,
+            $fin,
         );
-        $push->promiseReceived = true;
-        $push->streamId = $pushStreamId;
-        $push->status = $status;
-        $push->responseHeaders = $this->regularHeaders($responsePairs);
-        $push->body = $body;
-        $push->finished = $fin;
-        $this->pushes[$pushId] = $push;
-        $this->pushStreams[$pushStreamId] = $pushId;
-        $this->pushStreamIds[$pushId] = $pushStreamId;
 
         return $pushId;
     }
@@ -442,13 +414,7 @@ final class Http3Connection
      */
     public function onPushPromise(callable $callback): self
     {
-        $this->pushPromiseCallbacks[] = $callback;
-
-        foreach ($this->pushes as $push) {
-            if ($push->promiseReceived && !$push->cancelled) {
-                $callback($push);
-            }
-        }
+        $this->pushes->onPushPromise($callback);
 
         return $this;
     }
@@ -458,20 +424,14 @@ final class Http3Connection
      */
     public function onPush(callable $callback): self
     {
-        $this->pushCallbacks[] = $callback;
-
-        foreach ($this->pushes as $push) {
-            if ($push->headersReceived && !$push->cancelled) {
-                $callback($push);
-            }
-        }
+        $this->pushes->onPush($callback);
 
         return $this;
     }
 
     public function push(int $pushId): ?Http3Push
     {
-        return $this->pushes[$pushId] ?? null;
+        return $this->pushes->push($pushId);
     }
 
     /**
@@ -479,22 +439,22 @@ final class Http3Connection
      */
     public function pushes(): array
     {
-        return $this->pushes;
+        return $this->pushes->pushes();
     }
 
     public function nextPushId(): int
     {
-        return $this->nextPushId;
+        return $this->pushes->nextPushId();
     }
 
     public function peerMaxPushId(): ?int
     {
-        return $this->peerMaxPushId;
+        return $this->pushes->peerMaxPushId();
     }
 
     public function localMaxPushId(): int
     {
-        return $this->localMaxPushId;
+        return $this->pushes->localMaxPushId();
     }
 
     public function sendMaxPushId(int $maxPushId): void
@@ -507,7 +467,7 @@ final class Http3Connection
             throw new Http3Exception('MAX_PUSH_ID must not be negative');
         }
 
-        if ($maxPushId < $this->localMaxPushId && $this->sentMaxPushId) {
+        if ($maxPushId < $this->pushes->localMaxPushId() && $this->pushes->hasSentMaxPushId()) {
             throw new Http3Exception('MAX_PUSH_ID must not decrease');
         }
 
@@ -517,8 +477,7 @@ final class Http3Connection
             Http3FrameCodec::encodeFrame(Http3FrameType::MAX_PUSH_ID, VarInt::encode($maxPushId)),
             false,
         );
-        $this->localMaxPushId = $maxPushId;
-        $this->sentMaxPushId = true;
+        $this->pushes->markLocalMaxPushId($maxPushId);
     }
 
     /**
@@ -538,7 +497,7 @@ final class Http3Connection
             return;
         }
 
-        if ($pushId > $this->localMaxPushId) {
+        if ($pushId > $this->pushes->localMaxPushId()) {
             throw new Http3Exception('Push ID exceeds MAX_PUSH_ID');
         }
 
@@ -548,15 +507,10 @@ final class Http3Connection
             false,
         );
 
-        $push = $this->pushes[$pushId] ?? null;
+        $streamId = $this->pushes->markClientCancelled($pushId, $errorCode);
 
-        if ($push !== null) {
-            $push->cancelled = true;
-            $push->cancelErrorCode = $errorCode;
-
-            if ($push->streamId !== null) {
-                $this->quic->stopSending($push->streamId, $errorCode);
-            }
+        if ($streamId !== null) {
+            $this->quic->stopSending($streamId, $errorCode);
         }
     }
 
@@ -567,16 +521,8 @@ final class Http3Connection
         }
 
         $priority = new Http3Priority($urgency, $incremental);
-        $this->streamPriorities[$streamId] = $priority;
+        $this->writes->setPriority($streamId, $priority);
         $this->quic->setStreamPriority($streamId, $priority->urgency, $priority->incremental);
-
-        foreach ($this->pendingWrites as $index => $entry) {
-            if ($entry['streamId'] === $streamId) {
-                $this->pendingWrites[$index]['priority'] = $priority;
-            }
-        }
-
-        $this->sortPendingWrites();
     }
 
     /**
@@ -584,14 +530,12 @@ final class Http3Connection
      */
     public function streamPriority(int $streamId): array
     {
-        $priority = $this->streamPriorities[$streamId] ?? Http3Priority::default();
-
-        return $priority->toArray();
+        return $this->writes->priority($streamId)->toArray();
     }
 
     public function streamPriorityObject(int $streamId): Http3Priority
     {
-        return $this->streamPriorities[$streamId] ?? Http3Priority::default();
+        return $this->writes->priority($streamId);
     }
 
     /**
@@ -603,16 +547,9 @@ final class Http3Connection
             throw new Http3Exception('HTTP/3 stream ID must not be negative');
         }
 
-        $priority = $this->streamPriorities[$streamId] ?? Http3Priority::default();
+        $priority = $this->writes->priority($streamId);
         $this->quic->setStreamPriority($streamId, $priority->urgency, $priority->incremental);
-        $this->pendingWrites[] = [
-            'streamId' => $streamId,
-            'data' => $data,
-            'fin' => $fin,
-            'priority' => $priority,
-            'sequence' => $this->pendingWriteSequence++,
-        ];
-        $this->sortPendingWrites();
+        $this->writes->queue($streamId, $data, $fin);
     }
 
     /**
@@ -620,16 +557,12 @@ final class Http3Connection
      */
     public function pendingWriteStreamIds(): array
     {
-        return \array_map(
-            static fn (array $entry): int => $entry['streamId'],
-            $this->pendingWrites,
-        );
+        return $this->writes->pendingStreamIds();
     }
 
     public function flushPendingWrites(): int
     {
-        $writes = $this->pendingWrites;
-        $this->pendingWrites = [];
+        $writes = $this->writes->drain();
 
         foreach ($writes as $entry) {
             $this->quic->setStreamPriority(
@@ -1022,9 +955,9 @@ final class Http3Connection
         if (!$this->isServer) {
             $controlPayload .= Http3FrameCodec::encodeFrame(
                 Http3FrameType::MAX_PUSH_ID,
-                VarInt::encode($this->localMaxPushId),
+                VarInt::encode($this->pushes->localMaxPushId()),
             );
-            $this->sentMaxPushId = true;
+            $this->pushes->markLocalMaxPushId($this->pushes->localMaxPushId());
         }
 
         $this->quic->setStreamPriority($this->controlStreamId, 0, false);
@@ -1062,11 +995,11 @@ final class Http3Connection
 
                 return;
             case self::KIND_QPACK_DECODER:
-                $this->qpackEncoder()->feedDecoderStream($data);
+                $this->qpack->feedDecoderStream($data, $this->peerSettings);
 
                 return;
             case self::KIND_PUSH:
-                $pushId = $this->pushStreams[$streamId] ?? null;
+                $pushId = $this->pushes->pushIdForStream($streamId);
 
                 if ($pushId === null) {
                     throw new Http3Exception('Unknown HTTP/3 push stream');
@@ -1087,7 +1020,7 @@ final class Http3Connection
         $buffer = $this->streamBuffers[$streamId] ?? '';
         $fin = $this->streamFins[$streamId] ?? false;
         $consumed = 0;
-        $first = self::tryReadVarInt($buffer, 0, $consumed);
+        $first = VarIntReader::tryRead($buffer, 0, $consumed);
 
         if ($first === null) {
             return;
@@ -1111,23 +1044,18 @@ final class Http3Connection
                 }
 
                 $consumedPush = 0;
-                $pushId = self::tryReadVarInt($buffer, $consumed, $consumedPush);
+                $pushId = VarIntReader::tryRead($buffer, $consumed, $consumedPush);
 
                 if ($pushId === null) {
                     return;
                 }
 
-                if ($pushId > $this->localMaxPushId) {
+                if ($pushId > $this->pushes->localMaxPushId()) {
                     throw new Http3Exception('HTTP/3 push ID exceeds MAX_PUSH_ID');
                 }
 
-                if (isset($this->pushStreamIds[$pushId]) && $this->pushStreamIds[$pushId] !== $streamId) {
-                    throw new Http3Exception('Duplicate HTTP/3 push stream');
-                }
-
+                $this->pushes->registerPushStream($streamId, $pushId);
                 $this->streamKinds[$streamId] = self::KIND_PUSH;
-                $this->pushStreams[$streamId] = $pushId;
-                $this->pushStreamIds[$pushId] = $streamId;
                 $this->streamParsers[$streamId] = new Http3FrameParser();
                 $remaining = \substr($buffer, $consumed + $consumedPush);
                 unset($this->streamBuffers[$streamId], $this->streamFins[$streamId]);
@@ -1159,14 +1087,14 @@ final class Http3Connection
                 $this->streamKinds[$streamId] = self::KIND_QPACK_DECODER;
                 $remaining = \substr($buffer, $consumed);
                 unset($this->streamBuffers[$streamId], $this->streamFins[$streamId]);
-                $this->qpackEncoder()->feedDecoderStream($remaining);
+                $this->qpack->feedDecoderStream($remaining, $this->peerSettings);
 
                 return;
             }
 
             if ($first === 0x54) {
                 $consumedSession = 0;
-                $sessionId = self::tryReadVarInt($buffer, $consumed, $consumedSession);
+                $sessionId = VarIntReader::tryRead($buffer, $consumed, $consumedSession);
 
                 if ($sessionId === null) {
                     return;
@@ -1190,7 +1118,7 @@ final class Http3Connection
 
         if ($first === 0x41) {
             $consumedSession = 0;
-            $sessionId = self::tryReadVarInt($buffer, $consumed, $consumedSession);
+            $sessionId = VarIntReader::tryRead($buffer, $consumed, $consumedSession);
 
             if ($sessionId === null) {
                 return;
@@ -1302,11 +1230,9 @@ final class Http3Connection
                 $this->ready = true;
                 $this->webTransportSupported = null;
 
-                if ($this->qpackEncoder !== null) {
-                    $this->qpackEncoder->setMaxTableCapacity(
-                        $this->peerSettings[Http3Setting::QPACK_MAX_TABLE_CAPACITY] ?? 0,
-                    );
-                }
+                $this->qpack->setPeerMaxTableCapacity(
+                    $this->peerSettings[Http3Setting::QPACK_MAX_TABLE_CAPACITY] ?? 0,
+                );
 
                 foreach ($this->readyCallbacks as $callback) {
                     $callback($this);
@@ -1343,13 +1269,15 @@ final class Http3Connection
                     throw new Http3Exception('Server must not send HTTP/3 MAX_PUSH_ID');
                 }
 
-                $maxPushId = $this->decodeSingleVarInt($frame->payload, 'MAX_PUSH_ID');
+                $maxPushId = VarIntReader::decodeSingle($frame->payload, 'MAX_PUSH_ID');
 
-                if ($this->peerMaxPushId !== null && $maxPushId < $this->peerMaxPushId) {
+                $peerMaxPushId = $this->pushes->peerMaxPushId();
+
+                if ($peerMaxPushId !== null && $maxPushId < $peerMaxPushId) {
                     throw new Http3Exception('HTTP/3 MAX_PUSH_ID decreased');
                 }
 
-                $this->peerMaxPushId = $maxPushId;
+                $this->pushes->setPeerMaxPushId($maxPushId);
             }
 
             if ($frame->type === Http3FrameType::CANCEL_PUSH) {
@@ -1357,9 +1285,9 @@ final class Http3Connection
                     throw new Http3Exception('Server must not send HTTP/3 CANCEL_PUSH');
                 }
 
-                $pushId = $this->decodeSingleVarInt($frame->payload, 'CANCEL_PUSH');
+                $pushId = VarIntReader::decodeSingle($frame->payload, 'CANCEL_PUSH');
 
-                if ($pushId >= $this->nextPushId) {
+                if ($pushId >= $this->pushes->nextPushId()) {
                     throw new Http3Exception('CANCEL_PUSH references a push ID that was not promised');
                 }
 
@@ -1389,7 +1317,7 @@ final class Http3Connection
             }
 
             if ($frame->type === Http3FrameType::HEADERS) {
-                $headers = $this->decodeHeaderSection($streamId, $frame->payload, 'headers');
+                $headers = $this->qpack->decodeHeaderSection($streamId, $frame->payload, 'headers');
 
                 if ($headers !== null) {
                     $this->handleHeadersFrame($streamId, $headers);
@@ -1640,140 +1568,24 @@ final class Http3Connection
         $session->deliverDatagram($applicationPayload);
     }
 
-    /**
-     * @param list<array{0: string, 1: string}> $pairs
-     */
-    private function encodeHeaderSection(array $pairs): string
-    {
-        if ($this->qpackEncoder === null
-            && ($this->peerSettings[Http3Setting::QPACK_MAX_TABLE_CAPACITY] ?? 0) === 0) {
-            return QPack::encode($pairs, false);
-        }
-
-        $block = $this->qpackEncoder()->encode($pairs);
-        $this->flushQpackEncoderInstructions();
-
-        return $block;
-    }
-
-    /**
-     * @return list<array{0: string, 1: string}>|null
-     */
-    private function decodeHeaderSection(
-        int $streamId,
-        string $payload,
-        string $kind = 'headers',
-        ?int $pushId = null,
-    ): ?array {
-        $decoder = $this->qpackDecoder();
-
-        try {
-            $headers = $decoder->decode($payload, $streamId);
-        } catch (QPackBlockedException) {
-            $this->blockedHeaderBlocks[$streamId] = [
-                'payload' => $payload,
-                'kind' => $kind,
-                'pushId' => $pushId,
-            ];
-            $this->flushQpackDecoderInstructions();
-
-            return null;
-        }
-
-        unset($this->blockedHeaderBlocks[$streamId]);
-        $this->flushQpackDecoderInstructions();
-
-        return $headers;
-    }
-
-    private function qpackEncoder(): QPackEncoder
-    {
-        if ($this->qpackEncoder === null) {
-            $capacity = $this->peerSettings[Http3Setting::QPACK_MAX_TABLE_CAPACITY] ?? 0;
-            $blocked = $this->peerSettings[Http3Setting::QPACK_BLOCKED_STREAMS] ?? 0;
-            $this->qpackEncoder = new QPackEncoder($capacity, true, $blocked);
-        }
-
-        return $this->qpackEncoder;
-    }
-
-    private function qpackDecoder(): QPackDecoder
-    {
-        if ($this->qpackDecoder === null) {
-            $capacity = $this->localSettings[Http3Setting::QPACK_MAX_TABLE_CAPACITY] ?? 0;
-            $this->qpackDecoder = new QPackDecoder($capacity);
-        }
-
-        return $this->qpackDecoder;
-    }
-
-    private function flushQpackEncoderInstructions(): void
-    {
-        if ($this->qpackEncoder === null || !$this->qpackEncoder->hasPendingEncoderInstructions()) {
-            return;
-        }
-
-        $instructions = $this->qpackEncoder->takeEncoderInstructions();
-
-        if ($this->qpackEncoderStreamId === null) {
-            $streamId = $this->quic->openUnidirectionalStream();
-            $this->qpackEncoderStreamId = $streamId;
-            $this->streamKinds[$streamId] = self::KIND_IGNORED;
-            $this->quic->setStreamPriority($streamId, 0, false);
-            $this->quic->writeStream($streamId, VarInt::encode(0x02), false);
-        }
-
-        $this->quic->writeStream($this->qpackEncoderStreamId, $instructions, false);
-    }
-
-    private function flushQpackDecoderInstructions(): void
-    {
-        if ($this->qpackDecoder === null || !$this->qpackDecoder->hasPendingDecoderInstructions()) {
-            return;
-        }
-
-        $instructions = $this->qpackDecoder->takeDecoderInstructions();
-
-        if ($this->qpackDecoderStreamId === null) {
-            $streamId = $this->quic->openUnidirectionalStream();
-            $this->qpackDecoderStreamId = $streamId;
-            $this->streamKinds[$streamId] = self::KIND_IGNORED;
-            $this->quic->setStreamPriority($streamId, 0, false);
-            $this->quic->writeStream($streamId, VarInt::encode(0x03), false);
-        }
-
-        $this->quic->writeStream($this->qpackDecoderStreamId, $instructions, false);
-    }
-
     private function processQpackEncoderData(string $data): void
     {
-        $decoder = $this->qpackDecoder();
-        $decoder->feedEncoderStream($data);
-        $this->flushQpackDecoderInstructions();
-
-        foreach ($decoder->resumeBlocked() as $entry) {
+        foreach ($this->qpack->feedEncoderStream($data) as $entry) {
             $streamId = $entry['streamId'];
-            $blocked = $this->blockedHeaderBlocks[$streamId] ?? null;
 
-            if ($blocked === null) {
-                continue;
-            }
-
-            unset($this->blockedHeaderBlocks[$streamId]);
-
-            if ($blocked['kind'] === 'push_promise') {
-                if ($blocked['pushId'] !== null) {
-                    $this->applyPushPromise($streamId, $blocked['pushId'], $entry['headers']);
+            if ($entry['kind'] === 'push_promise') {
+                if ($entry['pushId'] !== null) {
+                    $this->applyPushPromise($streamId, $entry['pushId'], $entry['headers']);
                 }
 
                 continue;
             }
 
-            if ($blocked['kind'] === 'push_response') {
-                $pushId = $this->pushStreams[$streamId] ?? null;
+            if ($entry['kind'] === 'push_response') {
+                $pushId = $this->pushes->pushIdForStream($streamId);
 
                 if ($pushId !== null) {
-                    $this->applyPushHeaders($pushId, $entry['headers']);
+                    $this->pushes->applyPushHeaders($pushId, $entry['headers']);
                 }
 
                 continue;
@@ -1781,8 +1593,6 @@ final class Http3Connection
 
             $this->handleHeadersFrame($streamId, $entry['headers']);
         }
-
-        $this->flushQpackDecoderInstructions();
     }
 
     private function handlePushPromiseFrame(int $requestStreamId, string $payload): void
@@ -1795,17 +1605,15 @@ final class Http3Connection
             throw new Http3Exception('Malformed HTTP/3 PUSH_PROMISE frame');
         }
 
-        if ($pushId > $this->localMaxPushId) {
+        if ($pushId > $this->pushes->localMaxPushId()) {
             throw new Http3Exception('HTTP/3 push ID exceeds MAX_PUSH_ID');
         }
 
-        $existing = $this->pushes[$pushId] ?? null;
-
-        if ($existing !== null && $existing->promiseReceived) {
+        if ($this->pushes->isPushIdPromised($pushId)) {
             throw new Http3Exception('Duplicate HTTP/3 push ID');
         }
 
-        $headers = $this->decodeHeaderSection(
+        $headers = $this->qpack->decodeHeaderSection(
             $requestStreamId,
             \substr($payload, $offset),
             'push_promise',
@@ -1824,80 +1632,19 @@ final class Http3Connection
      */
     private function applyPushPromise(int $requestStreamId, int $pushId, array $headers): void
     {
-        $existing = $this->pushes[$pushId] ?? null;
+        $pending = $this->pushes->applyPushPromise($requestStreamId, $pushId, $headers);
 
-        if ($existing !== null && $existing->promiseReceived) {
-            throw new Http3Exception('Duplicate HTTP/3 push ID');
-        }
-
-        $pseudo = [];
-        $regular = [];
-
-        foreach ($headers as $pair) {
-            if (\str_starts_with($pair[0], ':')) {
-                $pseudo[$pair[0]] = $pair[1];
-            } else {
-                $regular[] = $pair;
-            }
-        }
-
-        if (isset($pseudo[':status'])) {
-            throw new Http3Exception('HTTP/3 PUSH_PROMISE must not contain :status');
-        }
-
-        foreach ([':method', ':scheme', ':authority', ':path'] as $required) {
-            if (!isset($pseudo[$required])) {
-                throw new Http3Exception('Missing HTTP/3 PUSH_PROMISE pseudo-header: ' . $required);
-            }
-        }
-
-        $priority = $this->priorityFromPairs($regular) ?? Http3Priority::default();
-        if ($this->nextPushId <= $pushId) {
-            $this->nextPushId = $pushId + 1;
-        }
-
-        $push = new Http3Push(
-            $pushId,
-            $requestStreamId,
-            $pseudo[':method'],
-            $pseudo[':path'],
-            $pseudo[':authority'],
-            $pseudo[':scheme'],
-            $regular,
-            $priority,
-        );
-        $push->promiseReceived = true;
-        $this->pushes[$pushId] = $push;
-
-        foreach ($this->pushPromiseCallbacks as $callback) {
-            $callback($push);
-        }
-
-        if (isset($this->pendingPushStreams[$pushId])) {
-            $pending = $this->pendingPushStreams[$pushId];
-            unset($this->pendingPushStreams[$pushId]);
-            $this->processPushStreamData($pending['streamId'], $pushId, $pending['data'], $pending['fin']);
+        if ($pending !== null) {
+            $this->processPushStreamData($pending['streamId'], $pending['pushId'], $pending['data'], $pending['fin']);
         }
     }
 
     private function processPushStreamData(int $streamId, int $pushId, string $data, bool $fin): void
     {
-        $push = $this->pushes[$pushId] ?? null;
+        $push = $this->pushes->push($pushId);
 
         if ($push === null || !$push->promiseReceived) {
-            $pending = $this->pendingPushStreams[$pushId] ?? [
-                'streamId' => $streamId,
-                'data' => '',
-                'fin' => false,
-            ];
-
-            if ($pending['streamId'] !== $streamId) {
-                throw new Http3Exception('Push ID used by multiple HTTP/3 push streams');
-            }
-
-            $pending['data'] .= $data;
-            $pending['fin'] = $pending['fin'] || $fin;
-            $this->pendingPushStreams[$pushId] = $pending;
+            $this->pushes->bufferPendingPushStream($streamId, $pushId, $data, $fin);
 
             return;
         }
@@ -1906,23 +1653,21 @@ final class Http3Connection
             return;
         }
 
-        if ($push->streamId === null) {
-            $push->streamId = $streamId;
-        } elseif ($push->streamId !== $streamId) {
-            throw new Http3Exception('Push ID used by multiple HTTP/3 push streams');
+        $push = $this->pushes->bindPushStream($streamId, $pushId);
+
+        if ($push === null) {
+            return;
         }
 
-        $this->pushStreams[$streamId] = $pushId;
-        $this->pushStreamIds[$pushId] = $streamId;
         $parser = $this->streamParsers[$streamId] ?? new Http3FrameParser();
         $this->streamParsers[$streamId] = $parser;
 
         foreach ($parser->push($data) as $frame) {
             if ($frame->type === Http3FrameType::HEADERS) {
-                $headers = $this->decodeHeaderSection($streamId, $frame->payload, 'push_response', $pushId);
+                $headers = $this->qpack->decodeHeaderSection($streamId, $frame->payload, 'push_response', $pushId);
 
                 if ($headers !== null) {
-                    $this->applyPushHeaders($pushId, $headers);
+                    $this->pushes->applyPushHeaders($pushId, $headers);
                 }
 
                 continue;
@@ -1938,57 +1683,9 @@ final class Http3Connection
         }
     }
 
-    /**
-     * @param list<array{0: string, 1: string}> $headers
-     */
-    private function applyPushHeaders(int $pushId, array $headers): void
-    {
-        $push = $this->pushes[$pushId] ?? null;
-
-        if ($push === null || $push->cancelled) {
-            return;
-        }
-
-        $pseudo = [];
-        $regular = [];
-
-        foreach ($headers as $pair) {
-            if (\str_starts_with($pair[0], ':')) {
-                $pseudo[$pair[0]] = $pair[1];
-            } else {
-                $regular[] = $pair;
-            }
-        }
-
-        $status = isset($pseudo[':status']) ? (int) $pseudo[':status'] : 0;
-
-        if ($status < 100) {
-            throw new Http3Exception('HTTP/3 push response has no valid :status');
-        }
-
-        $push->status = $status;
-        $push->responseHeaders = $regular;
-        $push->headersReceived = true;
-
-        foreach ($this->pushCallbacks as $callback) {
-            $callback($push);
-        }
-    }
-
     private function cancelServerPush(int $pushId, int $errorCode): void
     {
-        $push = $this->pushes[$pushId] ?? null;
-
-        if ($push === null) {
-            throw new Http3Exception('CANCEL_PUSH references an unknown push ID');
-        }
-
-        if (!$push->cancelled) {
-            $push->cancelled = true;
-            $push->cancelErrorCode = $errorCode;
-        }
-
-        $streamId = $push->streamId ?? $this->pushStreamIds[$pushId] ?? null;
+        $streamId = $this->pushes->markServerPushCancelled($pushId, $errorCode);
 
         if ($streamId !== null && !$this->quic->isStreamFinished($streamId)) {
             try {
@@ -1999,32 +1696,15 @@ final class Http3Connection
         }
     }
 
-    private function decodeSingleVarInt(string $payload, string $frameName): int
-    {
-        $offset = 0;
-
-        try {
-            $value = VarInt::decode($payload, $offset);
-        } catch (QuicException) {
-            throw new Http3Exception('Malformed HTTP/3 ' . $frameName . ' frame');
-        }
-
-        if ($offset !== \strlen($payload)) {
-            throw new Http3Exception('Trailing bytes in HTTP/3 ' . $frameName . ' frame');
-        }
-
-        return $value;
-    }
-
     /**
      * @param list<array{0: string, 1: string}> $pairs
      */
     private function recordPriorityFromPairs(int $streamId, array $pairs): void
     {
-        $priority = $this->priorityFromPairs($pairs);
+        $priority = Http3HeaderSupport::priorityFromPairs($pairs);
 
         if ($priority !== null) {
-            $this->streamPriorities[$streamId] = $priority;
+            $this->writes->recordPriority($streamId, $priority);
             $this->quic->setStreamPriority($streamId, $priority->urgency, $priority->incremental);
         }
     }
@@ -2034,66 +1714,14 @@ final class Http3Connection
      */
     private function recordPriorityFromHeaders(int $streamId, array $headers): Http3Priority
     {
-        $priority = $this->priorityFromPairs($headers);
+        $priority = Http3HeaderSupport::priorityFromPairs($headers);
 
         if ($priority !== null) {
-            $this->streamPriorities[$streamId] = $priority;
+            $this->writes->recordPriority($streamId, $priority);
             $this->quic->setStreamPriority($streamId, $priority->urgency, $priority->incremental);
         }
 
-        return $this->streamPriorities[$streamId] ?? Http3Priority::default();
-    }
-
-    /**
-     * @param list<array{0: string, 1: string}> $pairs
-     */
-    private function priorityFromPairs(array $pairs): ?Http3Priority
-    {
-        foreach ($pairs as $pair) {
-            $name = $pair[0];
-
-            if ($name === 'priority' || (\strlen($name) === 8 && \strcasecmp($name, 'priority') === 0)) {
-                return Http3Priority::parse($pair[1]);
-            }
-        }
-
-        return null;
-    }
-
-    /**
-     * @param list<array{0: string, 1: string}> $pairs
-     * @return list<array{0: string, 1: string}>
-     */
-    private function regularHeaders(array $pairs): array
-    {
-        $regular = [];
-
-        foreach ($pairs as $pair) {
-            if (!\str_starts_with($pair[0], ':')) {
-                $regular[] = $pair;
-            }
-        }
-
-        return $regular;
-    }
-
-    private function sortPendingWrites(): void
-    {
-        \usort($this->pendingWrites, static function (array $left, array $right): int {
-            $urgency = $left['priority']->urgency <=> $right['priority']->urgency;
-
-            if ($urgency !== 0) {
-                return $urgency;
-            }
-
-            $incremental = ($left['priority']->incremental ? 1 : 0) <=> ($right['priority']->incremental ? 1 : 0);
-
-            if ($incremental !== 0) {
-                return $incremental;
-            }
-
-            return $left['sequence'] <=> $right['sequence'];
-        });
+        return $this->writes->priority($streamId);
     }
 
     private function propagateStreamReset(int $streamId, int $errorCode, int $reliableSize): void
@@ -2101,9 +1729,8 @@ final class Http3Connection
         $previous = $this->cancelledStreams[$streamId] ?? null;
         $this->cancelledStreams[$streamId] = $errorCode;
 
-        if ($previous === null && $this->qpackDecoder !== null) {
-            $this->qpackDecoder->cancelStream($streamId);
-            $this->flushQpackDecoderInstructions();
+        if ($previous === null) {
+            $this->qpack->cancelStream($streamId);
         }
 
         if (isset($this->requests[$streamId])) {
@@ -2116,12 +1743,7 @@ final class Http3Connection
             $this->responses[$streamId]->cancelErrorCode = $errorCode;
         }
 
-        $pushId = $this->pushStreams[$streamId] ?? null;
-
-        if ($pushId !== null && isset($this->pushes[$pushId])) {
-            $this->pushes[$pushId]->cancelled = true;
-            $this->pushes[$pushId]->cancelErrorCode = $errorCode;
-        }
+        $this->pushes->markStreamPushCancelled($streamId, $errorCode);
 
         $sessionId = $this->streamSessions[$streamId] ?? null;
 
@@ -2151,86 +1773,5 @@ final class Http3Connection
                 throw new Http3Exception('HTTP/3 connection is not initialized');
             }
         }
-    }
-
-    /**
-     * @param array<string|int, mixed> $headers
-     * @return list<array{0: string, 1: string}>
-     */
-    private function normalizeHeaders(array $headers): array
-    {
-        if ($headers === []) {
-            return [];
-        }
-
-        $result = [];
-
-        if (\array_is_list($headers)) {
-            foreach ($headers as $item) {
-                if (!\is_array($item) || !isset($item[0], $item[1]) || !\is_string($item[0]) || !\is_string($item[1])) {
-                    throw new Http3Exception('Invalid HTTP/3 header pair');
-                }
-
-                $result[] = [$item[0], $item[1]];
-            }
-
-            return $result;
-        }
-
-        foreach ($headers as $name => $value) {
-            if (!\is_string($name)) {
-                throw new Http3Exception('HTTP/3 header name must be a string');
-            }
-
-            if (\is_array($value)) {
-                foreach ($value as $entry) {
-                    if (!\is_string($entry)) {
-                        throw new Http3Exception('HTTP/3 header value must be a string');
-                    }
-
-                    $result[] = [$name, $entry];
-                }
-
-                continue;
-            }
-
-            if (!\is_string($value)) {
-                throw new Http3Exception('HTTP/3 header value must be a string');
-            }
-
-            $result[] = [$name, $value];
-        }
-
-        return $result;
-    }
-
-    private static function tryReadVarInt(string $buffer, int $offset, int &$consumed): ?int
-    {
-        $length = \strlen($buffer);
-
-        if ($offset >= $length) {
-            $consumed = 0;
-
-            return null;
-        }
-
-        $first = \ord($buffer[$offset]);
-        $width = 1 << ($first >> 6);
-
-        if ($offset + $width > $length) {
-            $consumed = 0;
-
-            return null;
-        }
-
-        $value = $first & 0x3F;
-
-        for ($index = 1; $index < $width; $index++) {
-            $value = ($value << 8) | \ord($buffer[$offset + $index]);
-        }
-
-        $consumed = $width;
-
-        return $value;
     }
 }

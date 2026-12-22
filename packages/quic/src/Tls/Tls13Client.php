@@ -6,6 +6,7 @@ namespace Renesans\Quic\Tls;
 
 use InvalidArgumentException;
 use OpenSSLAsymmetricKey;
+use Renesans\Quic\Crypto\PacketKeys;
 use Renesans\Quic\QuicException;
 use Renesans\Quic\Transport\TransportParameters;
 
@@ -51,6 +52,12 @@ final class Tls13Client
     private ?ClientResumptionTicket $newResumptionTicket = null;
 
     private bool $resumed = false;
+
+    private bool $earlyDataOffered = false;
+
+    private ?bool $earlyDataAccepted = null;
+
+    private ?PacketKeys $earlyKeys = null;
 
     private readonly ?string $clientCertificateDer;
 
@@ -115,6 +122,12 @@ final class Tls13Client
 
         if ($this->resumptionTicket !== null) {
             $extensions[] = Tls13Extensions::pskKeyExchangeModes();
+
+            if ($this->resumptionTicket->maxEarlyDataSize > 0) {
+                $extensions[] = Tls13Extensions::earlyData();
+                $this->earlyDataOffered = true;
+            }
+
             $zeroBinder = \str_repeat("\0", 32);
             $extensions[] = PreSharedKey::clientExtension($this->resumptionTicket->ticket, $zeroBinder);
             $placeholderHello = new ClientHello(
@@ -136,6 +149,15 @@ final class Tls13Client
         );
         $message = $hello->toMessage();
         $this->transcript->update($message->encode());
+
+        if ($this->earlyDataOffered && $this->resumptionTicket !== null) {
+            $earlyTrafficSecret = Tls13KeySchedule::earlyTrafficSecret(
+                $this->resumptionTicket->psk,
+                $this->transcript->hash(),
+            );
+            $this->earlyKeys = Tls13KeySchedule::packetKeys($earlyTrafficSecret);
+        }
+
         $this->state = 'server_hello';
 
         return new HandshakeOutput(EncryptionLevel::INITIAL, [$message]);
@@ -307,6 +329,25 @@ final class Tls13Client
         return $this->newResumptionTicket;
     }
 
+    public function offersEarlyData(): bool
+    {
+        return $this->earlyDataOffered;
+    }
+
+    /**
+     * Returns null until EncryptedExtensions is processed for a client that
+     * offered early data; true if the server accepted it, false if rejected.
+     */
+    public function earlyDataAccepted(): ?bool
+    {
+        return $this->earlyDataAccepted;
+    }
+
+    public function earlyKeys(): ?PacketKeys
+    {
+        return $this->earlyKeys;
+    }
+
     private function processNewSessionTicket(NewSessionTicket $ticket): void
     {
         $resumptionMasterSecret = $this->resumptionMasterSecret;
@@ -320,6 +361,7 @@ final class Tls13Client
             $ticket->ticket,
             $psk,
             $ticket->maxEarlyDataSize(),
+            $this->peerTransportParameters,
         );
     }
 
@@ -394,6 +436,22 @@ final class Tls13Client
 
         if ($this->alpn !== null && $extensions->alpnProtocols() !== [$this->alpn]) {
             throw new QuicException('Server did not select expected ALPN protocol');
+        }
+
+        $earlyData = $extensions->extension(ExtensionType::EARLY_DATA);
+
+        if ($earlyData !== null) {
+            if ($earlyData !== '') {
+                throw new QuicException('EncryptedExtensions early_data extension must be empty');
+            }
+
+            if (!$this->earlyDataOffered || !$this->resumed) {
+                throw new QuicException('Server accepted early_data that was not offered');
+            }
+
+            $this->earlyDataAccepted = true;
+        } elseif ($this->earlyDataOffered) {
+            $this->earlyDataAccepted = false;
         }
 
         $serverTransportParameters = $extensions->extension(ExtensionType::QUIC_TRANSPORT_PARAMETERS);

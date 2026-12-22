@@ -8,6 +8,7 @@ use InvalidArgumentException;
 use OpenSSLAsymmetricKey;
 use Renesans\Quic\Tls\CertificateValidator;
 use Renesans\Quic\Tls\CertificateVerify;
+use Renesans\Quic\Tls\ServerTicketStore;
 use Renesans\EventLoop\Loop;
 use Renesans\EventLoop\Timer;
 use Renesans\Quic\Transport\TransportParameters;
@@ -43,6 +44,7 @@ final class QuicServer
         private readonly string $alpn = 'h3',
         private readonly bool $requireRetry = false,
         private readonly ?CertificateValidator $clientCertificateValidator = null,
+        private readonly ?ServerTicketStore $ticketStore = null,
     ) {
         if ($this->alpn === '') {
             throw new InvalidArgumentException('ALPN must not be empty');
@@ -147,6 +149,7 @@ final class QuicServer
                 $this->requireRetry,
                 null,
                 $this->clientCertificateValidator,
+                $this->ticketStore,
             );
             $this->connections[$peer] = $connection;
             $created = true;

@@ -6,7 +6,7 @@ namespace Renesans\Quic\Tls;
 
 final class ServerTicketStore
 {
-    /** @var array<string, array{psk: string, expiresAt: int, maxEarlyData: int}> */
+    /** @var array<string, array{psk: string, expiresAt: int, maxEarlyData: int, earlyDataUsed: bool}> */
     private array $tickets = [];
 
     public function store(string $ticket, string $psk, int $lifetime, int $maxEarlyData = 0): void
@@ -19,6 +19,7 @@ final class ServerTicketStore
             'psk' => $psk,
             'expiresAt' => \time() + \max(0, $lifetime),
             'maxEarlyData' => \max(0, $maxEarlyData),
+            'earlyDataUsed' => false,
         ];
     }
 
@@ -45,5 +46,34 @@ final class ServerTicketStore
     public function remove(string $ticket): void
     {
         unset($this->tickets[$ticket]);
+    }
+
+    /**
+     * Atomically consumes the single allowed 0-RTT use of a ticket.
+     *
+     * 1-RTT PSK resumption remains available after this call; only early data
+     * is rejected on replay.
+     */
+    public function consumeEarlyData(string $ticket): bool
+    {
+        $entry = $this->tickets[$ticket] ?? null;
+
+        if ($entry === null) {
+            return false;
+        }
+
+        if ($entry['expiresAt'] < \time()) {
+            unset($this->tickets[$ticket]);
+
+            return false;
+        }
+
+        if ($entry['maxEarlyData'] <= 0 || $entry['earlyDataUsed']) {
+            return false;
+        }
+
+        $this->tickets[$ticket]['earlyDataUsed'] = true;
+
+        return true;
     }
 }

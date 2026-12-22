@@ -6,6 +6,7 @@ namespace Renesans\Quic\Tls;
 
 use InvalidArgumentException;
 use OpenSSLAsymmetricKey;
+use Renesans\Quic\Crypto\PacketKeys;
 use Renesans\Quic\QuicException;
 use Renesans\Quic\Transport\TransportParameters;
 
@@ -42,6 +43,12 @@ final class Tls13Server
     private bool $keyUpdateRequested = false;
 
     private ?string $resumptionMasterSecret = null;
+
+    private ?PacketKeys $earlyKeys = null;
+
+    private bool $earlyDataAccepted = false;
+
+    private int $earlyDataLimit = 0;
 
     private int $nextTicketNonce = 0;
 
@@ -169,6 +176,21 @@ final class Tls13Server
         return $requested;
     }
 
+    public function earlyKeys(): ?PacketKeys
+    {
+        return $this->earlyKeys;
+    }
+
+    public function isEarlyDataAccepted(): bool
+    {
+        return $this->earlyDataAccepted;
+    }
+
+    public function earlyDataLimit(): int
+    {
+        return $this->earlyDataLimit;
+    }
+
     private function processPeerKeyUpdate(KeyUpdate $update): void
     {
         if ($this->clientApplicationSecret === null) {
@@ -256,8 +278,34 @@ final class Tls13Server
         }
 
         $this->peerTransportParameters = TransportParameters::decode($clientTransportParameters);
-        $selectedPsk = $this->selectResumptionPsk($hello, $message);
+        $selected = $this->selectResumptionPsk($hello, $message);
+        $selectedPsk = $selected['psk'] ?? null;
+        $selectedTicket = $selected['ticket'] ?? null;
+        $selectedMaxEarlyData = $selected['maxEarlyData'] ?? 0;
+        $earlyDataExtension = $hello->extension(ExtensionType::EARLY_DATA);
+        $earlyDataOffered = $earlyDataExtension !== null;
+
+        if ($earlyDataOffered && $earlyDataExtension !== '') {
+            throw new QuicException('ClientHello early_data extension must be empty');
+        }
+
         $this->transcript->update($message->encode());
+        $acceptEarlyData = false;
+
+        if ($selectedTicket !== null && $earlyDataOffered && $selectedMaxEarlyData > 0) {
+            $acceptEarlyData = $this->ticketStore?->consumeEarlyData($selectedTicket) ?? false;
+        }
+
+        if ($acceptEarlyData && $selectedPsk !== null) {
+            $earlyTrafficSecret = Tls13KeySchedule::earlyTrafficSecret(
+                $selectedPsk,
+                $this->transcript->hash(),
+            );
+            $this->earlyKeys = Tls13KeySchedule::packetKeys($earlyTrafficSecret);
+            $this->earlyDataAccepted = true;
+            $this->earlyDataLimit = $selectedMaxEarlyData;
+        }
+
         $serverKey = X25519::generate();
         $sharedSecret = $serverKey->sharedSecret($clientKeyShare);
         $earlySecret = Tls13KeySchedule::earlySecret($selectedPsk);
@@ -298,6 +346,10 @@ final class Tls13Server
 
         if ($this->alpn !== null) {
             $encryptedExtensionsList[] = Tls13Extensions::alpn([$this->alpn]);
+        }
+
+        if ($acceptEarlyData) {
+            $encryptedExtensionsList[] = Tls13Extensions::earlyData();
         }
 
         $encryptedExtensionsList[] = Tls13Extensions::quicTransportParameters($this->quicTransportParameters);
@@ -375,7 +427,10 @@ final class Tls13Server
         return new NewSessionTicket($lifetime, $ageAdd, $nonce, $ticket, $extensions);
     }
 
-    private function selectResumptionPsk(ClientHello $hello, HandshakeMessage $message): ?string
+    /**
+     * @return array{psk: string, maxEarlyData: int, ticket: string}|null
+     */
+    private function selectResumptionPsk(ClientHello $hello, HandshakeMessage $message): ?array
     {
         $data = $hello->extension(ExtensionType::PRE_SHARED_KEY);
 
@@ -399,7 +454,11 @@ final class Tls13Server
                 throw new QuicException('Invalid TLS 1.3 PSK binder');
             }
 
-            return $entry['psk'];
+            return [
+                'psk' => $entry['psk'],
+                'maxEarlyData' => $entry['maxEarlyData'],
+                'ticket' => $identity['ticket'],
+            ];
         }
 
         return null;

@@ -157,6 +157,11 @@ final class Tls13Extensions
         return new TlsExtension(ExtensionType::PSK_KEY_EXCHANGE_MODES, $bytes);
     }
 
+    public static function earlyData(): TlsExtension
+    {
+        return new TlsExtension(ExtensionType::EARLY_DATA, '');
+    }
+
     public static function quicTransportParameters(string $parameters): TlsExtension
     {
         return new TlsExtension(ExtensionType::QUIC_TRANSPORT_PARAMETERS, $parameters);

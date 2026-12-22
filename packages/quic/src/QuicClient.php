@@ -8,6 +8,7 @@ use InvalidArgumentException;
 use OpenSSLAsymmetricKey;
 use Renesans\Quic\Tls\CertificateValidator;
 use Renesans\Quic\Tls\CertificateVerify;
+use Renesans\Quic\Tls\ClientResumptionTicket;
 use Renesans\EventLoop\Loop;
 use Renesans\EventLoop\Timer;
 use Renesans\Quic\Transport\TransportParameters;
@@ -42,6 +43,7 @@ final class QuicClient
         OpenSSLAsymmetricKey|string|null $clientPrivateKey = null,
         ?string $clientCertificatePem = null,
         int $clientSignatureScheme = CertificateVerify::ECDSA_SECP256R1_SHA256,
+        ?ClientResumptionTicket $resumptionTicket = null,
     ): QuicConnection {
         if ($this->connection !== null) {
             throw new QuicException('QUIC client is already connected');
@@ -60,6 +62,7 @@ final class QuicClient
             $clientPrivateKey,
             $clientCertificatePem,
             $clientSignatureScheme,
+            $resumptionTicket,
         );
         $this->connection = $connection;
         $this->socket->start();
@@ -76,6 +79,16 @@ final class QuicClient
     public function connection(): ?QuicConnection
     {
         return $this->connection;
+    }
+
+    public function resumptionTicket(): ?ClientResumptionTicket
+    {
+        return $this->connection?->resumptionTicket();
+    }
+
+    public function isEarlyDataAccepted(): bool
+    {
+        return $this->connection?->isEarlyDataAccepted() === true;
     }
 
     public function getAddress(): string

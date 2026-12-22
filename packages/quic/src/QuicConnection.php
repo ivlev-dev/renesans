@@ -35,11 +35,14 @@ use Renesans\Quic\Packet\RetryPacket;
 use Renesans\Quic\Packet\LongPacketType;
 use Renesans\Quic\Packet\ShortPacket;
 use Renesans\Quic\Packet\VersionNegotiationPacket;
+use Renesans\Quic\Packet\ZeroRttPacket;
 use Renesans\Quic\Tls\CertificateMessage;
 use Renesans\Quic\Tls\CertificateValidator;
 use Renesans\Quic\Tls\CertificateVerify;
+use Renesans\Quic\Tls\ClientResumptionTicket;
 use Renesans\Quic\Tls\EncryptionLevel;
 use Renesans\Quic\Tls\HandshakeOutput;
+use Renesans\Quic\Tls\ServerTicketStore;
 use Renesans\Quic\Tls\Tls13Client;
 use Renesans\Quic\Tls\Tls13Server;
 use Renesans\Quic\Transport\TransportParameters;
@@ -58,6 +61,7 @@ final class QuicConnection
     private const int LEVEL_INITIAL = 0;
     private const int LEVEL_HANDSHAKE = 1;
     private const int LEVEL_APPLICATION = 2;
+    private const int LEVEL_EARLY = 3;
     private const int PACKET_THRESHOLD = 3;
     private const float TIME_THRESHOLD = 1.125;
     private const float GRANULARITY = 0.001;
@@ -81,6 +85,24 @@ final class QuicConnection
     private ?Tls13Client $tlsClient = null;
 
     private ?Tls13Server $tlsServer = null;
+
+    private ?ClientResumptionTicket $resumptionTicket = null;
+
+    private ?ServerTicketStore $ticketStore = null;
+
+    private bool $earlyDataRejected = false;
+
+    private bool $earlyDecisionHandled = false;
+
+    /** @var list<Frame> */
+    private array $earlyFrames = [];
+
+    /** @var list<Frame> */
+    private array $earlyFallbackFrames = [];
+
+    private int $earlyDataBytesSent = 0;
+
+    private int $earlyDataBytesReceived = 0;
 
     private OpenSSLAsymmetricKey|string|null $serverPrivateKey = null;
 
@@ -167,6 +189,7 @@ final class QuicConnection
         self::LEVEL_INITIAL => 0,
         self::LEVEL_HANDSHAKE => 0,
         self::LEVEL_APPLICATION => 0,
+        self::LEVEL_EARLY => 0,
     ];
 
     /** @var array<int, array<int, true>> */
@@ -174,6 +197,7 @@ final class QuicConnection
         self::LEVEL_INITIAL => [],
         self::LEVEL_HANDSHAKE => [],
         self::LEVEL_APPLICATION => [],
+        self::LEVEL_EARLY => [],
     ];
 
     /** @var array<int, int> */
@@ -181,6 +205,7 @@ final class QuicConnection
         self::LEVEL_INITIAL => -1,
         self::LEVEL_HANDSHAKE => -1,
         self::LEVEL_APPLICATION => -1,
+        self::LEVEL_EARLY => -1,
     ];
 
     /** @var array<int, int> */
@@ -188,6 +213,7 @@ final class QuicConnection
         self::LEVEL_INITIAL => 0,
         self::LEVEL_HANDSHAKE => 0,
         self::LEVEL_APPLICATION => 0,
+        self::LEVEL_EARLY => 0,
     ];
 
     /** @var array<int, array{buffer: string, pending: array<int, string>}> */
@@ -240,6 +266,7 @@ final class QuicConnection
         self::LEVEL_INITIAL => 0,
         self::LEVEL_HANDSHAKE => 0,
         self::LEVEL_APPLICATION => 0,
+        self::LEVEL_EARLY => 0,
     ];
 
     private int $nextBidirectionalStreamIndex = 0;
@@ -272,6 +299,7 @@ final class QuicConnection
         OpenSSLAsymmetricKey|string|null $clientPrivateKey = null,
         ?string $clientCertificatePem = null,
         int $clientSignatureScheme = CertificateVerify::ECDSA_SECP256R1_SHA256,
+        ?ClientResumptionTicket $resumptionTicket = null,
     ): self {
         if ($alpn === '') {
             throw new \InvalidArgumentException('ALPN must not be empty');
@@ -279,6 +307,7 @@ final class QuicConnection
 
         $connection = new self(self::ROLE_CLIENT);
         $connection->alpn = $alpn;
+        $connection->resumptionTicket = $resumptionTicket;
         $connection->localConnectionId = new ConnectionId(\random_bytes(8));
         $connection->localConnectionIds[0] = $connection->localConnectionId;
         $connection->originalDestinationId = new ConnectionId(\random_bytes(8));
@@ -299,6 +328,7 @@ final class QuicConnection
             $clientPrivateKey,
             $clientCertificatePem,
             $clientSignatureScheme,
+            $resumptionTicket,
         );
 
         return $connection;
@@ -316,6 +346,7 @@ final class QuicConnection
         bool $requireRetry = false,
         ?string $retrySecret = null,
         ?CertificateValidator $clientCertificateValidator = null,
+        ?ServerTicketStore $ticketStore = null,
     ): self {
         if ($alpn === '') {
             throw new \InvalidArgumentException('ALPN must not be empty');
@@ -336,6 +367,7 @@ final class QuicConnection
         $connection->requireRetry = $requireRetry;
         $connection->retrySecret = $retrySecret ?? \random_bytes(32);
         $connection->clientCertificateValidator = $clientCertificateValidator;
+        $connection->ticketStore = $ticketStore;
         $connection->addressValidated = !$requireRetry;
 
         return $connection;
@@ -447,20 +479,39 @@ final class QuicConnection
                 } else {
                     $keys = $this->initialSecrets()->serverKeys();
                 }
+
+                $level = self::LEVEL_INITIAL;
+            } elseif ($type === LongPacketType::ZeroRtt) {
+                if ($this->role !== self::ROLE_SERVER) {
+                    throw new QuicException('Server 0-RTT packet received by client');
+                }
+
+                $tlsServer = $this->tlsServer;
+                $earlyKeys = $tlsServer?->earlyKeys();
+
+                if ($tlsServer === null || !$tlsServer->isEarlyDataAccepted() || $earlyKeys === null) {
+                    // Rejected or unsupported 0-RTT is discarded; the client retransmits in 1-RTT.
+                    return $this->flush();
+                }
+
+                $keys = $earlyKeys;
+                $level = self::LEVEL_EARLY;
             } elseif ($type === LongPacketType::Handshake) {
                 $keys = $this->peerHandshakeKeys();
+                $level = self::LEVEL_HANDSHAKE;
             } else {
                 throw new QuicException('Unsupported QUIC long packet type');
             }
 
             $packet = PacketCipher::open($datagram, $keys);
-            $level = $type === LongPacketType::Initial ? self::LEVEL_INITIAL : self::LEVEL_HANDSHAKE;
 
             if ($level === self::LEVEL_HANDSHAKE && $this->role === self::ROLE_SERVER) {
                 $this->addressValidated = true;
             }
 
-            if ($packet instanceof InitialPacket || $packet instanceof HandshakePacket) {
+            if ($packet instanceof InitialPacket
+                || $packet instanceof HandshakePacket
+                || $packet instanceof ZeroRttPacket) {
                 $this->peerConnectionId ??= $packet->sourceConnectionId;
             }
         } else {
@@ -476,7 +527,10 @@ final class QuicConnection
             $level = self::LEVEL_APPLICATION;
         }
 
-        if ($packet instanceof ShortPacket || $packet instanceof InitialPacket || $packet instanceof HandshakePacket) {
+        if ($packet instanceof ShortPacket
+            || $packet instanceof InitialPacket
+            || $packet instanceof HandshakePacket
+            || $packet instanceof ZeroRttPacket) {
             if (isset($this->receivedPacketNumbers[$level][$packet->packetNumber])) {
                 return $this->flush();
             }
@@ -538,7 +592,7 @@ final class QuicConnection
 
     public function sendDatagram(string $data): void
     {
-        $this->assertConnected();
+        $level = $this->applicationDataLevel();
         $peerParameters = $this->peerTransportParameters();
 
         if ($peerParameters === null || $peerParameters->maxDatagramFrameSize === null) {
@@ -549,7 +603,17 @@ final class QuicConnection
             throw new QuicException('Datagram exceeds peer max_datagram_frame_size');
         }
 
-        $this->queuePacket(self::LEVEL_APPLICATION, [new DatagramFrame($data, true)]);
+        if ($level === self::LEVEL_EARLY) {
+            $this->reserveEarlyDataBytes(\strlen($data));
+        }
+
+        $frame = new DatagramFrame($data, true);
+
+        if ($level === self::LEVEL_EARLY) {
+            $this->earlyFrames[] = $frame;
+        }
+
+        $this->queuePacket($level, [$frame]);
     }
 
     /**
@@ -593,14 +657,31 @@ final class QuicConnection
 
     public function peerTransportParameters(): ?TransportParameters
     {
-        return $this->role === self::ROLE_CLIENT
-            ? $this->tlsClient?->peerTransportParameters()
-            : $this->tlsServer?->peerTransportParameters();
+        if ($this->role === self::ROLE_CLIENT) {
+            return $this->tlsClient?->peerTransportParameters()
+                ?? $this->resumptionTicket?->serverTransportParameters;
+        }
+
+        return $this->tlsServer?->peerTransportParameters();
     }
 
     public function localTransportParameters(): ?TransportParameters
     {
         return $this->localTransportParameters;
+    }
+
+    public function resumptionTicket(): ?ClientResumptionTicket
+    {
+        return $this->tlsClient?->resumptionTicket();
+    }
+
+    public function isEarlyDataAccepted(): bool
+    {
+        if ($this->role === self::ROLE_CLIENT) {
+            return $this->tlsClient?->earlyDataAccepted() === true;
+        }
+
+        return $this->tlsServer?->isEarlyDataAccepted() === true;
     }
 
     public function serverCertificate(): ?CertificateMessage
@@ -615,7 +696,7 @@ final class QuicConnection
 
     public function openBidirectionalStream(): int
     {
-        $this->assertConnected();
+        $this->applicationDataLevel();
         $this->initializeSendLimits();
 
         if ($this->peerMaxStreamsBidi !== null && $this->nextBidirectionalStreamIndex >= $this->peerMaxStreamsBidi) {
@@ -629,7 +710,7 @@ final class QuicConnection
 
     public function openUnidirectionalStream(): int
     {
-        $this->assertConnected();
+        $this->applicationDataLevel();
         $this->initializeSendLimits();
 
         if ($this->peerMaxStreamsUni !== null && $this->nextUnidirectionalStreamIndex >= $this->peerMaxStreamsUni) {
@@ -643,7 +724,7 @@ final class QuicConnection
 
     public function writeStream(int $streamId, string $data, bool $fin = false): void
     {
-        $this->assertConnected();
+        $level = $this->applicationDataLevel();
         $this->initializeSendLimits();
 
         if (isset($this->resetStreams[$streamId])) {
@@ -666,7 +747,13 @@ final class QuicConnection
 
         if ($data === '') {
             if ($fin) {
-                $this->queuePacket(self::LEVEL_APPLICATION, [new StreamFrame($streamId, $offset, '', true, true)]);
+                $frame = new StreamFrame($streamId, $offset, '', true, true);
+
+                if ($level === self::LEVEL_EARLY) {
+                    $this->earlyFrames[] = $frame;
+                }
+
+                $this->queuePacket($level, [$frame]);
             }
 
             return;
@@ -688,13 +775,20 @@ final class QuicConnection
                 throw new QuicException('Connection send flow control limit exceeded');
             }
 
+            if ($level === self::LEVEL_EARLY) {
+                $this->reserveEarlyDataBytes($chunkLength);
+            }
+
             $position += $chunkLength;
             $this->sendTotalStreamBytes += $chunkLength;
             $isLast = $position >= $length;
-            $this->queuePacket(
-                self::LEVEL_APPLICATION,
-                [new StreamFrame($streamId, $offset, $chunk, $isLast && $fin, true)],
-            );
+            $frame = new StreamFrame($streamId, $offset, $chunk, $isLast && $fin, true);
+
+            if ($level === self::LEVEL_EARLY) {
+                $this->earlyFrames[] = $frame;
+            }
+
+            $this->queuePacket($level, [$frame]);
             $offset += $chunkLength;
         }
 
@@ -838,6 +932,34 @@ final class QuicConnection
     {
         $this->assertConnected();
         $this->queueKeyUpdate($requestPeerUpdate);
+
+        return $this->flush();
+    }
+
+    /**
+     * Issues a TLS 1.3 NewSessionTicket in the 1-RTT CRYPTO stream.
+     *
+     * @return list<string>
+     */
+    public function issueNewSessionTicket(int $lifetime = 86_400, int $ageAdd = 0, int $maxEarlyData = 0): array
+    {
+        $this->assertConnected();
+
+        if ($this->role !== self::ROLE_SERVER) {
+            throw new QuicException('Only a server can issue session tickets');
+        }
+
+        $tlsServer = $this->tlsServer;
+
+        if ($tlsServer === null) {
+            throw new QuicException('TLS server is not initialized');
+        }
+
+        $message = $tlsServer->issueNewSessionTicket($lifetime, $ageAdd, $maxEarlyData);
+        $bytes = $message->encode();
+        $offset = $this->sendCryptoOffsets[self::LEVEL_APPLICATION];
+        $this->sendCryptoOffsets[self::LEVEL_APPLICATION] = $offset + \strlen($bytes);
+        $this->queuePacket(self::LEVEL_APPLICATION, [new CryptoFrame($offset, $bytes)]);
 
         return $this->flush();
     }
@@ -988,6 +1110,10 @@ final class QuicConnection
         }
 
         if ($frame instanceof StreamFrame) {
+            if ($level === self::LEVEL_EARLY) {
+                $this->recordEarlyDataReceived(\strlen($frame->data));
+            }
+
             $this->handleStreamFrame($frame);
 
             return;
@@ -1085,6 +1211,10 @@ final class QuicConnection
         }
 
         if ($frame instanceof DatagramFrame) {
+            if ($level === self::LEVEL_EARLY) {
+                $this->recordEarlyDataReceived(\strlen($frame->data));
+            }
+
             foreach ($this->datagramCallbacks as $callback) {
                 $callback($frame->data);
             }
@@ -1125,6 +1255,7 @@ final class QuicConnection
             $this->handleTlsOutput($output);
         }
 
+        $this->maybeResolveEarlyData();
         $this->maybeCompleteHandshake();
         $this->validateServerTransportParameters();
 
@@ -1176,6 +1307,8 @@ final class QuicConnection
 
             $this->queuePacket(self::LEVEL_APPLICATION, [new HandshakeDoneFrame()]);
             $this->handshakeConfirmed = true;
+        } else {
+            $this->flushEarlyFallback();
         }
 
         foreach ($this->connectedCallbacks as $callback) {
@@ -1280,7 +1413,7 @@ final class QuicConnection
             }
         }
 
-        if ($ackEliciting) {
+        if ($ackEliciting && $level !== self::LEVEL_EARLY) {
             if ($level === self::LEVEL_APPLICATION) {
                 $this->congestion->onPacketSent($packetSize);
                 $this->pacer->onPacketSent($packetSize);
@@ -1435,6 +1568,20 @@ final class QuicConnection
             );
         }
 
+        if ($level === self::LEVEL_EARLY) {
+            return PacketCipher::protect(
+                new ZeroRttPacket(
+                    PacketCodec::VERSION_1,
+                    $this->peerConnectionId ?? $this->initialDestinationId(),
+                    $local,
+                    $packetNumber,
+                    $payload,
+                    4,
+                ),
+                $keys,
+            );
+        }
+
         return PacketCipher::protect(
             new ShortPacket(
                 $this->requirePeerConnectionId(),
@@ -1463,6 +1610,16 @@ final class QuicConnection
             }
 
             return $this->role === self::ROLE_CLIENT ? $secrets->clientKeys : $secrets->serverKeys;
+        }
+
+        if ($level === self::LEVEL_EARLY) {
+            $keys = $this->tlsClient?->earlyKeys();
+
+            if ($keys === null) {
+                throw new QuicException('0-RTT keys are not available');
+            }
+
+            return $keys;
         }
 
         $secrets = $this->applicationSecrets();
@@ -1533,6 +1690,7 @@ final class QuicConnection
             $this->alpn,
             $parameters->encode(),
             $this->clientCertificateValidator,
+            $this->ticketStore,
         );
     }
 
@@ -2177,6 +2335,116 @@ final class QuicConnection
         }
 
         return $this->peerConnectionId;
+    }
+
+    private function applicationDataLevel(): int
+    {
+        if ($this->handshakeComplete) {
+            $this->assertConnected();
+
+            return self::LEVEL_APPLICATION;
+        }
+
+        if ($this->closed) {
+            throw new QuicException('QUIC connection is closed');
+        }
+
+        if ($this->canSendEarlyData()) {
+            return self::LEVEL_EARLY;
+        }
+
+        throw new QuicException('QUIC handshake is not complete');
+    }
+
+    private function canSendEarlyData(): bool
+    {
+        if ($this->role !== self::ROLE_CLIENT
+            || $this->closed
+            || !$this->started
+            || $this->handshakeComplete
+            || $this->earlyDataRejected) {
+            return false;
+        }
+
+        return $this->tlsClient?->earlyKeys() !== null;
+    }
+
+    private function reserveEarlyDataBytes(int $bytes): void
+    {
+        $ticket = $this->resumptionTicket;
+        $limit = $ticket === null ? 0 : $ticket->maxEarlyDataSize;
+
+        if ($this->earlyDataBytesSent + $bytes > $limit) {
+            throw new QuicException('0-RTT data exceeds max_early_data_size');
+        }
+
+        $this->earlyDataBytesSent += $bytes;
+    }
+
+    private function recordEarlyDataReceived(int $bytes): void
+    {
+        if ($this->role !== self::ROLE_SERVER) {
+            return;
+        }
+
+        $limit = $this->tlsServer?->earlyDataLimit() ?? 0;
+
+        if ($limit <= 0) {
+            throw new QuicException('Server did not accept 0-RTT data');
+        }
+
+        $this->earlyDataBytesReceived += $bytes;
+
+        if ($this->earlyDataBytesReceived > $limit) {
+            throw new QuicException('0-RTT data exceeds max_early_data_size');
+        }
+    }
+
+    private function maybeResolveEarlyData(): void
+    {
+        if ($this->role !== self::ROLE_CLIENT || $this->earlyDecisionHandled) {
+            return;
+        }
+
+        $decision = $this->tlsClient?->earlyDataAccepted();
+
+        if ($decision === null) {
+            return;
+        }
+
+        $this->earlyDecisionHandled = true;
+
+        if ($decision) {
+            // Accepted 0-RTT payload has been delivered; no 1-RTT replay is needed.
+            $this->earlyFrames = [];
+
+            return;
+        }
+
+        $this->earlyDataRejected = true;
+        $this->earlyFallbackFrames = $this->earlyFrames;
+        $this->earlyFrames = [];
+
+        if ($this->pendingSendFrames !== []) {
+            $this->pendingSendFrames = \array_values(\array_filter(
+                $this->pendingSendFrames,
+                static fn (array $item): bool => $item['level'] !== self::LEVEL_EARLY,
+            ));
+        }
+    }
+
+    private function flushEarlyFallback(): void
+    {
+        if ($this->earlyFallbackFrames === []) {
+            return;
+        }
+
+        $frames = $this->earlyFallbackFrames;
+        $this->earlyFallbackFrames = [];
+
+        foreach ($frames as $frame) {
+            $this->queuePacket(self::LEVEL_APPLICATION, [$frame]);
+        }
     }
 
     private function assertConnected(): void

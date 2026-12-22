@@ -33,7 +33,13 @@ final class Http2WebTransportSession
 
     public const int MAX_PENDING_DATAGRAM_BYTES = 1_048_576;
 
+    public const int MAX_PENDING_INCOMING_STREAMS = 256;
+
+    public const int MAX_TRACKED_STREAMS = 1024;
+
     private const int MAX_PENDING_BLOCKED_EVENTS = 64;
+
+    private const int MAX_PENDING_RESETS = 256;
 
     private bool $established = false;
 
@@ -191,7 +197,7 @@ final class Http2WebTransportSession
         $seenRegular = false;
 
         foreach (self::normalizeHeaders($headers) as [$name, $value]) {
-            if ($name === '' || \strpbrk($value, "\0\r\n") !== false) {
+            if (!HeaderValidator::isValidName($name) || !HeaderValidator::isValidValue($value)) {
                 throw new Http3Exception('Invalid HTTP/2 request header');
             }
 
@@ -538,6 +544,10 @@ final class Http2WebTransportSession
             }
         }
 
+        if ($status >= 100 && $status < 200) {
+            return;
+        }
+
         if ($status >= 200 && $status < 300) {
             $this->markEstablished();
         } else {
@@ -596,6 +606,10 @@ final class Http2WebTransportSession
             throw new Http3Exception('WebTransport bidirectional stream limit exceeded');
         }
 
+        if (\count($this->streams) >= self::MAX_TRACKED_STREAMS) {
+            throw new Http3Exception('WebTransport session stream limit reached');
+        }
+
         $streamId = $this->transport->openStream($this->sessionId, true);
         $this->bidiStreamsOpened++;
         $stream = new Http2WebTransportStream($this, $streamId, $this->sessionId, true, true);
@@ -612,6 +626,10 @@ final class Http2WebTransportSession
             $this->sendStreamsBlocked(false);
 
             throw new Http3Exception('WebTransport unidirectional stream limit exceeded');
+        }
+
+        if (\count($this->streams) >= self::MAX_TRACKED_STREAMS) {
+            throw new Http3Exception('WebTransport session stream limit reached');
         }
 
         $streamId = $this->transport->openStream($this->sessionId, false);
@@ -705,6 +723,17 @@ final class Http2WebTransportSession
             throw new Http3Exception('WebTransport session is closed');
         }
 
+        if (!isset($this->streams[$streamId]) && \count($this->streams) >= self::MAX_TRACKED_STREAMS) {
+            throw new Http3Exception('WebTransport session stream limit reached');
+        }
+
+        if (
+            $this->streamCallbacks === []
+            && \count($this->pendingIncomingStreams) >= self::MAX_PENDING_INCOMING_STREAMS
+        ) {
+            throw new Http3Exception('WebTransport pending incoming stream limit reached');
+        }
+
         $stream = new Http2WebTransportStream(
             $this,
             $streamId,
@@ -762,12 +791,38 @@ final class Http2WebTransportSession
         $stream = $this->streams[$streamId] ?? null;
 
         if ($stream === null) {
+            if (!isset($this->pendingResets[$streamId]) && \count($this->pendingResets) >= self::MAX_PENDING_RESETS) {
+                $oldest = \array_key_first($this->pendingResets);
+                unset($this->pendingResets[$oldest]);
+            }
+
             $this->pendingResets[$streamId] = [$errorCode, $reliableSize];
 
             return;
         }
 
         $stream->markReset($errorCode, $reliableSize);
+        unset($this->streams[$streamId]);
+        $this->removePendingIncomingStream($streamId);
+    }
+
+    /**
+     * Called when the underlying HTTP/2 child stream left the connection's
+     * active stream table (fully closed or reset).
+     */
+    public function handleChildStreamClosed(int $streamId): void
+    {
+        $stream = $this->streams[$streamId] ?? null;
+
+        if ($stream === null) {
+            return;
+        }
+
+        unset($this->streams[$streamId]);
+
+        if ($stream->isReset()) {
+            $this->removePendingIncomingStream($streamId);
+        }
     }
 
     public function deliverDatagram(string $payload): void
@@ -997,14 +1052,41 @@ final class Http2WebTransportSession
         $this->pendingDatagrams = [];
         $this->pendingDatagramBytes = 0;
         $this->pendingBlockedEvents = [];
-        $this->pendingIncomingStreams = [];
-        $this->pendingResets = [];
+        $streams = $this->streams;
+
+        foreach ($this->pendingIncomingStreams as $stream) {
+            $streams[$stream->streamId] ??= $stream;
+        }
+
+        foreach ($streams as $stream) {
+            $stream->discardPendingEvents();
+        }
 
         foreach ($this->closedCallbacks as $callback) {
             $callback($this);
         }
 
         $this->closedCallbacks = [];
+        $this->streams = [];
+        $this->pendingIncomingStreams = [];
+        $this->pendingResets = [];
+    }
+
+    private function removePendingIncomingStream(int $streamId): void
+    {
+        if ($this->pendingIncomingStreams === []) {
+            return;
+        }
+
+        $remaining = [];
+
+        foreach ($this->pendingIncomingStreams as $stream) {
+            if ($stream->streamId !== $streamId) {
+                $remaining[] = $stream;
+            }
+        }
+
+        $this->pendingIncomingStreams = $remaining;
     }
 
     private function assertCapsuleEnd(int $offset, string $value): void

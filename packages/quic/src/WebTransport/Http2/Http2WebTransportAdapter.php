@@ -366,6 +366,10 @@ final class Http2WebTransportAdapter implements StreamTransport, DatagramTranspo
                 return;
             }
 
+            if ($status !== null && $status >= 100 && $status < 200) {
+                return;
+            }
+
             if ($status !== null && ($status < 200 || $status >= 300)) {
                 $this->failChildStream($streamId, $session, ErrorCode::CANCEL);
 
@@ -552,7 +556,15 @@ final class Http2WebTransportAdapter implements StreamTransport, DatagramTranspo
 
     private function handleStreamClosed(int $streamId): void
     {
+        $sessionId = $this->streamSessions[$streamId] ?? null;
         unset($this->streamSessions[$streamId]);
+
+        if ($sessionId === null) {
+            return;
+        }
+
+        $session = $this->sessions[$sessionId] ?? null;
+        $session?->handleChildStreamClosed($streamId);
     }
 
     private function handleGoAwayReceived(int $lastStreamId, int $errorCode, string $debugData): void

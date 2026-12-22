@@ -101,14 +101,32 @@ final class Http2WebTransportStream
         $this->resetErrorCode = $errorCode;
         $this->resetReliableSize = $reliableSize;
         $this->remoteFinished = true;
-        $this->pendingEvents = [];
-        $this->pendingBytes = 0;
+        $this->discardPendingEvents();
 
         foreach ($this->resetCallbacks as $callback) {
             $callback($errorCode, $reliableSize);
         }
 
         $this->resetCallbacks = [];
+    }
+
+    /**
+     * @internal Releases flow-control credit held by queued data when the
+     *           stream is discarded (reset or session close).
+     */
+    public function discardPendingEvents(): void
+    {
+        if ($this->pendingEvents === [] && $this->pendingBytes === 0) {
+            return;
+        }
+
+        $bytes = $this->pendingBytes;
+        $this->pendingEvents = [];
+        $this->pendingBytes = 0;
+
+        if ($bytes > 0) {
+            $this->session->releaseStreamCredit($this->streamId, $bytes);
+        }
     }
 
     /**

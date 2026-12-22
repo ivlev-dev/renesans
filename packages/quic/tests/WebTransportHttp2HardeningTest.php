@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Renesans\Quic\Tests;
 
+use InvalidArgumentException;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 use ReflectionProperty;
@@ -21,6 +22,7 @@ use Renesans\Quic\WebTransport\Http2\ByteTransport;
 use Renesans\Quic\WebTransport\Http2\Http2Connection;
 use Renesans\Quic\WebTransport\Http2\Http2WebTransportAdapter;
 use Renesans\Quic\WebTransport\Http2\Http2WebTransportSession;
+use Renesans\Quic\WebTransport\Http2\Http2TransportException;
 use Renesans\Quic\WebTransport\Http2\Http2WebTransportStream;
 use Renesans\Quic\WebTransport\Http2\InMemoryStreamTransport;
 use Renesans\Quic\WebTransport\Http2\StreamByteTransport;
@@ -697,6 +699,474 @@ final class WebTransportHttp2HardeningTest extends TestCase
         } catch (Http3Exception) {
             $this->addToAssertionCount(1);
         }
+    }
+
+    #[Test]
+    public function closingSessionReleasesCreditOfClosedAndActiveChildStreams(): void
+    {
+        $payload = \str_repeat('0123456789abcdef', 2500);
+        self::assertSame(40000, \strlen($payload));
+        $unackedProperty = new ReflectionProperty(Http2Connection::class, 'unackedReceiveBytes');
+        $windowProperty = new ReflectionProperty(Http2Connection::class, 'connectionReceiveWindow');
+        $streamsProperty = new ReflectionProperty(Http2WebTransportSession::class, 'streams');
+        $pendingIncomingProperty = new ReflectionProperty(Http2WebTransportSession::class, 'pendingIncomingStreams');
+        $streamSessionsProperty = new ReflectionProperty(Http2WebTransportAdapter::class, 'streamSessions');
+
+        // Case A: a unidirectional child stream is already closed at HTTP/2 level
+        // (DATA + END_STREAM) while its data is still queued in pendingIncomingStreams.
+        $pair = $this->createLoopbackPair();
+        [$clientAdapter, $serverAdapter] = $pair;
+        $serverSession = null;
+        $serverAdapter->onConnectRequest(
+            static function (int $streamId, array $headers) use ($serverAdapter, &$serverSession): void {
+                $serverSession = $serverAdapter->acceptSession($streamId, ['x-accepted' => 'yes'], 200, 1_048_576, 100, 100);
+            },
+        );
+        $clientSession = $clientAdapter->openSession('example.test', '/wt', ['x-client' => '1']);
+        $this->pumpUntil(
+            $pair,
+            static function () use ($clientSession, &$serverSession): bool {
+                return $clientSession->isEstablished()
+                    && $serverSession instanceof Http2WebTransportSession
+                    && $serverSession->isEstablished();
+            },
+        );
+        self::assertNotNull($serverSession);
+
+        $uni = $clientSession->openUnidirectionalStream();
+        $uni->write($payload, true);
+        $this->pumpUntil(
+            $pair,
+            static function () use ($serverAdapter, $streamSessionsProperty): bool {
+                return $serverAdapter->connection()->stats()['data_payload_bytes_received'] >= 40000
+                    && $streamSessionsProperty->getValue($serverAdapter) === [];
+            },
+            5.0,
+        );
+        self::assertCount(1, $pendingIncomingProperty->getValue($serverSession));
+        self::assertSame([], $streamsProperty->getValue($serverSession));
+
+        $serverSession->close(0, 'done');
+        $this->pumpUntil(
+            $pair,
+            static function () use ($clientSession, &$serverSession): bool {
+                return $clientSession->isClosed()
+                    && $serverSession instanceof Http2WebTransportSession
+                    && $serverSession->isClosed();
+            },
+        );
+
+        self::assertSame([], $unackedProperty->getValue($serverAdapter->connection()));
+        self::assertSame(65535, $windowProperty->getValue($serverAdapter->connection()));
+        self::assertSame([], $streamsProperty->getValue($serverSession));
+        self::assertSame([], $pendingIncomingProperty->getValue($serverSession));
+        self::assertSame([], $serverAdapter->sessions());
+        self::assertSame([], $streamSessionsProperty->getValue($serverAdapter));
+
+        // A second session on the same connection must still be able to receive a 40 KB payload.
+        $serverSession = null;
+        $clientSession2 = $clientAdapter->openSession('example.test', '/second', ['x-client' => '2']);
+        $this->pumpUntil(
+            $pair,
+            static function () use ($clientSession2, &$serverSession): bool {
+                return $clientSession2->isEstablished()
+                    && $serverSession instanceof Http2WebTransportSession
+                    && $serverSession->sessionId === $clientSession2->sessionId
+                    && $serverSession->isEstablished();
+            },
+        );
+        self::assertNotNull($serverSession);
+
+        $received = '';
+        $finished = false;
+        $serverSession->onStream(
+            static function (Http2WebTransportStream $stream) use (&$received, &$finished): void {
+                $stream->onData(static function (string $data, bool $fin) use (&$received, &$finished): void {
+                    $received .= $data;
+                    $finished = $finished || $fin;
+                });
+            },
+        );
+        $bidi2 = $clientSession2->openBidirectionalStream();
+        $bidi2->write($payload, true);
+        $this->pumpUntil(
+            $pair,
+            static function () use (&$received, &$finished, $payload): bool {
+                return $finished && $received === $payload;
+            },
+            5.0,
+        );
+        self::assertSame($payload, $received);
+
+        // Case B: the child stream is still active when the session closes.
+        $pairB = $this->createLoopbackPair();
+        [$clientAdapterB, $serverAdapterB] = $pairB;
+        [$clientSessionB, $serverSessionB] = $this->establishSession($pairB);
+        $bidiB = $clientSessionB->openBidirectionalStream();
+        $bidiB->write($payload, false);
+        $this->pumpUntil(
+            $pairB,
+            static function () use ($serverAdapterB): bool {
+                return $serverAdapterB->connection()->stats()['data_payload_bytes_received'] >= 40000;
+            },
+            5.0,
+        );
+        self::assertNotSame([], $unackedProperty->getValue($serverAdapterB->connection()));
+
+        $serverSessionB->close(0, 'done');
+        $this->pumpUntil(
+            $pairB,
+            static function () use ($clientSessionB, $serverSessionB): bool {
+                return $clientSessionB->isClosed() && $serverSessionB->isClosed();
+            },
+        );
+
+        self::assertSame([], $unackedProperty->getValue($serverAdapterB->connection()));
+        self::assertSame(65535, $windowProperty->getValue($serverAdapterB->connection()));
+        self::assertSame([], $streamsProperty->getValue($serverSessionB));
+        self::assertSame([], $pendingIncomingProperty->getValue($serverSessionB));
+    }
+
+    #[Test]
+    public function partialSettingsPreservePeerValuesAndExplicitZeroBlocksStreams(): void
+    {
+        $transport = new TestByteTransport();
+        $client = new Http2Connection($transport, false);
+        $transport->outbound = '';
+        $transport->inbound .= FrameCodec::encode((new Settings(
+            headerTableSize: 1024,
+            enablePush: false,
+            maxConcurrentStreams: 100,
+            initialWindowSize: 65535,
+            maxFrameSize: 32768,
+            maxHeaderListSize: 1234,
+        ))->toFrame());
+        $client->pump();
+
+        self::assertSame(100, $client->peerSettings()->maxConcurrentStreams);
+        $streamId = $client->openStream();
+        self::assertSame(1, $streamId);
+
+        $transport->inbound .= FrameCodec::encode(Frame::settings(
+            \pack('nN', Settings::INITIAL_WINDOW_SIZE, 131072),
+        ));
+        $client->pump();
+
+        $settings = $client->peerSettings();
+        self::assertSame(1024, $settings->headerTableSize);
+        self::assertFalse($settings->enablePush);
+        self::assertSame(100, $settings->maxConcurrentStreams);
+        self::assertSame(131072, $settings->initialWindowSize);
+        self::assertSame(32768, $settings->maxFrameSize);
+        self::assertSame(1234, $settings->maxHeaderListSize);
+        self::assertSame(131072, $client->streamSendWindow(1));
+
+        $transport->inbound .= FrameCodec::encode(Frame::settings(
+            \pack('nN', Settings::HEADER_TABLE_SIZE, 2048),
+        ));
+        $client->pump();
+        self::assertSame(131072, $client->peerSettings()->initialWindowSize);
+        self::assertSame(131072, $client->streamSendWindow(1));
+        self::assertSame(2048, $client->peerSettings()->headerTableSize);
+
+        $transport->inbound .= FrameCodec::encode(Frame::settings(
+            \pack('nN', Settings::MAX_CONCURRENT_STREAMS, 0),
+        ));
+        $client->pump();
+        self::assertSame(0, $client->peerSettings()->maxConcurrentStreams);
+
+        try {
+            $client->openStream();
+            self::fail('Explicit MAX_CONCURRENT_STREAMS=0 must block new streams');
+        } catch (Http2TransportException $error) {
+            self::assertSame(ErrorCode::REFUSED_STREAM, $error->errorCode);
+        }
+
+        // An omitted MAX_CONCURRENT_STREAMS means unlimited, not zero.
+        $unlimitedTransport = new TestByteTransport();
+        $unlimitedClient = new Http2Connection($unlimitedTransport, false);
+        $unlimitedTransport->outbound = '';
+        $unlimitedTransport->inbound .= FrameCodec::encode(Frame::settings(
+            \pack('nN', Settings::INITIAL_WINDOW_SIZE, 70000),
+        ));
+        $unlimitedClient->pump();
+        self::assertGreaterThan(0, $unlimitedClient->peerSettings()->maxConcurrentStreams);
+        self::assertSame(1, $unlimitedClient->openStream());
+        self::assertSame(3, $unlimitedClient->openStream());
+    }
+
+    #[Test]
+    public function sessionStreamTablesAreCleanedAndBounded(): void
+    {
+        $streamsProperty = new ReflectionProperty(Http2WebTransportSession::class, 'streams');
+        $pendingIncomingProperty = new ReflectionProperty(Http2WebTransportSession::class, 'pendingIncomingStreams');
+
+        $transport = new InMemoryStreamTransport();
+        $session = new Http2WebTransportSession($transport, 1, true);
+        $delivered = 0;
+        $session->onStream(static function () use (&$delivered): void {
+            $delivered++;
+        });
+
+        $iterations = Http2WebTransportSession::MAX_TRACKED_STREAMS + 100;
+
+        for ($i = 0; $i < $iterations; $i++) {
+            $streamId = 3 + 2 * $i;
+            $session->acceptRemoteStream($streamId, false);
+            $session->handleChildStreamClosed($streamId);
+        }
+
+        self::assertSame($iterations, $delivered);
+        self::assertSame([], $streamsProperty->getValue($session));
+        self::assertSame([], $pendingIncomingProperty->getValue($session));
+
+        $pendingSession = new Http2WebTransportSession(new InMemoryStreamTransport(), 1, true);
+        $lastId = 0;
+
+        for ($i = 0; $i < Http2WebTransportSession::MAX_PENDING_INCOMING_STREAMS; $i++) {
+            $lastId = 3 + 2 * $i;
+            $pendingSession->acceptRemoteStream($lastId, false);
+        }
+
+        self::assertCount(
+            Http2WebTransportSession::MAX_PENDING_INCOMING_STREAMS,
+            $pendingIncomingProperty->getValue($pendingSession),
+        );
+
+        try {
+            $pendingSession->acceptRemoteStream($lastId + 2, false);
+            self::fail('Pending incoming stream table must be bounded');
+        } catch (Http3Exception) {
+            $this->addToAssertionCount(1);
+        }
+
+        $pendingSession->handleStreamReset($lastId, 0);
+        self::assertCount(
+            Http2WebTransportSession::MAX_PENDING_INCOMING_STREAMS - 1,
+            $streamsProperty->getValue($pendingSession),
+        );
+        self::assertCount(
+            Http2WebTransportSession::MAX_PENDING_INCOMING_STREAMS - 1,
+            $pendingIncomingProperty->getValue($pendingSession),
+        );
+        $pendingSession->acceptRemoteStream($lastId + 2, false);
+
+        $activeSession = new Http2WebTransportSession(new InMemoryStreamTransport(), 1, true);
+        $activeSession->onStream(static function (): void {
+        });
+
+        for ($i = 0; $i < Http2WebTransportSession::MAX_TRACKED_STREAMS; $i++) {
+            $activeSession->acceptRemoteStream(3 + 2 * $i, false);
+        }
+
+        try {
+            $activeSession->acceptRemoteStream(3 + 2 * Http2WebTransportSession::MAX_TRACKED_STREAMS, false);
+            self::fail('Active stream table must be bounded');
+        } catch (Http3Exception) {
+            $this->addToAssertionCount(1);
+        }
+    }
+
+    #[Test]
+    public function headerValuesAreValidatedStrictlyPerRfc9113(): void
+    {
+        $validRequest = [
+            [':method', 'GET'],
+            [':scheme', 'https'],
+            [':authority', 'example.test'],
+            [':path', '/'],
+        ];
+        $invalidValues = [
+            "a\x00b",
+            "a\x01b",
+            "a\x08b",
+            "a\x0Bb",
+            "a\x0Cb",
+            "a\r\nb",
+            "a\x1Fb",
+            "a\x7Fb",
+            " a",
+            "a ",
+            "\ta",
+            "a\t",
+        ];
+
+        foreach ($invalidValues as $value) {
+            $transport = new TestByteTransport();
+            $connection = new Http2Connection($transport, true);
+            $this->handshakeRawServer($connection, $transport);
+            $transport->outbound = '';
+            $headersSeen = 0;
+            $connection->onHeaders(static function () use (&$headersSeen): void {
+                $headersSeen++;
+            });
+            $encoder = new HpackEncoder();
+            $transport->inbound .= FrameCodec::encode(Frame::headers(
+                1,
+                $encoder->encode([...$validRequest, ['x-test', $value]]),
+                Flags::END_HEADERS,
+            ));
+            $connection->pump();
+
+            self::assertSame(0, $headersSeen, 'Header value must be rejected: ' . \bin2hex($value));
+            self::assertFalse($connection->isFailed());
+            $reset = $this->findFrame($transport->outbound, FrameType::RST_STREAM, 1);
+            self::assertNotNull($reset);
+            self::assertSame(ErrorCode::PROTOCOL_ERROR->value, \unpack('N', $reset->payload)[1]);
+        }
+
+        foreach (['hello world', "a\tb", "x y\tz"] as $value) {
+            $transport = new TestByteTransport();
+            $connection = new Http2Connection($transport, true);
+            $this->handshakeRawServer($connection, $transport);
+            $transport->outbound = '';
+            $received = null;
+            $connection->onHeaders(
+                static function (int $streamId, array $headers) use (&$received): void {
+                    foreach ($headers as [$name, $headerValue]) {
+                        if ($name === 'x-test') {
+                            $received = $headerValue;
+                        }
+                    }
+                },
+            );
+            $encoder = new HpackEncoder();
+            $transport->inbound .= FrameCodec::encode(Frame::headers(
+                1,
+                $encoder->encode([...$validRequest, ['x-test', $value]]),
+                Flags::END_HEADERS,
+            ));
+            $connection->pump();
+
+            self::assertFalse($connection->isFailed());
+            self::assertSame($value, $received);
+        }
+
+        foreach ($invalidValues as $value) {
+            $headers = [...Http2WebTransportSession::connectHeaders('example.test', '/wt'), ['x-test', $value]];
+            self::assertFalse(Http2WebTransportSession::isWebTransportConnect($headers));
+
+            try {
+                Http2WebTransportSession::validateConnectHeaders($headers);
+                self::fail('Invalid connect header value must be rejected');
+            } catch (Http3Exception) {
+                $this->addToAssertionCount(1);
+            }
+        }
+
+        $validHeaders = [...Http2WebTransportSession::connectHeaders('example.test', '/wt'), ['x-test', "a b\tc"]];
+        self::assertTrue(Http2WebTransportSession::isWebTransportConnect($validHeaders));
+
+        $clientTransport = new TestByteTransport();
+        $client = new Http2Connection($clientTransport, false);
+        $clientTransport->outbound = '';
+        $streamId = $client->openStream();
+
+        try {
+            $client->sendHeaders($streamId, [[':method', 'CONNECT'], ['x-test', "a\x01b"]]);
+            self::fail('Outgoing header value with control character must be rejected');
+        } catch (InvalidArgumentException) {
+            $this->addToAssertionCount(1);
+        }
+    }
+
+    #[Test]
+    public function informationalResponsesDoNotCompleteOrRejectSessionOrChildStreams(): void
+    {
+        $transport = new TestByteTransport();
+        $connection = new Http2Connection($transport, false);
+        $adapter = new Http2WebTransportAdapter($connection);
+        $transport->outbound = '';
+        $session = $adapter->openSession('example.test', '/wt', [], 1_048_576, 10, 10);
+        $encoder = new HpackEncoder();
+
+        $transport->inbound .= FrameCodec::encode((new Settings(maxConcurrentStreams: 100))->toFrame());
+        $adapter->pump();
+        $transport->outbound = '';
+
+        $transport->inbound .= FrameCodec::encode(Frame::headers(
+            1,
+            $encoder->encode([[':status', '103'], ['link', '</style.css>; rel=preload']]),
+            Flags::END_HEADERS,
+        ));
+        $adapter->pump();
+
+        self::assertFalse($connection->isFailed());
+        self::assertFalse($session->isClosed());
+        self::assertFalse($session->isEstablished());
+
+        $transport->inbound .= FrameCodec::encode(Frame::headers(
+            1,
+            $encoder->encode([[':status', '200'], ['x-accepted', 'yes']]),
+            Flags::END_HEADERS,
+        ));
+        $adapter->pump();
+
+        self::assertFalse($connection->isFailed());
+        self::assertTrue($session->isEstablished());
+        self::assertFalse($session->isClosed());
+
+        $child = $session->openBidirectionalStream();
+        $streamId = $child->id();
+        $received = '';
+        $finished = false;
+        $child->onData(
+            static function (string $data, bool $fin) use (&$received, &$finished): void {
+                $received .= $data;
+                $finished = $finished || $fin;
+            },
+        );
+
+        $transport->inbound .= FrameCodec::encode(Frame::headers(
+            $streamId,
+            $encoder->encode([[':status', '100']]),
+            Flags::END_HEADERS,
+        ));
+        $adapter->pump();
+
+        self::assertFalse($connection->isFailed());
+        self::assertFalse($child->isReset());
+        self::assertFalse($session->isClosed());
+
+        $transport->inbound .= FrameCodec::encode(Frame::headers(
+            $streamId,
+            $encoder->encode([[':status', '200']]),
+            Flags::END_HEADERS,
+        ));
+        $adapter->pump();
+
+        self::assertFalse($connection->isFailed());
+        self::assertFalse($child->isReset());
+
+        $transport->inbound .= FrameCodec::encode(Frame::data($streamId, 'hello', true));
+        $adapter->pump();
+
+        self::assertSame('hello', $received);
+        self::assertTrue($finished);
+        self::assertTrue($child->isRemoteFinished());
+
+        // 101 Switching Protocols is forbidden in HTTP/2.
+        $forbiddenTransport = new TestByteTransport();
+        $forbiddenConnection = new Http2Connection($forbiddenTransport, false);
+        $forbiddenAdapter = new Http2WebTransportAdapter($forbiddenConnection);
+        $forbiddenTransport->outbound = '';
+        $forbiddenSession = $forbiddenAdapter->openSession('example.test', '/wt', [], 1_048_576, 10, 10);
+        $forbiddenEncoder = new HpackEncoder();
+        $forbiddenTransport->inbound .= FrameCodec::encode((new Settings(maxConcurrentStreams: 100))->toFrame());
+        $forbiddenAdapter->pump();
+        $forbiddenTransport->outbound = '';
+        $forbiddenTransport->inbound .= FrameCodec::encode(Frame::headers(
+            1,
+            $forbiddenEncoder->encode([[':status', '101']]),
+            Flags::END_HEADERS,
+        ));
+        $forbiddenAdapter->pump();
+
+        self::assertFalse($forbiddenConnection->isFailed());
+        $reset = $this->findFrame($forbiddenTransport->outbound, FrameType::RST_STREAM, 1);
+        self::assertNotNull($reset);
+        self::assertSame(ErrorCode::PROTOCOL_ERROR->value, \unpack('N', $reset->payload)[1]);
+        self::assertFalse($forbiddenSession->isEstablished());
     }
 
     /**

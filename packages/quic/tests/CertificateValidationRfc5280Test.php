@@ -632,7 +632,7 @@ CNF;
                 default => null,
             };
         };
-        CertificateValidator::fromPem($caPem, [], [], $fetcher)->validate($message, 'localhost');
+        CertificateValidator::fromPem($caPem, [], [], $fetcher, allowInsecureRevocationUrls: true)->validate($message, 'localhost');
         self::assertContains('http://crl.example.test/base.crl', $requested);
         self::assertContains('http://crl.example.test/delta.crl', $requested);
         $ocspRequests = \array_values(\array_filter(
@@ -658,7 +658,7 @@ CNF;
         };
 
         try {
-            CertificateValidator::fromPem($caPem, [], [], $revokedFetcher)->validate($message, 'localhost');
+            CertificateValidator::fromPem($caPem, [], [], $revokedFetcher, allowInsecureRevocationUrls: true)->validate($message, 'localhost');
             self::fail('Certificate revoked by fetched delta CRL must be rejected');
         } catch (QuicException) {
             $this->addToAssertionCount(1);
@@ -674,7 +674,7 @@ CNF;
         };
 
         try {
-            CertificateValidator::fromPem($caPem, [], [], $revokedBaseFetcher)->validate($message, 'localhost');
+            CertificateValidator::fromPem($caPem, [], [], $revokedBaseFetcher, allowInsecureRevocationUrls: true)->validate($message, 'localhost');
             self::fail('Certificate revoked by fetched base CRL must be rejected');
         } catch (QuicException) {
             $this->addToAssertionCount(1);
@@ -690,17 +690,17 @@ CNF;
         };
 
         try {
-            CertificateValidator::fromPem($caPem, [], [], $revokedOcspFetcher)->validate($message, 'localhost');
+            CertificateValidator::fromPem($caPem, [], [], $revokedOcspFetcher, allowInsecureRevocationUrls: true)->validate($message, 'localhost');
             self::fail('Certificate revoked by fetched OCSP response must be rejected');
         } catch (QuicException) {
             $this->addToAssertionCount(1);
         }
 
         $failingFetcher = static fn (string $url): ?string => null;
-        CertificateValidator::fromPem($caPem, [], [], $failingFetcher)->validate($message, 'localhost');
+        CertificateValidator::fromPem($caPem, [], [], $failingFetcher, allowInsecureRevocationUrls: true)->validate($message, 'localhost');
 
         try {
-            CertificateValidator::fromPem($caPem, [], [], $failingFetcher, true)->validate($message, 'localhost');
+            CertificateValidator::fromPem($caPem, [], [], $failingFetcher, true, allowInsecureRevocationUrls: true)->validate($message, 'localhost');
             self::fail('Strict revocation fetching must fail when no data can be fetched');
         } catch (QuicException) {
             $this->addToAssertionCount(1);
@@ -717,7 +717,7 @@ CNF;
         };
 
         try {
-            CertificateValidator::fromPem($caPem, [], [], $expiredFetcher)->validate($message, 'localhost');
+            CertificateValidator::fromPem($caPem, [], [], $expiredFetcher, allowInsecureRevocationUrls: true)->validate($message, 'localhost');
             self::fail('Expired fetched CRL must be rejected');
         } catch (QuicException) {
             $this->addToAssertionCount(1);
@@ -734,7 +734,7 @@ CNF;
         };
 
         try {
-            CertificateValidator::fromPem($caPem, [], [], $malformedFetcher)->validate($message, 'localhost');
+            CertificateValidator::fromPem($caPem, [], [], $malformedFetcher, allowInsecureRevocationUrls: true)->validate($message, 'localhost');
             self::fail('Malformed fetched OCSP response must be rejected');
         } catch (QuicException) {
             $this->addToAssertionCount(1);
@@ -747,8 +747,8 @@ CNF;
 
         try {
             $url = 'file://' . $crlFile;
-            self::assertSame($base, (new RevocationFetcher())($url));
-            self::assertNull((new RevocationFetcher())('ftp://example.test/base.crl'));
+            self::assertSame($base, RevocationFetcher::insecureForTests()($url));
+            self::assertNull(RevocationFetcher::insecureForTests()('ftp://example.test/base.crl'));
         } finally {
             @\unlink($crlFile);
         }

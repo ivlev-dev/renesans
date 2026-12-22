@@ -30,6 +30,8 @@ final class CertificateData
     public const string OID_OCSP_SIGNING = '2b06010505070309';
     public const string OID_OCSP_ACCESS_METHOD = '2b06010505073001';
     public const string OID_CA_ISSUERS_ACCESS_METHOD = '2b06010505073002';
+    public const string EXT_SUBJECT_KEY_IDENTIFIER = '551d0e';
+    public const string EXT_AUTHORITY_KEY_IDENTIFIER = '551d23';
 
     private ?OpenSSLAsymmetricKey $publicKeyCache = null;
 
@@ -48,6 +50,8 @@ final class CertificateData
         public readonly string $issuerDer,
         public readonly string $publicKeyBits,
         public readonly string $spkiDer,
+        /** @var list<string> */
+        public readonly array $criticalOids = [],
     ) {
     }
 
@@ -198,6 +202,7 @@ final class CertificateData
         }
 
         $extensions = [];
+        $criticalOids = [];
 
         if (isset($tbsParts[$index]) && $tbsParts[$index]['tag'] === 0xA3) {
             $extensionSequence = Der::children($tbsParts[$index]['value']);
@@ -219,12 +224,22 @@ final class CertificateData
 
                 $oidHex = Der::oidHex($extensionParts[0]['value']);
                 $value = null;
+                $critical = false;
 
                 foreach (\array_slice($extensionParts, 1) as $part) {
-                    if ($part['tag'] === 0x04) {
-                        $value = $part['value'];
-                        break;
+                    if ($part['tag'] === 0x01) {
+                        $critical = $part['value'] !== "\x00";
+
+                        continue;
                     }
+
+                    if ($part['tag'] === 0x04 && $value === null) {
+                        $value = $part['value'];
+                    }
+                }
+
+                if ($critical) {
+                    $criticalOids[] = $oidHex;
                 }
 
                 if ($value !== null) {
@@ -244,6 +259,7 @@ final class CertificateData
             $issuerDer,
             $publicKeyBits,
             $spkiDer,
+            $criticalOids,
         );
     }
 

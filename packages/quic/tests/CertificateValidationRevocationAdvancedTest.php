@@ -105,7 +105,7 @@ final class CertificateValidationRevocationAdvancedTest extends TestCase
             }
         };
 
-        $validator = CertificateValidator::fromPem($caPem, [], [], $transport);
+        $validator = CertificateValidator::fromPem($caPem, [], [], $transport, allowInsecureRevocationUrls: true);
         $validator->validate($message, 'localhost', $now);
         self::assertSame(0, $transport->fetchCalls);
         self::assertCount(1, $transport->ocspRequests);
@@ -177,11 +177,11 @@ final class CertificateValidationRevocationAdvancedTest extends TestCase
                 return $url === 'http://aia.example.test/intermediate.cer' ? $payload : null;
             };
 
-            CertificateValidator::fromPem($rootPem, [], [], $fetcher)->validate($message, 'aia.example.test');
+            CertificateValidator::fromPem($rootPem, [], [], $fetcher, allowInsecureRevocationUrls: true)->validate($message, 'aia.example.test');
             self::assertSame(['http://aia.example.test/intermediate.cer'], $requested, $label);
         }
 
-        // file:// AIA issuer through the default fetcher.
+        // file:// AIA issuer through the default fetcher with explicit insecure opt-in.
         $intermediateFile = \tempnam(\sys_get_temp_dir(), 'quic-aia-');
         self::assertIsString($intermediateFile);
         self::assertNotFalse(\file_put_contents($intermediateFile, X509::derFromPem($intermediatePem)));
@@ -191,7 +191,7 @@ final class CertificateValidationRevocationAdvancedTest extends TestCase
                 . "\nauthorityInfoAccess=caIssuers;URI:file://" . $intermediateFile;
             [, $fileLeafPem] = self::generateSignedCertificate($intermediatePem, $intermediateKey, $fileLeafExtensions);
             $fileMessage = new CertificateMessage([new CertificateEntry(X509::derFromPem($fileLeafPem))]);
-            CertificateValidator::fromPem($rootPem, [], [], new RevocationFetcher())
+            CertificateValidator::fromPem($rootPem, [], [], RevocationFetcher::insecureForTests(), allowInsecureRevocationUrls: true)
                 ->validate($fileMessage, 'file-aia.example.test');
         } finally {
             @\unlink($intermediateFile);
@@ -206,7 +206,7 @@ final class CertificateValidationRevocationAdvancedTest extends TestCase
         };
 
         try {
-            CertificateValidator::fromPem($rootPem, [], [], $selfFetcher)->validate($message, 'aia.example.test');
+            CertificateValidator::fromPem($rootPem, [], [], $selfFetcher, allowInsecureRevocationUrls: true)->validate($message, 'aia.example.test');
             self::fail('Non-issuer AIA response must be rejected');
         } catch (QuicException) {
             $this->addToAssertionCount(1);
@@ -235,7 +235,7 @@ final class CertificateValidationRevocationAdvancedTest extends TestCase
         };
 
         try {
-            CertificateValidator::fromPem($rootPem, [], [], $boundedFetcher)
+            CertificateValidator::fromPem($rootPem, [], [], $boundedFetcher, allowInsecureRevocationUrls: true)
                 ->validate($boundedMessage, 'bounded-aia.example.test');
             self::fail('AIA fetch bound must reject chain without issuer');
         } catch (QuicException) {
@@ -251,7 +251,7 @@ final class CertificateValidationRevocationAdvancedTest extends TestCase
         try {
             self::assertSame(
                 'ocsp-file-response',
-                (new RevocationFetcher())->fetchOcsp('file://' . $ocspFile, "\x30\x00"),
+                RevocationFetcher::insecureForTests()->fetchOcsp('file://' . $ocspFile, "\x30\x00"),
             );
         } finally {
             @\unlink($ocspFile);
@@ -307,16 +307,16 @@ final class CertificateValidationRevocationAdvancedTest extends TestCase
             return null;
         };
 
-        CertificateValidator::fromPem($caPem, [], [], $fetcher, false, $cache)
+        CertificateValidator::fromPem($caPem, [], [], $fetcher, false, $cache, allowInsecureRevocationUrls: true)
             ->validate($message, 'localhost');
         self::assertSame(['crl' => 1, 'ocsp' => 1], $counts);
 
-        CertificateValidator::fromPem($caPem, [], [], $fetcher, false, $cache)
+        CertificateValidator::fromPem($caPem, [], [], $fetcher, false, $cache, allowInsecureRevocationUrls: true)
             ->validate($message, 'localhost');
         self::assertSame(['crl' => 1, 'ocsp' => 1], $counts);
 
         $clockNow += 100000;
-        CertificateValidator::fromPem($caPem, [], [], $fetcher, false, $cache)
+        CertificateValidator::fromPem($caPem, [], [], $fetcher, false, $cache, allowInsecureRevocationUrls: true)
             ->validate($message, 'localhost');
         self::assertSame(['crl' => 2, 'ocsp' => 2], $counts);
 
@@ -350,7 +350,7 @@ final class CertificateValidationRevocationAdvancedTest extends TestCase
 
             return null;
         };
-        CertificateValidator::fromPem($caPem, [], [], $freshFetcher, false, $corruptCache)
+        CertificateValidator::fromPem($caPem, [], [], $freshFetcher, false, $corruptCache, allowInsecureRevocationUrls: true)
             ->validate($message, 'localhost');
         self::assertSame(['crl' => 1, 'ocsp' => 1], $freshCounts);
         self::assertGreaterThanOrEqual(2, $corruptCache->puts);
@@ -387,16 +387,16 @@ final class CertificateValidationRevocationAdvancedTest extends TestCase
 
             return $intermediatePem;
         };
-        CertificateValidator::fromPem($rootPem, [], [], $aiaFetcher, false, $aiaCache)
+        CertificateValidator::fromPem($rootPem, [], [], $aiaFetcher, false, $aiaCache, allowInsecureRevocationUrls: true)
             ->validate($aiaMessage, 'cached-aia.example.test');
         self::assertSame(1, $aiaCalls);
 
-        CertificateValidator::fromPem($rootPem, [], [], $aiaFetcher, false, $aiaCache)
+        CertificateValidator::fromPem($rootPem, [], [], $aiaFetcher, false, $aiaCache, allowInsecureRevocationUrls: true)
             ->validate($aiaMessage, 'cached-aia.example.test');
         self::assertSame(1, $aiaCalls);
 
         $aiaClock += 10000;
-        CertificateValidator::fromPem($rootPem, [], [], $aiaFetcher, false, $aiaCache)
+        CertificateValidator::fromPem($rootPem, [], [], $aiaFetcher, false, $aiaCache, allowInsecureRevocationUrls: true)
             ->validate($aiaMessage, 'cached-aia.example.test');
         self::assertSame(2, $aiaCalls);
     }
@@ -488,11 +488,11 @@ final class CertificateValidationRevocationAdvancedTest extends TestCase
         };
 
         try {
-            CertificateValidator::fromPem($caPem, [], [], $fetcher, false, new FileRevocationCache($directory))
+            CertificateValidator::fromPem($caPem, [], [], $fetcher, false, new FileRevocationCache($directory), allowInsecureRevocationUrls: true)
                 ->validate($message, 'localhost');
             self::assertSame(['crl' => 1, 'ocsp' => 1], $counts);
 
-            CertificateValidator::fromPem($caPem, [], [], $fetcher, false, new FileRevocationCache($directory))
+            CertificateValidator::fromPem($caPem, [], [], $fetcher, false, new FileRevocationCache($directory), allowInsecureRevocationUrls: true)
                 ->validate($message, 'localhost');
             self::assertSame(['crl' => 1, 'ocsp' => 1], $counts);
 
@@ -503,7 +503,7 @@ final class CertificateValidationRevocationAdvancedTest extends TestCase
                 self::assertNotFalse(\file_put_contents($file, 'corrupted'));
             }
 
-            CertificateValidator::fromPem($caPem, [], [], $fetcher, false, new FileRevocationCache($directory))
+            CertificateValidator::fromPem($caPem, [], [], $fetcher, false, new FileRevocationCache($directory), allowInsecureRevocationUrls: true)
                 ->validate($message, 'localhost');
             self::assertSame(['crl' => 2, 'ocsp' => 2], $counts);
         } finally {
@@ -641,7 +641,7 @@ final class CertificateValidationRevocationAdvancedTest extends TestCase
         $failingFetcher = static fn (string $url): ?string => null;
 
         try {
-            CertificateValidator::fromPem($caPem, [], [], $failingFetcher, true)
+            CertificateValidator::fromPem($caPem, [], [], $failingFetcher, true, allowInsecureRevocationUrls: true)
                 ->validate($cdpMessage, 'localhost');
             self::fail('Strict revocation must fail when CRL cannot be fetched');
         } catch (QuicException) {
@@ -649,7 +649,7 @@ final class CertificateValidationRevocationAdvancedTest extends TestCase
         }
 
         // Non-strict mode keeps legacy fallback behavior.
-        CertificateValidator::fromPem($caPem, [], [], $failingFetcher)
+        CertificateValidator::fromPem($caPem, [], [], $failingFetcher, allowInsecureRevocationUrls: true)
             ->validate($cdpMessage, 'localhost');
 
         $noNextUpdateFetcher = static fn (string $url): ?string => $url === 'http://cdp.example.test/ca.crl'
@@ -657,7 +657,7 @@ final class CertificateValidationRevocationAdvancedTest extends TestCase
             : null;
 
         try {
-            CertificateValidator::fromPem($caPem, [], [], $noNextUpdateFetcher)
+            CertificateValidator::fromPem($caPem, [], [], $noNextUpdateFetcher, allowInsecureRevocationUrls: true)
                 ->validate($cdpMessage, 'localhost');
             self::fail('Fetched CRL without nextUpdate must be rejected');
         } catch (QuicException) {
@@ -671,14 +671,14 @@ final class CertificateValidationRevocationAdvancedTest extends TestCase
         $ocspMessage = new CertificateMessage([new CertificateEntry(X509::derFromPem($ocspLeafPem))]);
 
         try {
-            CertificateValidator::fromPem($caPem, [], [], $failingFetcher, true)
+            CertificateValidator::fromPem($caPem, [], [], $failingFetcher, true, allowInsecureRevocationUrls: true)
                 ->validate($ocspMessage, 'localhost');
             self::fail('Strict revocation must fail when OCSP cannot be fetched');
         } catch (QuicException) {
             $this->addToAssertionCount(1);
         }
 
-        CertificateValidator::fromPem($caPem, [], [], $failingFetcher)
+        CertificateValidator::fromPem($caPem, [], [], $failingFetcher, allowInsecureRevocationUrls: true)
             ->validate($ocspMessage, 'localhost');
         $emptyCache = new ArrayRevocationCache();
         CertificateValidator::fromPem($caPem, [], [], null, false, $emptyCache)
@@ -695,7 +695,7 @@ final class CertificateValidationRevocationAdvancedTest extends TestCase
         // A populated cache satisfies strict mode even without a network fetcher.
         $cdpCache = new ArrayRevocationCache();
         $cdpCache->put('crl:http://cdp.example.test/ca.crl', $validCrl, 3600);
-        CertificateValidator::fromPem($caPem, [], [], null, true, $cdpCache)
+        CertificateValidator::fromPem($caPem, [], [], null, true, $cdpCache, allowInsecureRevocationUrls: true)
             ->validate($cdpMessage, 'localhost');
     }
 

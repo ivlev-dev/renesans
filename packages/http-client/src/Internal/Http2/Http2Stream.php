@@ -6,8 +6,9 @@ namespace Renesans\Http\Client\Internal\Http2;
 
 use Psr\Http\Message\RequestInterface;
 use Renesans\Coroutine\Deferred;
+use Renesans\Http2\Connection\Stream;
 
-final class Http2Stream
+final class Http2Stream extends Stream
 {
     public bool $isPush = false;
 
@@ -26,12 +27,6 @@ final class Http2Stream
 
     public bool $noBody = false;
 
-    public bool $remoteEnded = false;
-
-    public bool $localEnded = false;
-
-    public bool $closed = false;
-
     public int $bodyReceived = 0;
 
     public ?\Throwable $error = null;
@@ -46,34 +41,32 @@ final class Http2Stream
     /** @var Deferred<mixed>|null */
     public ?Deferred $windowWaiter = null;
 
-    public int $sendWindow;
-
-    public int $recvWindow = 65535;
-
-    public int $recvPendingUpdate = 0;
-
     public bool $creditOnRead = true;
 
     /**
      * @param Deferred<mixed> $headersDeferred
      */
     public function __construct(
-        public readonly int $id,
+        int $id,
         public readonly string $method,
         public readonly Deferred $headersDeferred,
+        bool $localInitiated = true,
+        int $sendWindow = 65535,
+        int $receiveWindow = 65535,
     ) {
+        parent::__construct($id, $localInitiated, $sendWindow, $receiveWindow);
     }
 
     public function availableBodyBytes(): int
     {
-        return strlen($this->bodyBuffer) - $this->bodyOffset;
+        return \strlen($this->bodyBuffer) - $this->bodyOffset;
     }
 
     public function takeBody(int $maxBytes): string
     {
         $buffer = $this->bodyBuffer;
         $offset = $this->bodyOffset;
-        $available = strlen($buffer) - $offset;
+        $available = \strlen($buffer) - $offset;
 
         if ($available <= 0) {
             return '';
@@ -86,14 +79,14 @@ final class Http2Stream
                 return $buffer;
             }
 
-            $data = substr($buffer, $offset);
+            $data = \substr($buffer, $offset);
             $this->bodyBuffer = '';
             $this->bodyOffset = 0;
 
             return $data;
         }
 
-        $data = substr($buffer, $offset, $maxBytes);
+        $data = \substr($buffer, $offset, $maxBytes);
         $this->bodyOffset = $offset + $maxBytes;
 
         return $data;

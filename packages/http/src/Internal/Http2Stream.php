@@ -5,17 +5,12 @@ declare(strict_types=1);
 namespace Renesans\Http\Internal;
 
 use Renesans\Coroutine\Deferred;
+use Renesans\Http2\Connection\Stream;
 use Renesans\Http2\Server\RequestHead;
 
-final class Http2Stream
+final class Http2Stream extends Stream
 {
-    public bool $endStreamReceived = false;
-
-    public bool $headersReceived = false;
-
     public bool $rejecting = false;
-
-    public bool $reset = false;
 
     public bool $responseDone = false;
 
@@ -36,14 +31,14 @@ final class Http2Stream
 
     public int $receivedBodyBytes = 0;
 
-    public int $pendingReceiveCredit = 0;
-
     public float $requestTime = 0.0;
 
     public function __construct(
-        public readonly int $id,
-        public int $sendWindow,
-        public int $receiveWindow = 65535,
+        int $id,
+        int $sendWindow,
+        int $receiveWindow = 65535,
+        bool $localInitiated = false,
     ) {
+        parent::__construct($id, $localInitiated, $sendWindow, $receiveWindow);
     }
 }

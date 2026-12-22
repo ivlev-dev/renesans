@@ -39,7 +39,7 @@ final class Http2ResponseBodySource implements ResponseBodySource
             return false;
         }
 
-        return $this->stream->availableBodyBytes() === 0 && $this->stream->remoteEnded;
+        return $this->stream->availableBodyBytes() === 0 && $this->stream->endStreamReceived;
     }
 
     public function readChunk(int $maxBytes, bool $wait, ?int $deadline): string
@@ -73,7 +73,7 @@ final class Http2ResponseBodySource implements ResponseBodySource
                 return $data;
             }
 
-            if ($stream->remoteEnded) {
+            if ($stream->endStreamReceived) {
                 return '';
             }
 

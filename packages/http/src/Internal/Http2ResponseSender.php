@@ -11,6 +11,7 @@ use Renesans\Http\Compression\ResponseCompressor;
 use Renesans\Http\HttpServerOptions;
 use Renesans\Http\Message\ReasonPhrases;
 use Renesans\Http\Message\Response;
+use Renesans\Http2\Connection\FlowControl;
 use Renesans\Http2\ErrorCode;
 use Renesans\Http2\Flags;
 use Renesans\Http2\Hpack\HpackEncoder;
@@ -20,10 +21,6 @@ use function Renesans\Coroutine\await;
 
 final class Http2ResponseSender
 {
-    private const int MAX_WINDOW = 0x7FFFFFFF;
-
-    private const int DEFAULT_WINDOW = 65535;
-
     private const int BODY_CHUNK_SIZE = 65536;
 
     private const array FORBIDDEN_RESPONSE_HEADERS = [
@@ -38,8 +35,6 @@ final class Http2ResponseSender
 
     private static string $dateHeader = '';
 
-    private int $connectionSendWindow = self::DEFAULT_WINDOW;
-
     /**
      * @param callable(Http2Stream): bool $isWritable
      * @param callable(Http2Stream, ErrorCode): void $resetStream
@@ -48,6 +43,7 @@ final class Http2ResponseSender
         private readonly HttpServerOptions $options,
         private readonly Http2FrameWriter $writer,
         private readonly HpackEncoder $encoder,
+        private readonly FlowControl $flow,
         private readonly mixed $isWritable,
         private readonly mixed $resetStream,
     ) {
@@ -55,24 +51,12 @@ final class Http2ResponseSender
 
     public function addConnectionWindow(int $increment): bool
     {
-        if ($this->connectionSendWindow + $increment > self::MAX_WINDOW) {
-            return false;
-        }
-
-        $this->connectionSendWindow += $increment;
-
-        return true;
+        return $this->flow->tryAddConnectionSendWindow($increment);
     }
 
     public function addStreamWindow(Http2Stream $stream, int $increment): bool
     {
-        if ($stream->sendWindow + $increment > self::MAX_WINDOW) {
-            return false;
-        }
-
-        $stream->sendWindow += $increment;
-
-        return true;
+        return $this->flow->tryAddStreamSendWindow($stream, $increment);
     }
 
     public function wakeStream(Http2Stream $stream): void
@@ -199,12 +183,11 @@ final class Http2ResponseSender
 
                 if (
                     $chunkLength <= $this->writer->getPeerMaxFrameSize()
-                    && $chunkLength <= $this->connectionSendWindow
+                    && $chunkLength <= $this->flow->connectionSendWindow()
                     && $chunkLength <= $stream->sendWindow
                 ) {
                     $isLast = $chunkLength >= $size;
-                    $this->connectionSendWindow -= $chunkLength;
-                    $stream->sendWindow -= $chunkLength;
+                    $this->flow->consumeSend($stream, $chunkLength);
                     $this->writer->writeDataFrameLocked(
                         $stream->id,
                         $isLast ? Flags::END_STREAM : 0,
@@ -268,7 +251,7 @@ final class Http2ResponseSender
                 return false;
             }
 
-            if ($this->connectionSendWindow <= 0 || $stream->sendWindow <= 0) {
+            if ($this->flow->connectionSendWindow() <= 0 || $stream->sendWindow <= 0) {
                 $this->waitForSendWindow($stream);
 
                 if (!$this->streamWritable($stream)) {
@@ -276,7 +259,7 @@ final class Http2ResponseSender
                 }
             }
 
-            if ($this->connectionSendWindow <= 0 || $stream->sendWindow <= 0) {
+            if ($this->flow->connectionSendWindow() <= 0 || $stream->sendWindow <= 0) {
                 continue;
             }
 
@@ -288,7 +271,7 @@ final class Http2ResponseSender
                         return false;
                     }
 
-                    $window = \min($this->connectionSendWindow, $stream->sendWindow);
+                    $window = \min($this->flow->connectionSendWindow(), $stream->sendWindow);
 
                     if ($window <= 0) {
                         break;
@@ -298,8 +281,7 @@ final class Http2ResponseSender
                     $size = \min($remaining, $this->writer->getPeerMaxFrameSize(), $window);
                     $chunk = ($offset === 0 && $size === $length) ? $data : \substr($data, $offset, $size);
                     $offset += $size;
-                    $this->connectionSendWindow -= $size;
-                    $stream->sendWindow -= $size;
+                    $this->flow->consumeSend($stream, $size);
                     $flags = ($last && $offset >= $length) ? Flags::END_STREAM : 0;
                     $this->writer->writeDataFrameLocked($stream->id, $flags, $chunk);
                 }
@@ -319,7 +301,7 @@ final class Http2ResponseSender
     {
         while (
             $this->streamWritable($stream)
-            && ($this->connectionSendWindow <= 0 || $stream->sendWindow <= 0)
+            && ($this->flow->connectionSendWindow() <= 0 || $stream->sendWindow <= 0)
         ) {
             $deferred = new Deferred();
             $stream->windowWaiter = $deferred;

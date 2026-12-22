@@ -4,52 +4,53 @@ declare(strict_types=1);
 
 namespace Renesans\Http\Internal;
 
-use Renesans\Http2\Frame;
+use Renesans\Http2\Connection\Role;
+use Renesans\Http2\Connection\StreamRegistry;
 
 final class Http2StreamRegistry
 {
-    /** @var array<int, Http2Stream> */
-    private array $streams = [];
+    private readonly StreamRegistry $registry;
 
-    private int $lastClientStreamId = 0;
-
-    private int $lastServerStreamId = 0;
+    public function __construct(?StreamRegistry $registry = null)
+    {
+        $this->registry = $registry ?? new StreamRegistry(Role::Server);
+    }
 
     public function get(int $streamId): ?Http2Stream
     {
-        return $this->streams[$streamId] ?? null;
+        $stream = $this->registry->get($streamId);
+
+        return $stream instanceof Http2Stream ? $stream : null;
     }
 
     public function has(int $streamId): bool
     {
-        return isset($this->streams[$streamId]);
+        return $this->registry->has($streamId);
     }
 
     public function add(Http2Stream $stream): void
     {
-        $this->streams[$stream->id] = $stream;
+        $this->registry->add($stream);
     }
 
     public function remove(Http2Stream $stream): void
     {
-        if (($this->streams[$stream->id] ?? null) === $stream) {
-            unset($this->streams[$stream->id]);
-        }
+        $this->registry->remove($stream);
     }
 
     public function removeId(int $streamId): void
     {
-        unset($this->streams[$streamId]);
+        $this->registry->removeId($streamId);
     }
 
     public function count(): int
     {
-        return \count($this->streams);
+        return $this->registry->count();
     }
 
     public function isEmpty(): bool
     {
-        return $this->streams === [];
+        return $this->registry->isEmpty();
     }
 
     /**
@@ -57,41 +58,49 @@ final class Http2StreamRegistry
      */
     public function all(): array
     {
-        return $this->streams;
+        $streams = [];
+
+        foreach ($this->registry->all() as $id => $stream) {
+            if ($stream instanceof Http2Stream) {
+                $streams[$id] = $stream;
+            }
+        }
+
+        return $streams;
     }
 
     public function getLastClientStreamId(): int
     {
-        return $this->lastClientStreamId;
+        return $this->registry->getLastClientStreamId();
     }
 
     public function advanceClientStreamId(int $streamId): void
     {
-        $this->lastClientStreamId = $streamId;
+        $this->registry->advanceClientStreamId($streamId);
     }
 
     public function setLastServerStreamId(int $streamId): void
     {
-        $this->lastServerStreamId = $streamId;
+        $this->registry->setLastServerStreamId($streamId);
     }
 
     public function nextServerStreamId(): ?int
     {
-        $next = $this->lastServerStreamId === 0 ? 2 : $this->lastServerStreamId + 2;
-
-        if ($next > Frame::MAX_STREAM_ID - 1) {
-            return null;
-        }
-
-        return $next;
+        return $this->registry->nextServerStreamId();
     }
 
     public function isIdleStream(int $streamId): bool
     {
-        if (($streamId % 2) === 0) {
-            return $streamId > $this->lastServerStreamId;
-        }
+        return $this->registry->isIdleStream($streamId);
+    }
 
-        return $streamId > $this->lastClientStreamId;
+    public function isPreviouslyOpened(int $streamId): bool
+    {
+        return $this->registry->isPreviouslyOpened($streamId);
+    }
+
+    public function isValidNewPeerStreamId(int $streamId): bool
+    {
+        return $this->registry->isValidNewPeerStreamId($streamId);
     }
 }

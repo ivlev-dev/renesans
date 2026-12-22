@@ -159,9 +159,10 @@ final class Http2PushManager
             $promisedId,
             ($this->peerInitialWindowSize)(),
             $this->options->http2InitialWindowSize,
+            true,
         );
-        $stream->headersReceived = true;
-        $stream->endStreamReceived = true;
+        $stream->markHeadersReceived();
+        $stream->markRemoteEnd();
         $stream->pushed = true;
         $stream->requestTime = \microtime(true);
         $this->streams->add($stream);

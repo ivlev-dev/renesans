@@ -4,21 +4,22 @@ declare(strict_types=1);
 
 namespace Renesans\Http\Internal;
 
-use Renesans\Http2\ErrorCode;
-use Renesans\Http2\Flags;
+use Renesans\Http2\Connection\ConnectionError;
+use Renesans\Http2\Connection\HeaderBlockAssembler;
 use Renesans\Http2\Frame;
 
 final class Http2HeaderBlockAssembler
 {
-    private ?int $pendingStreamId = null;
+    private readonly HeaderBlockAssembler $assembler;
 
-    private string $pendingBlock = '';
-
-    private bool $pendingEndStream = false;
+    public function __construct(?HeaderBlockAssembler $assembler = null)
+    {
+        $this->assembler = $assembler ?? new HeaderBlockAssembler();
+    }
 
     public function pendingStreamId(): ?int
     {
-        return $this->pendingStreamId;
+        return $this->assembler->pendingStreamId();
     }
 
     /**
@@ -26,18 +27,11 @@ final class Http2HeaderBlockAssembler
      */
     public function start(Frame $frame, int $maxHeaderBytes): ?array
     {
-        $block = '';
-        $endStream = false;
-
-        if (!$this->startFlat($frame->streamId, $frame->flags, $frame->payload, $maxHeaderBytes, $block, $endStream)) {
-            return null;
+        try {
+            return $this->assembler->start($frame, $maxHeaderBytes);
+        } catch (ConnectionError $error) {
+            throw self::mapError($error);
         }
-
-        return [
-            'streamId' => $frame->streamId,
-            'block' => $block ?? '',
-            'endStream' => $endStream,
-        ];
     }
 
     public function startFlat(
@@ -48,57 +42,11 @@ final class Http2HeaderBlockAssembler
         ?string &$block,
         bool &$endStream,
     ): bool {
-        $length = \strlen($payload);
-        $offset = 0;
-        $padding = 0;
-
-        if (($flags & Flags::PADDED) !== 0) {
-            if ($length < 1) {
-                throw new Http2ConnectionError(ErrorCode::PROTOCOL_ERROR, 'Missing padding length');
-            }
-
-            $padding = \ord($payload[0]);
-            $offset = 1;
+        try {
+            return $this->assembler->startFlat($streamId, $flags, $payload, $maxHeaderBytes, $block, $endStream);
+        } catch (ConnectionError $error) {
+            throw self::mapError($error);
         }
-
-        if (($flags & Flags::PRIORITY) !== 0) {
-            if ($length - $offset < 5) {
-                throw new Http2ConnectionError(ErrorCode::PROTOCOL_ERROR, 'Truncated priority fields');
-            }
-
-            $offset += 5;
-        }
-
-        if ($padding > $length - $offset) {
-            throw new Http2ConnectionError(ErrorCode::PROTOCOL_ERROR, 'Invalid HEADERS padding');
-        }
-
-        if ($offset === 0) {
-            $fragment = $payload;
-        } elseif ($padding === 0) {
-            $fragment = \substr($payload, $offset);
-        } else {
-            $fragment = \substr($payload, $offset, $length - $offset - $padding);
-        }
-
-        if (\strlen($fragment) > $maxHeaderBytes) {
-            throw new Http2ConnectionError(ErrorCode::ENHANCE_YOUR_CALM, 'Header block is too large');
-        }
-
-        $endStream = ($flags & Flags::END_STREAM) !== 0;
-
-        if (($flags & Flags::END_HEADERS) !== 0) {
-            $block = $fragment;
-
-            return true;
-        }
-
-        $this->pendingStreamId = $streamId;
-        $this->pendingBlock = $fragment;
-        $this->pendingEndStream = $endStream;
-        $block = null;
-
-        return false;
     }
 
     /**
@@ -106,19 +54,11 @@ final class Http2HeaderBlockAssembler
      */
     public function append(Frame $frame, int $maxHeaderBytes): ?array
     {
-        $block = '';
-        $endStream = false;
-        $streamId = $this->appendFlat($frame->flags, $frame->payload, $maxHeaderBytes, $block, $endStream);
-
-        if ($streamId === null) {
-            return null;
+        try {
+            return $this->assembler->append($frame, $maxHeaderBytes);
+        } catch (ConnectionError $error) {
+            throw self::mapError($error);
         }
-
-        return [
-            'streamId' => $streamId,
-            'block' => $block ?? '',
-            'endStream' => $endStream,
-        ];
     }
 
     public function appendFlat(
@@ -128,28 +68,16 @@ final class Http2HeaderBlockAssembler
         ?string &$block,
         bool &$endStream,
     ): ?int {
-        $length = \strlen($this->pendingBlock) + \strlen($payload);
-
-        if ($length > $maxHeaderBytes) {
-            throw new Http2ConnectionError(ErrorCode::ENHANCE_YOUR_CALM, 'Header block is too large');
+        try {
+            return $this->assembler->appendFlat($flags, $payload, $maxHeaderBytes, $block, $endStream);
+        } catch (ConnectionError $error) {
+            throw self::mapError($error);
         }
+    }
 
-        $block = $this->pendingBlock . $payload;
-
-        if (($flags & Flags::END_HEADERS) === 0) {
-            $this->pendingBlock = $block;
-            $block = null;
-
-            return null;
-        }
-
-        $streamId = $this->pendingStreamId;
-        $endStream = $this->pendingEndStream;
-        $this->pendingStreamId = null;
-        $this->pendingBlock = '';
-        $this->pendingEndStream = false;
-
-        return $streamId;
+    public function reset(): void
+    {
+        $this->assembler->reset();
     }
 
     /**
@@ -157,20 +85,11 @@ final class Http2HeaderBlockAssembler
      */
     public function fitsHeaderListLimits(array $headers, int $maxCount, int $maxBytes): bool
     {
-        if (\count($headers) > $maxCount) {
-            return false;
-        }
+        return $this->assembler->fitsHeaderListLimits($headers, $maxCount, $maxBytes);
+    }
 
-        $size = 0;
-
-        foreach ($headers as $header) {
-            $size += \strlen($header[0]) + \strlen($header[1]) + 32;
-
-            if ($size > $maxBytes) {
-                return false;
-            }
-        }
-
-        return true;
+    private static function mapError(ConnectionError $error): Http2ConnectionError
+    {
+        return new Http2ConnectionError($error->errorCode, $error->getMessage());
     }
 }

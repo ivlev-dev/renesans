@@ -70,7 +70,14 @@ class DiscoveryClient
         }
 
         if (!$refresh && $this->cache !== null) {
-            $cached = $this->cache->get($normalizedIssuer, $this->now());
+            $cached = $this->cache instanceof PolicyAwareDiscoveryCacheInterface
+                ? $this->cache->getForPolicy(
+                    $normalizedIssuer,
+                    $this->allowedEndpointHosts,
+                    $this->allowInsecureHttp,
+                    $this->now(),
+                )
+                : $this->cache->get($normalizedIssuer, $this->now());
 
             if ($cached !== null) {
                 $validated = $this->validateMetadata($cached, $normalizedIssuer);

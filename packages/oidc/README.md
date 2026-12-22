@@ -64,9 +64,12 @@ Discovery выполняется через `GET ${issuer}/.well-known/openid-co
 - SSRF/redirect-политика: `OidcClient`, `TokenClient`, `DiscoveryClient`, `JwksFetcher` принимают
   `Renesans\Http\Client\HttpClient` (оборачивается с `followRedirects=false`, `maxRedirects=0` и
   `addressFilter`, разрешающим только глобальный unicast; loopback — только при `allowInsecureHttp`),
-  PSR-18-клиент с маркером `Renesans\Oidc\Client\NonRedirectingHttpClientInterface`, либо явный
-  dev opt-in `allowUnsafeRedirectingClient: true`; любые 3xx от endpoint-ов (discovery/token/JWKS/UserInfo)
-  отклоняются без перехода по `Location` и без повторной отправки `client_secret`/`code`/токенов;
+  собственный PSR-18-клиент, реализующий одновременно `Renesans\Oidc\Client\NonRedirectingHttpClientInterface`
+  и `Renesans\Oidc\Client\AddressFilteringHttpClientInterface` (в него через `withAddressFilter()` передаётся
+  фильтр адресов `EndpointAddressPolicy`; маркера `NonRedirectingHttpClientInterface` без фильтра
+  недостаточно), либо явный dev opt-in `allowUnsafeRedirectingClient: true`; любые 3xx от endpoint-ов
+  (discovery/token/JWKS/UserInfo) отклоняются без перехода по `Location` и без повторной отправки
+  `client_secret`/`code`/токенов;
 - cached/injected metadata перевалидируется под запрошенный `issuer` и текущие опции
   (`allowedEndpointHosts`, `allowInsecureHttp`); несовпадение инвалидирует запись кеша
   (`delete()`), после чего выполняется свежий discovery;
@@ -155,9 +158,17 @@ $client = new OidcClient(
   `OidcAuthorizationState` (включая `maxAge`), TTL до `expiresAt`, атомарный одноразовый `consume()` через Lua
   `GET`+`DEL` (повторный/истёкший/повреждённый state возвращает `null`), `cleanup()` удаляет истёкшие и
   повреждённые ключи префикса (по умолчанию `renesans:oidc:state:`).
-* `RedisDiscoveryCache implements DiscoveryCacheInterface`: хранит `ProviderMetadata` в JSON с `expiresAt` и отклоняет запись, если её `issuer` не совпадает с запрошенным ключом,
+* `RedisDiscoveryCache implements DiscoveryCacheInterface, PolicyAwareDiscoveryCacheInterface`: хранит `ProviderMetadata` в JSON с `expiresAt` и отклоняет запись, если её `issuer` не совпадает с запрошенным ключом,
   `get()`/`set()`/`delete()` и дополнительный `clear()` (удаляет ключи только своего префикса, по умолчанию
   `renesans:oidc:discovery:`). TTL берётся из `expiresAt` либо из `ttlSeconds` (по умолчанию 3600).
+  Поля политики, сохранённые в записи (`allowed_endpoint_hosts`/`allow_insecure_http`), не считаются доверенными:
+  `get()` по умолчанию валидирует запись под безопасную политику (endpoint-ы только на хосте issuer, без
+  `http://`), а `getForPolicy($issuer, $allowedEndpointHosts, $allowInsecureHttp, ?$now)` — под текущие опции
+  вызывающего; несовпадающая/отравленная запись удаляется и возвращается `null`. `DiscoveryClient` автоматически
+  использует `getForPolicy()` для policy-aware кешей (`RedisDiscoveryCache`, `InMemoryDiscoveryCache`), поэтому
+  расширенный `allowed_endpoint_hosts` из кеша не может обойти текущие опции. При прямом использовании кеша
+  передавайте актуальную политику в `getForPolicy()`, а не полагайтесь на `get()` для конфигураций с
+  `allowedEndpointHosts`/`allowInsecureHttp`.
 * `JwksCacheInterface` + `InMemoryJwksCache`/`RedisJwksCache`: заменяемый кеш JWKS; `JwksFetcher` принимает его
   четвёртым аргументом конструктора (`?JwksCacheInterface $cache = null`), сохраняя обратную совместимость.
   `RedisJwksCache` (префикс `renesans:oidc:jwks:`) сериализует публичные ключи с `kid`/`alg` в JSON, хранит TTL

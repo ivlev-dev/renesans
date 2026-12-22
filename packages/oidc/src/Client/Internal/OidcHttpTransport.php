@@ -9,6 +9,7 @@ use Psr\Http\Client\ClientInterface;
 use Psr\Http\Message\RequestInterface;
 use Psr\Http\Message\ResponseInterface;
 use Renesans\Http\Client\HttpClient;
+use Renesans\Oidc\Client\AddressFilteringHttpClientInterface;
 use Renesans\Oidc\Client\NonRedirectingHttpClientInterface;
 use Renesans\Oidc\Support\EndpointAddressPolicy;
 use Throwable;
@@ -20,9 +21,11 @@ use Throwable;
  * For Renesans\Http\Client\HttpClient an owned client copy is created with
  * redirects disabled and an addressFilter that only allows global unicast
  * addresses (or loopback when allowInsecureHttp is explicitly enabled).
- * Other PSR-18 clients must implement NonRedirectingHttpClientInterface or
- * require the explicit unsafe development opt-in
- * allowUnsafeRedirectingClient: true; callers still reject any 3xx response.
+ * Other PSR-18 clients must implement both NonRedirectingHttpClientInterface
+ * and AddressFilteringHttpClientInterface (the endpoint address filter is
+ * injected through withAddressFilter()), or explicitly opt in with
+ * allowUnsafeRedirectingClient: true (development only); callers still reject
+ * any 3xx response.
  */
 final class OidcHttpTransport implements ClientInterface, NonRedirectingHttpClientInterface
 {
@@ -58,8 +61,26 @@ final class OidcHttpTransport implements ClientInterface, NonRedirectingHttpClie
             return new self($owned, $owned);
         }
 
-        if ($client instanceof NonRedirectingHttpClientInterface) {
-            return $client;
+        if (
+            $client instanceof NonRedirectingHttpClientInterface
+            && $client instanceof AddressFilteringHttpClientInterface
+        ) {
+            $addressFilter = static fn (string $ip): bool => EndpointAddressPolicy::isAllowedAddress(
+                $ip,
+                $allowInsecureHttp,
+            );
+            $filtered = $client->withAddressFilter($addressFilter);
+
+            if (!$filtered instanceof NonRedirectingHttpClientInterface) {
+                throw new InvalidArgumentException(sprintf(
+                    'OIDC HTTP client %s returned a redirecting client from withAddressFilter(); '
+                    . 'the filtered client must implement %s.',
+                    get_debug_type($client),
+                    NonRedirectingHttpClientInterface::class,
+                ));
+            }
+
+            return new self($filtered);
         }
 
         if ($allowUnsafeRedirectingClient) {
@@ -67,11 +88,12 @@ final class OidcHttpTransport implements ClientInterface, NonRedirectingHttpClie
         }
 
         throw new InvalidArgumentException(sprintf(
-            'OIDC HTTP client %s does not guarantee non-redirecting behavior; '
-            . 'use Renesans\\Http\\Client\\HttpClient, implement %s, '
+            'OIDC HTTP client %s does not guarantee non-redirecting and address-filtering behavior; '
+            . 'use Renesans\\Http\\Client\\HttpClient, implement %s and %s, '
             . 'or explicitly opt in with allowUnsafeRedirectingClient: true (unsafe, development only).',
             get_debug_type($client),
             NonRedirectingHttpClientInterface::class,
+            AddressFilteringHttpClientInterface::class,
         ));
     }
 

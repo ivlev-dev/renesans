@@ -6,8 +6,9 @@ namespace Renesans\Oidc\Client;
 
 use Closure;
 use InvalidArgumentException;
+use Throwable;
 
-final class InMemoryDiscoveryCache implements DiscoveryCacheInterface
+final class InMemoryDiscoveryCache implements PolicyAwareDiscoveryCacheInterface
 {
     /**
      * @var array<string, array{metadata: ProviderMetadata, expiresAt: int}>
@@ -43,6 +44,45 @@ final class InMemoryDiscoveryCache implements DiscoveryCacheInterface
         }
 
         return $entry['metadata'];
+    }
+
+    /**
+     * @param array<array-key, mixed> $allowedEndpointHosts
+     */
+    public function getForPolicy(
+        string $issuer,
+        array $allowedEndpointHosts,
+        bool $allowInsecureHttp,
+        ?int $now = null,
+    ): ?ProviderMetadata {
+        $metadata = $this->get($issuer, $now);
+
+        if ($metadata === null) {
+            return null;
+        }
+
+        try {
+            $validated = ProviderMetadata::fromArray(
+                $metadata->toArray(),
+                rtrim($issuer, '/'),
+                $allowedEndpointHosts,
+                $allowInsecureHttp,
+            );
+        } catch (Throwable) {
+            $this->delete($issuer);
+
+            return null;
+        }
+
+        if (
+            $validated->issuer !== $metadata->issuer
+            || $validated->allowInsecureHttp !== $metadata->allowInsecureHttp
+            || $validated->allowedEndpointHosts !== $metadata->allowedEndpointHosts
+        ) {
+            return $validated;
+        }
+
+        return $metadata;
     }
 
     public function set(string $issuer, ProviderMetadata $metadata, ?int $expiresAt = null): void

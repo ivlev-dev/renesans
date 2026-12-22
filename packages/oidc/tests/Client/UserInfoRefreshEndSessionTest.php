@@ -7,6 +7,7 @@ namespace Renesans\Oidc\Tests\Client;
 use PHPUnit\Framework\Attributes\Test;
 use Psr\Http\Client\ClientExceptionInterface;
 use Psr\Http\Client\ClientInterface;
+use Renesans\Oidc\Client\AddressFilteringHttpClientInterface;
 use Renesans\Oidc\Client\NonRedirectingHttpClientInterface;
 use Psr\Http\Message\RequestInterface;
 use Psr\Http\Message\ResponseInterface;
@@ -175,7 +176,12 @@ final class UserInfoRefreshEndSessionTest extends OidcTestCase
     #[Test]
     public function fetchUserInfoWrapsTransportErrors(): void
     {
-        $failing = new class () implements ClientInterface, NonRedirectingHttpClientInterface {
+        $failing = new class () implements ClientInterface, NonRedirectingHttpClientInterface, AddressFilteringHttpClientInterface {
+            public function withAddressFilter(\Closure $addressFilter): ClientInterface
+            {
+                return $this;
+            }
+
             public function sendRequest(RequestInterface $request): ResponseInterface
             {
                 throw new class ('timeout') extends \RuntimeException implements ClientExceptionInterface {

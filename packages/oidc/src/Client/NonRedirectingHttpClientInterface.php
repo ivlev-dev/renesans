@@ -11,6 +11,11 @@ namespace Renesans\Oidc\Client;
  * not re-send the request (including Authorization headers, client secrets or
  * authorization codes) to a Location target. OIDC rejects every 3xx response
  * from discovery, token, JWKS and UserInfo endpoints.
+ *
+ * This marker alone is not sufficient for custom OIDC HTTP clients: they must
+ * also implement AddressFilteringHttpClientInterface so the endpoint address
+ * policy is applied to every resolved IP. Otherwise OIDC rejects the client
+ * unless allowUnsafeRedirectingClient is explicitly enabled for development.
  */
 interface NonRedirectingHttpClientInterface
 {

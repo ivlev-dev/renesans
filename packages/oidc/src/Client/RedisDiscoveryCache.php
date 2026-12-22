@@ -10,7 +10,7 @@ use JsonException;
 use Renesans\Redis\RedisClient;
 use Throwable;
 
-final class RedisDiscoveryCache implements DiscoveryCacheInterface
+final class RedisDiscoveryCache implements PolicyAwareDiscoveryCacheInterface
 {
     private const int SCAN_COUNT = 200;
 
@@ -24,7 +24,13 @@ final class RedisDiscoveryCache implements DiscoveryCacheInterface
     private static ?\WeakMap $bodyCache = null;
 
     /**
-     * @var array<string, array{raw: string, expiresAt: int, metadata: ProviderMetadata}>
+     * @var array<string, array{raw: string, expiresAt: int, entry: array{
+     *     issuer: string,
+     *     metadata: array<string, mixed>,
+     *     expiresAt: int,
+     *     allowedEndpointHosts: array<array-key, mixed>,
+     *     allowInsecureHttp: bool
+     * }}>
      */
     private array $decodedCache = [];
 
@@ -58,6 +64,23 @@ final class RedisDiscoveryCache implements DiscoveryCacheInterface
 
     public function get(string $issuer, ?int $now = null): ?ProviderMetadata
     {
+        return $this->getForPolicy($issuer, [], false, $now);
+    }
+
+    /**
+     * Returns metadata only when its issuer matches the key and every endpoint
+     * satisfies the caller's current policy. Policy fields stored in the cache
+     * entry are ignored, so a poisoned entry with an expanded allowlist or
+     * allowInsecureHttp=true is rejected (and deleted) by default.
+     *
+     * @param array<array-key, mixed> $allowedEndpointHosts
+     */
+    public function getForPolicy(
+        string $issuer,
+        array $allowedEndpointHosts,
+        bool $allowInsecureHttp,
+        ?int $now = null,
+    ): ?ProviderMetadata {
         $normalized = rtrim($issuer, '/');
         $key = $this->redisKey($normalized);
         $raw = $this->redis->get($key);
@@ -78,16 +101,18 @@ final class RedisDiscoveryCache implements DiscoveryCacheInterface
                 return null;
             }
 
-            return $cached['metadata'];
-        }
+            $entry = $cached['entry'];
+        } else {
+            $entry = $this->decode($raw);
 
-        $entry = $this->decode($raw);
+            if ($entry === null || $entry['expiresAt'] <= ($now ?? $this->now())) {
+                unset($this->decodedCache[$key]);
+                $this->redis->del($key);
 
-        if ($entry === null || $entry['expiresAt'] <= ($now ?? $this->now())) {
-            unset($this->decodedCache[$key]);
-            $this->redis->del($key);
+                return null;
+            }
 
-            return null;
+            $this->remember($key, $raw, $entry);
         }
 
         if (rtrim($entry['issuer'], '/') !== $normalized) {
@@ -101,8 +126,8 @@ final class RedisDiscoveryCache implements DiscoveryCacheInterface
             $metadata = ProviderMetadata::fromArray(
                 $entry['metadata'],
                 $entry['issuer'],
-                $entry['allowedEndpointHosts'],
-                $entry['allowInsecureHttp'],
+                $allowedEndpointHosts,
+                $allowInsecureHttp,
             );
         } catch (Throwable) {
             unset($this->decodedCache[$key]);
@@ -110,8 +135,6 @@ final class RedisDiscoveryCache implements DiscoveryCacheInterface
 
             return null;
         }
-
-        $this->remember($key, $raw, $entry['expiresAt'], $metadata);
 
         return $metadata;
     }
@@ -210,7 +233,16 @@ final class RedisDiscoveryCache implements DiscoveryCacheInterface
         return substr($body, 0, -1) . ',"expires_at":' . $expiry . '}';
     }
 
-    private function remember(string $key, string $raw, int $expiresAt, ProviderMetadata $metadata): void
+    /**
+     * @param array{
+     *     issuer: string,
+     *     metadata: array<string, mixed>,
+     *     expiresAt: int,
+     *     allowedEndpointHosts: array<array-key, mixed>,
+     *     allowInsecureHttp: bool
+     * } $entry
+     */
+    private function remember(string $key, string $raw, array $entry): void
     {
         if (count($this->decodedCache) >= self::DECODED_CACHE_LIMIT && !isset($this->decodedCache[$key])) {
             $this->decodedCache = array_slice($this->decodedCache, 1, null, true);
@@ -218,8 +250,8 @@ final class RedisDiscoveryCache implements DiscoveryCacheInterface
 
         $this->decodedCache[$key] = [
             'raw' => $raw,
-            'expiresAt' => $expiresAt,
-            'metadata' => $metadata,
+            'expiresAt' => $entry['expiresAt'],
+            'entry' => $entry,
         ];
     }
 

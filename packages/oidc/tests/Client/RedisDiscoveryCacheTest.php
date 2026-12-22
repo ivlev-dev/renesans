@@ -212,4 +212,40 @@ final class RedisDiscoveryCacheTest extends RedisOidcTestCase
         self::assertNull($result[0]);
         self::assertSame(0, $result[1]);
     }
+
+    #[Test]
+    public function defaultGetRejectsPoisonedExpandedPolicyEntry(): void
+    {
+        $client = $this->createClient();
+        $prefix = $this->redisPrefix . 'discovery:';
+        $cache = new RedisDiscoveryCache($client, $prefix, $this->clock(), 60);
+        $issuer = 'https://op.example.com';
+        $metadata = $this->providerMetadata([
+            'token_endpoint' => 'https://api.example.com/token',
+        ]);
+
+        $result = $this->runInCoroutine(function () use ($cache, $client, $prefix, $issuer, $metadata): array {
+            $poisoned = json_encode([
+                'issuer' => $issuer,
+                'metadata' => $metadata->toArray(),
+                'allowed_endpoint_hosts' => ['api.example.com'],
+                'allow_insecure_http' => false,
+                'expires_at' => $this->now + 60,
+            ], JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES);
+            $client->setex($prefix . $issuer, 60, $poisoned);
+
+            $defaultGet = $cache->get($issuer, $this->now + 1);
+            $existsAfterDefault = $client->exists($prefix . $issuer);
+
+            $client->setex($prefix . $issuer, 60, $poisoned);
+            $policyGet = $cache->getForPolicy($issuer, ['api.example.com'], false, $this->now + 2);
+
+            return [$defaultGet, $existsAfterDefault, $policyGet];
+        });
+
+        self::assertNull($result[0]);
+        self::assertSame(0, $result[1]);
+        self::assertInstanceOf(ProviderMetadata::class, $result[2]);
+        self::assertSame('https://api.example.com/token', $result[2]->tokenEndpoint);
+    }
 }

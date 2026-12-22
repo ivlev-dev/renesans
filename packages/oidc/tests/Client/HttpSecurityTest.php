@@ -12,6 +12,7 @@ use Psr\Http\Message\ResponseInterface;
 use Renesans\Http\Client\HttpClient;
 use Renesans\Http\Client\HttpClientOptions;
 use Renesans\Http\Message\Response;
+use Renesans\Oidc\Client\AddressFilteringHttpClientInterface;
 use Renesans\Oidc\Client\DiscoveryClient;
 use Renesans\Oidc\Client\Internal\OidcHttpTransport;
 use Renesans\Oidc\Client\JwksFetcher;
@@ -82,7 +83,78 @@ final class HttpSecurityTest extends OidcTestCase
                 return new Response(200, ['Content-Type' => 'application/json'], '{}');
             }
         };
-        self::assertSame($marker, OidcHttpTransport::wrap($marker, false));
+
+        try {
+            OidcHttpTransport::wrap($marker, false);
+            self::fail('Expected marker-only client rejection');
+        } catch (InvalidArgumentException $exception) {
+            self::assertStringContainsString('address-filtering', $exception->getMessage());
+            self::assertStringContainsString(AddressFilteringHttpClientInterface::class, $exception->getMessage());
+        }
+
+        self::assertSame($marker, OidcHttpTransport::wrap($marker, false, true));
+
+        $holder = new \stdClass();
+        $holder->filter = null;
+        $filtering = new class ($holder) implements ClientInterface, NonRedirectingHttpClientInterface, AddressFilteringHttpClientInterface {
+            public function __construct(private readonly \stdClass $holder)
+            {
+            }
+
+            public function withAddressFilter(\Closure $addressFilter): ClientInterface
+            {
+                $this->holder->filter = $addressFilter;
+
+                return $this;
+            }
+
+            public function sendRequest(RequestInterface $request): ResponseInterface
+            {
+                return new Response(200, ['Content-Type' => 'application/json'], '{}');
+            }
+        };
+
+        $wrapped = OidcHttpTransport::wrap($filtering, false);
+        self::assertInstanceOf(OidcHttpTransport::class, $wrapped);
+        self::assertSame($filtering, $wrapped->getEffectiveClient());
+        self::assertInstanceOf(\Closure::class, $holder->filter);
+        $filter = $holder->filter;
+        self::assertTrue($filter('93.184.216.34'));
+        self::assertFalse($filter('127.0.0.1'));
+        self::assertFalse($filter('10.0.0.1'));
+        self::assertFalse($filter('::ffff:0:127.0.0.1'));
+        self::assertFalse($filter('2002:7f00:1::'));
+
+        $devWrapped = OidcHttpTransport::wrap($filtering, true);
+        self::assertInstanceOf(OidcHttpTransport::class, $devWrapped);
+        $devFilter = $holder->filter;
+        self::assertInstanceOf(\Closure::class, $devFilter);
+        self::assertTrue($devFilter('127.0.0.1'));
+        self::assertFalse($devFilter('10.0.0.1'));
+
+        $returnsRedirecting = new class () implements ClientInterface, NonRedirectingHttpClientInterface, AddressFilteringHttpClientInterface {
+            public function withAddressFilter(\Closure $addressFilter): ClientInterface
+            {
+                return new class () implements ClientInterface {
+                    public function sendRequest(RequestInterface $request): ResponseInterface
+                    {
+                        return new Response(200, [], '');
+                    }
+                };
+            }
+
+            public function sendRequest(RequestInterface $request): ResponseInterface
+            {
+                return new Response(200, [], '');
+            }
+        };
+
+        try {
+            OidcHttpTransport::wrap($returnsRedirecting, false);
+            self::fail('Expected redirecting filtered client rejection');
+        } catch (InvalidArgumentException $exception) {
+            self::assertStringContainsString('withAddressFilter', $exception->getMessage());
+        }
     }
 
     #[Test]

@@ -9,9 +9,10 @@ use LogicException;
 use Psr\Http\Client\ClientInterface;
 use Psr\Http\Message\RequestInterface;
 use Psr\Http\Message\ResponseInterface;
+use Renesans\Oidc\Client\AddressFilteringHttpClientInterface;
 use Renesans\Oidc\Client\NonRedirectingHttpClientInterface;
 
-final class FakeHttpClient implements ClientInterface, NonRedirectingHttpClientInterface
+final class FakeHttpClient implements ClientInterface, NonRedirectingHttpClientInterface, AddressFilteringHttpClientInterface
 {
     /** @var list<ResponseInterface> */
     private array $queue = [];
@@ -35,6 +36,11 @@ final class FakeHttpClient implements ClientInterface, NonRedirectingHttpClientI
     public function route(Closure $handler): void
     {
         $this->handler = $handler;
+    }
+
+    public function withAddressFilter(Closure $addressFilter): ClientInterface
+    {
+        return $this;
     }
 
     public function sendRequest(RequestInterface $request): ResponseInterface

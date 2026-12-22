@@ -14,6 +14,7 @@ use Renesans\OAuth2\Client\JarmResponse;
 use Renesans\OAuth2\Client\OAuth2Client;
 use Renesans\OAuth2\Client\Pkce;
 use Renesans\OAuth2\Client\PushedAuthorizationRequest;
+use Renesans\Oidc\Client\Internal\OidcHttpTransport;
 use Renesans\Oidc\Exception\InvalidConfigurationException;
 use Renesans\Oidc\Exception\InvalidIdTokenException;
 use Renesans\Oidc\Exception\InvalidStateException;
@@ -52,30 +53,49 @@ class OidcClient
 
     private readonly ?DpopProofBuilder $dpopProofBuilder;
 
+    private readonly ClientInterface $httpClient;
+
     /**
      * @param (Closure(): int)|null $clock
      */
     public function __construct(
         private readonly OidcOptions $options,
-        private readonly ClientInterface $httpClient,
+        ClientInterface $httpClient,
         private readonly ?OAuth2Client $oauth2Client = null,
         ?DiscoveryClient $discovery = null,
         ?OidcAuthorizationStateStoreInterface $stateStore = null,
         ?JwksProviderInterface $jwksFetcher = null,
         ?Closure $clock = null,
+        bool $allowUnsafeRedirectingClient = false,
     ) {
         $this->clock = $clock ?? $options->clock();
-        $this->discovery = $discovery ?? new DiscoveryClient(
+        $this->httpClient = OidcHttpTransport::wrap(
             $httpClient,
+            $this->options->allowInsecureHttp,
+            $allowUnsafeRedirectingClient,
+        );
+        $this->discovery = $discovery ?? new DiscoveryClient(
+            $this->httpClient,
             new InMemoryDiscoveryCache($this->clock),
             $this->clock,
             allowedEndpointHosts: $this->options->allowedEndpointHosts,
             allowInsecureHttp: $this->options->allowInsecureHttp,
+            allowUnsafeRedirectingClient: $allowUnsafeRedirectingClient,
         );
         $this->stateStore = $stateStore ?? new InMemoryOidcAuthorizationStateStore();
-        $this->jwksFetcher = $jwksFetcher ?? new JwksFetcher($httpClient, $this->clock);
+        $this->jwksFetcher = $jwksFetcher ?? new JwksFetcher(
+            $this->httpClient,
+            $this->clock,
+            allowInsecureHttp: $this->options->allowInsecureHttp,
+            allowUnsafeRedirectingClient: $allowUnsafeRedirectingClient,
+        );
         $this->dpopProofBuilder = $options->dpopKey !== null ? new DpopProofBuilder($options->dpopKey) : null;
-        $this->tokenClient = new TokenClient($options, $httpClient, $this->dpopProofBuilder);
+        $this->tokenClient = new TokenClient(
+            $options,
+            $this->httpClient,
+            $this->dpopProofBuilder,
+            $allowUnsafeRedirectingClient,
+        );
         $this->validator = new IdTokenValidator($options, $this->jwksFetcher, $this->clock);
     }
 
@@ -413,6 +433,14 @@ class OidcClient
 
         $status = $response->getStatusCode();
         $body = (string) $response->getBody();
+
+        if ($status >= 300 && $status < 400) {
+            throw new UserInfoException(
+                'UserInfo endpoint redirected with HTTP ' . $status . '; redirects are not allowed',
+                $status,
+            );
+        }
+
         $decoded = $this->decodeObject($body);
         $error = $decoded !== null && isset($decoded['error']) && is_string($decoded['error']) && $decoded['error'] !== ''
             ? $decoded['error']

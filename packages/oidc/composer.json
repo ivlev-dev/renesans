@@ -9,6 +9,7 @@
         "psr/http-client": "^1.0",
         "psr/http-message": "^2.0",
         "psr/http-server-handler": "^1.0",
+        "renesans/http-client": "^0.1.0",
         "renesans/http-message": "^0.1.0",
         "renesans/jwt": "^0.1.0",
         "renesans/oauth2-client": "^0.1.0",

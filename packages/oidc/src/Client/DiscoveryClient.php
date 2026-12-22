@@ -9,8 +9,10 @@ use JsonException;
 use Psr\Http\Client\ClientExceptionInterface;
 use Psr\Http\Client\ClientInterface;
 use Renesans\Http\Message\Request;
+use Renesans\Oidc\Client\Internal\OidcHttpTransport;
 use Renesans\Oidc\Exception\DiscoveryException;
 use Renesans\Oidc\Support\Url;
+use Throwable;
 
 class DiscoveryClient
 {
@@ -21,18 +23,26 @@ class DiscoveryClient
      */
     private array $normalizedIssuers = [];
 
+    private readonly ClientInterface $httpClient;
+
     /**
      * @param array<array-key, mixed> $allowedEndpointHosts
      */
     public function __construct(
-        private readonly ClientInterface $httpClient,
+        ClientInterface $httpClient,
         private readonly ?DiscoveryCacheInterface $cache = null,
         ?Closure $clock = null,
         private readonly ?ProviderMetadata $metadata = null,
         private readonly array $allowedEndpointHosts = [],
         private readonly bool $allowInsecureHttp = false,
+        bool $allowUnsafeRedirectingClient = false,
     ) {
         $this->clock = $clock;
+        $this->httpClient = OidcHttpTransport::wrap(
+            $httpClient,
+            $this->allowInsecureHttp,
+            $allowUnsafeRedirectingClient,
+        );
     }
 
     public function discover(string $issuer, int $ttlSeconds = 3600, bool $refresh = false): ProviderMetadata
@@ -50,18 +60,26 @@ class DiscoveryClient
         }
 
         if ($this->metadata !== null) {
-            if (rtrim($this->metadata->issuer, '/') !== rtrim($normalizedIssuer, '/')) {
+            $validated = $this->validateMetadata($this->metadata, $normalizedIssuer);
+
+            if ($validated === null) {
                 throw new DiscoveryException('Injected metadata issuer does not match the expected issuer');
             }
 
-            return $this->metadata;
+            return $validated;
         }
 
         if (!$refresh && $this->cache !== null) {
             $cached = $this->cache->get($normalizedIssuer, $this->now());
 
             if ($cached !== null) {
-                return $cached;
+                $validated = $this->validateMetadata($cached, $normalizedIssuer);
+
+                if ($validated !== null) {
+                    return $validated;
+                }
+
+                $this->cache->delete($normalizedIssuer);
             }
         }
 
@@ -78,6 +96,10 @@ class DiscoveryClient
 
         $status = $response->getStatusCode();
         $body = (string) $response->getBody();
+
+        if ($status >= 300 && $status < 400) {
+            throw new DiscoveryException('Discovery endpoint redirected with HTTP ' . $status . '; redirects are not allowed');
+        }
 
         if ($status < 200 || $status >= 300) {
             throw new DiscoveryException('Discovery request failed with HTTP ' . $status);
@@ -98,6 +120,35 @@ class DiscoveryClient
 
         if ($this->cache !== null) {
             $this->cache->set($normalizedIssuer, $metadata, $this->now() + $ttlSeconds);
+        }
+
+        return $metadata;
+    }
+
+    /**
+     * Re-validates cached/injected metadata against the requested issuer and
+     * the current client options (allowedEndpointHosts / allowInsecureHttp).
+     * Returns null when the stored metadata does not satisfy the policy.
+     */
+    private function validateMetadata(ProviderMetadata $metadata, string $expectedIssuer): ?ProviderMetadata
+    {
+        try {
+            $validated = ProviderMetadata::fromArray(
+                $metadata->toArray(),
+                $expectedIssuer,
+                $this->allowedEndpointHosts,
+                $this->allowInsecureHttp,
+            );
+        } catch (Throwable) {
+            return null;
+        }
+
+        if (
+            $validated->issuer !== $metadata->issuer
+            || $validated->allowInsecureHttp !== $metadata->allowInsecureHttp
+            || $validated->allowedEndpointHosts !== $metadata->allowedEndpointHosts
+        ) {
+            return $validated;
         }
 
         return $metadata;

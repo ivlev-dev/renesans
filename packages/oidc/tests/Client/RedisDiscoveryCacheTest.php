@@ -192,4 +192,24 @@ final class RedisDiscoveryCacheTest extends RedisOidcTestCase
         self::assertNull($result[5]);
         self::assertSame(0, $result[6]);
     }
+
+    #[Test]
+    public function rejectsEntryStoredUnderAnotherIssuerKey(): void
+    {
+        $client = $this->createClient();
+        $prefix = $this->redisPrefix . 'discovery:';
+        $cache = new RedisDiscoveryCache($client, $prefix, $this->clock(), 60);
+        $metadata = $this->providerMetadata();
+
+        $result = $this->runInCoroutine(function () use ($cache, $client, $prefix, $metadata): array {
+            $cache->set('https://other.example.com', $metadata);
+            $loaded = $cache->get('https://other.example.com');
+            $exists = $client->exists($prefix . 'https://other.example.com');
+
+            return [$loaded, $exists];
+        });
+
+        self::assertNull($result[0]);
+        self::assertSame(0, $result[1]);
+    }
 }

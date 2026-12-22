@@ -13,7 +13,7 @@
 composer require renesans/oidc
 ```
 
-Требования: PHP 8.6, `ext-openssl`, `ext-sodium`, PSR-18 `ClientInterface` для HTTP-запросов клиента и сервера.
+Требования: PHP 8.6, `ext-openssl`, `ext-sodium`, `renesans/http-client` и PSR-18 `ClientInterface` для HTTP-запросов клиента и сервера.
 
 ## Relying Party
 
@@ -50,6 +50,7 @@ new OidcClient(
     ?OidcAuthorizationStateStoreInterface $stateStore = null,
     ?JwksProviderInterface $jwksFetcher = null,
     ?Closure $clock = null,
+    bool $allowUnsafeRedirectingClient = false,
 );
 ```
 
@@ -60,6 +61,15 @@ Discovery выполняется через `GET ${issuer}/.well-known/openid-co
 - HTTPS обязателен для `issuer` и всех endpoint-ов (`authorization`, `token`, `jwks`, `userinfo`, `revocation`, `end_session`, `introspection`, PAR, device), а endpoint-ы не могут содержать userinfo/fragment. Исключение для локальной разработки/тестов — явный флаг `OidcOptions(allowInsecureHttp: true)` (или параметр `DiscoveryClient`), который разрешает `http://` **только** для loopback-хостов (`localhost`, `*.localhost`, `127.0.0.0/8`, `::1`); для remote `http://` флаг не помогает;
 - хосты endpoint-ов должны совпадать с хостом `issuer` либо входить в явный allowlist `OidcOptions(allowedEndpointHosts: ['api.example.com', '*.cdn.example.com'])` (также параметр `ProviderMetadata::fromArray()` / `DiscoveryClient`); иначе discovery/metadata отклоняются с `DiscoveryException`;
 - инъекция готового `ProviderMetadata` в `DiscoveryClient` или через кеш для тестов;
+- SSRF/redirect-политика: `OidcClient`, `TokenClient`, `DiscoveryClient`, `JwksFetcher` принимают
+  `Renesans\Http\Client\HttpClient` (оборачивается с `followRedirects=false`, `maxRedirects=0` и
+  `addressFilter`, разрешающим только глобальный unicast; loopback — только при `allowInsecureHttp`),
+  PSR-18-клиент с маркером `Renesans\Oidc\Client\NonRedirectingHttpClientInterface`, либо явный
+  dev opt-in `allowUnsafeRedirectingClient: true`; любые 3xx от endpoint-ов (discovery/token/JWKS/UserInfo)
+  отклоняются без перехода по `Location` и без повторной отправки `client_secret`/`code`/токенов;
+- cached/injected metadata перевалидируется под запрошенный `issuer` и текущие опции
+  (`allowedEndpointHosts`, `allowInsecureHttp`); несовпадение инвалидирует запись кеша
+  (`delete()`), после чего выполняется свежий discovery;
 - `getDiscovery()`, `refreshDiscovery()`, `clearJwksCache()`, `OidcException`/`DiscoveryException`.
 
 ### Authorization flow
@@ -98,7 +108,7 @@ $logoutUrl = $client->buildEndSessionUrl($result->idToken(), null, 'logout-state
 
 ### Discovery, JWKS, UserInfo
 
-`JwksFetcher` (реализует `JwksProviderInterface`) загружает `jwks_uri` через PSR-18, парсит `JwkSet` и кеширует ключи с TTL. При неизвестном `kid` выполняется одно принудительное обновление JWKS. Кеш сбрасывается через `clearJwksCache()`.
+`JwksFetcher` (реализует `JwksProviderInterface`) загружает `jwks_uri` через защищённый PSR-18-клиент (см. SSRF/redirect-политику выше; конструктор также принимает `allowInsecureHttp` и `allowUnsafeRedirectingClient`), отклоняет 3xx, парсит `JwkSet` и кеширует ключи с TTL. При неизвестном `kid` выполняется одно принудительное обновление JWKS. Кеш сбрасывается через `clearJwksCache()`.
 
 ### Redis-хранилища
 
@@ -145,7 +155,7 @@ $client = new OidcClient(
   `OidcAuthorizationState` (включая `maxAge`), TTL до `expiresAt`, атомарный одноразовый `consume()` через Lua
   `GET`+`DEL` (повторный/истёкший/повреждённый state возвращает `null`), `cleanup()` удаляет истёкшие и
   повреждённые ключи префикса (по умолчанию `renesans:oidc:state:`).
-* `RedisDiscoveryCache implements DiscoveryCacheInterface`: хранит `ProviderMetadata` в JSON с `expiresAt`,
+* `RedisDiscoveryCache implements DiscoveryCacheInterface`: хранит `ProviderMetadata` в JSON с `expiresAt` и отклоняет запись, если её `issuer` не совпадает с запрошенным ключом,
   `get()`/`set()`/`delete()` и дополнительный `clear()` (удаляет ключи только своего префикса, по умолчанию
   `renesans:oidc:discovery:`). TTL берётся из `expiresAt` либо из `ttlSeconds` (по умолчанию 3600).
 * `JwksCacheInterface` + `InMemoryJwksCache`/`RedisJwksCache`: заменяемый кеш JWKS; `JwksFetcher` принимает его

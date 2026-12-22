@@ -7,6 +7,7 @@ namespace Renesans\Oidc\Tests\Client;
 use PHPUnit\Framework\Attributes\Test;
 use Psr\Http\Client\ClientExceptionInterface;
 use Psr\Http\Client\ClientInterface;
+use Renesans\Oidc\Client\NonRedirectingHttpClientInterface;
 use Psr\Http\Message\RequestInterface;
 use Psr\Http\Message\ResponseInterface;
 use Renesans\Jwt\Key\KeySet;
@@ -120,7 +121,7 @@ final class JwksFetcherTest extends OidcTestCase
     #[Test]
     public function wrapsTransportErrorsAndValidatesTtl(): void
     {
-        $failing = new class () implements ClientInterface {
+        $failing = new class () implements ClientInterface, NonRedirectingHttpClientInterface {
             public function sendRequest(RequestInterface $request): ResponseInterface
             {
                 throw new class ('connection refused') extends \RuntimeException implements ClientExceptionInterface {

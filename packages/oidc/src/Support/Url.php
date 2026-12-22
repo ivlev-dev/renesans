@@ -38,6 +38,13 @@ final class Url
             );
         }
 
+        if (!EndpointAddressPolicy::isAllowedHost($host, $allowInsecureHttp)) {
+            throw new InvalidArgumentException(
+                'Issuer host must resolve to a public unicast address'
+                . ($allowInsecureHttp ? ' (loopback is allowed only with allowInsecureHttp)' : ''),
+            );
+        }
+
         if (isset($parts['user']) || isset($parts['pass'])) {
             throw new InvalidArgumentException('Issuer must not contain userinfo');
         }
@@ -65,6 +72,10 @@ final class Url
         $host = isset($parts['host']) ? (string) $parts['host'] : '';
 
         if ($host === '' || !self::isAllowedScheme($scheme, $host, $allowInsecureHttp)) {
+            return false;
+        }
+
+        if (!EndpointAddressPolicy::isAllowedHost($host, $allowInsecureHttp)) {
             return false;
         }
 

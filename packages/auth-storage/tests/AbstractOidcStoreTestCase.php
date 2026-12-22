@@ -18,6 +18,7 @@ use Renesans\Jwt\Algorithm;
 use Renesans\Jwt\Key\KeySet;
 use Renesans\Jwt\Key\RsaKey;
 use Renesans\Oidc\Client\DiscoveryClient;
+use Renesans\Oidc\Client\NonRedirectingHttpClientInterface;
 use Renesans\Oidc\Client\JwksFetcher;
 use Renesans\Oidc\Client\OidcAuthorizationRequest;
 use Renesans\Oidc\Client\OidcAuthorizationState;
@@ -277,7 +278,7 @@ abstract class AbstractOidcStoreTestCase extends AbstractDatabaseTestCase
             $metadataJson = json_encode($this->metadata('https://issuer.example.com')->toArray(), JSON_THROW_ON_ERROR);
             $key = $this->rsaKey('kid-1');
             $jwksJson = json_encode(JwkExporter::exportKeys(new KeySet([$key])), JSON_THROW_ON_ERROR);
-            $http = new class () implements ClientInterface {
+            $http = new class () implements ClientInterface, NonRedirectingHttpClientInterface {
                 public int $requests = 0;
                 public string $body = '';
 
@@ -324,7 +325,7 @@ abstract class AbstractOidcStoreTestCase extends AbstractDatabaseTestCase
             $clock = static fn (): int => 1000;
             $store = new DatabaseOidcAuthorizationStateStore($this->connection, $this->tablePrefix, $clock);
             $metadata = $this->metadata('https://issuer.example.com');
-            $http = new class () implements ClientInterface {
+            $http = new class () implements ClientInterface, NonRedirectingHttpClientInterface {
                 public function sendRequest(RequestInterface $request): ResponseInterface
                 {
                     throw new \LogicException('No HTTP request expected');

@@ -35,7 +35,8 @@ final class InMemoryDiscoveryCache implements DiscoveryCacheInterface
             return null;
         }
 
-        if ($entry['expiresAt'] <= ($now ?? $this->now())) {
+        if ($entry['expiresAt'] <= ($now ?? $this->now())
+            || rtrim($entry['metadata']->issuer, '/') !== $key) {
             unset($this->entries[$key]);
 
             return null;

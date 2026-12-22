@@ -90,6 +90,13 @@ final class RedisDiscoveryCache implements DiscoveryCacheInterface
             return null;
         }
 
+        if (rtrim($entry['issuer'], '/') !== $normalized) {
+            unset($this->decodedCache[$key]);
+            $this->redis->del($key);
+
+            return null;
+        }
+
         try {
             $metadata = ProviderMetadata::fromArray(
                 $entry['metadata'],

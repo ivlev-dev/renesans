@@ -7,8 +7,10 @@ namespace Renesans\Oidc\Tests\Client;
 use PHPUnit\Framework\Attributes\Test;
 use Psr\Http\Client\ClientExceptionInterface;
 use Psr\Http\Client\ClientInterface;
+use Renesans\Oidc\Client\NonRedirectingHttpClientInterface;
 use Psr\Http\Message\RequestInterface;
 use Psr\Http\Message\ResponseInterface;
+use Renesans\Oidc\Client\DiscoveryCacheInterface;
 use Renesans\Oidc\Client\DiscoveryClient;
 use Renesans\Oidc\Client\InMemoryDiscoveryCache;
 use Renesans\Oidc\Client\OidcDiscovery;
@@ -315,7 +317,7 @@ final class OptionsAndMetadataTest extends OidcTestCase
             self::addToAssertionCount(1);
         }
 
-        $failing = new class () implements ClientInterface {
+        $failing = new class () implements ClientInterface, NonRedirectingHttpClientInterface {
             public function sendRequest(RequestInterface $request): ResponseInterface
             {
                 throw new class ('network down') extends \RuntimeException implements ClientExceptionInterface {
@@ -609,6 +611,108 @@ final class OptionsAndMetadataTest extends OidcTestCase
         } catch (DiscoveryException) {
             self::addToAssertionCount(1);
         }
+    }
+
+    #[Test]
+    public function cachedMetadataIsRevalidatedAgainstRequestedIssuerAndCurrentOptions(): void
+    {
+        $badIssuer = 'http://localhost:8080';
+        $badMetadata = ProviderMetadata::fromArray([
+            'issuer' => $badIssuer,
+            'authorization_endpoint' => $badIssuer . '/authorize',
+            'token_endpoint' => $badIssuer . '/token',
+            'jwks_uri' => $badIssuer . '/jwks',
+            'response_types_supported' => ['code'],
+            'subject_types_supported' => ['public'],
+            'id_token_signing_alg_values_supported' => ['RS256'],
+        ], $badIssuer, [], true);
+
+        $badHttp = $this->providerMetadata()->toArray();
+        $badHttp['token_endpoint'] = 'http://localhost:8080/token';
+        $badHttp['userinfo_endpoint'] = 'http://localhost:8080/userinfo';
+        $badHttpMetadata = ProviderMetadata::fromArray($badHttp, 'https://op.example.com', ['localhost'], true);
+
+        $badCrossHost = $this->providerMetadata()->toArray();
+        $badCrossHost['token_endpoint'] = 'https://api.allowed.example/token';
+        $badCrossHostMetadata = ProviderMetadata::fromArray($badCrossHost, 'https://op.example.com', ['api.allowed.example']);
+
+        foreach ([$badMetadata, $badHttpMetadata, $badCrossHostMetadata] as $poisoned) {
+            $cache = new class ($poisoned) implements DiscoveryCacheInterface {
+                public int $gets = 0;
+
+                public int $deletes = 0;
+
+                public int $sets = 0;
+
+                public function __construct(private ?ProviderMetadata $metadata)
+                {
+                }
+
+                public function get(string $issuer, ?int $now = null): ?ProviderMetadata
+                {
+                    $this->gets++;
+
+                    return $this->metadata;
+                }
+
+                public function set(string $issuer, ProviderMetadata $metadata, ?int $expiresAt = null): void
+                {
+                    $this->sets++;
+                    $this->metadata = $metadata;
+                }
+
+                public function delete(string $issuer): void
+                {
+                    $this->deletes++;
+                    $this->metadata = null;
+                }
+            };
+            $http = new FakeHttpClient();
+            $http->enqueue($this->jsonResponse($this->providerMetadata()->toArray()));
+            $discovery = new DiscoveryClient($http, $cache, $this->clock());
+
+            $metadata = $discovery->discover('https://op.example.com');
+
+            self::assertSame('https://op.example.com', $metadata->issuer);
+            self::assertSame('https://op.example.com/token', $metadata->tokenEndpoint);
+            self::assertTrue($cache->gets >= 1);
+            self::assertSame(1, $cache->deletes);
+            self::assertSame(1, $http->requestCount());
+            self::assertSame(1, $cache->sets);
+            self::assertSame('https://op.example.com', $cache->get('https://op.example.com')?->issuer);
+        }
+    }
+
+    #[Test]
+    public function inMemoryCacheRejectsMetadataStoredUnderAnotherIssuerKey(): void
+    {
+        $cache = new InMemoryDiscoveryCache($this->clock(), 3600);
+        $metadata = $this->providerMetadata();
+        $cache->set('https://other.example.com', $metadata);
+
+        self::assertNull($cache->get('https://other.example.com'));
+        self::assertSame(0, $cache->count());
+    }
+
+    #[Test]
+    public function discoveryRejectsRedirectFromDiscoveryEndpoint(): void
+    {
+        $http = new FakeHttpClient();
+        $http->enqueue(new \Renesans\Http\Message\Response(
+            302,
+            ['Location' => 'https://evil.example/discovery'],
+            '',
+        ));
+        $discovery = new DiscoveryClient($http, null, $this->clock());
+
+        try {
+            $discovery->discover('https://op.example.com');
+            self::fail('Expected discovery redirect rejection');
+        } catch (DiscoveryException $exception) {
+            self::assertStringContainsString('redirect', $exception->getMessage());
+        }
+
+        self::assertSame(1, $http->requestCount());
     }
 
     private function assertOidcOptionsRejected(callable $factory): void

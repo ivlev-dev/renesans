@@ -9,7 +9,9 @@ use Psr\Http\Client\ClientExceptionInterface;
 use Psr\Http\Client\ClientInterface;
 use Renesans\Http\Message\Request;
 use Renesans\OAuth2\Client\DpopProofBuilder;
+use Renesans\Oidc\Client\Internal\OidcHttpTransport;
 use Renesans\Oidc\Exception\OidcProviderException;
+use Renesans\Oidc\Support\Url;
 
 final class TokenClient
 {
@@ -18,11 +20,19 @@ final class TokenClient
      */
     private readonly array $baseHeaders;
 
+    private readonly ClientInterface $httpClient;
+
     public function __construct(
         private readonly OidcOptions $options,
-        private readonly ClientInterface $httpClient,
+        ClientInterface $httpClient,
         private readonly ?DpopProofBuilder $dpopProofBuilder = null,
+        bool $allowUnsafeRedirectingClient = false,
     ) {
+        $this->httpClient = OidcHttpTransport::wrap(
+            $httpClient,
+            $this->options->allowInsecureHttp,
+            $allowUnsafeRedirectingClient,
+        );
         $headers = [
             'Accept' => 'application/json',
             'Content-Type' => 'application/x-www-form-urlencoded',
@@ -53,6 +63,19 @@ final class TokenClient
      */
     public function requestEndpoint(string $endpoint, array $params): array
     {
+        $issuerHost = Url::hostOf($this->options->issuer);
+        $endpointHost = Url::hostOf($endpoint);
+
+        if (
+            !Url::isHttpUrl($endpoint, $this->options->allowInsecureHttp)
+            || $endpointHost === null
+            || $issuerHost === null
+            || (!Url::hostMatches($endpointHost, $issuerHost)
+                && !Url::isHostInPatterns($endpointHost, $this->options->allowedEndpointHosts))
+        ) {
+            throw new OidcProviderException('Token endpoint URL is not allowed by the issuer policy');
+        }
+
         $method = $this->options->tokenEndpointAuthMethod;
 
         if ($method === OidcOptions::AUTH_CLIENT_SECRET_POST) {
@@ -84,6 +107,13 @@ final class TokenClient
         $description = $decoded !== null && isset($decoded['error_description']) && is_string($decoded['error_description'])
             ? $decoded['error_description']
             : null;
+
+        if ($status >= 300 && $status < 400) {
+            throw new OidcProviderException(
+                'Token endpoint redirected with HTTP ' . $status . '; redirects are not allowed',
+                $status,
+            );
+        }
 
         if ($status < 200 || $status >= 300) {
             $message = 'Token request failed with HTTP ' . $status;

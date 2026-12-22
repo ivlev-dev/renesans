@@ -12,26 +12,37 @@ use Renesans\Http\Message\Request;
 use Renesans\Jwt\Exception\JwtException;
 use Renesans\Jwt\Key\JwkSet;
 use Renesans\Jwt\Key\KeySet;
+use Renesans\Oidc\Client\Internal\OidcHttpTransport;
 use Renesans\Oidc\Exception\JwksException;
+use Renesans\Oidc\Support\Url;
 
 final class JwksFetcher implements JwksProviderInterface
 {
     private readonly JwksCacheInterface $cache;
 
+    private readonly ClientInterface $httpClient;
+
     /**
      * @param (Closure(): int)|null $clock
      */
     public function __construct(
-        private readonly ClientInterface $httpClient,
+        ClientInterface $httpClient,
         private readonly ?Closure $clock = null,
         private readonly int $ttlSeconds = 3600,
         ?JwksCacheInterface $cache = null,
+        private readonly bool $allowInsecureHttp = false,
+        bool $allowUnsafeRedirectingClient = false,
     ) {
         if ($this->ttlSeconds < 1) {
             throw new \InvalidArgumentException('JWKS cache TTL must be positive');
         }
 
         $this->cache = $cache ?? new InMemoryJwksCache($this->clock, $this->ttlSeconds);
+        $this->httpClient = OidcHttpTransport::wrap(
+            $httpClient,
+            $this->allowInsecureHttp,
+            $allowUnsafeRedirectingClient,
+        );
     }
 
     public function getKeys(string $jwksUri, bool $forceRefresh = false): KeySet
@@ -65,6 +76,10 @@ final class JwksFetcher implements JwksProviderInterface
 
     private function fetch(string $jwksUri): KeySet
     {
+        if (!Url::isHttpUrl($jwksUri, $this->allowInsecureHttp)) {
+            throw new JwksException('JWKS URI is not allowed by the URL policy');
+        }
+
         $request = new Request('GET', $jwksUri, [
             'Accept' => 'application/json',
         ]);
@@ -76,6 +91,10 @@ final class JwksFetcher implements JwksProviderInterface
         }
 
         $status = $response->getStatusCode();
+
+        if ($status >= 300 && $status < 400) {
+            throw new JwksException('JWKS endpoint redirected with HTTP ' . $status . '; redirects are not allowed');
+        }
 
         if ($status < 200 || $status >= 300) {
             throw new JwksException('JWKS request failed with HTTP ' . $status);

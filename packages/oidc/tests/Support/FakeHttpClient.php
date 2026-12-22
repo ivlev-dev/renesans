@@ -9,8 +9,9 @@ use LogicException;
 use Psr\Http\Client\ClientInterface;
 use Psr\Http\Message\RequestInterface;
 use Psr\Http\Message\ResponseInterface;
+use Renesans\Oidc\Client\NonRedirectingHttpClientInterface;
 
-final class FakeHttpClient implements ClientInterface
+final class FakeHttpClient implements ClientInterface, NonRedirectingHttpClientInterface
 {
     /** @var list<ResponseInterface> */
     private array $queue = [];

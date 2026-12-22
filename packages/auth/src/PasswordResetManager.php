@@ -54,31 +54,37 @@ final class PasswordResetManager
             $now,
         );
 
+        // Both branches generate the token above and perform the exact same store
+        // operation sequence (save + deleteByTokenHash) so the response time does not
+        // reveal whether the user exists. For an unknown user the transient token is
+        // removed immediately; for a known user the real token remains and the delete
+        // targets a deterministic non-matching probe hash (a no-op).
+        $probeHash = hash('sha256', $token->tokenHash . ':probe');
+        $removeHash = $user === null ? $token->tokenHash : $probeHash;
+
+        $this->store->save($token);
+        $this->store->deleteByTokenHash($removeHash);
+
         if ($user === null) {
-            // Perform the same token/store work and return the same shape as for a known user
-            // so callers cannot enumerate accounts; the transient token is immediately removed.
-            $this->store->save($token);
-            $this->store->deleteByTokenHash($token->tokenHash);
             $this->audit->record(
                 AuditAction::PASSWORD_RESET_REQUESTED,
                 AuditOutcome::FAILURE,
                 actorId: $userId,
                 actorType: AuditAction::ACTOR_USER,
                 resource: 'user:' . $userId,
-                metadata: ['reason' => 'user_not_found'],
+                metadata: ['reason' => 'user_not_found', 'expires_at' => $token->expiresAt],
             );
 
             return new PasswordResetTokenResult($plainToken, $token);
         }
 
-        $this->store->save($token);
         $this->audit->record(
             AuditAction::PASSWORD_RESET_REQUESTED,
             AuditOutcome::SUCCESS,
             actorId: $userId,
             actorType: AuditAction::ACTOR_USER,
             resource: 'user:' . $userId,
-            metadata: ['expires_at' => $token->expiresAt],
+            metadata: ['expires_at' => $token->expiresAt, 'reason' => 'user_requested'],
         );
 
         return new PasswordResetTokenResult($plainToken, $token);

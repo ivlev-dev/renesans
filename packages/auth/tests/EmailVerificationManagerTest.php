@@ -9,6 +9,8 @@ use PHPUnit\Framework\TestCase;
 use Renesans\Auth\EmailVerificationException;
 use Renesans\Auth\EmailVerificationManager;
 use Renesans\Auth\EmailVerificationOptions;
+use Renesans\Auth\EmailVerificationStoreInterface;
+use Renesans\Auth\EmailVerificationToken;
 use Renesans\Auth\GenericUser;
 use Renesans\Auth\InMemoryEmailVerificationStore;
 use Renesans\Auth\InMemoryUserProvider;
@@ -162,6 +164,86 @@ final class EmailVerificationManagerTest extends TestCase
         self::assertSame(\Renesans\Auth\Audit\AuditAction::EMAIL_VERIFICATION_REQUESTED, $log->all()[0]->action);
         self::assertSame(\Renesans\Auth\Audit\AuditOutcome::FAILURE, $log->all()[0]->outcome);
         self::assertSame('user_not_found', $log->all()[0]->metadata['reason'] ?? null);
+    }
+
+    #[Test]
+    public function itPerformsSameStoreOperationsForKnownAndUnknownUsers(): void
+    {
+        $provider = new InMemoryUserProvider();
+        $provider->add(new GenericUser('u-1', null, ['user'], [], []));
+
+        $run = function (string $userId) use ($provider): array {
+            $inner = new InMemoryEmailVerificationStore();
+            $spy = new class ($inner) implements EmailVerificationStoreInterface {
+                /** @var list<string> */
+                public array $operations = [];
+
+                public function __construct(private readonly InMemoryEmailVerificationStore $inner)
+                {
+                }
+
+                public function save(EmailVerificationToken $token): void
+                {
+                    $this->operations[] = 'save';
+                    $this->inner->save($token);
+                }
+
+                public function findByTokenHash(string $tokenHash): ?EmailVerificationToken
+                {
+                    $this->operations[] = 'findByTokenHash';
+
+                    return $this->inner->findByTokenHash($tokenHash);
+                }
+
+                public function consume(string $tokenHash, int $now): ?EmailVerificationToken
+                {
+                    $this->operations[] = 'consume';
+
+                    return $this->inner->consume($tokenHash, $now);
+                }
+
+                public function deleteByTokenHash(string $tokenHash): bool
+                {
+                    $this->operations[] = 'deleteByTokenHash';
+
+                    return $this->inner->deleteByTokenHash($tokenHash);
+                }
+
+                public function deleteForUser(string $userId): void
+                {
+                    $this->operations[] = 'deleteForUser';
+                    $this->inner->deleteForUser($userId);
+                }
+
+                public function gc(int $now): int
+                {
+                    $this->operations[] = 'gc';
+
+                    return $this->inner->gc($now);
+                }
+            };
+            $manager = new EmailVerificationManager(
+                $spy,
+                $provider,
+                new EmailVerificationOptions(ttl: 600, tokenBytes: 32),
+                static fn (): int => 1000,
+            );
+            $result = $manager->request($userId);
+
+            return [$spy->operations, $inner, $result];
+        };
+
+        [$knownOperations, $knownStore, $knownResult] = $run('u-1');
+        [$unknownOperations, $unknownStore, $unknownResult] = $run('missing');
+
+        self::assertSame(['save', 'deleteByTokenHash'], $knownOperations);
+        self::assertSame($knownOperations, $unknownOperations);
+        self::assertSame(1, $knownStore->count());
+        self::assertSame(0, $unknownStore->count());
+        self::assertNull($unknownStore->findByTokenHash($unknownResult->token->tokenHash));
+        self::assertNotNull($knownStore->findByTokenHash($knownResult->token->tokenHash));
+        self::assertSame($knownResult->expiresAt(), $unknownResult->expiresAt());
+        self::assertNotSame('', $unknownResult->plainToken);
     }
 
     private function clock(mixed &$now): \Closure

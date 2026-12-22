@@ -13,6 +13,8 @@ use Renesans\Auth\PasswordAuthenticator;
 use Renesans\Auth\PasswordResetException;
 use Renesans\Auth\PasswordResetManager;
 use Renesans\Auth\PasswordResetOptions;
+use Renesans\Auth\PasswordResetStoreInterface;
+use Renesans\Auth\PasswordResetToken;
 use Renesans\Auth\Tests\Support\AuthTestSupport;
 use Renesans\Password\PasswordPolicy;
 use Renesans\Password\PasswordPolicyException;
@@ -151,6 +153,89 @@ final class PasswordResetManagerTest extends TestCase
         self::assertSame(1, $this->manager->gc(1600));
         self::assertSame(0, $this->store->count());
         self::assertSame('u-1', $result->userId());
+    }
+
+    #[Test]
+    public function itPerformsSameStoreOperationsForKnownAndUnknownUsers(): void
+    {
+        $hasher = $this->fastHasher();
+        $provider = new InMemoryUserProvider();
+        $provider->add(new GenericUser('u-1', $hasher->hash('OldPass123'), ['user'], [], []));
+
+        $run = function (string $userId) use ($hasher, $provider): array {
+            $inner = new InMemoryPasswordResetStore();
+            $spy = new class ($inner) implements PasswordResetStoreInterface {
+                /** @var list<string> */
+                public array $operations = [];
+
+                public function __construct(private readonly InMemoryPasswordResetStore $inner)
+                {
+                }
+
+                public function save(PasswordResetToken $token): void
+                {
+                    $this->operations[] = 'save';
+                    $this->inner->save($token);
+                }
+
+                public function findByTokenHash(string $tokenHash): ?PasswordResetToken
+                {
+                    $this->operations[] = 'findByTokenHash';
+
+                    return $this->inner->findByTokenHash($tokenHash);
+                }
+
+                public function consume(string $tokenHash, int $now): ?PasswordResetToken
+                {
+                    $this->operations[] = 'consume';
+
+                    return $this->inner->consume($tokenHash, $now);
+                }
+
+                public function deleteByTokenHash(string $tokenHash): bool
+                {
+                    $this->operations[] = 'deleteByTokenHash';
+
+                    return $this->inner->deleteByTokenHash($tokenHash);
+                }
+
+                public function deleteForUser(string $userId): void
+                {
+                    $this->operations[] = 'deleteForUser';
+                    $this->inner->deleteForUser($userId);
+                }
+
+                public function gc(int $now): int
+                {
+                    $this->operations[] = 'gc';
+
+                    return $this->inner->gc($now);
+                }
+            };
+            $manager = new PasswordResetManager(
+                $spy,
+                $provider,
+                $hasher,
+                new PasswordPolicy(minLength: 8),
+                new PasswordResetOptions(ttl: 600, tokenBytes: 32),
+                static fn (): int => 1000,
+            );
+            $result = $manager->request($userId);
+
+            return [$spy->operations, $inner, $result];
+        };
+
+        [$knownOperations, $knownStore, $knownResult] = $run('u-1');
+        [$unknownOperations, $unknownStore, $unknownResult] = $run('missing');
+
+        self::assertSame(['save', 'deleteByTokenHash'], $knownOperations);
+        self::assertSame($knownOperations, $unknownOperations);
+        self::assertSame(1, $knownStore->count());
+        self::assertSame(0, $unknownStore->count());
+        self::assertNull($unknownStore->findByTokenHash($unknownResult->token->tokenHash));
+        self::assertNotNull($knownStore->findByTokenHash($knownResult->token->tokenHash));
+        self::assertSame($knownResult->expiresAt(), $unknownResult->expiresAt());
+        self::assertNotSame('', $unknownResult->plainToken);
     }
 
     private function clock(mixed &$now): \Closure

@@ -9,6 +9,10 @@ use Renesans\Quic\VarInt;
 
 final class CapsuleCodec
 {
+    public const int MAX_CAPSULE_SIZE = 1_048_576;
+
+    public const int MAX_HEADER_SIZE = 16;
+
     public static function encode(Capsule $capsule): string
     {
         return VarInt::encode($capsule->type) . VarInt::encode(\strlen($capsule->value)) . $capsule->value;
@@ -69,20 +73,27 @@ final class CapsuleCodec
         ];
     }
 
-    public static function decodeOne(string $buffer): ?Capsule
+    public static function decodeOne(string $buffer, int $maxSize = self::MAX_CAPSULE_SIZE): ?Capsule
     {
         $offset = 0;
-        $parsed = self::decodeFrom($buffer, $offset);
+        $parsed = self::decodeFrom($buffer, $offset, $maxSize);
 
         return $parsed;
     }
 
-    public static function decodeFrom(string $buffer, int &$offset): ?Capsule
-    {
+    public static function decodeFrom(
+        string $buffer,
+        int &$offset,
+        int $maxSize = self::MAX_CAPSULE_SIZE,
+    ): ?Capsule {
+        if ($maxSize < 0) {
+            throw new Http3Exception('Capsule size limit must not be negative');
+        }
+
         $start = $offset;
         $length = \strlen($buffer);
 
-        if ($offset >= $length) {
+        if ($offset < 0 || $offset >= $length) {
             return null;
         }
 
@@ -100,6 +111,12 @@ final class CapsuleCodec
             $offset = $start;
 
             return null;
+        }
+
+        if ($valueLength > $maxSize) {
+            $offset = $start;
+
+            throw new Http3Exception('Capsule length exceeds maximum allowed size');
         }
 
         if ($offset + $valueLength > $length) {

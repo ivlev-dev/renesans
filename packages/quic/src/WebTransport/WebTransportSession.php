@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Renesans\Quic\WebTransport;
 
 use Renesans\Quic\Http3\Capsule;
+use Renesans\Quic\Http3\CapsuleDecoder;
 use Renesans\Quic\Http3\Http3Connection;
 use Renesans\Quic\Http3\Http3Exception;
 use Renesans\Quic\Http3\Http3Setting;
@@ -89,6 +90,8 @@ final class WebTransportSession
     private ?int $sentStreamsBlockedBidi = null;
 
     private ?int $sentStreamsBlockedUni = null;
+
+    private ?CapsuleDecoder $capsuleDecoder = null;
 
     public function __construct(
         private readonly Http3Connection $http3,
@@ -310,6 +313,7 @@ final class WebTransportSession
             return;
         }
 
+        $this->assertErrorCode($errorCode);
         $reasonBytes = \substr($reason, 0, 1024);
         $hasMetadata = $errorCode !== 0 || $reasonBytes !== '';
         $payload = $hasMetadata ? \pack('N', $errorCode) . $reasonBytes : '';
@@ -601,10 +605,33 @@ final class WebTransportSession
                     }
                     break;
                 default:
+                    // Unknown capsules are ignored per RFC 9297 section 3.2.
                     break;
             }
         } catch (QuicException) {
             throw new Http3Exception('Malformed WebTransport capsule');
+        }
+    }
+
+    /**
+     * Decodes a chunk of coalesced/partial session-stream capsules.
+     */
+    public function receiveCapsuleData(string $data): void
+    {
+        if ($this->closed) {
+            return;
+        }
+
+        $decoder = $this->capsuleDecoder ??= new CapsuleDecoder();
+
+        foreach ($decoder->push($data) as $capsule) {
+            $this->handleCapsule($capsule);
+
+            if ($this->closed) {
+                $decoder->reset();
+
+                return;
+            }
         }
     }
 
@@ -630,6 +657,7 @@ final class WebTransportSession
             return;
         }
 
+        $this->assertErrorCode($errorCode);
         $reasonBytes = \substr($reason, 0, 1024);
         $capsulePayload = \pack('N', $errorCode) . $reasonBytes;
         $this->http3->sendWebTransportCapsule(
@@ -717,6 +745,13 @@ final class WebTransportSession
     {
         if ($offset !== \strlen($value)) {
             throw new Http3Exception('Trailing bytes in WebTransport capsule');
+        }
+    }
+
+    private function assertErrorCode(int $errorCode): void
+    {
+        if ($errorCode < 0 || $errorCode > 0xFFFF_FFFF) {
+            throw new Http3Exception('WebTransport error code must be an unsigned 32-bit integer');
         }
     }
 

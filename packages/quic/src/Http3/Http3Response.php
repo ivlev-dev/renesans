@@ -17,6 +17,7 @@ final class Http3Response
         public bool $finished = false,
         public bool $cancelled = false,
         public ?int $cancelErrorCode = null,
+        public ?Http3Priority $priority = null,
     ) {
     }
 

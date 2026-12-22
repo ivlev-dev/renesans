@@ -25,10 +25,10 @@ WebDAV, dev-супервизор и production process manager.
 - **WebSocket** — сервер/клиент RFC 6455 (`ws://`/`wss://`), Origin/аутентификация до `101`,
   hub с комнатами/presence/broadcast и pub/sub-мостом для нескольких воркеров.
 - **QUIC-фундамент** — `renesans/quic`: кодек varint/packet number/пакетов/фреймов RFC 9000,
-  HKDF, AES-128-GCM packet/header protection, Retry integrity; TLS 1.3 key schedule, X25519 и
-  handshake-сообщения (ClientHello/ServerHello/Certificate/Finished); в `renesans/server` —
-  `UdpSocket`. Полный TLS handshake state machine, recovery/streams, HTTP/3 и WebTransport ещё
-  не реализованы.
+  HKDF, AES-128-GCM packet/header protection, Retry integrity; TLS 1.3 key schedule, X25519,
+  handshake-сообщения и state machine 1-RTT (`Tls13Client`/`Tls13Server`) с проверкой
+  CertificateVerify (ECDSA/Ed25519); в `renesans/server` — `UdpSocket`. Валидация цепочки
+  сертификатов, recovery/streams, HTTP/3 и WebTransport ещё не реализованы.
 - **Server-Sent Events** — `Renesans\Http\Sse\SseEvent`/`SseResponse` поверх `StreamingBody`:
   многострочные `data`, `id`/`event`/`retry`, JSON-события, комментарии, `Last-Event-ID`,
   HTTP/1.1 chunked и HTTP/2.

@@ -4,7 +4,7 @@
 
 [← API Reference](index.md)
 
-Namespace: `Renesans\Quic`, `Renesans\Quic\Crypto`, `Renesans\Quic\Frame`, `Renesans\Quic\Packet`, `Renesans\Quic\Tls`. Публичных типов: 61.
+Namespace: `Renesans\Quic`, `Renesans\Quic\Crypto`, `Renesans\Quic\Frame`, `Renesans\Quic\Packet`, `Renesans\Quic\Tls`. Публичных типов: 71.
 
 ## `Renesans\Quic\ConnectionId`
 
@@ -671,6 +671,22 @@ _Публичных членов, объявленных в этом типе, �
 - `public static function fromMessage(Renesans\Quic\Tls\HandshakeMessage $message): Renesans\Quic\Tls\CertificateMessage`
 - `public function toMessage(): Renesans\Quic\Tls\HandshakeMessage`
 
+## `Renesans\Quic\Tls\CertificateSigner`
+
+**final class** · namespace `Renesans\Quic\Tls`
+
+**Methods**
+
+- `public static function sign(string $transcriptHash, OpenSSLAsymmetricKey|string $privateKey, int $signatureScheme, bool $server = true): Renesans\Quic\Tls\CertificateVerify`
+
+## `Renesans\Quic\Tls\CertificateVerifier`
+
+**final class** · namespace `Renesans\Quic\Tls`
+
+**Methods**
+
+- `public static function verify(Renesans\Quic\Tls\CertificateMessage $certificate, Renesans\Quic\Tls\CertificateVerify $verify, string $transcriptHash, bool $server = true): bool`
+
 ## `Renesans\Quic\Tls\CertificateVerify`
 
 **final readonly class** · namespace `Renesans\Quic\Tls`
@@ -747,6 +763,23 @@ _Публичных членов, объявленных в этом типе, �
 - `public static function fromMessage(Renesans\Quic\Tls\HandshakeMessage $message): Renesans\Quic\Tls\EncryptedExtensions`
 - `public function toMessage(): Renesans\Quic\Tls\HandshakeMessage`
 
+## `Renesans\Quic\Tls\EncryptionLevel`
+
+**final enum** · namespace `Renesans\Quic\Tls`
+
+- Реализует: `BackedEnum`, `UnitEnum`
+
+**Properties**
+
+- `public readonly int $value`
+- `public readonly string $name`
+
+**Methods**
+
+- `public static function cases(): array`
+- `public static function from(string|int $value): static`
+- `public static function tryFrom(string|int $value): ?static`
+
 ## `Renesans\Quic\Tls\ExtensionCodec`
 
 **final class** · namespace `Renesans\Quic\Tls`
@@ -793,6 +826,15 @@ _Публичных членов, объявленных в этом типе, �
 - `public static function fromMessage(Renesans\Quic\Tls\HandshakeMessage $message): Renesans\Quic\Tls\Finished`
 - `public function toMessage(): Renesans\Quic\Tls\HandshakeMessage`
 
+## `Renesans\Quic\Tls\HandshakeBuffer`
+
+**final class** · namespace `Renesans\Quic\Tls`
+
+**Methods**
+
+- `public function bufferedBytes(): int`
+- `public function push(string $data): array`
+
 ## `Renesans\Quic\Tls\HandshakeCodec`
 
 **final class** · namespace `Renesans\Quic\Tls`
@@ -815,6 +857,20 @@ _Публичных членов, объявленных в этом типе, �
 
 - `public function __construct(Renesans\Quic\Tls\HandshakeType $type, string $body)`
 - `public static function decode(string $data, int &$offset = 0): Renesans\Quic\Tls\HandshakeMessage`
+- `public function encode(): string`
+
+## `Renesans\Quic\Tls\HandshakeOutput`
+
+**final readonly class** · namespace `Renesans\Quic\Tls`
+
+**Properties**
+
+- `public readonly Renesans\Quic\Tls\EncryptionLevel $level`
+- `public readonly array $messages`
+
+**Methods**
+
+- `public function __construct(Renesans\Quic\Tls\EncryptionLevel $level, array $messages)`
 - `public function encode(): string`
 
 ## `Renesans\Quic\Tls\HandshakeType`
@@ -862,6 +918,24 @@ _Публичных членов, объявленных в этом типе, �
 - `public function selectedVersion(): ?int`
 - `public function toMessage(): Renesans\Quic\Tls\HandshakeMessage`
 - `public function x25519KeyShare(): ?string`
+
+## `Renesans\Quic\Tls\Tls13Client`
+
+**final class** · namespace `Renesans\Quic\Tls`
+
+Client-side TLS 1.3 1-RTT handshake state machine for QUIC CRYPTO streams.
+
+**Methods**
+
+- `public function __construct(?string $alpn = 'h3', string $quicTransportParameters = '')`
+- `public function applicationSecrets(): ?Renesans\Quic\Tls\TrafficSecrets`
+- `public function handshakeSecrets(): ?Renesans\Quic\Tls\TrafficSecrets`
+- `public function isComplete(): bool`
+- `public function masterSecret(): ?string`
+- `public function receive(string $cryptoData): array`
+- `public function serverCertificate(): ?Renesans\Quic\Tls\CertificateMessage`
+- `public function start(): Renesans\Quic\Tls\HandshakeOutput`
+- `public function transcriptHash(): string`
 
 ## `Renesans\Quic\Tls\Tls13Extensions`
 
@@ -911,6 +985,22 @@ TLS 1.3 key schedule for TLS\_AES\_128\_GCM\_SHA256 (RFC 8446 Section 7.1), with
 - `public static function transcriptHash(string ...$handshakeMessages): string`
 - `public static function verifyFinished(string $trafficSecret, string $transcriptHash, string $verifyData): bool`
 
+## `Renesans\Quic\Tls\Tls13Server`
+
+**final class** · namespace `Renesans\Quic\Tls`
+
+Server-side TLS 1.3 1-RTT handshake state machine for QUIC CRYPTO streams. Supports TLS\_AES\_128\_GCM\_SHA256 with X25519 and ECDSA/Ed25519 certificates.
+
+**Methods**
+
+- `public function __construct(OpenSSLAsymmetricKey|string $privateKey, string $certificate, int $signatureScheme = Renesans\Quic\Tls\CertificateVerify::ECDSA_SECP256R1_SHA256, ?string $alpn = 'h3', string $quicTransportParameters = '')`
+- `public function applicationSecrets(): ?Renesans\Quic\Tls\TrafficSecrets`
+- `public function handshakeSecrets(): ?Renesans\Quic\Tls\TrafficSecrets`
+- `public function isComplete(): bool`
+- `public function masterSecret(): ?string`
+- `public function receive(string $cryptoData): array`
+- `public function transcriptHash(): string`
+
 ## `Renesans\Quic\Tls\TlsExtension`
 
 **final readonly class** · namespace `Renesans\Quic\Tls`
@@ -923,6 +1013,29 @@ TLS 1.3 key schedule for TLS\_AES\_128\_GCM\_SHA256 (RFC 8446 Section 7.1), with
 **Methods**
 
 - `public function __construct(int $type, string $data)`
+
+## `Renesans\Quic\Tls\TlsSignature`
+
+**final class** · namespace `Renesans\Quic\Tls`
+
+**Methods**
+
+- `public static function opensslAlgorithm(int $scheme): string|int`
+
+## `Renesans\Quic\Tls\TrafficSecrets`
+
+**final readonly class** · namespace `Renesans\Quic\Tls`
+
+**Properties**
+
+- `public readonly Renesans\Quic\Crypto\PacketKeys $clientKeys`
+- `public readonly Renesans\Quic\Crypto\PacketKeys $serverKeys`
+- `public readonly string $clientSecret`
+- `public readonly string $serverSecret`
+
+**Methods**
+
+- `public function __construct(string $clientSecret, string $serverSecret, Renesans\Quic\Crypto\PacketKeys $clientKeys, Renesans\Quic\Crypto\PacketKeys $serverKeys)`
 
 ## `Renesans\Quic\Tls\Transcript`
 
@@ -956,6 +1069,15 @@ TLS 1.3 key schedule for TLS\_AES\_128\_GCM\_SHA256 (RFC 8446 Section 7.1), with
 
 - `public function __construct(OpenSSLAsymmetricKey $privateKey, string $privateKeyBytes, string $publicKey)`
 - `public function sharedSecret(string $peerPublicKey): string`
+
+## `Renesans\Quic\Tls\X509`
+
+**final class** · namespace `Renesans\Quic\Tls`
+
+**Methods**
+
+- `public static function derFromPem(string $pem): string`
+- `public static function pemFromDer(string $der): string`
 
 ## `Renesans\Quic\VarInt`
 

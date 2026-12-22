@@ -45,12 +45,18 @@ use Renesans\Quic\Frame\StreamFrame;
 use Renesans\Quic\FrameCodec;
 use Renesans\Quic\Packet\InitialPacket;
 use Renesans\Quic\PacketCodec;
+use Renesans\Quic\Tls\CertificateEntry;
+use Renesans\Quic\Tls\CertificateMessage;
+use Renesans\Quic\Tls\CertificateSigner;
+use Renesans\Quic\Tls\CertificateVerifier;
+use Renesans\Quic\Tls\CertificateVerify;
 use Renesans\Quic\Tls\ClientHello;
 use Renesans\Quic\Tls\HandshakeMessage;
 use Renesans\Quic\Tls\HandshakeType;
 use Renesans\Quic\Tls\Tls13Extensions;
 use Renesans\Quic\Tls\Tls13KeySchedule;
 use Renesans\Quic\Tls\X25519;
+use Renesans\Quic\Tls\X509;
 use Renesans\Redis\RedisClient;
 use Renesans\Redis\RedisOptions;
 use Renesans\Scheduler\CronExpression;
@@ -452,6 +458,28 @@ $cases = [
             Tls13KeySchedule::clientHandshakeTrafficSecret($hs, $hash);
             Tls13KeySchedule::serverHandshakeTrafficSecret($hs, $hash);
         }, 20000, $rounds);
+
+        $ecKey = @openssl_pkey_new(['private_key_type' => OPENSSL_KEYTYPE_EC, 'curve_name' => 'prime256v1']);
+        if ($ecKey !== false) {
+            $csr = @openssl_csr_new(['commonName' => 'localhost'], $ecKey, ['digest_alg' => 'sha256']);
+            $cert = $csr !== false ? @openssl_csr_sign($csr, null, $ecKey, 30, ['digest_alg' => 'sha256'], 12345) : false;
+
+            if ($cert !== false) {
+                $pem = '';
+
+                if (\openssl_x509_export($cert, $pem)) {
+                    $certificateMessage = new CertificateMessage([new CertificateEntry(X509::derFromPem($pem))]);
+                    $scheme = CertificateVerify::ECDSA_SECP256R1_SHA256;
+                    $verify = CertificateSigner::sign($hash, $ecKey, $scheme, true);
+                    stats('quic:tls_certificate_sign', static function () use ($hash, $ecKey, $scheme): void {
+                        CertificateSigner::sign($hash, $ecKey, $scheme, true);
+                    }, 2000, $rounds);
+                    stats('quic:tls_certificate_verify', static function () use ($certificateMessage, $verify, $hash): void {
+                        CertificateVerifier::verify($certificateMessage, $verify, $hash, true);
+                    }, 2000, $rounds);
+                }
+            }
+        }
     },
     'rejected-candidates' => static function (int $rounds): void {
         $profiles = [];

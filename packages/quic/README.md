@@ -45,6 +45,15 @@ composer require renesans/quic
 - `TlsExtension`/`ExtensionCodec`/`ExtensionType`/`Tls13Extensions` — расширения TLS 1.3:
   supported_versions, supported_groups, key_share X25519, signature_algorithms, ALPN (h3),
   quic_transport_parameters и парсеры.
+- `Tls13Client`/`Tls13Server` — state machine 1-RTT handshake для QUIC CRYPTO stream:
+  ClientHello → ServerHello → EncryptedExtensions → Certificate → CertificateVerify → Finished,
+  `HandshakeBuffer` для фрагментированных сообщений, `HandshakeOutput` с `EncryptionLevel`
+  (`INITIAL`/`HANDSHAKE`/`APPLICATION`), вывод handshake/application `TrafficSecrets` с
+  `PacketKeys` (готовы для `PacketCipher`). Проверена взаимная расшифровка application-пакета
+  ключами, выведенными из handshake.
+- `CertificateSigner`/`CertificateVerifier`/`TlsSignature` — подпись и проверка
+  `CertificateVerify` через OpenSSL: ECDSA P-256 (SHA-256), ECDSA P-384 (SHA-384), Ed25519.
+- `X509` — преобразования PEM/DER сертификатов (без цепочки доверия).
 
 ```php
 use Renesans\Quic\ConnectionId;
@@ -70,19 +79,20 @@ $decoded = PacketCodec::decode($datagram);
 
 ## Что ещё НЕ реализовано
 
-- Полный TLS 1.3 handshake state machine: сборка/отправка ClientHello, обработка ServerHello/
-  EncryptedExtensions/Certificate/CertificateVerify/Finished, проверка подписи и цепочки
-  сертификатов, PSK/0-RTT/session tickets и KeyUpdate.
+- Валидация цепочки сертификатов/trust store/имени хоста, клиентская аутентификация,
+  RSA-PSS подписи, PSK/0-RTT/session tickets и KeyUpdate. Сейчас state machine проверяет
+  `CertificateVerify` листового сертификата, но не строит доверие к цепочке.
 - UDP-транспорт: базовый `UdpSocket`/`UdpDatagram` добавлен в [`renesans/server`](../server/README.md),
-  но связывание QUIC-соединения с датаграммами/таймерами ещё не реализовано.
+  но связывание QUIC-соединения с датаграммами/таймерами (CRYPTO-фреймы, packet number spaces,
+  ключи по `EncryptionLevel`) ещё не реализовано.
 - Потеря пакетов, congestion control, потоки, flow control и connection state machine.
 - Coalesced-датаграммы с защищёнными пакетами и IPv6/ECN на QUIC-уровне.
 - HTTP/3 (QFrames, QPACK) и WebTransport (extended CONNECT/HTTP Datagrams).
 
 Планируемый порядок: (1) wire codec — готово; (2) packet protection/Retry integrity и UDP-сокет —
-готово; (3) TLS 1.3 handshake-сообщения, key schedule и X25519 — готово (state machine и
-сертификаты — следующий шаг); (4) recovery/streams/flow control; (5) HTTP/3;
-(6) WebTransport поверх HTTP/3.
+готово; (3) TLS 1.3 handshake: key schedule/X25519/сообщения и state machine 1-RTT — готово
+(цепочка доверия, PSK/0-RTT/KeyUpdate — дальше); (4) CRYPTO-фреймы поверх UDP, packet number
+spaces, recovery/streams/flow control; (5) HTTP/3; (6) WebTransport поверх HTTP/3.
 
 ## Тесты
 

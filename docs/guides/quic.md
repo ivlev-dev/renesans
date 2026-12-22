@@ -22,15 +22,19 @@
   `CertificateVerify`, `Finished`, `Tls13Extensions` — кодирование и разбор handshake-сообщений
   без TLS record layer (QUIC CRYPTO stream); RFC 8448 ClientHello/ServerHello разбираются и
   собираются байт-в-байт.
+- `Tls13Client`/`Tls13Server` — state machine 1-RTT handshake (включая фрагментацию CRYPTO
+  потока через `HandshakeBuffer`), выдача `EncryptionLevel` для исходящих сообщений и
+  `TrafficSecrets` с QUIC `PacketKeys`; проверка `CertificateVerify` и Finished через
+  OpenSSL (ECDSA P-256/P-384, Ed25519).
 - `UdpSocket`/`UdpDatagram` в `renesans/server` — неблокирующий UDP-сокет с watcher'ом
   `EventLoop`.
 
 ## Что ещё НЕ реализовано
 
-- TLS 1.3 handshake state machine, проверка CertificateVerify/цепочки сертификатов, KeyUpdate,
-  PSK/0-RTT/session tickets.
-- Связывание QUIC-соединения с UDP-датаграммами: Connection ID routing, таймеры, Retry и
-  version negotiation на сервере.
+- Валидация цепочки сертификатов/trust store/имени хоста, клиентская аутентификация, RSA-PSS,
+  KeyUpdate, PSK/0-RTT/session tickets.
+- Связывание QUIC-соединения с UDP-датаграммами: CRYPTO-фреймы, packet number spaces и ключи
+  по `EncryptionLevel`, Connection ID routing, таймеры, Retry и version negotiation на сервере.
 - Loss detection/recovery, congestion control, потоки, flow control и connection state machine.
 - HTTP/3 (control/QPACK/request streams) и WebTransport (extended CONNECT/HTTP Datagrams).
 - Coalesced-датаграммы с защищёнными пакетами и шифры кроме AES-128-GCM.

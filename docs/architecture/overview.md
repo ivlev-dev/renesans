@@ -113,8 +113,9 @@ sequenceDiagram
   W3C tracing с OTLP/HTTP и access log; `benchmarks/thresholds.json` фиксирует минимальные значения
   ключевых бенчмарков, а CI проверяет их на свежих quick-отчётах (job `thresholds-check`).
 - **QUIC/HTTP-3:** `renesans/quic` покрывает проводной кодек, AES-128-GCM packet/header
-  protection, Retry integrity, TLS 1.3 key schedule, X25519 и handshake-сообщения;
-  `renesans/server` даёт `UdpSocket`. Полный TLS handshake state machine, recovery/streams,
+  protection, Retry integrity, TLS 1.3 key schedule, X25519, handshake-сообщения и state
+  machine 1-RTT с проверкой CertificateVerify (ECDSA/Ed25519); `renesans/server` даёт
+  `UdpSocket`. Цепочка доверия сертификатов, CRYPTO-фреймы поверх UDP, recovery/streams,
   HTTP/3 и WebTransport ещё не реализованы.
 - **Безопасность по умолчанию.** `renesans/security` добавляет CSP/nonce, HSTS и Permissions
   Policy; `TrustedProxies`/`ClientIpResolver` используются rate-limit и access log; парсеры

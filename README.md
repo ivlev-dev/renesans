@@ -62,9 +62,10 @@ ORM, миграции, очереди, планировщик, полноцен�
   активных соединений, idle-sweep, streaming, редиректы, таймауты.
 - **QUIC-фундамент** [`renesans/quic`](packages/quic/README.md): кодек varint, packet number,
   заголовков пакетов и фреймов QUIC v1 (RFC 9000), HKDF/Initial secrets, AES-128-GCM/header
-  protection и Retry integrity, TLS 1.3 key schedule/X25519/handshake-сообщения (RFC 8448
-  векторы); UDP-сокет [`UdpSocket`](packages/server/README.md). Полный TLS handshake state
-  machine/HTTP-3/WebTransport — в следующих этапах.
+  protection и Retry integrity, TLS 1.3 key schedule/X25519/handshake-сообщения и state machine
+  1-RTT (`Tls13Client`/`Tls13Server`) с CertificateVerify (ECDSA/Ed25519); UDP-сокет
+  [`UdpSocket`](packages/server/README.md). Цепочка доверия сертификатов, QUIC recovery/streams,
+  HTTP-3 и WebTransport — в следующих этапах.
 - **DNS** [`renesans/dns`](packages/dns/README.md): wire-кодек и корутиновый UDP/TCP-клиент с
   положительным/отрицательным кешем TTL, coalescing и переиспользованием сокетов.
 - **WebSocket** [`renesans/websocket`](packages/websocket/README.md): RFC 6455 сервер/клиент,
@@ -944,7 +945,7 @@ php benchmarks/bin/check-thresholds.php --quick
 - **WebSocket:** broadcast/presence в нескольких воркерах требуют shared store/bridge
   (Redis). SSE реализован в `renesans/http` (`Renesans\Http\Sse`), но история событий и
   heartbeat остаются на стороне приложения.
-- **QUIC/HTTP-3/WebTransport:** [`renesans/quic`](packages/quic/README.md) покрывает проводной кодек, packet/header protection AES-128-GCM, Retry integrity, TLS 1.3 key schedule, X25519 и handshake-сообщения; в `renesans/server` есть `UdpSocket`. Полный TLS handshake state machine/сертификаты, connection recovery/streams, HTTP/3 и WebTransport ещё не реализованы; прикладной транспорт — TCP/TLS с HTTP/1.1 и HTTP/2.
+- **QUIC/HTTP-3/WebTransport:** [`renesans/quic`](packages/quic/README.md) покрывает проводной кодек, packet/header protection AES-128-GCM, Retry integrity, TLS 1.3 key schedule, X25519, handshake-сообщения и state machine 1-RTT с проверкой CertificateVerify (ECDSA/Ed25519); в `renesans/server` есть `UdpSocket`. Валидация цепочки доверия/имени хоста, RSA-PSS, CRYPTO-фреймы поверх UDP, connection recovery/streams, HTTP/3 и WebTransport ещё не реализованы; прикладной транспорт — TCP/TLS с HTTP/1.1 и HTTP/2.
 - **Экосистема:** нет GraphQL/gRPC, multi-tenancy, платежей/SMS/push, админ-панели, встроенной
   обработки изображений; есть HTTP-клиенты Qdrant/Manticore без индексатора.
 - **Пакетные границы:** ряд пакетов (`cache`, `logger`, `migrations`, `orm`, `queue`,

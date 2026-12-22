@@ -111,7 +111,9 @@ AES-128-GCM QUIC v1 packet protection and header protection (RFC 9001 Section 5)
 - `public static function headerMask(string $sample, string $hpKey): string`
 - `public static function nonce(string $iv, int $packetNumber): string`
 - `public static function open(string $protectedPacket, Renesans\Quic\Crypto\PacketKeys $keys, int $shortDestinationIdLength = 0): Renesans\Quic\Packet\Packet`
+- `public static function openRaw(string $protectedPacket, Renesans\Quic\Crypto\PacketKeys $keys, int $shortDestinationIdLength = 0, bool $needSourceConnectionId = false): array` — Fast path for QuicConnection: validates/decrypts a packet without building destination/token metadata and optional Packet objects.
 - `public static function protect(Renesans\Quic\Packet\Packet $packet, Renesans\Quic\Crypto\PacketKeys $keys): string`
+- `public static function protectRaw(string $headerBytes, string $payload, int $packetNumber, int $packetNumberLength, bool $isLong, Renesans\Quic\Crypto\PacketKeys $keys): string`
 
 ## `Renesans\Quic\Crypto\PacketKeys`
 
@@ -168,6 +170,7 @@ QUIC v1 frame codec (RFC 9000 Section 19).
 - `public static function decode(string $payload, int &$offset = 0): Renesans\Quic\Frame\Frame`
 - `public static function decodeAll(string $payload): array`
 - `public static function encode(Renesans\Quic\Frame\Frame $frame): string`
+- `public static function encodePrefixed(Renesans\Quic\Frame\Frame $frame, string $prefix): string`
 
 ## `Renesans\Quic\Frame\AckEcnCounts`
 
@@ -1006,6 +1009,9 @@ QUIC v1 packet header codec (RFC 9000 Section 17). Operates on unprotected packe
 - `public static function decodeDatagram(string $datagram, int $shortDestinationIdLength = 0): array`
 - `public static function encode(Renesans\Quic\Packet\Packet $packet): string`
 - `public static function header(Renesans\Quic\Packet\Packet $packet, ?int $payloadLength = null): Renesans\Quic\Packet\PacketHeader` — Builds the unprotected header including the packet number field. For long-header packets $payloadLength must include the AEAD tag when the packet will be protected.
+- `public static function headerBytes(Renesans\Quic\Packet\Packet $packet, ?int $payloadLength = null): string`
+- `public static function longHeaderBytes(Renesans\Quic\Packet\LongPacketType $type, int $version, Renesans\Quic\ConnectionId $destinationConnectionId, Renesans\Quic\ConnectionId $sourceConnectionId, ?string $token, int $packetNumber, int $packetNumberLength, int $payloadLength): string`
+- `public static function shortHeaderBytesFor(Renesans\Quic\ConnectionId $destinationConnectionId, int $packetNumber, int $packetNumberLength, bool $spinBit = false, bool $keyPhase = false, int $reserved = 0): string`
 
 ## `Renesans\Quic\PacketNumber`
 
@@ -1558,7 +1564,7 @@ Atomic anti-replay store for 0-RTT early-data ticket consumption. Implementation
 
 ## `Renesans\Quic\Tls\HandshakeMessage`
 
-**final readonly class** · namespace `Renesans\Quic\Tls`
+**final class** · namespace `Renesans\Quic\Tls`
 
 **Properties**
 
@@ -1614,6 +1620,7 @@ Single-process in-memory 0-RTT replay cache.
 
 - `public function __construct(?Closure $clock = null)`
 - `public function claim(string $ticket, int $expiresAt): bool`
+- `public function claimAt(string $ticket, int $expiresAt, int $now): bool`
 - `public function claimCount(): int`
 
 ## `Renesans\Quic\Tls\KeyUpdate`
@@ -1772,11 +1779,13 @@ TLS 1.3 key schedule for TLS\_AES\_128\_GCM\_SHA256 (RFC 8446 Section 7.1), with
 
 - `public static function binder(string $psk, string $truncatedClientHello): string`
 - `public static function binderKey(string $psk): string`
+- `public static function binderWithEarlySecret(string $earlySecret, string $truncatedClientHello): string`
 - `public static function clientApplicationTrafficSecret(string $masterSecret, string $transcriptHash): string`
 - `public static function clientHandshakeTrafficSecret(string $handshakeSecret, string $transcriptHash): string`
 - `public static function deriveSecret(string $secret, string $label, string $transcriptHash): string`
 - `public static function earlySecret(?string $psk = null): string`
 - `public static function earlyTrafficSecret(string $psk, string $clientHelloHash): string`
+- `public static function earlyTrafficSecretWithEarlySecret(string $earlySecret, string $clientHelloHash): string`
 - `public static function emptyHash(): string`
 - `public static function finishedKey(string $trafficSecret): string`
 - `public static function finishedVerifyData(string $trafficSecret, string $transcriptHash): string`
@@ -2289,7 +2298,7 @@ Transport-independent stream primitive for WebTransport over HTTP/2.
 **Methods**
 
 - `public function __construct(Renesans\Quic\Http3\Http3Connection $http3, int $sessionId, bool $isServer)`
-- `public function acceptRemoteStream(int $streamId, bool $bidirectional, string $data, bool $fin): void`
+- `public function acceptRemoteStream(int $streamId, bool $bidirectional, string $data, bool $fin, ?int $headerLength = null): void`
 - `public function beforeSendData(int $length): void`
 - `public function blockedDataLimit(): ?int`
 - `public function blockedStreamsBidiLimit(): ?int`

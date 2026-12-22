@@ -8,7 +8,8 @@ namespace Renesans\Quic\Http3;
  * Incremental capsule decoder for a WebTransport session stream.
  *
  * Handles partial and coalesced capsules and bounds the buffered amount of
- * data declared by an untrusted peer.
+ * data declared by an untrusted peer. A single push may contain any number of
+ * complete capsules; only the incomplete trailing capsule is retained.
  */
 final class CapsuleDecoder
 {
@@ -32,30 +33,48 @@ final class CapsuleDecoder
      */
     public function push(string $data): array
     {
-        if ($this->buffer === '') {
-            if ($data === '') {
-                return [];
-            }
+        $detailed = $this->pushDetailed($data);
+        $capsules = [];
 
-            $buffer = $data;
-        } else {
-            $buffer = $this->buffer . $data;
+        foreach ($detailed as $entry) {
+            $capsules[] = $entry['capsule'];
+        }
+
+        return $capsules;
+    }
+
+    /**
+     * Decodes all complete capsules and returns each capsule together with the
+     * number of raw transport bytes it occupied (type + length + value).
+     *
+     * @return list<array{capsule: Capsule, bytes: int}>
+     */
+    public function pushDetailed(string $data): array
+    {
+        $buffer = $this->buffer === '' ? $data : $this->buffer . $data;
+
+        if ($buffer === '') {
+            return [];
         }
 
         $length = \strlen($buffer);
-
-        if ($length > $this->maxCapsuleSize + CapsuleCodec::MAX_HEADER_SIZE) {
-            $this->buffer = '';
-
-            throw new Http3Exception('Capsule buffer exceeds maximum allowed size');
-        }
-
-        $capsules = [];
         $offset = 0;
+        $capsules = [];
 
         try {
-            while (($capsule = CapsuleCodec::decodeFrom($buffer, $offset, $this->maxCapsuleSize)) !== null) {
-                $capsules[] = $capsule;
+            while ($offset < $length) {
+                $start = $offset;
+                $capsule = CapsuleCodec::decodeFrom($buffer, $offset, $this->maxCapsuleSize);
+
+                if ($capsule === null) {
+                    $offset = $start;
+                    break;
+                }
+
+                $capsules[] = [
+                    'capsule' => $capsule,
+                    'bytes' => $offset - $start,
+                ];
             }
         } catch (Http3Exception $exception) {
             $this->buffer = '';
@@ -63,13 +82,15 @@ final class CapsuleDecoder
             throw $exception;
         }
 
-        if ($offset >= $length) {
+        $remaining = $length - $offset;
+
+        if ($remaining > $this->maxCapsuleSize + CapsuleCodec::MAX_HEADER_SIZE) {
             $this->buffer = '';
-        } elseif ($offset > 0) {
-            $this->buffer = \substr($buffer, $offset);
-        } else {
-            $this->buffer = $buffer;
+
+            throw new Http3Exception('Capsule buffer exceeds maximum allowed size');
         }
+
+        $this->buffer = $remaining > 0 ? \substr($buffer, $offset) : '';
 
         return $capsules;
     }

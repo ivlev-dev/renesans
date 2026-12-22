@@ -44,9 +44,21 @@ final class Http2Connection
 
     private const int MAX_PRIORITY_ENTRIES = 256;
 
-    private readonly Settings $localSettings;
+    private Settings $localSettings;
 
     private Settings $peerSettings;
+
+    /** @var array<int, int> */
+    private array $localExtraSettings = [];
+
+    /** @var array<int, int> */
+    private array $peerExtraSettings = [];
+
+    /** @var array<int, int> */
+    private array $ackedLocalExtraSettings = [];
+
+    /** @var list<array<int, int>> */
+    private array $pendingLocalExtraSnapshots = [];
 
     private readonly FrameParser $parser;
 
@@ -131,6 +143,11 @@ final class Http2Connection
     /** @var (callable(int): void)|null */
     private $streamClosedListener = null;
 
+    /**
+     * @param array<int, int> $extraSettings Raw SETTINGS entries (WebTransport,
+     *                                        extended CONNECT, or other extensions)
+     *                                        advertised in the initial SETTINGS frame.
+     */
     public function __construct(
         private readonly ByteTransport $transport,
         private readonly bool $isServer,
@@ -138,8 +155,9 @@ final class Http2Connection
         private readonly int $maxHeaderBytes = 262144,
         private readonly int $maxHeaderCount = 512,
         private readonly int $maxContinuationFrames = 64,
+        array $extraSettings = [],
     ) {
-        $this->localSettings = $localSettings ?? new Settings(
+        $baseSettings = $localSettings ?? new Settings(
             headerTableSize: 4096,
             enablePush: false,
             maxConcurrentStreams: 128,
@@ -147,6 +165,27 @@ final class Http2Connection
             maxFrameSize: FrameCodec::DEFAULT_MAX_FRAME_SIZE,
             maxHeaderListSize: $this->maxHeaderBytes,
         );
+        $standardOverrides = [];
+
+        foreach ($extraSettings as $id => $value) {
+            if ($id < 0 || $id > 0xFFFF) {
+                throw new InvalidArgumentException('SETTINGS identifier must be in range 0..65535');
+            }
+
+            WebTransportHttp2Settings::validateValue($id, $value);
+
+            if (WebTransportHttp2Settings::isStandardSetting($id)) {
+                $standardOverrides[$id] = $value;
+            } else {
+                $this->localExtraSettings[$id] = $value;
+            }
+        }
+
+        if ($standardOverrides !== []) {
+            $baseSettings = self::withStandardSettingOverrides($baseSettings, $standardOverrides);
+        }
+
+        $this->localSettings = $baseSettings;
         $this->peerSettings = new Settings(maxConcurrentStreams: self::UNLIMITED_CONCURRENT_STREAMS);
         $this->parser = new FrameParser($this->localSettings->maxFrameSize);
         $this->encoder = new HpackEncoder();
@@ -288,6 +327,126 @@ final class Http2Connection
         return $this->peerSettings;
     }
 
+    public function localSetting(int $id): int
+    {
+        if (WebTransportHttp2Settings::isStandardSetting($id)) {
+            return match ($id) {
+                Settings::HEADER_TABLE_SIZE => $this->localSettings->headerTableSize,
+                Settings::ENABLE_PUSH => $this->localSettings->enablePush ? 1 : 0,
+                Settings::MAX_CONCURRENT_STREAMS => $this->localSettings->maxConcurrentStreams,
+                Settings::INITIAL_WINDOW_SIZE => $this->localSettings->initialWindowSize,
+                Settings::MAX_FRAME_SIZE => $this->localSettings->maxFrameSize,
+                Settings::MAX_HEADER_LIST_SIZE => $this->localSettings->maxHeaderListSize,
+                default => 0,
+            };
+        }
+
+        return $this->localExtraSettings[$id] ?? 0;
+    }
+
+    public function peerSetting(int $id): int
+    {
+        if (WebTransportHttp2Settings::isStandardSetting($id)) {
+            return match ($id) {
+                Settings::HEADER_TABLE_SIZE => $this->peerSettings->headerTableSize,
+                Settings::ENABLE_PUSH => $this->peerSettings->enablePush ? 1 : 0,
+                Settings::MAX_CONCURRENT_STREAMS => $this->peerSettings->maxConcurrentStreams,
+                Settings::INITIAL_WINDOW_SIZE => $this->peerSettings->initialWindowSize,
+                Settings::MAX_FRAME_SIZE => $this->peerSettings->maxFrameSize,
+                Settings::MAX_HEADER_LIST_SIZE => $this->peerSettings->maxHeaderListSize,
+                default => 0,
+            };
+        }
+
+        return $this->peerExtraSettings[$id] ?? 0;
+    }
+
+    /**
+     * Latest local extension SETTINGS values that the peer has acknowledged.
+     *
+     * @return array<int, int>
+     */
+    public function ackedLocalExtraSettings(): array
+    {
+        return $this->ackedLocalExtraSettings;
+    }
+
+    public function ackedLocalSetting(int $id): int
+    {
+        if (WebTransportHttp2Settings::isStandardSetting($id)) {
+            return $this->localSetting($id);
+        }
+
+        return $this->ackedLocalExtraSettings[$id] ?? 0;
+    }
+
+    /**
+     * @return array<int, int>
+     */
+    public function localExtraSettings(): array
+    {
+        return $this->localExtraSettings;
+    }
+
+    /**
+     * @return array<int, int>
+     */
+    public function peerExtraSettings(): array
+    {
+        return $this->peerExtraSettings;
+    }
+
+    /**
+     * Sends a SETTINGS update containing only the supplied entries and keeps
+     * an ACK-ordered snapshot of extension settings for initial session limits.
+     *
+     * @param array<int, int> $entries
+     */
+    public function updateLocalSettings(array $entries): void
+    {
+        if ($this->closed || $this->closing || $this->failed) {
+            throw new Http2TransportException(ErrorCode::CANCEL, 'HTTP/2 connection is closed');
+        }
+
+        if ($entries === []) {
+            throw new InvalidArgumentException('SETTINGS update must contain at least one entry');
+        }
+
+        $standardOverrides = [];
+
+        foreach ($entries as $id => $value) {
+            if ($id < 0 || $id > 0xFFFF) {
+                throw new InvalidArgumentException('SETTINGS identifier must be in range 0..65535');
+            }
+
+            WebTransportHttp2Settings::validateValue($id, $value);
+
+            if (WebTransportHttp2Settings::isStandardSetting($id)) {
+                $standardOverrides[$id] = $value;
+            }
+        }
+
+        if ($standardOverrides !== []) {
+            $this->localSettings = self::withStandardSettingOverrides($this->localSettings, $standardOverrides);
+        }
+
+        foreach ($entries as $id => $value) {
+            if (!WebTransportHttp2Settings::isStandardSetting($id)) {
+                $this->localExtraSettings[$id] = $value;
+            }
+        }
+
+        $this->pendingLocalExtraSnapshots[] = $this->localExtraSettings;
+        $this->queueFrame(self::encodeSettingsFrame($entries));
+        $this->stats['settings_sent']++;
+        $this->flush();
+    }
+
+    public function endStream(int $streamId): void
+    {
+        $this->sendData($streamId, '', true);
+    }
+
     public function isHandshakeComplete(): bool
     {
         return $this->peerSettingsReceived && $this->settingsAcked;
@@ -325,6 +484,11 @@ final class Http2Connection
     public function streamReceiveWindow(int $streamId): ?int
     {
         return $this->streams[$streamId]->receiveWindow ?? null;
+    }
+
+    public function hasStream(int $streamId): bool
+    {
+        return isset($this->streams[$streamId]) && !$this->streams[$streamId]->reset;
     }
 
     /**
@@ -617,9 +781,62 @@ final class Http2Connection
             $this->stats['bytes_sent'] += \strlen(ConnectionPreface::BYTES);
         }
 
-        $this->queueFrame($this->localSettings->toFrame());
+        $entries = self::settingsEntries($this->localSettings);
+
+        foreach ($this->localExtraSettings as $id => $value) {
+            $entries[$id] = $value;
+        }
+
+        $this->pendingLocalExtraSnapshots[] = $this->localExtraSettings;
+        $this->queueFrame(self::encodeSettingsFrame($entries));
         $this->stats['settings_sent']++;
         $this->flush();
+    }
+
+    /**
+     * @return array<int, int>
+     */
+    private static function settingsEntries(Settings $settings): array
+    {
+        return [
+            Settings::HEADER_TABLE_SIZE => $settings->headerTableSize,
+            Settings::ENABLE_PUSH => $settings->enablePush ? 1 : 0,
+            Settings::MAX_CONCURRENT_STREAMS => $settings->maxConcurrentStreams,
+            Settings::INITIAL_WINDOW_SIZE => $settings->initialWindowSize,
+            Settings::MAX_FRAME_SIZE => $settings->maxFrameSize,
+            Settings::MAX_HEADER_LIST_SIZE => $settings->maxHeaderListSize,
+        ];
+    }
+
+    /**
+     * @param array<int, int> $entries
+     */
+    private static function encodeSettingsFrame(array $entries): Frame
+    {
+        $payload = '';
+
+        foreach ($entries as $id => $value) {
+            $payload .= \pack('nN', $id, $value);
+        }
+
+        return Frame::settings($payload);
+    }
+
+    /**
+     * @param array<int, int> $overrides
+     */
+    private static function withStandardSettingOverrides(Settings $settings, array $overrides): Settings
+    {
+        return new Settings(
+            headerTableSize: $overrides[Settings::HEADER_TABLE_SIZE] ?? $settings->headerTableSize,
+            enablePush: isset($overrides[Settings::ENABLE_PUSH])
+                ? $overrides[Settings::ENABLE_PUSH] === 1
+                : $settings->enablePush,
+            maxConcurrentStreams: $overrides[Settings::MAX_CONCURRENT_STREAMS] ?? $settings->maxConcurrentStreams,
+            initialWindowSize: $overrides[Settings::INITIAL_WINDOW_SIZE] ?? $settings->initialWindowSize,
+            maxFrameSize: $overrides[Settings::MAX_FRAME_SIZE] ?? $settings->maxFrameSize,
+            maxHeaderListSize: $overrides[Settings::MAX_HEADER_LIST_SIZE] ?? $settings->maxHeaderListSize,
+        );
     }
 
     private function flush(): bool
@@ -749,6 +966,10 @@ final class Http2Connection
             $this->stats['settings_ack_received']++;
             $this->settingsAcked = true;
 
+            if ($this->pendingLocalExtraSnapshots !== []) {
+                $this->ackedLocalExtraSettings = \array_shift($this->pendingLocalExtraSnapshots);
+            }
+
             return;
         }
 
@@ -777,6 +998,39 @@ final class Http2Connection
             }
 
             $present[$entry['id']] = true;
+        }
+
+        $newPeerExtraSettings = $this->peerExtraSettings;
+
+        for ($offset = 0; $offset < $payloadLength; $offset += 6) {
+            $entry = \unpack('nid/Nvalue', $frame->payload, $offset);
+
+            if ($entry === false) {
+                throw new Http2TransportException(ErrorCode::FRAME_SIZE_ERROR, 'Unable to decode SETTINGS entry');
+            }
+
+            $id = $entry['id'];
+            $value = $entry['value'];
+
+            if (WebTransportHttp2Settings::isStandardSetting($id)) {
+                continue;
+            }
+
+            if ($id === WebTransportHttp2Settings::ENABLE_CONNECT_PROTOCOL && $value > 1) {
+                throw new Http2TransportException(
+                    ErrorCode::PROTOCOL_ERROR,
+                    'SETTINGS_ENABLE_CONNECT_PROTOCOL must be 0 or 1',
+                );
+            }
+
+            if ($id === WebTransportHttp2Settings::WT_ENABLED && $value > 1) {
+                throw new Http2TransportException(
+                    ErrorCode::PROTOCOL_ERROR,
+                    'SETTINGS_WT_ENABLED must be 0 or 1',
+                );
+            }
+
+            $newPeerExtraSettings[$id] = $value;
         }
 
         $oldSettings = $this->peerSettings;
@@ -816,6 +1070,7 @@ final class Http2Connection
         }
 
         $this->peerSettings = $newSettings;
+        $this->peerExtraSettings = $newPeerExtraSettings;
 
         if ($this->encoder->getMaxTableSize() !== $newSettings->headerTableSize) {
             $this->encoder->setMaxTableSize($newSettings->headerTableSize);
@@ -1435,24 +1690,37 @@ final class Http2Connection
             $stream->pendingReceiveCredit = 0;
         }
 
-        $consumed = true;
+        $consumedBytes = $dataBytes;
 
         if ($this->dataListener !== null && ($dataBytes > 0 || $endStream)) {
             $result = ($this->dataListener)($streamId, $data, $endStream);
-            $consumed = $result !== false;
+
+            if (\is_int($result)) {
+                $consumedBytes = \max(0, \min($dataBytes, $result));
+            } elseif ($result === false) {
+                $consumedBytes = 0;
+            }
         }
 
         if ($dataBytes > 0) {
             $activeStream = $this->streams[$streamId] ?? null;
 
-            if ($consumed || $activeStream === null || $activeStream->reset) {
+            if ($activeStream === null || $activeStream->reset) {
                 $this->addConnectionCredit($dataBytes);
-
-                if ($activeStream !== null && !$activeStream->reset && !$activeStream->endStreamReceived) {
-                    $this->addStreamCredit($activeStream, $dataBytes);
-                }
             } else {
-                $this->unackedReceiveBytes[$streamId] = ($this->unackedReceiveBytes[$streamId] ?? 0) + $dataBytes;
+                if ($consumedBytes > 0) {
+                    $this->addConnectionCredit($consumedBytes);
+
+                    if (!$activeStream->endStreamReceived) {
+                        $this->addStreamCredit($activeStream, $consumedBytes);
+                    }
+                }
+
+                $remaining = $dataBytes - $consumedBytes;
+
+                if ($remaining > 0) {
+                    $this->unackedReceiveBytes[$streamId] = ($this->unackedReceiveBytes[$streamId] ?? 0) + $remaining;
+                }
             }
         }
 

@@ -15,8 +15,8 @@ final class InMemoryStreamTransport implements StreamTransport, DatagramTranspor
     /** @var list<array<string, mixed>> */
     private array $sent = [];
 
-    /** @var list<callable(int, int, bool): void> */
-    private array $openListeners = [];
+    /** @var array<int, int> */
+    private array $releasedCredit = [];
 
     /** @var list<callable(int, list<array{0: string, 1: string}>, bool): void> */
     private array $headerListeners = [];
@@ -33,16 +33,6 @@ final class InMemoryStreamTransport implements StreamTransport, DatagramTranspor
     public function __construct(int $firstStreamId = 1)
     {
         $this->nextStreamId = $firstStreamId;
-    }
-
-    /**
-     * @param callable(int, int, bool): void $listener
-     */
-    public function onOpenStream(callable $listener): self
-    {
-        $this->openListeners[] = $listener;
-
-        return $this;
     }
 
     /**
@@ -85,20 +75,14 @@ final class InMemoryStreamTransport implements StreamTransport, DatagramTranspor
         return $this;
     }
 
-    public function openStream(int $sessionId, bool $bidirectional = true): int
+    public function openConnectStream(): int
     {
         $streamId = $this->nextStreamId;
         $this->nextStreamId += 2;
         $this->sent[] = [
-            'kind' => 'open',
-            'sessionId' => $sessionId,
+            'kind' => 'open-connect',
             'streamId' => $streamId,
-            'bidirectional' => $bidirectional,
         ];
-
-        foreach ($this->openListeners as $listener) {
-            $listener($sessionId, $streamId, $bidirectional);
-        }
 
         return $streamId;
     }
@@ -146,6 +130,20 @@ final class InMemoryStreamTransport implements StreamTransport, DatagramTranspor
         }
     }
 
+    public function releaseStreamCredit(int $sessionId, int $bytes): void
+    {
+        if ($bytes <= 0) {
+            return;
+        }
+
+        $this->releasedCredit[$sessionId] = ($this->releasedCredit[$sessionId] ?? 0) + $bytes;
+    }
+
+    public function isConnectStreamClosed(int $sessionId): bool
+    {
+        return false;
+    }
+
     public function sendDatagram(int $sessionId, string $payload): void
     {
         $this->sent[] = [
@@ -170,5 +168,13 @@ final class InMemoryStreamTransport implements StreamTransport, DatagramTranspor
     public function clearSent(): void
     {
         $this->sent = [];
+    }
+
+    /**
+     * @return array<int, int>
+     */
+    public function releasedCredit(): array
+    {
+        return $this->releasedCredit;
     }
 }

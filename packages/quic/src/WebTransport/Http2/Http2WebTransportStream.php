@@ -6,6 +6,10 @@ namespace Renesans\Quic\WebTransport\Http2;
 
 use Renesans\Quic\Http3\Http3Exception;
 
+/**
+ * Logical WebTransport stream multiplexed inside WT_STREAM capsules on a
+ * single HTTP/2 CONNECT stream (draft-ietf-webtrans-http2-16).
+ */
 final class Http2WebTransportStream
 {
     public const int MAX_PENDING_BYTES = 1_048_576;
@@ -15,23 +19,45 @@ final class Http2WebTransportStream
     /** @var list<callable(string, bool): void> */
     private array $dataCallbacks = [];
 
-    /** @var list<array{0: string, 1: bool}> */
+    /** @var list<array{data: string, fin: bool, credit: int}> */
     private array $pendingEvents = [];
 
     private int $pendingBytes = 0;
+
+    private int $pendingCreditBytes = 0;
 
     /** @var list<callable(int, int): void> */
     private array $resetCallbacks = [];
 
     private bool $remoteFinished = false;
 
-    private bool $reset = false;
+    private bool $remoteReset = false;
+
+    private bool $localFinSent = false;
+
+    private bool $localReset = false;
 
     private ?int $resetErrorCode = null;
 
     private ?int $resetReliableSize = null;
 
-    private int $bytesWritten = 0;
+    private int $sendDataSent = 0;
+
+    private int $recvDataReceived = 0;
+
+    private int $sendMaxStreamData;
+
+    private int $recvMaxStreamData;
+
+    private bool $recvLimitManuallyGranted = false;
+
+    private bool $stopSendingSent = false;
+
+    private bool $stopSendingReceived = false;
+
+    private ?int $blockedSendLimit = null;
+
+    private bool $removedFromSession = false;
 
     public function __construct(
         private readonly Http2WebTransportSession $session,
@@ -39,7 +65,13 @@ final class Http2WebTransportStream
         public readonly int $sessionId,
         private readonly bool $canRead,
         private readonly bool $canWrite,
+        public readonly bool $localInitiated,
+        public readonly bool $bidirectional,
+        int $sendMaxStreamData,
+        int $recvMaxStreamData,
     ) {
+        $this->sendMaxStreamData = $sendMaxStreamData;
+        $this->recvMaxStreamData = $recvMaxStreamData;
     }
 
     public function id(): int
@@ -57,6 +89,16 @@ final class Http2WebTransportStream
         return $this->canWrite;
     }
 
+    public function isLocalInitiated(): bool
+    {
+        return $this->localInitiated;
+    }
+
+    public function isBidirectional(): bool
+    {
+        return $this->bidirectional;
+    }
+
     public function isRemoteFinished(): bool
     {
         return $this->remoteFinished;
@@ -64,7 +106,17 @@ final class Http2WebTransportStream
 
     public function isReset(): bool
     {
-        return $this->reset;
+        return $this->remoteReset || $this->localReset;
+    }
+
+    public function isRemoteReset(): bool
+    {
+        return $this->remoteReset;
+    }
+
+    public function isLocalReset(): bool
+    {
+        return $this->localReset;
     }
 
     public function resetErrorCode(): ?int
@@ -77,6 +129,59 @@ final class Http2WebTransportStream
         return $this->resetReliableSize;
     }
 
+    public function sendMaxStreamData(): int
+    {
+        return $this->sendMaxStreamData;
+    }
+
+    public function receiveMaxStreamData(): int
+    {
+        return $this->recvMaxStreamData;
+    }
+
+    public function sentDataBytes(): int
+    {
+        return $this->sendDataSent;
+    }
+
+    public function receivedDataBytes(): int
+    {
+        return $this->recvDataReceived;
+    }
+
+    public function blockedSendLimit(): ?int
+    {
+        return $this->blockedSendLimit;
+    }
+
+    public function hasSentStopSending(): bool
+    {
+        return $this->stopSendingSent;
+    }
+
+    public function hasReceivedStopSending(): bool
+    {
+        return $this->stopSendingReceived;
+    }
+
+    public function isLocalSendClosed(): bool
+    {
+        return $this->localFinSent || $this->localReset;
+    }
+
+    public function isRemoteSendClosed(): bool
+    {
+        return $this->remoteFinished || $this->remoteReset;
+    }
+
+    public function isClosed(): bool
+    {
+        $writeClosed = !$this->canWrite || $this->isLocalSendClosed();
+        $readClosed = !$this->canRead || $this->isRemoteSendClosed();
+
+        return $writeClosed && $readClosed;
+    }
+
     /**
      * @param callable(int, int): void $callback Receives error code and reliable size.
      */
@@ -84,23 +189,23 @@ final class Http2WebTransportStream
     {
         $this->resetCallbacks[] = $callback;
 
-        if ($this->reset) {
+        if ($this->remoteReset) {
             $callback($this->resetErrorCode ?? 0, $this->resetReliableSize ?? 0);
         }
 
         return $this;
     }
 
-    public function markReset(int $errorCode, int $reliableSize = 0): void
+    public function markRemoteReset(int $errorCode, int $reliableSize): void
     {
-        if ($this->reset) {
+        if ($this->remoteReset) {
             return;
         }
 
-        $this->reset = true;
+        $this->remoteReset = true;
+        $this->remoteFinished = true;
         $this->resetErrorCode = $errorCode;
         $this->resetReliableSize = $reliableSize;
-        $this->remoteFinished = true;
         $this->discardPendingEvents();
 
         foreach ($this->resetCallbacks as $callback) {
@@ -108,6 +213,7 @@ final class Http2WebTransportStream
         }
 
         $this->resetCallbacks = [];
+        $this->maybeNotifyClosed();
     }
 
     /**
@@ -116,16 +222,17 @@ final class Http2WebTransportStream
      */
     public function discardPendingEvents(): void
     {
-        if ($this->pendingEvents === [] && $this->pendingBytes === 0) {
+        if ($this->pendingEvents === [] && $this->pendingBytes === 0 && $this->pendingCreditBytes === 0) {
             return;
         }
 
-        $bytes = $this->pendingBytes;
+        $creditBytes = $this->pendingCreditBytes;
         $this->pendingEvents = [];
         $this->pendingBytes = 0;
+        $this->pendingCreditBytes = 0;
 
-        if ($bytes > 0) {
-            $this->session->releaseStreamCredit($this->streamId, $bytes);
+        if ($creditBytes > 0) {
+            $this->session->releaseTransportCredit($creditBytes);
         }
     }
 
@@ -138,17 +245,18 @@ final class Http2WebTransportStream
 
         if ($this->pendingEvents !== []) {
             $events = $this->pendingEvents;
-            $bytes = $this->pendingBytes;
+            $creditBytes = $this->pendingCreditBytes;
             $this->pendingEvents = [];
             $this->pendingBytes = 0;
+            $this->pendingCreditBytes = 0;
 
             try {
-                foreach ($events as [$data, $fin]) {
-                    $callback($data, $fin);
+                foreach ($events as $event) {
+                    $callback($event['data'], $event['fin']);
                 }
             } finally {
-                if ($bytes > 0) {
-                    $this->session->releaseStreamCredit($this->streamId, $bytes);
+                if ($creditBytes > 0) {
+                    $this->session->releaseTransportCredit($creditBytes);
                 }
             }
         }
@@ -162,12 +270,32 @@ final class Http2WebTransportStream
             throw new Http3Exception('Cannot write to a peer-initiated read-only WebTransport stream');
         }
 
-        if ($data !== '') {
-            $this->session->beforeSendData(\strlen($data));
+        if ($this->isLocalSendClosed()) {
+            throw new Http3Exception('WebTransport stream is closed for sending');
         }
 
-        $this->bytesWritten += \strlen($data);
-        $this->session->sendStreamData($this->streamId, $data, $fin);
+        if ($this->session->isClosed()) {
+            throw new Http3Exception('WebTransport session is closed');
+        }
+
+        if ($data === '' && !$fin) {
+            return;
+        }
+
+        $length = \strlen($data);
+
+        if ($length > 0) {
+            $this->session->assertCanSendStreamData($this, $length);
+            $this->session->sendStreamDataCapsules($this->streamId, $data, false);
+            $this->sendDataSent += $length;
+            $this->session->recordSentStreamData($length);
+        }
+
+        if ($fin) {
+            $this->session->sendStreamFinCapsule($this->streamId);
+            $this->localFinSent = true;
+            $this->maybeNotifyClosed();
+        }
     }
 
     public function finish(): void
@@ -181,14 +309,34 @@ final class Http2WebTransportStream
             throw new Http3Exception('Cannot reset a read-only WebTransport stream');
         }
 
-        $this->session->resetStream($this->streamId, $errorCode, $this->bytesWritten);
+        if ($this->isLocalSendClosed()) {
+            throw new Http3Exception('WebTransport stream is already closed for sending');
+        }
+
+        $this->session->assertApplicationErrorCode($errorCode);
+        $this->session->sendResetStreamCapsule($this->streamId, $errorCode, $this->sendDataSent);
+        $this->localReset = true;
+        $this->resetErrorCode ??= $errorCode;
+        $this->resetReliableSize ??= $this->sendDataSent;
+        $this->maybeNotifyClosed();
     }
 
-    /**
-     * @return bool True when the data was delivered synchronously, false when
-     *              it was queued in the bounded pending buffer.
-     */
-    public function receive(string $data, bool $fin): bool
+    public function stopSending(int $errorCode = 0): void
+    {
+        if (!$this->canRead) {
+            throw new Http3Exception('Cannot stop sending on a stream that is not readable');
+        }
+
+        if ($this->stopSendingSent) {
+            throw new Http3Exception('STOP_SENDING was already sent for this stream');
+        }
+
+        $this->session->assertApplicationErrorCode($errorCode);
+        $this->session->sendStopSendingCapsule($this->streamId, $errorCode);
+        $this->stopSendingSent = true;
+    }
+
+    public function receive(string $data, bool $fin, int $creditBytes = 0): bool
     {
         if (!$this->canRead) {
             return true;
@@ -198,11 +346,12 @@ final class Http2WebTransportStream
             return true;
         }
 
-        if ($this->dataCallbacks === []) {
-            $bytes = \strlen($data);
+        $length = \strlen($data);
+        $this->recvDataReceived += $length;
 
+        if ($this->dataCallbacks === []) {
             if (
-                $this->pendingBytes + $bytes > self::MAX_PENDING_BYTES
+                $this->pendingBytes + $length > self::MAX_PENDING_BYTES
                 || \count($this->pendingEvents) >= self::MAX_PENDING_EVENTS
             ) {
                 throw new Http3Exception('WebTransport stream pending buffer limit exceeded');
@@ -212,8 +361,14 @@ final class Http2WebTransportStream
                 $this->remoteFinished = true;
             }
 
-            $this->pendingEvents[] = [$data, $fin];
-            $this->pendingBytes += $bytes;
+            $this->pendingEvents[] = [
+                'data' => $data,
+                'fin' => $fin,
+                'credit' => $creditBytes,
+            ];
+            $this->pendingBytes += $length;
+            $this->pendingCreditBytes += $creditBytes;
+            $this->maybeNotifyClosed();
 
             return false;
         }
@@ -226,6 +381,67 @@ final class Http2WebTransportStream
             $callback($data, $fin);
         }
 
+        $this->maybeNotifyClosed();
+
         return true;
+    }
+
+    public function increaseSendLimit(int $maximumStreamData): void
+    {
+        $this->sendMaxStreamData = $maximumStreamData;
+        $this->blockedSendLimit = null;
+    }
+
+    public function grantReceiveLimit(int $maximumStreamData): void
+    {
+        $this->recvMaxStreamData = $maximumStreamData;
+        $this->recvLimitManuallyGranted = true;
+    }
+
+    public function applyInitialReceiveLimit(int $limit): void
+    {
+        if (!$this->recvLimitManuallyGranted) {
+            $this->recvMaxStreamData = $limit;
+        }
+    }
+
+    public function recordBlockedSendLimit(int $limit): void
+    {
+        $this->blockedSendLimit = $limit;
+    }
+
+    public function markStopSendingReceived(int $errorCode): void
+    {
+        $this->stopSendingReceived = true;
+
+        if ($this->canWrite && !$this->isLocalSendClosed()) {
+            $this->session->sendResetStreamCapsule($this->streamId, $errorCode, $this->sendDataSent);
+            $this->localReset = true;
+            $this->maybeNotifyClosed();
+        } else {
+            $this->maybeNotifyClosed();
+        }
+    }
+
+    public function notifySessionStreamClosed(): void
+    {
+        if ($this->removedFromSession) {
+            return;
+        }
+
+        $this->removedFromSession = true;
+        $this->session->removeStreamIfClosed($this);
+    }
+
+    public function isRemovedFromSession(): bool
+    {
+        return $this->removedFromSession;
+    }
+
+    private function maybeNotifyClosed(): void
+    {
+        if ($this->isClosed()) {
+            $this->notifySessionStreamClosed();
+        }
     }
 }

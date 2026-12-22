@@ -9,29 +9,23 @@ use Renesans\Quic\Http3\Capsule;
 use Renesans\Quic\Http3\CapsuleCodec;
 use Renesans\Quic\Http3\Http3Exception;
 use Renesans\Quic\WebTransport\WebTransportCapsule;
+use Throwable;
 
 /**
- * WebTransport-over-HTTP/2 transport adapter backed by a real HTTP/2 wire
- * connection (Http2Connection) over a duplex byte transport.
+ * WebTransport-over-HTTP/2 adapter following draft-ietf-webtrans-http2-16.
  *
- * It implements StreamTransport/DatagramTransport for Http2WebTransportSession:
- * the session CONNECT stream is an HTTP/2 extended CONNECT stream, each
- * WebTransport stream is a separate HTTP/2 stream carrying HEADERS identifying
- * its session, and HTTP/2 DATA/RST_STREAM/GOAWAY/WINDOW_UPDATE map to stream
- * payload, reset, connection close and flow control. Datagrams use RFC 9297
- * DATAGRAM capsules carried on the session CONNECT stream.
+ * Each WebTransport session maps to exactly one bidirectional extended CONNECT
+ * HTTP/2 stream. Logical WebTransport streams, datagrams, flow control, resets
+ * and session close/drain are all multiplexed as capsules in DATA frames on
+ * that single CONNECT stream. No child HTTP/2 streams are opened.
  */
 final class Http2WebTransportAdapter implements StreamTransport, DatagramTransport, SessionAwareTransport
 {
-    public const string HEADER_SESSION_ID = 'wt-session-id';
-
-    public const string HEADER_STREAM_TYPE = 'wt-stream-type';
-
     private const int MAX_PENDING_CONNECT_REQUESTS = 256;
 
     private const int MAX_REQUEST_HEADERS = 512;
 
-    private const int MAX_PENDING_SESSION_HEADERS = 256;
+    private const int MAX_PENDING_CONNECT_BYTES = 1_048_576;
 
     /** @var array<int, Http2WebTransportSession> */
     private array $sessions = [];
@@ -39,17 +33,33 @@ final class Http2WebTransportAdapter implements StreamTransport, DatagramTranspo
     /** @var array<int, list<array{0: string, 1: string}>> */
     private array $requestHeaders = [];
 
-    /** @var array<int, int> */
-    private array $streamSessions = [];
+    /**
+     * @var array<int, array{
+     *     headers: list<array{0: string, 1: string}>,
+     *     initLimits: array<string, int>,
+     *     localAcked: array<int, int>,
+     *     pendingData: string,
+     *     pendingBytes: int,
+     *     endStream: bool
+     * }>
+     */
+    private array $connectRequests = [];
 
-    /** @var list<callable(int, list<array{0: string, 1: string}>): void> */
-    private array $connectListeners = [];
+    /**
+     * @var array<int, array{
+     *     initLimits: array<string, int>,
+     *     floorsMaxData: ?int,
+     *     floorsMaxStreamsBidi: ?int,
+     *     floorsMaxStreamsUni: ?int
+     * }>
+     */
+    private array $clientOpenMeta = [];
 
     /** @var array<int, list<array{0: string, 1: string}>> */
     private array $pendingConnectRequests = [];
 
-    /** @var array<int, array{headers: list<array{0: string, 1: string}>, endStream: bool}> */
-    private array $pendingSessionHeaders = [];
+    /** @var list<callable(int, list<array{0: string, 1: string}>): void> */
+    private array $connectListeners = [];
 
     public function __construct(
         private readonly Http2Connection $connection,
@@ -61,6 +71,22 @@ final class Http2WebTransportAdapter implements StreamTransport, DatagramTranspo
         $connection->onGoAway($this->handleGoAwayReceived(...));
         $connection->onClose($this->handleConnectionClosed(...));
         $connection->onStreamClosed($this->handleStreamClosed(...));
+
+        if ($connection->isServer()) {
+            $enable = [];
+
+            if ($connection->localSetting(WebTransportHttp2Settings::ENABLE_CONNECT_PROTOCOL) !== 1) {
+                $enable[WebTransportHttp2Settings::ENABLE_CONNECT_PROTOCOL] = 1;
+            }
+
+            if ($connection->localSetting(WebTransportHttp2Settings::WT_ENABLED) !== 1) {
+                $enable[WebTransportHttp2Settings::WT_ENABLED] = 1;
+            }
+
+            if ($enable !== [] && !$connection->isClosed() && !$connection->isClosing()) {
+                $connection->updateLocalSettings($enable);
+            }
+        }
     }
 
     public function connection(): Http2Connection
@@ -85,6 +111,10 @@ final class Http2WebTransportAdapter implements StreamTransport, DatagramTranspo
             $this->pendingConnectRequests = [];
 
             foreach ($pending as $streamId => $headers) {
+                if (!isset($this->connectRequests[$streamId])) {
+                    continue;
+                }
+
                 $listener($streamId, $headers);
             }
         }
@@ -120,23 +150,94 @@ final class Http2WebTransportAdapter implements StreamTransport, DatagramTranspo
         string $authority,
         string $path,
         array $headers = [],
-        int $initialMaxData = 1_048_576,
-        int $initialMaxStreamsBidi = 100,
-        int $initialMaxStreamsUni = 100,
+        ?int $initialMaxData = null,
+        ?int $initialMaxStreamsBidi = null,
+        ?int $initialMaxStreamsUni = null,
     ): Http2WebTransportSession {
+        if ($this->connection->isServer()) {
+            throw new Http3Exception('HTTP/2 servers cannot open WebTransport sessions');
+        }
+
         if (\count($this->sessions) >= $this->maxSessions) {
             throw new Http3Exception('HTTP/2 WebTransport session limit reached');
         }
 
-        return Http2WebTransportSession::openClient(
+        if (
+            $this->connection->peerSetting(WebTransportHttp2Settings::WT_ENABLED) !== 1
+            || $this->connection->peerSetting(WebTransportHttp2Settings::ENABLE_CONNECT_PROTOCOL) !== 1
+        ) {
+            throw new Http3Exception('Server has not advertised WebTransport over HTTP/2 support');
+        }
+
+        $connectHeaders = Http2WebTransportSession::connectHeaders($authority, $path, $headers);
+        Http2WebTransportSession::validateConnectHeaders($connectHeaders);
+        $initLimits = WebTransportInit::fromHeaders($connectHeaders);
+        $peerExtras = $this->connection->peerExtraSettings();
+        $ownAcked = $this->connection->ackedLocalExtraSettings();
+
+        $sendMaxData = \max($peerExtras[WebTransportHttp2Settings::WT_INITIAL_MAX_DATA] ?? 0, $initialMaxData ?? 0);
+        $sendMaxStreamsBidi = \max(
+            $peerExtras[WebTransportHttp2Settings::WT_INITIAL_MAX_STREAMS_BIDI] ?? 0,
+            $initialMaxStreamsBidi ?? 0,
+        );
+        $sendMaxStreamsUni = \max(
+            $peerExtras[WebTransportHttp2Settings::WT_INITIAL_MAX_STREAMS_UNI] ?? 0,
+            $initialMaxStreamsUni ?? 0,
+        );
+        $sendUni = $peerExtras[WebTransportHttp2Settings::WT_INITIAL_MAX_STREAM_DATA_UNI] ?? 0;
+        $sendLocalBidi = $peerExtras[WebTransportHttp2Settings::WT_INITIAL_MAX_STREAM_DATA_BIDI_REMOTE] ?? 0;
+        $sendRemoteBidi = $peerExtras[WebTransportHttp2Settings::WT_INITIAL_MAX_STREAM_DATA_BIDI_LOCAL] ?? 0;
+
+        $recvMaxData = \max($ownAcked[WebTransportHttp2Settings::WT_INITIAL_MAX_DATA] ?? 0, $initialMaxData ?? 0);
+        $recvMaxStreamsBidi = \max(
+            $ownAcked[WebTransportHttp2Settings::WT_INITIAL_MAX_STREAMS_BIDI] ?? 0,
+            $initialMaxStreamsBidi ?? 0,
+        );
+        $recvMaxStreamsUni = \max(
+            $ownAcked[WebTransportHttp2Settings::WT_INITIAL_MAX_STREAMS_UNI] ?? 0,
+            $initialMaxStreamsUni ?? 0,
+        );
+        $recvUni = \max(
+            $ownAcked[WebTransportHttp2Settings::WT_INITIAL_MAX_STREAM_DATA_UNI] ?? 0,
+            $initLimits['u'] ?? 0,
+        );
+        $recvLocalBidi = \max(
+            $ownAcked[WebTransportHttp2Settings::WT_INITIAL_MAX_STREAM_DATA_BIDI_LOCAL] ?? 0,
+            $initLimits['bl'] ?? 0,
+        );
+        $recvRemoteBidi = \max(
+            $ownAcked[WebTransportHttp2Settings::WT_INITIAL_MAX_STREAM_DATA_BIDI_REMOTE] ?? 0,
+            $initLimits['br'] ?? 0,
+        );
+
+        $session = Http2WebTransportSession::openClient(
             $this,
             $authority,
             $path,
             $headers,
-            $initialMaxData,
-            $initialMaxStreamsBidi,
-            $initialMaxStreamsUni,
+            $sendMaxData,
+            $sendMaxStreamsBidi,
+            $sendMaxStreamsUni,
+            null,
+            $recvMaxData,
+            $recvMaxStreamsBidi,
+            $recvMaxStreamsUni,
+            $sendUni,
+            $sendLocalBidi,
+            $sendRemoteBidi,
+            $recvUni,
+            $recvLocalBidi,
+            $recvRemoteBidi,
         );
+
+        $this->clientOpenMeta[$session->sessionId] = [
+            'initLimits' => $initLimits,
+            'floorsMaxData' => $initialMaxData,
+            'floorsMaxStreamsBidi' => $initialMaxStreamsBidi,
+            'floorsMaxStreamsUni' => $initialMaxStreamsUni,
+        ];
+
+        return $session;
     }
 
     /**
@@ -146,13 +247,13 @@ final class Http2WebTransportAdapter implements StreamTransport, DatagramTranspo
         int $streamId,
         array $responseHeaders = [],
         int $status = 200,
-        int $initialMaxData = 1_048_576,
-        int $initialMaxStreamsBidi = 100,
-        int $initialMaxStreamsUni = 100,
+        ?int $initialMaxData = null,
+        ?int $initialMaxStreamsBidi = null,
+        ?int $initialMaxStreamsUni = null,
     ): Http2WebTransportSession {
-        $headers = $this->requestHeaders[$streamId] ?? null;
+        $meta = $this->connectRequests[$streamId] ?? null;
 
-        if ($headers === null) {
+        if ($meta === null) {
             throw new Http3Exception('No pending extended CONNECT request for HTTP/2 stream ' . $streamId);
         }
 
@@ -164,18 +265,94 @@ final class Http2WebTransportAdapter implements StreamTransport, DatagramTranspo
             throw new Http3Exception('HTTP/2 WebTransport session limit reached');
         }
 
-        unset($this->pendingConnectRequests[$streamId]);
+        if ($status < 200 || $status >= 300) {
+            throw new Http3Exception('Successful WebTransport extended CONNECT must use a 2xx :status');
+        }
 
-        return Http2WebTransportSession::acceptServer(
+        $normalizedResponse = self::normalizeHeaders($responseHeaders);
+        $responseInit = WebTransportInit::fromHeaders($normalizedResponse);
+        $peerExtras = $this->connection->peerExtraSettings();
+        $localAcked = $meta['localAcked'];
+
+        $sendMaxData = \max($peerExtras[WebTransportHttp2Settings::WT_INITIAL_MAX_DATA] ?? 0, $initialMaxData ?? 0);
+        $sendMaxStreamsBidi = \max(
+            $peerExtras[WebTransportHttp2Settings::WT_INITIAL_MAX_STREAMS_BIDI] ?? 0,
+            $initialMaxStreamsBidi ?? 0,
+        );
+        $sendMaxStreamsUni = \max(
+            $peerExtras[WebTransportHttp2Settings::WT_INITIAL_MAX_STREAMS_UNI] ?? 0,
+            $initialMaxStreamsUni ?? 0,
+        );
+        $sendUni = \max(
+            $peerExtras[WebTransportHttp2Settings::WT_INITIAL_MAX_STREAM_DATA_UNI] ?? 0,
+            $meta['initLimits']['u'] ?? 0,
+        );
+        $sendLocalBidi = \max(
+            $peerExtras[WebTransportHttp2Settings::WT_INITIAL_MAX_STREAM_DATA_BIDI_REMOTE] ?? 0,
+            $meta['initLimits']['br'] ?? 0,
+        );
+        $sendRemoteBidi = \max(
+            $peerExtras[WebTransportHttp2Settings::WT_INITIAL_MAX_STREAM_DATA_BIDI_LOCAL] ?? 0,
+            $meta['initLimits']['bl'] ?? 0,
+        );
+
+        $recvMaxData = \max($localAcked[WebTransportHttp2Settings::WT_INITIAL_MAX_DATA] ?? 0, $initialMaxData ?? 0);
+        $recvMaxStreamsBidi = \max(
+            $localAcked[WebTransportHttp2Settings::WT_INITIAL_MAX_STREAMS_BIDI] ?? 0,
+            $initialMaxStreamsBidi ?? 0,
+        );
+        $recvMaxStreamsUni = \max(
+            $localAcked[WebTransportHttp2Settings::WT_INITIAL_MAX_STREAMS_UNI] ?? 0,
+            $initialMaxStreamsUni ?? 0,
+        );
+        $recvUni = \max(
+            $localAcked[WebTransportHttp2Settings::WT_INITIAL_MAX_STREAM_DATA_UNI] ?? 0,
+            $responseInit['u'] ?? 0,
+        );
+        $recvLocalBidi = \max(
+            $localAcked[WebTransportHttp2Settings::WT_INITIAL_MAX_STREAM_DATA_BIDI_LOCAL] ?? 0,
+            $responseInit['bl'] ?? 0,
+        );
+        $recvRemoteBidi = \max(
+            $localAcked[WebTransportHttp2Settings::WT_INITIAL_MAX_STREAM_DATA_BIDI_REMOTE] ?? 0,
+            $responseInit['br'] ?? 0,
+        );
+
+        unset($this->pendingConnectRequests[$streamId], $this->connectRequests[$streamId]);
+
+        $session = Http2WebTransportSession::acceptServer(
             $this,
             $streamId,
-            $headers,
+            $meta['headers'],
             $responseHeaders,
             $status,
-            $initialMaxData,
-            $initialMaxStreamsBidi,
-            $initialMaxStreamsUni,
+            $sendMaxData,
+            $sendMaxStreamsBidi,
+            $sendMaxStreamsUni,
+            $recvMaxData,
+            $recvMaxStreamsBidi,
+            $recvMaxStreamsUni,
+            $sendUni,
+            $sendLocalBidi,
+            $sendRemoteBidi,
+            $recvUni,
+            $recvLocalBidi,
+            $recvRemoteBidi,
         );
+
+        if ($meta['pendingData'] !== '') {
+            $consumed = $session->receiveCapsuleData($meta['pendingData']);
+
+            if ($consumed > 0 && $this->connection->hasStream($streamId)) {
+                $this->connection->releaseStreamCredit($streamId, $consumed);
+            }
+        }
+
+        if ($meta['endStream'] && !$session->isClosed()) {
+            $session->markRemoteClosed(0, '', true);
+        }
+
+        return $session;
     }
 
     /**
@@ -195,92 +372,63 @@ final class Http2WebTransportAdapter implements StreamTransport, DatagramTranspo
             $pairs[] = $pair;
         }
 
-        unset($this->pendingConnectRequests[$streamId], $this->requestHeaders[$streamId]);
+        unset(
+            $this->pendingConnectRequests[$streamId],
+            $this->connectRequests[$streamId],
+            $this->requestHeaders[$streamId],
+            $this->clientOpenMeta[$streamId],
+        );
+
+        if ($this->connection->hasStream($streamId)) {
+            $this->connection->releaseStreamCredit($streamId, \PHP_INT_MAX);
+        }
+
         $this->connection->sendHeaders($streamId, $pairs, true);
     }
 
     public function bindSession(Http2WebTransportSession $session): void
     {
-        if (\count($this->sessions) >= $this->maxSessions && !isset($this->sessions[$session->sessionId])) {
+        $sessionId = $session->sessionId;
+
+        if (\count($this->sessions) >= $this->maxSessions && !isset($this->sessions[$sessionId])) {
             throw new Http3Exception('HTTP/2 WebTransport session limit reached');
         }
 
-        $sessionId = $session->sessionId;
         $this->sessions[$sessionId] = $session;
         $session->onClosed(function () use ($session, $sessionId): void {
-            $childStreams = [];
+            unset(
+                $this->sessions[$sessionId],
+                $this->requestHeaders[$sessionId],
+                $this->pendingConnectRequests[$sessionId],
+                $this->connectRequests[$sessionId],
+                $this->clientOpenMeta[$sessionId],
+            );
 
-            foreach ($this->streamSessions as $streamId => $mappedSessionId) {
-                if ($mappedSessionId === $sessionId) {
-                    $childStreams[] = $streamId;
-                }
+            if ($this->connection->isClosed() || $this->connection->isClosing()) {
+                return;
             }
 
-            $this->forgetSession($sessionId);
-            $this->connection->releaseStreamCredit($sessionId, \PHP_INT_MAX);
+            $protocolError = $session->protocolErrorCode();
 
-            if (!$this->connection->isClosed() && !$this->connection->isClosing()) {
-                foreach ($childStreams as $childId) {
-                    $this->connection->releaseStreamCredit($childId, \PHP_INT_MAX);
-                    $session->handleStreamReset($childId, ErrorCode::CANCEL->value);
-                    $this->resetRemoteStream($childId, ErrorCode::CANCEL);
-                }
+            if ($protocolError !== null) {
+                $this->resetRemoteStreamCode($sessionId, $protocolError);
 
-                $this->resetRemoteStream($sessionId, ErrorCode::CANCEL);
+                return;
+            }
+
+            if ($this->connection->hasStream($sessionId)) {
+                $this->connection->releaseStreamCredit($sessionId, \PHP_INT_MAX);
             }
         });
-
-        if (!isset($this->pendingSessionHeaders[$sessionId])) {
-            return;
-        }
-
-        $pending = $this->pendingSessionHeaders[$sessionId];
-        unset($this->pendingSessionHeaders[$sessionId]);
-        $session->handleResponseHeaders($pending['headers']);
-
-        if ($pending['endStream'] && !$session->isClosed()) {
-            $session->markRemoteClosed(null, 'HTTP/2 stream ended');
-        }
     }
 
-    public function openStream(int $sessionId, bool $bidirectional = true): int
+    public function openConnectStream(): int
     {
-        if ($sessionId === 0) {
-            return $this->connection->openStream();
-        }
-
         if ($this->connection->isServer()) {
-            throw new Http3Exception('Server-initiated WebTransport streams are not supported over HTTP/2');
+            throw new Http3Exception('HTTP/2 servers cannot initiate streams');
         }
 
-        $session = $this->sessions[$sessionId] ?? null;
-
-        if ($session === null) {
-            throw new Http3Exception('Unknown WebTransport session: ' . $sessionId);
-        }
-
-        $streamId = $this->connection->openStream();
-        $this->streamSessions[$streamId] = $sessionId;
-
-        try {
-            $connectHeaders = $session->lastConnectHeaders();
-            $headers = [
-                [':method', 'CONNECT'],
-                [':protocol', Http2WebTransportSession::PROTOCOL],
-                [':scheme', self::headerValue($connectHeaders, ':scheme') ?? 'https'],
-                [':authority', self::headerValue($connectHeaders, ':authority') ?? 'localhost'],
-                [':path', self::headerValue($connectHeaders, ':path') ?? '/'],
-                [self::HEADER_SESSION_ID, (string) $sessionId],
-                [self::HEADER_STREAM_TYPE, $bidirectional ? 'bidi' : 'uni'],
-            ];
-            $this->connection->sendHeaders($streamId, $headers, false);
-        } catch (Http2TransportException $error) {
-            unset($this->streamSessions[$streamId]);
-
-            throw $error;
-        }
-
-        return $streamId;
+        return $this->connection->openStream();
     }
 
     /**
@@ -288,33 +436,41 @@ final class Http2WebTransportAdapter implements StreamTransport, DatagramTranspo
      */
     public function sendHeaders(int $streamId, array $headers, bool $endStream = false): void
     {
-        if (
-            Http2WebTransportSession::isWebTransportConnect($headers)
-            && self::headerValue($headers, self::HEADER_SESSION_ID) === null
-        ) {
-            $normalized = self::normalizeHeaders($headers);
-
-            if (isset($this->requestHeaders[$streamId]) || \count($this->requestHeaders) < self::MAX_REQUEST_HEADERS) {
-                $this->requestHeaders[$streamId] = $normalized;
-            }
-        }
-
         $this->connection->sendHeaders($streamId, $headers, $endStream);
     }
 
     public function sendData(int $sessionId, int $streamId, string $data, bool $fin = false): void
     {
-        $this->connection->sendData($streamId, $data, $fin);
+        if ($streamId !== $sessionId) {
+            throw new Http3Exception('WebTransport capsules must be sent on the session CONNECT stream');
+        }
+
+        $this->connection->sendData($sessionId, $data, $fin);
     }
 
     public function resetStream(int $sessionId, int $streamId, int $errorCode): void
     {
-        $this->connection->resetStream($streamId, $errorCode);
+        if ($streamId !== $sessionId) {
+            throw new Http3Exception('Only the WebTransport CONNECT stream can be reset at HTTP/2 level');
+        }
+
+        if ($this->connection->hasStream($sessionId)) {
+            $this->connection->resetStream($sessionId, $errorCode);
+        }
     }
 
-    public function releaseStreamCredit(int $streamId, int $bytes): void
+    public function releaseStreamCredit(int $sessionId, int $bytes): void
     {
-        $this->connection->releaseStreamCredit($streamId, $bytes);
+        if ($bytes <= 0 || $this->connection->isClosed()) {
+            return;
+        }
+
+        $this->connection->releaseStreamCredit($sessionId, $bytes);
+    }
+
+    public function isConnectStreamClosed(int $sessionId): bool
+    {
+        return $this->connection->isClosed() || !$this->connection->hasStream($sessionId);
     }
 
     public function sendDatagram(int $sessionId, string $payload): void
@@ -334,78 +490,97 @@ final class Http2WebTransportAdapter implements StreamTransport, DatagramTranspo
             return;
         }
 
-        if (isset($this->sessions[$streamId]) && !isset($this->streamSessions[$streamId])) {
-            $session = $this->sessions[$streamId];
+        $session = $this->sessions[$streamId] ?? null;
 
-            if (!$session->isEstablished()) {
-                $session->handleResponseHeaders($headers);
-            }
-
-            if ($endStream && !$session->isClosed()) {
-                $session->markRemoteClosed(null, 'HTTP/2 stream ended');
-            }
+        if ($session !== null) {
+            $this->handleSessionHeaders($session, $headers, $endStream);
 
             return;
         }
 
-        if (isset($this->streamSessions[$streamId])) {
-            $sessionId = $this->streamSessions[$streamId];
-            $session = $this->sessions[$sessionId] ?? null;
+        if (isset($this->connectRequests[$streamId])) {
+            $meta = $this->connectRequests[$streamId];
 
-            if ($session === null) {
-                $this->forgetStreamState($streamId);
-
-                return;
+            if ($endStream) {
+                $meta['endStream'] = true;
+                $this->connectRequests[$streamId] = $meta;
             }
+        }
+    }
 
+    /**
+     * @param list<array{0: string, 1: string}> $headers
+     */
+    private function handleSessionHeaders(
+        Http2WebTransportSession $session,
+        array $headers,
+        bool $endStream,
+    ): void {
+        $streamId = $session->sessionId;
+
+        if ($session->isClosed()) {
+            return;
+        }
+
+        if (!$session->isServer && !$session->isEstablished()) {
             $status = $this->parseStatus($headers);
 
             if ($status === false) {
-                $this->failChildStream($streamId, $session, ErrorCode::PROTOCOL_ERROR);
+                $session->markRemoteClosed(ErrorCode::PROTOCOL_ERROR->value, 'Invalid HTTP/2 response status', false);
+                $this->resetRemoteStreamCode($streamId, ErrorCode::PROTOCOL_ERROR->value);
 
                 return;
             }
 
             if ($status === 101) {
-                $this->failChildStream($streamId, $session, ErrorCode::PROTOCOL_ERROR);
+                $session->markRejected();
+                $this->resetRemoteStreamCode($streamId, ErrorCode::PROTOCOL_ERROR->value);
 
                 return;
             }
 
             if ($status !== null && $status >= 100 && $status < 200) {
-                return;
-            }
-
-            if ($status !== null && ($status < 200 || $status >= 300)) {
-                $this->failChildStream($streamId, $session, ErrorCode::CANCEL);
+                $session->handleResponseHeaders($headers);
 
                 return;
             }
 
-            if ($endStream) {
+            if ($status !== null && $status >= 200 && $status < 300) {
+                $this->applyClientAcceptedReceiveLimits($session);
+
                 try {
-                    $session->receiveStreamData($streamId, '', true);
-                } catch (Http3Exception) {
-                    $this->failChildStream($streamId, $session, ErrorCode::CANCEL);
+                    $session->handleResponseHeaders($headers);
+                } catch (Http3Exception $exception) {
+                    $session->markRemoteClosed(
+                        WebTransportHttp2Settings::WT_ERROR,
+                        $exception->getMessage(),
+                        false,
+                    );
+                    $this->resetRemoteStreamCode($streamId, WebTransportHttp2Settings::WT_ERROR);
+
+                    return;
                 }
+
+                if (!$session->isClosed() && $endStream) {
+                    $session->markRemoteClosed(0, '', true);
+                }
+
+                return;
+            }
+
+            $session->handleResponseHeaders($headers);
+            unset($this->clientOpenMeta[$streamId]);
+
+            if ($this->connection->hasStream($streamId)) {
+                $this->resetRemoteStreamCode($streamId, ErrorCode::CANCEL->value);
             }
 
             return;
         }
 
-        if (
-            !isset($this->pendingSessionHeaders[$streamId])
-            && \count($this->pendingSessionHeaders) >= self::MAX_PENDING_SESSION_HEADERS
-        ) {
-            $this->resetRemoteStream($streamId, ErrorCode::ENHANCE_YOUR_CALM);
-
-            return;
+        if ($endStream) {
+            $session->markRemoteClosed(0, '', true);
         }
-
-        $this->pendingSessionHeaders[$streamId] = [
-            'headers' => $headers,
-            'endStream' => $endStream,
-        ];
     }
 
     /**
@@ -414,55 +589,13 @@ final class Http2WebTransportAdapter implements StreamTransport, DatagramTranspo
     private function handleNewStreamHeaders(int $streamId, array $headers, bool $endStream): void
     {
         $map = self::headerMap($headers);
-        $sessionHeader = $map[self::HEADER_SESSION_ID] ?? null;
+        $isConnectWebTransport = ($map[':method'] ?? null) === 'CONNECT'
+            && ($map[':protocol'] ?? null) === Http2WebTransportSession::PROTOCOL;
 
-        if ($sessionHeader !== null) {
-            if (!\ctype_digit($sessionHeader) || !Http2WebTransportSession::isWebTransportConnect($headers)) {
-                $this->resetRemoteStream($streamId, ErrorCode::PROTOCOL_ERROR);
-
-                return;
-            }
-
-            $sessionId = (int) $sessionHeader;
-            $session = $this->sessions[$sessionId] ?? null;
-
-            if ($session === null || $session->isClosed()) {
-                $this->resetRemoteStream($streamId, ErrorCode::REFUSED_STREAM);
-
-                return;
-            }
-
-            $bidirectional = ($map[self::HEADER_STREAM_TYPE] ?? 'bidi') !== 'uni';
-
-            try {
-                $session->assertCanAcceptRemoteStream($streamId);
-            } catch (Http3Exception) {
-                $this->resetRemoteStream($streamId, ErrorCode::REFUSED_STREAM);
-
-                return;
-            }
-
-            $this->streamSessions[$streamId] = $sessionId;
-
-            try {
-                $this->connection->sendHeaders($streamId, [[':status', '200']], !$bidirectional);
-                $session->acceptRemoteStream($streamId, $bidirectional, '', $endStream);
-            } catch (Http3Exception) {
-                unset($this->streamSessions[$streamId]);
-                $this->resetRemoteStream($streamId, ErrorCode::REFUSED_STREAM);
-            } catch (Http2TransportException) {
-                unset($this->streamSessions[$streamId]);
-            }
-
-            return;
-        }
-
-        if (!Http2WebTransportSession::isWebTransportConnect($headers)) {
-            try {
-                $this->connection->sendHeaders($streamId, [[':status', '405']], true);
-            } catch (Http2TransportException) {
-                $this->resetRemoteStream($streamId, ErrorCode::PROTOCOL_ERROR);
-            }
+        try {
+            Http2WebTransportSession::validateConnectHeaders($headers);
+        } catch (Http3Exception) {
+            $this->sendRejection($streamId, $isConnectWebTransport ? 400 : 405);
 
             return;
         }
@@ -471,20 +604,26 @@ final class Http2WebTransportAdapter implements StreamTransport, DatagramTranspo
             !isset($this->requestHeaders[$streamId])
             && \count($this->requestHeaders) >= self::MAX_REQUEST_HEADERS
         ) {
-            $this->resetRemoteStream($streamId, ErrorCode::ENHANCE_YOUR_CALM);
+            $this->resetRemoteStreamCode($streamId, ErrorCode::ENHANCE_YOUR_CALM->value);
 
             return;
         }
 
+        $initLimits = WebTransportInit::fromHeaders($headers);
         $this->requestHeaders[$streamId] = $headers;
+        $this->connectRequests[$streamId] = [
+            'headers' => $headers,
+            'initLimits' => $initLimits,
+            'localAcked' => $this->connection->ackedLocalExtraSettings(),
+            'pendingData' => '',
+            'pendingBytes' => 0,
+            'endStream' => $endStream,
+        ];
 
         if ($this->connectListeners === []) {
-            if (
-                !isset($this->pendingConnectRequests[$streamId])
-                && \count($this->pendingConnectRequests) >= self::MAX_PENDING_CONNECT_REQUESTS
-            ) {
-                unset($this->requestHeaders[$streamId]);
-                $this->resetRemoteStream($streamId, ErrorCode::REFUSED_STREAM);
+            if (\count($this->pendingConnectRequests) >= self::MAX_PENDING_CONNECT_REQUESTS) {
+                unset($this->connectRequests[$streamId], $this->requestHeaders[$streamId]);
+                $this->resetRemoteStreamCode($streamId, ErrorCode::REFUSED_STREAM->value);
 
                 return;
             }
@@ -495,102 +634,99 @@ final class Http2WebTransportAdapter implements StreamTransport, DatagramTranspo
         }
 
         foreach ($this->connectListeners as $listener) {
+            if (!\array_key_exists($streamId, $this->connectRequests) || isset($this->sessions[$streamId])) {
+                break;
+            }
+
             $listener($streamId, $headers);
         }
     }
 
-    private function handleDataReceived(int $streamId, string $data, bool $endStream): bool
+    private function handleDataReceived(int $streamId, string $data, bool $endStream): int
     {
-        if (isset($this->sessions[$streamId]) && !isset($this->streamSessions[$streamId])) {
-            $session = $this->sessions[$streamId];
+        $length = \strlen($data);
+        $session = $this->sessions[$streamId] ?? null;
 
-            try {
-                $session->receiveCapsuleData($data);
-            } catch (Http3Exception $error) {
-                $session->markRemoteClosed(null, $error->getMessage());
-                $this->resetLocalStream($streamId, ErrorCode::CANCEL->value);
-
-                return true;
+        if ($session !== null) {
+            if ($session->isClosed()) {
+                return $length;
             }
 
-            if ($endStream && !$session->isClosed()) {
-                $session->markRemoteClosed(null, 'HTTP/2 stream ended');
+            $consumed = $session->receiveCapsuleData($data);
+
+            if ($endStream) {
+                $session->markRemoteClosed(0, '', true);
             }
 
-            return true;
+            return $consumed;
         }
 
-        $sessionId = $this->streamSessions[$streamId] ?? null;
+        if (isset($this->connectRequests[$streamId])) {
+            $meta = $this->connectRequests[$streamId];
 
-        if ($sessionId === null) {
-            return true;
+            if ($meta['pendingBytes'] + $length > self::MAX_PENDING_CONNECT_BYTES) {
+                unset($this->connectRequests[$streamId], $this->requestHeaders[$streamId], $this->pendingConnectRequests[$streamId]);
+                $this->resetRemoteStreamCode($streamId, ErrorCode::ENHANCE_YOUR_CALM->value);
+
+                return 0;
+            }
+
+            if ($length > 0) {
+                $meta['pendingData'] .= $data;
+                $meta['pendingBytes'] += $length;
+            }
+
+            if ($endStream) {
+                $meta['endStream'] = true;
+            }
+
+            $this->connectRequests[$streamId] = $meta;
+
+            return 0;
         }
 
-        $session = $this->sessions[$sessionId] ?? null;
-
-        if ($session === null) {
-            return true;
-        }
-
-        try {
-            return $session->receiveStreamData($streamId, $data, $endStream);
-        } catch (Http3Exception) {
-            $session->handleStreamReset($streamId, ErrorCode::ENHANCE_YOUR_CALM->value);
-            $this->resetRemoteStream($streamId, ErrorCode::ENHANCE_YOUR_CALM);
-
-            return true;
-        }
+        return $length;
     }
 
     private function handleResetReceived(int $streamId, int $errorCode): void
     {
-        if (isset($this->sessions[$streamId]) && !isset($this->streamSessions[$streamId])) {
-            $session = $this->sessions[$streamId];
+        $session = $this->sessions[$streamId] ?? null;
 
+        if ($session !== null) {
             if (!$session->isClosed()) {
-                $session->markRemoteClosed($errorCode, 'HTTP/2 stream reset');
-            }
-
-            $this->forgetStreamState($streamId);
-
-            return;
-        }
-
-        $sessionId = $this->streamSessions[$streamId] ?? null;
-
-        if ($sessionId !== null) {
-            $session = $this->sessions[$sessionId] ?? null;
-
-            if ($session !== null) {
-                $session->handleStreamReset($streamId, $errorCode);
+                $session->markRemoteClosed($errorCode, 'HTTP/2 stream reset', false);
+            } else {
+                unset($this->sessions[$streamId]);
             }
         }
 
-        $this->forgetStreamState($streamId);
+        $this->forgetRequestState($streamId);
     }
 
     private function handleStreamClosed(int $streamId): void
     {
-        $sessionId = $this->streamSessions[$streamId] ?? null;
-        unset($this->streamSessions[$streamId]);
+        $session = $this->sessions[$streamId] ?? null;
 
-        if ($sessionId === null) {
-            return;
+        if ($session !== null) {
+            if (!$session->isClosed()) {
+                $session->markRemoteClosed(0, '', false);
+            }
         }
 
-        $session = $this->sessions[$sessionId] ?? null;
-        $session?->handleChildStreamClosed($streamId);
+        $this->forgetRequestState($streamId);
     }
 
     private function handleGoAwayReceived(int $lastStreamId, int $errorCode, string $debugData): void
     {
-        if ($errorCode === ErrorCode::NO_ERROR->value) {
-            return;
-        }
-
         foreach ($this->sessions as $session) {
-            if (!$session->isClosed()) {
-                $session->markRemoteClosed($errorCode, 'HTTP/2 GOAWAY: ' . $debugData);
+            if ($session->isClosed()) {
+                continue;
+            }
+
+            if ($errorCode === ErrorCode::NO_ERROR->value) {
+                $session->markRemoteDraining(null, '');
+            } else {
+                $session->markRemoteClosed($errorCode, 'HTTP/2 GOAWAY: ' . $debugData, false);
             }
         }
     }
@@ -599,53 +735,68 @@ final class Http2WebTransportAdapter implements StreamTransport, DatagramTranspo
     {
         foreach ($this->sessions as $session) {
             if (!$session->isClosed()) {
-                $session->markRemoteClosed(null, 'HTTP/2 connection closed');
+                $session->markRemoteClosed(null, 'HTTP/2 connection closed', false);
             }
         }
 
         $this->sessions = [];
         $this->requestHeaders = [];
-        $this->streamSessions = [];
+        $this->connectRequests = [];
         $this->pendingConnectRequests = [];
-        $this->pendingSessionHeaders = [];
+        $this->clientOpenMeta = [];
     }
 
-    private function failChildStream(int $streamId, Http2WebTransportSession $session, ErrorCode $errorCode): void
+    private function applyClientAcceptedReceiveLimits(Http2WebTransportSession $session): void
     {
-        unset($this->streamSessions[$streamId]);
-        $session->handleStreamReset($streamId, $errorCode->value);
-        $this->resetRemoteStream($streamId, $errorCode);
-    }
+        $streamId = $session->sessionId;
+        $meta = $this->clientOpenMeta[$streamId] ?? null;
 
-    private function forgetSession(int $sessionId): void
-    {
-        unset(
-            $this->sessions[$sessionId],
-            $this->requestHeaders[$sessionId],
-            $this->pendingConnectRequests[$sessionId],
-            $this->pendingSessionHeaders[$sessionId],
-        );
-
-        foreach ($this->streamSessions as $streamId => $mappedSessionId) {
-            if ($mappedSessionId === $sessionId) {
-                unset($this->streamSessions[$streamId]);
-            }
+        if ($meta === null) {
+            return;
         }
-    }
 
-    private function forgetStreamState(int $streamId): void
-    {
-        unset(
-            $this->streamSessions[$streamId],
-            $this->requestHeaders[$streamId],
-            $this->pendingConnectRequests[$streamId],
-            $this->pendingSessionHeaders[$streamId],
+        $ownAcked = $this->connection->ackedLocalExtraSettings();
+        $initLimits = $meta['initLimits'];
+        $recvMaxData = \max(
+            $ownAcked[WebTransportHttp2Settings::WT_INITIAL_MAX_DATA] ?? 0,
+            $meta['floorsMaxData'] ?? 0,
         );
+        $recvMaxStreamsBidi = \max(
+            $ownAcked[WebTransportHttp2Settings::WT_INITIAL_MAX_STREAMS_BIDI] ?? 0,
+            $meta['floorsMaxStreamsBidi'] ?? 0,
+        );
+        $recvMaxStreamsUni = \max(
+            $ownAcked[WebTransportHttp2Settings::WT_INITIAL_MAX_STREAMS_UNI] ?? 0,
+            $meta['floorsMaxStreamsUni'] ?? 0,
+        );
+        $recvUni = \max(
+            $ownAcked[WebTransportHttp2Settings::WT_INITIAL_MAX_STREAM_DATA_UNI] ?? 0,
+            $initLimits['u'] ?? 0,
+        );
+        $recvLocalBidi = \max(
+            $ownAcked[WebTransportHttp2Settings::WT_INITIAL_MAX_STREAM_DATA_BIDI_LOCAL] ?? 0,
+            $initLimits['bl'] ?? 0,
+        );
+        $recvRemoteBidi = \max(
+            $ownAcked[WebTransportHttp2Settings::WT_INITIAL_MAX_STREAM_DATA_BIDI_REMOTE] ?? 0,
+            $initLimits['br'] ?? 0,
+        );
+
+        $session->applyReceiveLimits(
+            $recvMaxData,
+            $recvMaxStreamsBidi,
+            $recvMaxStreamsUni,
+            $recvUni,
+            $recvLocalBidi,
+            $recvRemoteBidi,
+        );
+
+        unset($this->clientOpenMeta[$streamId]);
     }
 
     /**
-     * @param list<array{0: string, 1: string}> $headers
      * @return int|null|false
+     * @param list<array{0: string, 1: string}> $headers
      */
     private function parseStatus(array $headers): int|null|false
     {
@@ -664,30 +815,35 @@ final class Http2WebTransportAdapter implements StreamTransport, DatagramTranspo
         return null;
     }
 
-    private function resetRemoteStream(int $streamId, ErrorCode $errorCode): void
+    private function sendRejection(int $streamId, int $status): void
     {
         try {
-            $this->connection->resetStream($streamId, $errorCode->value);
-        } catch (Http2TransportException) {
+            $this->connection->sendHeaders($streamId, [[':status', (string) $status]], true);
+        } catch (Throwable) {
+            $this->resetRemoteStreamCode($streamId, ErrorCode::PROTOCOL_ERROR->value);
         }
     }
 
-    private function resetLocalStream(int $streamId, int $errorCode): void
+    private function resetRemoteStreamCode(int $streamId, int $errorCode): void
     {
+        if (!$this->connection->hasStream($streamId)) {
+            return;
+        }
+
         try {
             $this->connection->resetStream($streamId, $errorCode);
-        } catch (Http2TransportException) {
+        } catch (Throwable) {
         }
     }
 
-    /**
-     * @param list<array{0: string, 1: string}> $headers
-     */
-    private static function headerValue(array $headers, string $name): ?string
+    private function forgetRequestState(int $streamId): void
     {
-        $map = self::headerMap($headers);
-
-        return $map[\strtolower($name)] ?? null;
+        unset(
+            $this->requestHeaders[$streamId],
+            $this->connectRequests[$streamId],
+            $this->pendingConnectRequests[$streamId],
+            $this->clientOpenMeta[$streamId],
+        );
     }
 
     /**

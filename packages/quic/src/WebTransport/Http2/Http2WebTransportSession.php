@@ -11,19 +11,22 @@ use Renesans\Quic\Http3\Http3Exception;
 use Renesans\Quic\QuicException;
 use Renesans\Quic\VarInt;
 use Renesans\Quic\WebTransport\WebTransportCapsule;
+use RuntimeException;
+use Throwable;
 
 /**
- * Transport-independent WebTransport-over-HTTP/2 session built on
- * StreamTransport/DatagramTransport primitives.
+ * Transport-independent WebTransport-over-HTTP/2 session following
+ * draft-ietf-webtrans-http2-16.
  *
- * The layer owns capsule framing, extended CONNECT validation, flow control,
- * drain/close semantics and WebTransport stream mapping. A concrete HTTP/2
- * connection adapter can implement StreamTransport without adding a package
- * dependency on renesans/http2.
+ * One HTTP/2 extended CONNECT stream carries all WebTransport capsules:
+ * logical streams (QUIC-style stream IDs), datagrams, flow control, resets and
+ * session close/drain. Logical WebTransport streams never map to separate
+ * HTTP/2 streams.
  */
 final class Http2WebTransportSession
 {
     public const string BLOCKED_DATA = 'data';
+    public const string BLOCKED_STREAM_DATA = 'stream_data';
     public const string BLOCKED_STREAMS_BIDI = 'streams_bidi';
     public const string BLOCKED_STREAMS_UNI = 'streams_uni';
 
@@ -37,13 +40,23 @@ final class Http2WebTransportSession
 
     public const int MAX_TRACKED_STREAMS = 1024;
 
+    public const string HEADER_INIT = 'webtransport-init';
+
     private const int MAX_PENDING_BLOCKED_EVENTS = 64;
 
-    private const int MAX_PENDING_RESETS = 256;
+    private const int MAX_CLOSE_REASON_BYTES = 1024;
+
+    private const int MAX_STREAM_DATA_CAPSULE_CHUNK = 65536;
+
+    private const int MAX_DECODER_UNCREDITED_BYTES = 4096;
+
+    private const int DEFAULT_INITIAL_LIMIT = 1_048_576;
 
     private bool $established = false;
 
     private bool $closed = false;
+
+    private bool $rejected = false;
 
     private bool $draining = false;
 
@@ -56,6 +69,8 @@ final class Http2WebTransportSession
     private ?int $drainErrorCode = null;
 
     private string $drainReason = '';
+
+    private ?int $protocolErrorCode = null;
 
     /** @var array<int, Http2WebTransportStream> */
     private array $streams = [];
@@ -89,20 +104,41 @@ final class Http2WebTransportSession
     /** @var list<Http2WebTransportStream> */
     private array $pendingIncomingStreams = [];
 
-    /** @var array<int, array{0: int, 1: int}> */
-    private array $pendingResets = [];
-
     private int $sendMaxData;
 
     private int $sendMaxStreamsBidi;
 
     private int $sendMaxStreamsUni;
 
+    private int $sendMaxStreamDataUni;
+
+    private int $sendMaxStreamDataLocalBidi;
+
+    private int $sendMaxStreamDataRemoteBidi;
+
+    private int $recvMaxData;
+
+    private int $recvMaxStreamsBidi;
+
+    private int $recvMaxStreamsUni;
+
+    private int $recvMaxStreamDataUni;
+
+    private int $recvMaxStreamDataLocalBidi;
+
+    private int $recvMaxStreamDataRemoteBidi;
+
     private int $sendDataSent = 0;
+
+    private int $recvDataReceived = 0;
 
     private int $bidiStreamsOpened = 0;
 
     private int $uniStreamsOpened = 0;
+
+    private int $remoteBidiHighWater = 0;
+
+    private int $remoteUniHighWater = 0;
 
     private ?int $blockedDataLimit = null;
 
@@ -116,7 +152,12 @@ final class Http2WebTransportSession
 
     private ?int $sentStreamsBlockedUni = null;
 
+    /** @var array<int, int> */
+    private array $sentStreamDataBlocked = [];
+
     private CapsuleDecoder $capsuleDecoder;
+
+    private int $decoderUncreditedBytes = 0;
 
     /** @var list<array{0: string, 1: string}> */
     private array $connectHeaders;
@@ -128,18 +169,58 @@ final class Http2WebTransportSession
         private readonly StreamTransport $transport,
         public readonly int $sessionId,
         public readonly bool $isServer,
-        int $initialMaxData = 1_048_576,
+        int $initialMaxData = self::DEFAULT_INITIAL_LIMIT,
         int $initialMaxStreamsBidi = 100,
         int $initialMaxStreamsUni = 100,
         array $connectHeaders = [],
+        ?int $initialRecvMaxData = null,
+        ?int $initialRecvMaxStreamsBidi = null,
+        ?int $initialRecvMaxStreamsUni = null,
+        ?int $initialSendStreamDataUni = null,
+        ?int $initialSendStreamDataLocalBidi = null,
+        ?int $initialSendStreamDataRemoteBidi = null,
+        ?int $initialRecvStreamDataUni = null,
+        ?int $initialRecvStreamDataLocalBidi = null,
+        ?int $initialRecvStreamDataRemoteBidi = null,
     ) {
-        if ($initialMaxData < 0 || $initialMaxStreamsBidi < 0 || $initialMaxStreamsUni < 0) {
-            throw new Http3Exception('WebTransport flow control limits must not be negative');
-        }
-
         $this->sendMaxData = $initialMaxData;
         $this->sendMaxStreamsBidi = $initialMaxStreamsBidi;
         $this->sendMaxStreamsUni = $initialMaxStreamsUni;
+        $this->recvMaxData = $initialRecvMaxData ?? $initialMaxData;
+        $this->recvMaxStreamsBidi = $initialRecvMaxStreamsBidi ?? $initialMaxStreamsBidi;
+        $this->recvMaxStreamsUni = $initialRecvMaxStreamsUni ?? $initialMaxStreamsUni;
+        $this->sendMaxStreamDataUni = $initialSendStreamDataUni ?? self::DEFAULT_INITIAL_LIMIT;
+        $this->sendMaxStreamDataLocalBidi = $initialSendStreamDataLocalBidi ?? self::DEFAULT_INITIAL_LIMIT;
+        $this->sendMaxStreamDataRemoteBidi = $initialSendStreamDataRemoteBidi ?? self::DEFAULT_INITIAL_LIMIT;
+        $this->recvMaxStreamDataUni = $initialRecvStreamDataUni ?? self::DEFAULT_INITIAL_LIMIT;
+        $this->recvMaxStreamDataLocalBidi = $initialRecvStreamDataLocalBidi ?? self::DEFAULT_INITIAL_LIMIT;
+        $this->recvMaxStreamDataRemoteBidi = $initialRecvStreamDataRemoteBidi ?? self::DEFAULT_INITIAL_LIMIT;
+
+        foreach ([
+            $this->sendMaxData,
+            $this->sendMaxStreamsBidi,
+            $this->sendMaxStreamsUni,
+            $this->sendMaxStreamDataUni,
+            $this->sendMaxStreamDataLocalBidi,
+            $this->sendMaxStreamDataRemoteBidi,
+            $this->recvMaxData,
+            $this->recvMaxStreamsBidi,
+            $this->recvMaxStreamsUni,
+            $this->recvMaxStreamDataUni,
+            $this->recvMaxStreamDataLocalBidi,
+            $this->recvMaxStreamDataRemoteBidi,
+        ] as $limit) {
+            if ($limit < 0) {
+                throw new Http3Exception('WebTransport flow control limits must not be negative');
+            }
+        }
+
+        foreach ([$this->sendMaxStreamsBidi, $this->sendMaxStreamsUni, $this->recvMaxStreamsBidi, $this->recvMaxStreamsUni] as $limit) {
+            if ($limit > WebTransportHttp2Settings::MAX_STREAM_COUNT) {
+                throw new Http3Exception('WebTransport stream limit exceeds 2^60');
+            }
+        }
+
         $this->capsuleDecoder = new CapsuleDecoder();
         $this->connectHeaders = $connectHeaders;
 
@@ -193,10 +274,11 @@ final class Http2WebTransportSession
      */
     public static function validateConnectHeaders(array $headers): void
     {
+        $normalized = self::normalizeHeaders($headers);
         $pseudo = [];
         $seenRegular = false;
 
-        foreach (self::normalizeHeaders($headers) as [$name, $value]) {
+        foreach ($normalized as [$name, $value]) {
             if (!HeaderValidator::isValidName($name) || !HeaderValidator::isValidValue($value)) {
                 throw new Http3Exception('Invalid HTTP/2 request header');
             }
@@ -240,8 +322,8 @@ final class Http2WebTransportSession
 
         $scheme = $pseudo[':scheme'] ?? null;
 
-        if ($scheme !== 'http' && $scheme !== 'https') {
-            throw new Http3Exception('WebTransport extended CONNECT requires a valid :scheme pseudo-header');
+        if ($scheme !== 'https') {
+            throw new Http3Exception('WebTransport extended CONNECT requires :scheme=https');
         }
 
         $authority = $pseudo[':authority'] ?? null;
@@ -255,6 +337,8 @@ final class Http2WebTransportSession
         if ($path === null || $path === '' || $path[0] !== '/') {
             throw new Http3Exception('WebTransport extended CONNECT requires a valid :path');
         }
+
+        WebTransportInit::fromHeaders($normalized);
     }
 
     /**
@@ -265,23 +349,42 @@ final class Http2WebTransportSession
         string $authority,
         string $path,
         array $headers = [],
-        int $initialMaxData = 1_048_576,
-        int $initialMaxStreamsBidi = 100,
-        int $initialMaxStreamsUni = 100,
+        ?int $initialMaxData = self::DEFAULT_INITIAL_LIMIT,
+        ?int $initialMaxStreamsBidi = 100,
+        ?int $initialMaxStreamsUni = 100,
         ?int $sessionId = null,
+        ?int $recvMaxData = null,
+        ?int $recvMaxStreamsBidi = null,
+        ?int $recvMaxStreamsUni = null,
+        ?int $sendStreamDataUni = null,
+        ?int $sendStreamDataLocalBidi = null,
+        ?int $sendStreamDataRemoteBidi = null,
+        ?int $recvStreamDataUni = null,
+        ?int $recvStreamDataLocalBidi = null,
+        ?int $recvStreamDataRemoteBidi = null,
     ): self {
         $connectHeaders = self::connectHeaders($authority, $path, $headers);
-        $streamId = $sessionId ?? $transport->openStream(0, true);
+        self::validateConnectHeaders($connectHeaders);
+        $streamId = $sessionId ?? $transport->openConnectStream();
         $transport->sendHeaders($streamId, $connectHeaders, false);
 
         return new self(
             $transport,
             $streamId,
             false,
-            $initialMaxData,
-            $initialMaxStreamsBidi,
-            $initialMaxStreamsUni,
+            $initialMaxData ?? self::DEFAULT_INITIAL_LIMIT,
+            $initialMaxStreamsBidi ?? 100,
+            $initialMaxStreamsUni ?? 100,
             $connectHeaders,
+            $recvMaxData ?? $initialMaxData ?? self::DEFAULT_INITIAL_LIMIT,
+            $recvMaxStreamsBidi ?? $initialMaxStreamsBidi ?? 100,
+            $recvMaxStreamsUni ?? $initialMaxStreamsUni ?? 100,
+            $sendStreamDataUni,
+            $sendStreamDataLocalBidi,
+            $sendStreamDataRemoteBidi,
+            $recvStreamDataUni,
+            $recvStreamDataLocalBidi,
+            $recvStreamDataRemoteBidi,
         );
     }
 
@@ -295,9 +398,18 @@ final class Http2WebTransportSession
         array $connectHeaders,
         array $responseHeaders = [],
         int $status = 200,
-        int $initialMaxData = 1_048_576,
-        int $initialMaxStreamsBidi = 100,
-        int $initialMaxStreamsUni = 100,
+        ?int $initialMaxData = self::DEFAULT_INITIAL_LIMIT,
+        ?int $initialMaxStreamsBidi = 100,
+        ?int $initialMaxStreamsUni = 100,
+        ?int $recvMaxData = null,
+        ?int $recvMaxStreamsBidi = null,
+        ?int $recvMaxStreamsUni = null,
+        ?int $sendStreamDataUni = null,
+        ?int $sendStreamDataLocalBidi = null,
+        ?int $sendStreamDataRemoteBidi = null,
+        ?int $recvStreamDataUni = null,
+        ?int $recvStreamDataLocalBidi = null,
+        ?int $recvStreamDataRemoteBidi = null,
     ): self {
         if ($status < 200 || $status >= 300) {
             throw new Http3Exception('Successful WebTransport extended CONNECT must use a 2xx :status');
@@ -312,15 +424,26 @@ final class Http2WebTransportSession
             $responsePairs[] = $pair;
         }
 
+        WebTransportInit::fromHeaders($responsePairs);
+
         $transport->sendHeaders($sessionId, $responsePairs, false);
         $session = new self(
             $transport,
             $sessionId,
             true,
-            $initialMaxData,
-            $initialMaxStreamsBidi,
-            $initialMaxStreamsUni,
+            $initialMaxData ?? self::DEFAULT_INITIAL_LIMIT,
+            $initialMaxStreamsBidi ?? 100,
+            $initialMaxStreamsUni ?? 100,
             $normalized,
+            $recvMaxData ?? $initialMaxData ?? self::DEFAULT_INITIAL_LIMIT,
+            $recvMaxStreamsBidi ?? $initialMaxStreamsBidi ?? 100,
+            $recvMaxStreamsUni ?? $initialMaxStreamsUni ?? 100,
+            $sendStreamDataUni,
+            $sendStreamDataLocalBidi,
+            $sendStreamDataRemoteBidi,
+            $recvStreamDataUni,
+            $recvStreamDataLocalBidi,
+            $recvStreamDataRemoteBidi,
         );
         $session->markEstablished();
 
@@ -343,6 +466,11 @@ final class Http2WebTransportSession
     public function isClosed(): bool
     {
         return $this->closed;
+    }
+
+    public function isRejected(): bool
+    {
+        return $this->rejected;
     }
 
     public function isDraining(): bool
@@ -375,6 +503,11 @@ final class Http2WebTransportSession
         return $this->drainReason;
     }
 
+    public function protocolErrorCode(): ?int
+    {
+        return $this->protocolErrorCode;
+    }
+
     public function blockedDataLimit(): ?int
     {
         return $this->blockedDataLimit;
@@ -395,9 +528,38 @@ final class Http2WebTransportSession
         return $bidirectional ? $this->blockedStreamsBidiLimit : $this->blockedStreamsUniLimit;
     }
 
+    public function blockedStreamDataLimit(int $streamId): ?int
+    {
+        return ($this->streams[$streamId] ?? null)?->blockedSendLimit();
+    }
+
     public function sendMaxData(): int
     {
         return $this->sendMaxData;
+    }
+
+    public function receiveMaxData(): int
+    {
+        return $this->recvMaxData;
+    }
+
+    public function sendMaxStreams(bool $bidirectional): int
+    {
+        return $bidirectional ? $this->sendMaxStreamsBidi : $this->sendMaxStreamsUni;
+    }
+
+    public function receiveMaxStreams(bool $bidirectional): int
+    {
+        return $bidirectional ? $this->recvMaxStreamsBidi : $this->recvMaxStreamsUni;
+    }
+
+    public function sendMaxStreamData(bool $unidirectional, bool $localBidi): int
+    {
+        if ($unidirectional) {
+            return $this->sendMaxStreamDataUni;
+        }
+
+        return $localBidi ? $this->sendMaxStreamDataLocalBidi : $this->sendMaxStreamDataRemoteBidi;
     }
 
     /**
@@ -519,6 +681,18 @@ final class Http2WebTransportSession
         }
 
         $this->establishedCallbacks = [];
+
+        if ($this->datagramCallbacks !== [] && $this->pendingDatagrams !== []) {
+            $datagrams = $this->pendingDatagrams;
+            $this->pendingDatagrams = [];
+            $this->pendingDatagramBytes = 0;
+
+            foreach ($datagrams as $datagram) {
+                foreach ($this->datagramCallbacks as $callback) {
+                    $callback($datagram);
+                }
+            }
+        }
     }
 
     public function markRejected(): void
@@ -527,6 +701,7 @@ final class Http2WebTransportSession
             return;
         }
 
+        $this->rejected = true;
         $this->finishClose(null, '', false);
     }
 
@@ -535,10 +710,17 @@ final class Http2WebTransportSession
      */
     public function handleResponseHeaders(array $headers): void
     {
+        $normalized = self::normalizeHeaders($headers);
         $status = 0;
 
-        foreach (self::normalizeHeaders($headers) as [$name, $value]) {
+        foreach ($normalized as [$name, $value]) {
             if (\strtolower($name) === ':status') {
+                if (!\ctype_digit($value)) {
+                    $this->markRejected();
+
+                    return;
+                }
+
                 $status = (int) $value;
                 break;
             }
@@ -554,20 +736,88 @@ final class Http2WebTransportSession
             return;
         }
 
-        if ($status >= 200 && $status < 300) {
-            $this->markEstablished();
-        } else {
+        if ($status < 200 || $status >= 300) {
             $this->markRejected();
+
+            return;
+        }
+
+        try {
+            $headerLimits = WebTransportInit::fromHeaders($normalized);
+        } catch (Http3Exception $exception) {
+            $this->failProtocol(WebTransportHttp2Settings::WT_ERROR, $exception->getMessage());
+
+            return;
+        }
+
+        $this->applyPeerHeaderLimits($headerLimits);
+        $this->markEstablished();
+    }
+
+    /**
+     * Applies the final initial receive limits computed by the adapter from
+     * local SETTINGS acknowledged before the accepting response was sent and
+     * the local WebTransport-Init header.
+     */
+    public function applyReceiveLimits(
+        int $maxData,
+        int $maxStreamsBidi,
+        int $maxStreamsUni,
+        int $streamDataUni,
+        int $streamDataLocalBidi,
+        int $streamDataRemoteBidi,
+    ): void {
+        if ($this->closed) {
+            return;
+        }
+
+        $checks = [$maxData, $maxStreamsBidi, $maxStreamsUni, $streamDataUni, $streamDataLocalBidi, $streamDataRemoteBidi];
+
+        foreach ($checks as $value) {
+            if ($value < 0) {
+                throw new Http3Exception('WebTransport flow control limits must not be negative');
+            }
+        }
+
+        if ($maxStreamsBidi > WebTransportHttp2Settings::MAX_STREAM_COUNT || $maxStreamsUni > WebTransportHttp2Settings::MAX_STREAM_COUNT) {
+            throw new Http3Exception('WebTransport stream limit exceeds 2^60');
+        }
+
+        $this->recvMaxData = $maxData;
+        $this->recvMaxStreamsBidi = $maxStreamsBidi;
+        $this->recvMaxStreamsUni = $maxStreamsUni;
+        $this->recvMaxStreamDataUni = $streamDataUni;
+        $this->recvMaxStreamDataLocalBidi = $streamDataLocalBidi;
+        $this->recvMaxStreamDataRemoteBidi = $streamDataRemoteBidi;
+
+        foreach ($this->streams as $stream) {
+            $isRemote = !$stream->localInitiated;
+
+            if (!$stream->canRead()) {
+                continue;
+            }
+
+            if ($isRemote) {
+                $stream->applyInitialReceiveLimit(
+                    $stream->bidirectional ? $this->recvMaxStreamDataRemoteBidi : $this->recvMaxStreamDataUni,
+                );
+            } else {
+                $stream->applyInitialReceiveLimit($this->recvMaxStreamDataLocalBidi);
+            }
         }
     }
 
-    public function markRemoteClosed(?int $errorCode = null, string $reason = ''): void
+    public function markRemoteClosed(?int $errorCode = null, string $reason = '', bool $sendEndStream = true): void
     {
         if ($this->closed) {
             return;
         }
 
-        $this->finishClose($errorCode, $reason, true);
+        if ($sendEndStream) {
+            $this->endConnectStream();
+        }
+
+        $this->finishClose($errorCode ?? 0, $reason, true);
     }
 
     public function markRemoteDraining(?int $errorCode = null, string $reason = ''): void
@@ -581,12 +831,14 @@ final class Http2WebTransportSession
             return;
         }
 
-        $this->assertErrorCode($errorCode);
-        $reasonBytes = \substr($reason, 0, 1024);
-        $hasMetadata = $errorCode !== 0 || $reasonBytes !== '';
-        $payload = $hasMetadata ? \pack('N', $errorCode) . $reasonBytes : '';
-        $this->sendCapsule(WebTransportCapsule::DRAIN_SESSION, $payload);
-        $this->markDraining($hasMetadata ? $errorCode : null, $hasMetadata ? $reasonBytes : '');
+        // draft-16 section 6.13: WT_DRAIN_SESSION has a zero-length payload.
+        try {
+            $this->sendCapsule(WebTransportCapsule::DRAIN_SESSION, '');
+        } catch (Throwable) {
+            // The session may have been reset by the transport; still drain locally.
+        }
+
+        $this->markDraining(null, '');
     }
 
     public function close(int $errorCode = 0, string $reason = ''): void
@@ -595,10 +847,16 @@ final class Http2WebTransportSession
             return;
         }
 
-        $this->assertErrorCode($errorCode);
-        $reasonBytes = \substr($reason, 0, 1024);
-        $this->sendCapsule(WebTransportCapsule::CLOSE_SESSION, \pack('N', $errorCode) . $reasonBytes);
-        $this->transport->sendData($this->sessionId, $this->sessionId, '', true);
+        $this->assertApplicationErrorCode($errorCode);
+        $reasonBytes = self::truncateUtf8($reason, self::MAX_CLOSE_REASON_BYTES);
+
+        try {
+            $this->sendCapsule(WebTransportCapsule::CLOSE_SESSION, \pack('N', $errorCode) . $reasonBytes);
+            $this->endConnectStream();
+        } catch (Throwable) {
+            // Ensure local session state is still finalized.
+        }
+
         $this->finishClose($errorCode, $reasonBytes, false);
     }
 
@@ -616,9 +874,24 @@ final class Http2WebTransportSession
             throw new Http3Exception('WebTransport session stream limit reached');
         }
 
-        $streamId = $this->transport->openStream($this->sessionId, true);
+        $streamId = ($this->isServer ? 1 : 0) + 4 * $this->bidiStreamsOpened;
+
+        if ($streamId > WebTransportHttp2Settings::MAX_VARINT) {
+            throw new Http3Exception('WebTransport stream identifiers exhausted');
+        }
+
         $this->bidiStreamsOpened++;
-        $stream = new Http2WebTransportStream($this, $streamId, $this->sessionId, true, true);
+        $stream = new Http2WebTransportStream(
+            $this,
+            $streamId,
+            $this->sessionId,
+            true,
+            true,
+            true,
+            true,
+            $this->sendMaxStreamDataLocalBidi,
+            $this->recvMaxStreamDataLocalBidi,
+        );
         $this->streams[$streamId] = $stream;
 
         return $stream;
@@ -638,9 +911,24 @@ final class Http2WebTransportSession
             throw new Http3Exception('WebTransport session stream limit reached');
         }
 
-        $streamId = $this->transport->openStream($this->sessionId, false);
+        $streamId = ($this->isServer ? 3 : 2) + 4 * $this->uniStreamsOpened;
+
+        if ($streamId > WebTransportHttp2Settings::MAX_VARINT) {
+            throw new Http3Exception('WebTransport stream identifiers exhausted');
+        }
+
         $this->uniStreamsOpened++;
-        $stream = new Http2WebTransportStream($this, $streamId, $this->sessionId, false, true);
+        $stream = new Http2WebTransportStream(
+            $this,
+            $streamId,
+            $this->sessionId,
+            false,
+            true,
+            true,
+            false,
+            $this->sendMaxStreamDataUni,
+            0,
+        );
         $this->streams[$streamId] = $stream;
 
         return $stream;
@@ -648,14 +936,24 @@ final class Http2WebTransportSession
 
     public function sendStreamData(int $streamId, string $data, bool $fin = false): void
     {
-        $this->transport->sendData($this->sessionId, $streamId, $data, $fin);
+        $stream = $this->streams[$streamId] ?? null;
+
+        if ($stream === null) {
+            throw new Http3Exception('Unknown WebTransport stream: ' . $streamId);
+        }
+
+        $stream->write($data, $fin);
     }
 
     public function resetStream(int $streamId, int $errorCode = 0, int $reliableSize = 0): void
     {
         $stream = $this->streams[$streamId] ?? null;
-        $stream?->markReset($errorCode, $reliableSize);
-        $this->transport->resetStream($this->sessionId, $streamId, $errorCode);
+
+        if ($stream === null) {
+            throw new Http3Exception('Unknown WebTransport stream: ' . $streamId);
+        }
+
+        $stream->reset($errorCode);
     }
 
     public function sendDatagram(string $payload): void
@@ -684,7 +982,42 @@ final class Http2WebTransportSession
         }
 
         $this->sentDataBlocked = $limit;
-        $this->sendCapsule(WebTransportCapsule::DATA_BLOCKED, VarInt::encode($limit));
+
+        try {
+            $this->sendCapsule(WebTransportCapsule::DATA_BLOCKED, VarInt::encode($limit));
+        } catch (Throwable) {
+            // Blocked feedback is best-effort.
+        }
+    }
+
+    public function sendStreamDataBlocked(int $streamId, ?int $limit = null): void
+    {
+        if ($this->closed) {
+            return;
+        }
+
+        $stream = $this->streams[$streamId] ?? null;
+
+        if ($stream === null || !$stream->canWrite() || $stream->isLocalSendClosed()) {
+            throw new Http3Exception('Cannot send STREAM_DATA_BLOCKED for inactive WebTransport stream');
+        }
+
+        $limit ??= $stream->sendMaxStreamData();
+
+        if (($this->sentStreamDataBlocked[$streamId] ?? null) === $limit) {
+            return;
+        }
+
+        $this->sentStreamDataBlocked[$streamId] = $limit;
+
+        try {
+            $this->sendCapsule(
+                WebTransportCapsule::STREAM_DATA_BLOCKED,
+                VarInt::encode($streamId) . VarInt::encode($limit),
+            );
+        } catch (Throwable) {
+            // Blocked feedback is best-effort.
+        }
     }
 
     public function sendStreamsBlocked(bool $bidirectional, ?int $limit = null): void
@@ -694,6 +1027,10 @@ final class Http2WebTransportSession
         }
 
         $limit ??= $bidirectional ? $this->sendMaxStreamsBidi : $this->sendMaxStreamsUni;
+
+        if ($limit < 0 || $limit > WebTransportHttp2Settings::MAX_STREAM_COUNT) {
+            throw new Http3Exception('WebTransport maximum streams must be in range 0..2^60');
+        }
 
         if ($bidirectional) {
             if ($this->sentStreamsBlockedBidi === $limit) {
@@ -711,7 +1048,11 @@ final class Http2WebTransportSession
             $type = WebTransportCapsule::STREAMS_BLOCKED_UNI;
         }
 
-        $this->sendCapsule($type, VarInt::encode($limit));
+        try {
+            $this->sendCapsule($type, VarInt::encode($limit));
+        } catch (Throwable) {
+            // Blocked feedback is best-effort.
+        }
     }
 
     public function receivedStream(int $streamId): ?Http2WebTransportStream
@@ -719,125 +1060,22 @@ final class Http2WebTransportSession
         return $this->streams[$streamId] ?? null;
     }
 
-    /**
-     * Checks whether a remote WebTransport stream can be accepted without
-     * mutating the session. Used by adapters to reject streams before sending
-     * a successful HTTP/2 response.
-     */
-    public function assertCanAcceptRemoteStream(int $streamId): void
+    public function handleCapsule(Capsule $capsule): void
     {
         if ($this->closed) {
-            throw new Http3Exception('WebTransport session is closed');
-        }
-
-        if (!isset($this->streams[$streamId]) && \count($this->streams) >= self::MAX_TRACKED_STREAMS) {
-            throw new Http3Exception('WebTransport session stream limit reached');
-        }
-
-        if (
-            $this->streamCallbacks === []
-            && \count($this->pendingIncomingStreams) >= self::MAX_PENDING_INCOMING_STREAMS
-        ) {
-            throw new Http3Exception('WebTransport pending incoming stream limit reached');
-        }
-    }
-
-    public function acceptRemoteStream(
-        int $streamId,
-        bool $bidirectional,
-        string $data = '',
-        bool $fin = false,
-    ): Http2WebTransportStream {
-        $this->assertCanAcceptRemoteStream($streamId);
-
-        $stream = new Http2WebTransportStream(
-            $this,
-            $streamId,
-            $this->sessionId,
-            true,
-            $bidirectional,
-        );
-        $this->streams[$streamId] = $stream;
-
-        if (isset($this->pendingResets[$streamId])) {
-            [$errorCode, $reliableSize] = $this->pendingResets[$streamId];
-            unset($this->pendingResets[$streamId]);
-            $stream->markReset($errorCode, $reliableSize);
-        }
-
-        if ($this->streamCallbacks === []) {
-            $this->pendingIncomingStreams[] = $stream;
-        } else {
-            foreach ($this->streamCallbacks as $callback) {
-                $callback($stream);
-            }
-        }
-
-        if ($data !== '' || $fin) {
-            $stream->receive($data, $fin);
-        }
-
-        return $stream;
-    }
-
-    public function receiveStreamData(int $streamId, string $data, bool $fin): bool
-    {
-        $stream = $this->streams[$streamId] ?? null;
-
-        if ($stream === null) {
-            throw new Http3Exception('Unknown WebTransport stream: ' . $streamId);
-        }
-
-        return $stream->receive($data, $fin);
-    }
-
-    public function releaseStreamCredit(int $streamId, int $bytes): void
-    {
-        if ($bytes <= 0) {
             return;
         }
 
-        if ($this->transport instanceof Http2WebTransportAdapter) {
-            $this->transport->releaseStreamCredit($streamId, $bytes);
-        }
-    }
+        try {
+            $this->processCapsule($capsule, 0);
+        } catch (WebTransportHttp2ProtocolException $exception) {
+            $this->failProtocol($exception->http2ErrorCode, $exception->getMessage());
 
-    public function handleStreamReset(int $streamId, int $errorCode, int $reliableSize = 0): void
-    {
-        $stream = $this->streams[$streamId] ?? null;
+            throw new Http3Exception($exception->getMessage(), 0, $exception);
+        } catch (Http3Exception|QuicException $exception) {
+            $this->failProtocol(WebTransportHttp2Settings::WT_ERROR, $exception->getMessage());
 
-        if ($stream === null) {
-            if (!isset($this->pendingResets[$streamId]) && \count($this->pendingResets) >= self::MAX_PENDING_RESETS) {
-                $oldest = \array_key_first($this->pendingResets);
-                unset($this->pendingResets[$oldest]);
-            }
-
-            $this->pendingResets[$streamId] = [$errorCode, $reliableSize];
-
-            return;
-        }
-
-        $stream->markReset($errorCode, $reliableSize);
-        unset($this->streams[$streamId]);
-        $this->removePendingIncomingStream($streamId);
-    }
-
-    /**
-     * Called when the underlying HTTP/2 child stream left the connection's
-     * active stream table (fully closed or reset).
-     */
-    public function handleChildStreamClosed(int $streamId): void
-    {
-        $stream = $this->streams[$streamId] ?? null;
-
-        if ($stream === null) {
-            return;
-        }
-
-        unset($this->streams[$streamId]);
-
-        if ($stream->isReset()) {
-            $this->removePendingIncomingStream($streamId);
+            throw new Http3Exception('Malformed WebTransport capsule', 0, $exception);
         }
     }
 
@@ -870,19 +1108,78 @@ final class Http2WebTransportSession
 
     public function grantMaxData(int $maxData): void
     {
+        if ($maxData < 0 || $maxData > WebTransportHttp2Settings::MAX_VARINT) {
+            throw new Http3Exception('WebTransport maximum data must be a non-negative varint');
+        }
+
+        if ($maxData <= $this->recvMaxData) {
+            throw new Http3Exception('WebTransport maximum data must strictly increase');
+        }
+
+        $this->recvMaxData = $maxData;
         $this->sendCapsule(WebTransportCapsule::MAX_DATA, VarInt::encode($maxData));
     }
 
     public function grantMaxStreams(bool $bidirectional, int $maxStreams): void
     {
+        if ($maxStreams < 0 || $maxStreams > WebTransportHttp2Settings::MAX_STREAM_COUNT) {
+            throw new Http3Exception('WebTransport maximum streams must be in range 0..2^60');
+        }
+
+        $current = $bidirectional ? $this->recvMaxStreamsBidi : $this->recvMaxStreamsUni;
+
+        if ($maxStreams <= $current) {
+            throw new Http3Exception('WebTransport maximum streams must strictly increase');
+        }
+
+        if ($bidirectional) {
+            $this->recvMaxStreamsBidi = $maxStreams;
+            $type = WebTransportCapsule::MAX_STREAMS_BIDI;
+        } else {
+            $this->recvMaxStreamsUni = $maxStreams;
+            $type = WebTransportCapsule::MAX_STREAMS_UNI;
+        }
+
+        $this->sendCapsule($type, VarInt::encode($maxStreams));
+    }
+
+    public function grantMaxStreamData(int $streamId, int $maxStreamData): void
+    {
+        if ($maxStreamData < 0 || $maxStreamData > WebTransportHttp2Settings::MAX_VARINT) {
+            throw new Http3Exception('WebTransport maximum stream data must be a non-negative varint');
+        }
+
+        $stream = $this->streams[$streamId] ?? null;
+
+        if ($stream === null || !$stream->canRead() || $stream->isRemoteSendClosed()) {
+            throw new Http3Exception('Unknown or inactive WebTransport stream: ' . $streamId);
+        }
+
+        if ($stream->hasSentStopSending()) {
+            throw new Http3Exception('Cannot send MAX_STREAM_DATA after STOP_SENDING');
+        }
+
+        if ($maxStreamData <= $stream->receiveMaxStreamData()) {
+            throw new Http3Exception('WebTransport maximum stream data must strictly increase');
+        }
+
+        $stream->grantReceiveLimit($maxStreamData);
         $this->sendCapsule(
-            $bidirectional ? WebTransportCapsule::MAX_STREAMS_BIDI : WebTransportCapsule::MAX_STREAMS_UNI,
-            VarInt::encode($maxStreams),
+            WebTransportCapsule::MAX_STREAM_DATA,
+            VarInt::encode($streamId) . VarInt::encode($maxStreamData),
         );
     }
 
     public function beforeSendData(int $length): void
     {
+        if ($this->closed) {
+            throw new Http3Exception('WebTransport session is closed');
+        }
+
+        if ($length < 0) {
+            throw new Http3Exception('WebTransport write length must not be negative');
+        }
+
         if ($this->sendDataSent + $length > $this->sendMaxData) {
             $this->sendDataBlocked();
 
@@ -892,100 +1189,555 @@ final class Http2WebTransportSession
         $this->sendDataSent += $length;
     }
 
-    /**
-     * Decodes a chunk of coalesced/partial session-stream capsules.
-     */
-    public function receiveCapsuleData(string $data): void
+    public function assertCanSendStreamData(Http2WebTransportStream $stream, int $length): void
     {
-        if ($this->closed) {
-            return;
+        if ($length < 0) {
+            throw new Http3Exception('WebTransport write length must not be negative');
         }
 
-        foreach ($this->capsuleDecoder->push($data) as $capsule) {
-            $this->handleCapsule($capsule);
+        $sessionBlocked = $this->sendDataSent + $length > $this->sendMaxData;
+        $streamBlocked = $stream->sentDataBytes() + $length > $stream->sendMaxStreamData();
 
-            if ($this->closed) {
-                $this->capsuleDecoder->reset();
+        if ($sessionBlocked) {
+            $this->sendDataBlocked();
+        }
 
-                return;
-            }
+        if ($streamBlocked) {
+            $this->sendStreamDataBlocked($stream->id(), $stream->sendMaxStreamData());
+        }
+
+        if ($sessionBlocked) {
+            throw new Http3Exception('WebTransport session data limit exceeded');
+        }
+
+        if ($streamBlocked) {
+            throw new Http3Exception('WebTransport stream data limit exceeded');
         }
     }
 
-    public function handleCapsule(Capsule $capsule): void
+    public function recordSentStreamData(int $length): void
+    {
+        $this->sendDataSent += $length;
+    }
+
+    public function sendStreamDataCapsules(int $streamId, string $data, bool $fin = false): void
+    {
+        $streamIdBytes = VarInt::encode($streamId);
+        $length = \strlen($data);
+        $offset = 0;
+
+        while ($offset < $length) {
+            $chunk = \substr($data, $offset, self::MAX_STREAM_DATA_CAPSULE_CHUNK);
+            $offset += \strlen($chunk);
+            $type = ($fin && $offset >= $length) ? WebTransportCapsule::STREAM_FIN : WebTransportCapsule::STREAM;
+            $this->sendCapsule($type, $streamIdBytes . $chunk);
+        }
+    }
+
+    public function sendStreamFinCapsule(int $streamId): void
+    {
+        $this->sendCapsule(WebTransportCapsule::STREAM_FIN, VarInt::encode($streamId));
+    }
+
+    public function sendResetStreamCapsule(int $streamId, int $errorCode, int $reliableSize): void
+    {
+        $this->assertApplicationErrorCode($errorCode);
+
+        if ($reliableSize < 0 || $reliableSize > WebTransportHttp2Settings::MAX_VARINT) {
+            throw new Http3Exception('WebTransport reliable size out of range');
+        }
+
+        $this->sendCapsule(
+            WebTransportCapsule::RESET_STREAM,
+            VarInt::encode($streamId) . VarInt::encode($errorCode) . VarInt::encode($reliableSize),
+        );
+    }
+
+    public function sendStopSendingCapsule(int $streamId, int $errorCode): void
+    {
+        $this->assertApplicationErrorCode($errorCode);
+        $this->sendCapsule(
+            WebTransportCapsule::STOP_SENDING,
+            VarInt::encode($streamId) . VarInt::encode($errorCode),
+        );
+    }
+
+    public function releaseTransportCredit(int $bytes): void
+    {
+        if ($bytes <= 0 || $this->transport->isConnectStreamClosed($this->sessionId)) {
+            return;
+        }
+
+        $this->transport->releaseStreamCredit($this->sessionId, $bytes);
+    }
+
+    public function removeStreamIfClosed(Http2WebTransportStream $stream): void
+    {
+        if (($this->streams[$stream->streamId] ?? null) === $stream) {
+            unset($this->streams[$stream->streamId], $this->sentStreamDataBlocked[$stream->streamId]);
+        }
+    }
+
+    /**
+     * Decodes a chunk of coalesced/partial capsules carried in HTTP/2 DATA
+     * frames and returns how many bytes of this chunk were consumed
+     * synchronously (and can therefore get HTTP/2 flow-control credit now).
+     */
+    public function receiveCapsuleData(string $data): int
+    {
+        $dataLength = \strlen($data);
+
+        if ($this->closed) {
+            return $dataLength;
+        }
+
+        if ($dataLength === 0) {
+            return 0;
+        }
+
+        $oldBuffered = $this->capsuleDecoder->bufferedBytes();
+        $oldUncredited = \min($this->decoderUncreditedBytes, $oldBuffered);
+
+        try {
+            $entries = $this->capsuleDecoder->pushDetailed($data);
+        } catch (Http3Exception $exception) {
+            $this->failProtocol(WebTransportHttp2Settings::WT_ERROR, $exception->getMessage());
+
+            return 0;
+        }
+
+        $position = 0;
+        $consumedCurrent = 0;
+        $releaseOld = 0;
+
+        foreach ($entries as $entry) {
+            $length = $entry['bytes'];
+            $start = $position;
+            $end = $start + $length;
+            $position = $end;
+            $uncreditedOld = \max(0, \min($end, $oldUncredited) - $start);
+            $oldPart = \max(0, \min($end, $oldBuffered) - $start);
+            $currentPart = $length - $oldPart;
+            $uncreditedBytes = $uncreditedOld + $currentPart;
+
+            try {
+                $consumedSynchronously = $this->processCapsule($entry['capsule'], $uncreditedBytes);
+            } catch (WebTransportHttp2ProtocolException $exception) {
+                $this->failProtocol($exception->http2ErrorCode, $exception->getMessage());
+
+                return 0;
+            } catch (Http3Exception|QuicException $exception) {
+                $this->failProtocol(WebTransportHttp2Settings::WT_ERROR, $exception->getMessage());
+
+                return 0;
+            }
+
+            if ($consumedSynchronously) {
+                $consumedCurrent += $currentPart;
+                $releaseOld += $uncreditedOld;
+            }
+
+            if ($this->isClosed()) {
+                break;
+            }
+        }
+
+        if ($this->isClosed()) {
+            $this->decoderUncreditedBytes = 0;
+
+            return \max(0, $dataLength - ($position > $oldBuffered ? $position - $oldBuffered : 0));
+        }
+
+        $decodedCurrent = $position > $oldBuffered ? $position - $oldBuffered : 0;
+        $leftoverCurrent = \max(0, $dataLength - $decodedCurrent);
+        $newBuffered = $this->capsuleDecoder->bufferedBytes();
+        $newUncredited = \min($newBuffered, self::MAX_DECODER_UNCREDITED_BYTES);
+        $oldLeftoverUncredited = $entries === [] ? $oldUncredited : 0;
+        $additionalWithheldCurrent = \max(0, $newUncredited - $oldLeftoverUncredited);
+
+        if ($additionalWithheldCurrent > $leftoverCurrent) {
+            $additionalWithheldCurrent = $leftoverCurrent;
+        }
+
+        $consumedCurrent += $leftoverCurrent - $additionalWithheldCurrent;
+        $this->decoderUncreditedBytes = $newUncredited;
+
+        if ($releaseOld > 0) {
+            try {
+                $this->transport->releaseStreamCredit($this->sessionId, $releaseOld);
+            } catch (Throwable) {
+                // Transport closed concurrently; no credit accounting remains.
+            }
+        }
+
+        return \min($dataLength, $consumedCurrent);
+    }
+
+    public function assertApplicationErrorCode(int $errorCode): void
+    {
+        if ($errorCode < 0 || $errorCode > WebTransportHttp2Settings::MAX_ERROR_CODE) {
+            throw new Http3Exception('WebTransport error code must be an unsigned 32-bit integer');
+        }
+    }
+
+    private function processCapsule(Capsule $capsule, int $rawBytes): bool
     {
         $value = $capsule->value;
         $offset = 0;
 
-        try {
-            switch ($capsule->type) {
-                case WebTransportCapsule::MAX_DATA:
-                    $max = VarInt::decode($value, $offset);
-                    $this->assertCapsuleEnd($offset, $value);
+        switch ($capsule->type) {
+            case WebTransportCapsule::PADDING:
+                // Receivers are not obligated to verify padding contents.
+                return true;
+            case WebTransportCapsule::DATAGRAM:
+                $this->deliverDatagram($value);
 
-                    if ($max > $this->sendMaxData) {
-                        $this->sendMaxData = $max;
-                        $this->sentDataBlocked = null;
-                    }
-                    break;
-                case WebTransportCapsule::MAX_STREAMS_BIDI:
-                    $max = VarInt::decode($value, $offset);
-                    $this->assertCapsuleEnd($offset, $value);
+                return true;
+            case WebTransportCapsule::MAX_DATA:
+                $max = $this->decodeVarInt($value, $offset);
+                $this->assertCapsuleEnd($offset, $value);
 
-                    if ($max > $this->sendMaxStreamsBidi) {
-                        $this->sendMaxStreamsBidi = $max;
-                        $this->sentStreamsBlockedBidi = null;
-                    }
-                    break;
-                case WebTransportCapsule::MAX_STREAMS_UNI:
-                    $max = VarInt::decode($value, $offset);
-                    $this->assertCapsuleEnd($offset, $value);
+                if ($max <= $this->sendMaxData) {
+                    throw $this->flowError('WT_MAX_DATA must strictly increase');
+                }
 
-                    if ($max > $this->sendMaxStreamsUni) {
-                        $this->sendMaxStreamsUni = $max;
-                        $this->sentStreamsBlockedUni = null;
+                $this->sendMaxData = $max;
+                $this->sentDataBlocked = null;
+
+                return true;
+            case WebTransportCapsule::MAX_STREAM_DATA:
+                $streamId = $this->decodeVarInt($value, $offset);
+                $max = $this->decodeVarInt($value, $offset);
+                $this->assertCapsuleEnd($offset, $value);
+                $stream = $this->requireStream($streamId);
+
+                if (!$stream->canWrite() || $stream->isLocalSendClosed()) {
+                    throw $this->streamStateError('WT_MAX_STREAM_DATA for non-writable stream');
+                }
+
+                if ($stream->hasReceivedStopSending()) {
+                    throw $this->streamStateError('WT_MAX_STREAM_DATA received after STOP_SENDING');
+                }
+
+                if ($max <= $stream->sendMaxStreamData()) {
+                    throw $this->flowError('WT_MAX_STREAM_DATA must strictly increase');
+                }
+
+                $stream->increaseSendLimit($max);
+                unset($this->sentStreamDataBlocked[$streamId]);
+
+                return true;
+            case WebTransportCapsule::MAX_STREAMS_BIDI:
+            case WebTransportCapsule::MAX_STREAMS_UNI:
+                $max = $this->decodeVarInt($value, $offset);
+                $this->assertCapsuleEnd($offset, $value);
+
+                if ($max > WebTransportHttp2Settings::MAX_STREAM_COUNT) {
+                    throw $this->flowError('WT_MAX_STREAMS exceeds 2^60');
+                }
+
+                if ($capsule->type === WebTransportCapsule::MAX_STREAMS_BIDI) {
+                    if ($max <= $this->sendMaxStreamsBidi) {
+                        throw $this->flowError('WT_MAX_STREAMS (bidi) must strictly increase');
                     }
-                    break;
-                case WebTransportCapsule::DATA_BLOCKED:
-                    $limit = VarInt::decode($value, $offset);
-                    $this->assertCapsuleEnd($offset, $value);
-                    $this->blockedDataLimit = $limit;
-                    $this->emitBlocked(self::BLOCKED_DATA, $limit);
-                    break;
-                case WebTransportCapsule::STREAMS_BLOCKED_BIDI:
-                    $limit = VarInt::decode($value, $offset);
-                    $this->assertCapsuleEnd($offset, $value);
+
+                    $this->sendMaxStreamsBidi = $max;
+                    $this->sentStreamsBlockedBidi = null;
+                } else {
+                    if ($max <= $this->sendMaxStreamsUni) {
+                        throw $this->flowError('WT_MAX_STREAMS (uni) must strictly increase');
+                    }
+
+                    $this->sendMaxStreamsUni = $max;
+                    $this->sentStreamsBlockedUni = null;
+                }
+
+                return true;
+            case WebTransportCapsule::DATA_BLOCKED:
+                $limit = $this->decodeVarInt($value, $offset);
+                $this->assertCapsuleEnd($offset, $value);
+                $this->blockedDataLimit = $limit;
+                $this->emitBlocked(self::BLOCKED_DATA, $limit);
+
+                return true;
+            case WebTransportCapsule::STREAM_DATA_BLOCKED:
+                $streamId = $this->decodeVarInt($value, $offset);
+                $limit = $this->decodeVarInt($value, $offset);
+                $this->assertCapsuleEnd($offset, $value);
+                $stream = $this->requireStream($streamId);
+
+                if ($stream->isRemoteSendClosed() || !$stream->canRead()) {
+                    throw $this->streamStateError('WT_STREAM_DATA_BLOCKED for inactive stream');
+                }
+
+                $stream->recordBlockedSendLimit($limit);
+                $this->emitBlocked(self::BLOCKED_STREAM_DATA, $limit);
+
+                return true;
+            case WebTransportCapsule::STREAMS_BLOCKED_BIDI:
+            case WebTransportCapsule::STREAMS_BLOCKED_UNI:
+                $limit = $this->decodeVarInt($value, $offset);
+                $this->assertCapsuleEnd($offset, $value);
+
+                if ($limit > WebTransportHttp2Settings::MAX_STREAM_COUNT) {
+                    throw $this->flowError('WT_STREAMS_BLOCKED exceeds 2^60');
+                }
+
+                if ($capsule->type === WebTransportCapsule::STREAMS_BLOCKED_BIDI) {
                     $this->blockedStreamsBidiLimit = $limit;
                     $this->emitBlocked(self::BLOCKED_STREAMS_BIDI, $limit);
-                    break;
-                case WebTransportCapsule::STREAMS_BLOCKED_UNI:
-                    $limit = VarInt::decode($value, $offset);
-                    $this->assertCapsuleEnd($offset, $value);
+                } else {
                     $this->blockedStreamsUniLimit = $limit;
                     $this->emitBlocked(self::BLOCKED_STREAMS_UNI, $limit);
-                    break;
-                case WebTransportCapsule::DATAGRAM:
-                    $this->deliverDatagram($value);
-                    break;
-                case WebTransportCapsule::CLOSE_SESSION:
-                    [$errorCode, $reason] = $this->parseClosePayload($value);
-                    $this->markRemoteClosed($errorCode, $reason);
-                    break;
-                case WebTransportCapsule::DRAIN_SESSION:
-                    if ($value === '') {
-                        $this->markRemoteDraining(null, '');
-                    } else {
-                        [$errorCode, $reason] = $this->parseClosePayload($value);
-                        $this->markRemoteDraining($errorCode, $reason);
-                    }
-                    break;
-                default:
-                    // Unknown capsules are ignored per RFC 9297 section 3.2.
-                    break;
-            }
-        } catch (QuicException) {
-            throw new Http3Exception('Malformed WebTransport capsule');
+                }
+
+                return true;
+            case WebTransportCapsule::RESET_STREAM:
+                $streamId = $this->decodeVarInt($value, $offset);
+                $errorCode = $this->decodeVarInt($value, $offset);
+                $reliableSize = $this->decodeVarInt($value, $offset);
+                $this->assertCapsuleEnd($offset, $value);
+
+                if ($errorCode > WebTransportHttp2Settings::MAX_ERROR_CODE) {
+                    throw $this->protocolError(WebTransportHttp2Settings::WT_ERROR, 'WT_RESET_STREAM error code exceeds 32 bits');
+                }
+
+                $stream = $this->requireStream($streamId);
+
+                if (!$stream->canRead() || $stream->isRemoteSendClosed()) {
+                    throw $this->streamStateError('WT_RESET_STREAM for stream in invalid state');
+                }
+
+                if ($reliableSize !== $stream->receivedDataBytes()) {
+                    throw $this->streamStateError('WT_RESET_STREAM reliable size mismatch');
+                }
+
+                $stream->markRemoteReset($errorCode, $reliableSize);
+
+                return true;
+            case WebTransportCapsule::STOP_SENDING:
+                $streamId = $this->decodeVarInt($value, $offset);
+                $errorCode = $this->decodeVarInt($value, $offset);
+                $this->assertCapsuleEnd($offset, $value);
+
+                if ($errorCode > WebTransportHttp2Settings::MAX_ERROR_CODE) {
+                    throw $this->protocolError(WebTransportHttp2Settings::WT_ERROR, 'WT_STOP_SENDING error code exceeds 32 bits');
+                }
+
+                $stream = $this->requireStream($streamId);
+
+                if (!$stream->canWrite() || $stream->hasReceivedStopSending()) {
+                    throw $this->streamStateError('WT_STOP_SENDING for stream in invalid state or duplicate');
+                }
+
+                $stream->markStopSendingReceived($errorCode);
+
+                return true;
+            case WebTransportCapsule::STREAM:
+            case WebTransportCapsule::STREAM_FIN:
+                $streamId = $this->decodeVarInt($value, $offset);
+                $streamData = $offset >= \strlen($value) ? '' : \substr($value, $offset);
+                $fin = $capsule->type === WebTransportCapsule::STREAM_FIN;
+
+                return $this->handleIncomingStreamCapsule($streamId, $streamData, $fin, $rawBytes);
+            case WebTransportCapsule::CLOSE_SESSION:
+                [$errorCode, $reason] = $this->parseClosePayload($value);
+                $this->markRemoteClosed($errorCode, $reason, true);
+
+                return true;
+            case WebTransportCapsule::DRAIN_SESSION:
+                if ($value !== '') {
+                    throw $this->protocolError(WebTransportHttp2Settings::WT_ERROR, 'WT_DRAIN_SESSION payload must be empty');
+                }
+
+                $this->markRemoteDraining(null, '');
+
+                return true;
+            default:
+                // Unknown capsule types are ignored.
+                return true;
         }
+    }
+
+    private function handleIncomingStreamCapsule(int $streamId, string $data, bool $fin, int $rawBytes): bool
+    {
+        if ($streamId < 0 || $streamId > WebTransportHttp2Settings::MAX_VARINT) {
+            throw $this->streamStateError('Invalid WebTransport stream ID');
+        }
+
+        $length = \strlen($data);
+        $isNewStream = false;
+        $initiatorBit = $streamId & 0x01;
+        $localInitiatorBit = $this->isServer ? 1 : 0;
+        $remoteInitiated = $initiatorBit !== $localInitiatorBit;
+        $unidirectional = ($streamId & 0x02) !== 0;
+
+        if (!$remoteInitiated && $unidirectional) {
+            throw $this->streamStateError('Peer sent data on a locally-initiated unidirectional stream');
+        }
+
+        if (!$remoteInitiated) {
+            $stream = $this->streams[$streamId] ?? null;
+
+            if ($stream === null) {
+                throw $this->streamStateError('WT_STREAM for unknown or closed stream: ' . $streamId);
+            }
+
+            if ($stream->isRemoteSendClosed()) {
+                throw $this->streamStateError('WT_STREAM after FIN or reset');
+            }
+        } else {
+            $stream = $this->streams[$streamId] ?? null;
+            $streamIndex = ($streamId >> 2) + 1;
+            $highWater = $unidirectional ? $this->remoteUniHighWater : $this->remoteBidiHighWater;
+            $streamLimit = $unidirectional ? $this->recvMaxStreamsUni : $this->recvMaxStreamsBidi;
+
+            if ($stream === null) {
+                if ($streamIndex <= $highWater) {
+                    throw $this->streamStateError('WT_STREAM for closed stream: ' . $streamId);
+                }
+
+                if ($streamIndex > $streamLimit) {
+                    throw $this->flowError('Peer opened a WebTransport stream over the limit');
+                }
+
+                $implicitNew = $streamIndex - $highWater;
+
+                if (\count($this->streams) + $implicitNew > self::MAX_TRACKED_STREAMS) {
+                    throw $this->protocolError(WebTransportHttp2Settings::WT_ERROR, 'WebTransport session stream limit reached');
+                }
+
+                if ($this->recvDataReceived + $length > $this->recvMaxData) {
+                    throw $this->flowError('WebTransport session data limit exceeded');
+                }
+
+                $initialStreamLimit = $unidirectional
+                    ? $this->recvMaxStreamDataUni
+                    : $this->recvMaxStreamDataRemoteBidi;
+
+                if ($length > $initialStreamLimit) {
+                    throw $this->flowError('WebTransport stream data limit exceeded');
+                }
+
+                for ($index = $highWater + 1; $index <= $streamIndex; $index++) {
+                    $newId = (($index - 1) << 2) | ($initiatorBit) | ($unidirectional ? 0x02 : 0x00);
+                    $newStream = $this->createStream($newId, true, $unidirectional);
+                    $this->registerIncomingStream($newStream);
+                }
+
+                $stream = $this->streams[$streamId] ?? null;
+
+                if ($stream === null) {
+                    throw $this->protocolError(WebTransportHttp2Settings::WT_ERROR, 'Failed to create WebTransport stream');
+                }
+
+                $isNewStream = true;
+
+                if ($unidirectional) {
+                    $this->remoteUniHighWater = $streamIndex;
+                } else {
+                    $this->remoteBidiHighWater = $streamIndex;
+                }
+            } else {
+                if ($stream->isRemoteSendClosed()) {
+                    throw $this->streamStateError('WT_STREAM after FIN or reset');
+                }
+            }
+        }
+
+        if ($data === '' && !$fin) {
+            // Empty WT_STREAM is only valid when it opens a stream.
+            if ($isNewStream) {
+                return true;
+            }
+
+            throw $this->streamStateError('Empty WT_STREAM does not open or close a stream');
+        }
+
+        if ($this->recvDataReceived + $length > $this->recvMaxData) {
+            throw $this->flowError('WebTransport session data limit exceeded');
+        }
+
+        if ($stream->receivedDataBytes() + $length > $stream->receiveMaxStreamData()) {
+            throw $this->flowError('WebTransport stream data limit exceeded');
+        }
+
+        $this->recvDataReceived += $length;
+
+        return $stream->receive($data, $fin, $rawBytes);
+    }
+
+    private function createStream(int $streamId, bool $remoteInitiated, bool $unidirectional): Http2WebTransportStream
+    {
+        if ($remoteInitiated) {
+            $canRead = true;
+            $canWrite = !$unidirectional;
+
+            if ($unidirectional) {
+                $sendLimit = 0;
+                $recvLimit = $this->recvMaxStreamDataUni;
+            } else {
+                $sendLimit = $this->sendMaxStreamDataRemoteBidi;
+                $recvLimit = $this->recvMaxStreamDataRemoteBidi;
+            }
+        } else {
+            $canRead = !$unidirectional;
+            $canWrite = true;
+
+            if ($unidirectional) {
+                $sendLimit = $this->sendMaxStreamDataUni;
+                $recvLimit = 0;
+            } else {
+                $sendLimit = $this->sendMaxStreamDataLocalBidi;
+                $recvLimit = $this->recvMaxStreamDataLocalBidi;
+            }
+        }
+
+        $stream = new Http2WebTransportStream(
+            $this,
+            $streamId,
+            $this->sessionId,
+            $canRead,
+            $canWrite,
+            !$remoteInitiated,
+            !$unidirectional,
+            $sendLimit,
+            $recvLimit,
+        );
+        $this->streams[$streamId] = $stream;
+
+        return $stream;
+    }
+
+    private function registerIncomingStream(Http2WebTransportStream $stream): void
+    {
+        if ($this->streamCallbacks === []) {
+            if (\count($this->pendingIncomingStreams) >= self::MAX_PENDING_INCOMING_STREAMS) {
+                throw $this->protocolError(
+                    WebTransportHttp2Settings::WT_ERROR,
+                    'WebTransport pending incoming stream limit reached',
+                );
+            }
+
+            $this->pendingIncomingStreams[] = $stream;
+
+            return;
+        }
+
+        foreach ($this->streamCallbacks as $callback) {
+            $callback($stream);
+        }
+    }
+
+    private function requireStream(int $streamId): Http2WebTransportStream
+    {
+        $stream = $this->streams[$streamId] ?? null;
+
+        if ($stream === null) {
+            throw $this->streamStateError('Unknown WebTransport stream: ' . $streamId);
+        }
+
+        return $stream;
     }
 
     private function sendCapsule(int $type, string $value): void
@@ -996,6 +1748,51 @@ final class Http2WebTransportSession
             CapsuleCodec::encode(new Capsule($type, $value)),
             false,
         );
+    }
+
+    private function endConnectStream(): void
+    {
+        try {
+            $this->transport->sendData($this->sessionId, $this->sessionId, '', true);
+        } catch (Throwable) {
+            // The CONNECT stream may already be gone or reset.
+        }
+    }
+
+    /**
+     * @param array<string, int> $limits
+     */
+    private function applyPeerHeaderLimits(array $limits): void
+    {
+        if (isset($limits['u'])) {
+            $this->sendMaxStreamDataUni = \max($this->sendMaxStreamDataUni, $limits['u']);
+        }
+
+        if (isset($limits['bl'])) {
+            $this->sendMaxStreamDataRemoteBidi = \max($this->sendMaxStreamDataRemoteBidi, $limits['bl']);
+        }
+
+        if (isset($limits['br'])) {
+            $this->sendMaxStreamDataLocalBidi = \max($this->sendMaxStreamDataLocalBidi, $limits['br']);
+        }
+
+        foreach ($this->streams as $stream) {
+            if (!$stream->canWrite()) {
+                continue;
+            }
+
+            $isRemote = !$stream->localInitiated;
+
+            if ($isRemote) {
+                $stream->increaseSendLimit(
+                    $stream->bidirectional ? $this->sendMaxStreamDataRemoteBidi : 0,
+                );
+            } else {
+                $stream->increaseSendLimit(
+                    $stream->bidirectional ? $this->sendMaxStreamDataLocalBidi : $this->sendMaxStreamDataUni,
+                );
+            }
+        }
     }
 
     private function emitBlocked(string $kind, int $limit): void
@@ -1020,21 +1817,27 @@ final class Http2WebTransportSession
      */
     private function parseClosePayload(string $value): array
     {
-        if ($value === '') {
-            return [0, ''];
-        }
-
         if (\strlen($value) < 4) {
-            throw new Http3Exception('Malformed WebTransport close/drain payload');
+            throw $this->protocolError(WebTransportHttp2Settings::WT_ERROR, 'Malformed WT_CLOSE_SESSION payload');
         }
 
         $unpacked = \unpack('Ncode', \substr($value, 0, 4));
 
         if ($unpacked === false) {
-            throw new Http3Exception('Malformed WebTransport close/drain payload');
+            throw $this->protocolError(WebTransportHttp2Settings::WT_ERROR, 'Malformed WT_CLOSE_SESSION payload');
         }
 
-        return [(int) $unpacked['code'], \substr($value, 4)];
+        $reason = \substr($value, 4);
+
+        if (\strlen($reason) > self::MAX_CLOSE_REASON_BYTES) {
+            throw $this->protocolError(WebTransportHttp2Settings::WT_ERROR, 'WT_CLOSE_SESSION reason exceeds 1024 bytes');
+        }
+
+        if ($reason !== '' && \preg_match('//u', $reason) !== 1) {
+            throw $this->protocolError(WebTransportHttp2Settings::WT_ERROR, 'WT_CLOSE_SESSION reason is not valid UTF-8');
+        }
+
+        return [(int) $unpacked['code'], $reason];
     }
 
     private function markDraining(?int $errorCode, string $reason): void
@@ -1061,6 +1864,10 @@ final class Http2WebTransportSession
 
     private function finishClose(?int $errorCode, string $reason, bool $byPeer): void
     {
+        if ($this->closed) {
+            return;
+        }
+
         $this->closed = true;
         $this->closedByPeer = $byPeer;
         $this->closeErrorCode = $errorCode;
@@ -1068,55 +1875,53 @@ final class Http2WebTransportSession
         $this->pendingDatagrams = [];
         $this->pendingDatagramBytes = 0;
         $this->pendingBlockedEvents = [];
-        $streams = $this->streams;
+        $this->capsuleDecoder->reset();
+        $this->decoderUncreditedBytes = 0;
 
-        foreach ($this->pendingIncomingStreams as $stream) {
-            $streams[$stream->streamId] ??= $stream;
+        $allStreams = [];
+
+        foreach ($this->streams as $stream) {
+            $allStreams[\spl_object_id($stream)] = $stream;
         }
 
-        foreach ($streams as $stream) {
+        foreach ($this->pendingIncomingStreams as $stream) {
+            $allStreams[\spl_object_id($stream)] = $stream;
+        }
+
+        foreach ($allStreams as $stream) {
             $stream->discardPendingEvents();
         }
 
-        foreach ($this->closedCallbacks as $callback) {
-            $callback($this);
-        }
-
+        $callbacks = $this->closedCallbacks;
         $this->closedCallbacks = [];
         $this->streams = [];
         $this->pendingIncomingStreams = [];
-        $this->pendingResets = [];
+        $this->sentStreamDataBlocked = [];
+
+        foreach ($callbacks as $callback) {
+            $callback($this);
+        }
     }
 
-    private function removePendingIncomingStream(int $streamId): void
+    private function failProtocol(int $http2ErrorCode, string $message): void
     {
-        if ($this->pendingIncomingStreams === []) {
+        if ($this->closed) {
             return;
         }
 
-        $remaining = [];
+        $this->protocolErrorCode = $http2ErrorCode;
+        $reason = self::truncateUtf8($message, self::MAX_CLOSE_REASON_BYTES);
 
-        foreach ($this->pendingIncomingStreams as $stream) {
-            if ($stream->streamId !== $streamId) {
-                $remaining[] = $stream;
-            }
+        try {
+            $this->sendCapsule(
+                WebTransportCapsule::CLOSE_SESSION,
+                \pack('N', $http2ErrorCode) . $reason,
+            );
+        } catch (Throwable) {
+            // Best effort before resetting the CONNECT stream.
         }
 
-        $this->pendingIncomingStreams = $remaining;
-    }
-
-    private function assertCapsuleEnd(int $offset, string $value): void
-    {
-        if ($offset !== \strlen($value)) {
-            throw new Http3Exception('Trailing bytes in WebTransport capsule');
-        }
-    }
-
-    private function assertErrorCode(int $errorCode): void
-    {
-        if ($errorCode < 0 || $errorCode > 0xFFFF_FFFF) {
-            throw new Http3Exception('WebTransport error code must be an unsigned 32-bit integer');
-        }
+        $this->finishClose($http2ErrorCode, $reason, false);
     }
 
     private function assertOpen(): void
@@ -1124,10 +1929,58 @@ final class Http2WebTransportSession
         if ($this->closed) {
             throw new Http3Exception('WebTransport session is closed');
         }
+    }
 
-        if ($this->draining) {
-            throw new Http3Exception('WebTransport session is draining');
+    private function decodeVarInt(string $value, int &$offset): int
+    {
+        try {
+            $decoded = VarInt::decode($value, $offset);
+        } catch (QuicException $exception) {
+            throw $this->protocolError(WebTransportHttp2Settings::WT_ERROR, 'Malformed WebTransport capsule varint');
         }
+
+        if ($decoded < 0) {
+            throw $this->protocolError(WebTransportHttp2Settings::WT_ERROR, 'Malformed WebTransport capsule varint');
+        }
+
+        return $decoded;
+    }
+
+    private function assertCapsuleEnd(int $offset, string $value): void
+    {
+        if ($offset !== \strlen($value)) {
+            throw $this->protocolError(WebTransportHttp2Settings::WT_ERROR, 'Trailing bytes in WebTransport capsule');
+        }
+    }
+
+    private function protocolError(int $http2ErrorCode, string $message): WebTransportHttp2ProtocolException
+    {
+        return new WebTransportHttp2ProtocolException($http2ErrorCode, $message);
+    }
+
+    private function streamStateError(string $message): WebTransportHttp2ProtocolException
+    {
+        return new WebTransportHttp2ProtocolException(WebTransportHttp2Settings::WT_STREAM_STATE_ERROR, $message);
+    }
+
+    private function flowError(string $message): WebTransportHttp2ProtocolException
+    {
+        return new WebTransportHttp2ProtocolException(WebTransportHttp2Settings::WT_FLOW_CONTROL_ERROR, $message);
+    }
+
+    private static function truncateUtf8(string $value, int $maxBytes): string
+    {
+        if (\strlen($value) <= $maxBytes) {
+            return \preg_match('//u', $value) === 1 ? $value : '';
+        }
+
+        $cut = \substr($value, 0, $maxBytes);
+
+        while ($cut !== '' && \preg_match('//u', $cut) !== 1) {
+            $cut = \substr($cut, 0, -1);
+        }
+
+        return $cut;
     }
 
     /**

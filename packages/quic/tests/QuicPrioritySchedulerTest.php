@@ -216,7 +216,7 @@ final class QuicPrioritySchedulerTest extends TestCase
         $payload = '';
 
         for ($index = 0; $index < 10; $index++) {
-            $payload .= \str_repeat(\chr(\ord('A') + $index), 1_000);
+            $payload .= \str_repeat(\chr((\ord('A') + $index) & 0xFF), 1_000);
         }
 
         $client->writeStream($streamT, $payload, true);
@@ -411,7 +411,7 @@ final class QuicPrioritySchedulerTest extends TestCase
         ]);
         self::assertInstanceOf(OpenSSLAsymmetricKey::class, $key);
         $csr = @\openssl_csr_new(['commonName' => 'localhost'], $key, ['digest_alg' => 'sha256']);
-        self::assertNotFalse($csr);
+        self::assertInstanceOf(\OpenSSLCertificateSigningRequest::class, $csr);
         $certificate = @\openssl_csr_sign($csr, null, $key, 30, ['digest_alg' => 'sha256'], 12345);
         self::assertNotFalse($certificate);
         $pem = '';

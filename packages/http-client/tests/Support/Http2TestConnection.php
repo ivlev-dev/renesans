@@ -100,6 +100,9 @@ final class Http2TestConnection
         });
     }
 
+    /**
+     * @param list<array{0: string, 1: string}> $headers
+     */
     public function sendHeaders(
         int $streamId,
         array $headers,
@@ -214,6 +217,9 @@ final class Http2TestConnection
         ));
     }
 
+    /**
+     * @param array<string, string|list<string>> $headers
+     */
     public function sendResponse(
         int $streamId,
         int $status,
@@ -294,6 +300,9 @@ final class Http2TestConnection
         return false;
     }
 
+    /**
+     * @return array{streamId: int, method: string, scheme: string, authority: string, path: string, headers: array<string, list<string>>, body: string}|null
+     */
     public function readRequest(?float $timeout = 2.0): ?array
     {
         $streamId = null;
@@ -322,9 +331,12 @@ final class Http2TestConnection
             }
         }
 
-        return $this->buildRequest($streamId ?? 0, $headers, $body);
+        return $this->buildRequest($streamId, $headers, $body);
     }
 
+    /**
+     * @return list<array{0: string, 1: string}>
+     */
     public function decodeHeaders(Frame $frame): array
     {
         $payload = $this->extractHeaderPayload($frame);
@@ -345,6 +357,10 @@ final class Http2TestConnection
         return $this->decoder->decode($payload);
     }
 
+    /**
+     * @param list<array{0: string, 1: string}> $headers
+     * @return array{streamId: int, method: string, scheme: string, authority: string, path: string, headers: array<string, list<string>>, body: string}
+     */
     public function buildRequest(int $streamId, array $headers, string $body): array
     {
         $pseudo = [];

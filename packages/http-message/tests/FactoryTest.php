@@ -184,7 +184,7 @@ final class FactoryTest extends TestCase
     public function streamFactoryRejectsInvalidResource(): void
     {
         $this->expectException(InvalidArgumentException::class);
-        (new StreamFactory())->createStreamFromResource('not-a-resource');
+        $this->createStreamFromResource('not-a-resource');
     }
 
     #[Test]
@@ -195,7 +195,7 @@ final class FactoryTest extends TestCase
         }
         $image = imagecreatetruecolor(1, 1);
         $this->expectException(InvalidArgumentException::class);
-        (new StreamFactory())->createStreamFromResource($image);
+        $this->createStreamFromResource($image);
     }
 
     #[Test]
@@ -244,5 +244,10 @@ final class FactoryTest extends TestCase
         $uri = $factory->createUri('https://example.com/path?q=1#f');
         self::assertSame('https://example.com/path?q=1#f', (string) $uri);
         self::assertSame('https', $uri->getScheme());
+    }
+
+    private function createStreamFromResource(mixed $resource): StreamInterface
+    {
+        return (new StreamFactory())->createStreamFromResource($resource);
     }
 }

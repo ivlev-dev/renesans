@@ -470,6 +470,9 @@ final class DavServerTest extends TestCase
         $this->assertSame(400, $this->handle('PROPFIND', '/', ['Depth' => '2'])->getStatusCode());
     }
 
+    /**
+     * @param array<string, string> $headers
+     */
     private function handle(
         string $method,
         string $uri,
@@ -515,6 +518,7 @@ final class DavServerTest extends TestCase
         $values = [];
 
         foreach ($nodes as $node) {
+            $this->assertNotNull($node->localName);
             $values[] = $node->localName;
         }
 
@@ -531,6 +535,7 @@ final class DavServerTest extends TestCase
         $values = [];
 
         foreach ($nodes as $node) {
+            $this->assertInstanceOf(\DOMNode::class, $node);
             $values[] = \trim($node->textContent);
         }
 
@@ -549,7 +554,7 @@ final class DavServerTest extends TestCase
         $this->assertNotFalse($nodes);
         $this->assertGreaterThan(0, $nodes->length, 'Property not found: ' . $localName);
         $node = $nodes->item(0);
-        $this->assertNotNull($node);
+        $this->assertInstanceOf(\DOMNode::class, $node);
 
         if ($resourcetype) {
             $children = $xpath->query('./*[local-name()="collection"]', $node);
@@ -571,7 +576,7 @@ final class DavServerTest extends TestCase
         $nodes = $xpath->query('//d:propstat[./d:prop/*[local-name()="' . $localName . '"]]/d:status');
         $this->assertNotFalse($nodes);
         $node = $nodes->item(0);
-        $this->assertNotNull($node);
+        $this->assertInstanceOf(\DOMNode::class, $node);
 
         if (\preg_match('/\s(\d{3})\s/', $node->textContent, $matches) !== 1) {
             return '';

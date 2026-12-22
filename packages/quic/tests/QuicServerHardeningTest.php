@@ -119,7 +119,7 @@ final class QuicServerHardeningTest extends TestCase
             $sender->sendTo('garbage', $serverAddress);
             $sender->sendTo("\x00\x01\x02\x03", $serverAddress);
             $sender->sendTo("\xE0" . \str_repeat("\x00", 1199), $serverAddress);
-            $this->waitFor(static function () use (&$callbackCount): bool {
+            $this->waitFor(static function (): bool {
                 return false;
             }, 0.05, allowTimeout: true);
 
@@ -324,7 +324,7 @@ final class QuicServerHardeningTest extends TestCase
 
         if (!$largeExtension) {
             $csr = @\openssl_csr_new(['commonName' => 'localhost'], $key, ['digest_alg' => 'sha256']);
-            self::assertNotFalse($csr);
+            self::assertInstanceOf(\OpenSSLCertificateSigningRequest::class, $csr);
             $certificate = @\openssl_csr_sign($csr, null, $key, 30, ['digest_alg' => 'sha256'], 12345);
             self::assertNotFalse($certificate);
             $pem = '';
@@ -347,7 +347,7 @@ final class QuicServerHardeningTest extends TestCase
             $key,
             ['digest_alg' => 'sha256', 'config' => $config, 'req_extensions' => 'ext'],
         );
-        self::assertNotFalse($csr);
+        self::assertInstanceOf(\OpenSSLCertificateSigningRequest::class, $csr);
         $certificate = @\openssl_csr_sign(
             $csr,
             null,

@@ -25,6 +25,9 @@ final class TestTreeBackend implements DavBackendInterface
      */
     private array $children = [];
 
+    /**
+     * @param list<DavResource>|null $children
+     */
     public function add(DavResource $resource, ?array $children = null): void
     {
         $this->resources[$resource->path] = $resource;

@@ -124,7 +124,9 @@ final class WebSocketMiddlewareIntegrationTest extends WebSocketTestCase
         });
         $ws->onConnection(static function (WebSocketConnection $connection) use (&$connections, &$seenConnectionUser): void {
             $connections++;
-            $seenConnectionUser = $connection->getRequest()->getAttribute('auth.user');
+            $request = $connection->getRequest();
+            self::assertNotNull($request);
+            $seenConnectionUser = $request->getAttribute('auth.user');
 
             while ($connection->receive() !== null) {
             }

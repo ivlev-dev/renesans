@@ -147,8 +147,10 @@ final class WebTransportHttp2EventLoopTest extends TestCase
 
         self::assertNotNull($serverConnection);
         self::assertSame($listenerAdapter, $wtServer->adapterFor($serverConnection));
-        self::assertSame(1, $wtServer->connectionCount());
-        self::assertTrue($serverConnection->isClosed() === false);
+        $connectionCountAfterOpen = $wtServer->connectionCount();
+        self::assertSame(1, $connectionCountAfterOpen);
+        $serverConnectionClosedAfterOpen = $serverConnection->isClosed();
+        self::assertFalse($serverConnectionClosedAfterOpen);
 
         self::assertNotNull($connectHeaders);
         self::assertNotNull($serverSession);
@@ -299,7 +301,8 @@ final class WebTransportHttp2EventLoopTest extends TestCase
 
         self::assertSame(2, $listenerCalls);
         self::assertSame(2, $factoryCalls);
-        self::assertSame(2, $wtServer->connectionCount());
+        $connectionCountAfterOpen = $wtServer->connectionCount();
+        self::assertSame(2, $connectionCountAfterOpen);
         self::assertSame(24, $firstAdapter->connection()->peerSettings()->maxConcurrentStreams);
         self::assertSame(24, $secondAdapter->connection()->peerSettings()->maxConcurrentStreams);
 
@@ -311,8 +314,8 @@ final class WebTransportHttp2EventLoopTest extends TestCase
                 return $firstEchoes !== [] && $secondEchoes !== [];
             },
         );
-        self::assertSame(['echo:alpha'], $firstEchoes);
-        self::assertSame(['echo:beta'], $secondEchoes);
+        self::assertSame(['echo:alpha'], [...$firstEchoes]);
+        self::assertSame(['echo:beta'], [...$secondEchoes]);
 
         // Abrupt client disconnect: the server loop must observe EOF, close the
         // session and release the connection handler coroutine.
@@ -444,12 +447,16 @@ final class WebTransportHttp2EventLoopTest extends TestCase
     {
         $deadline = \hrtime(true) + (int) ($timeout * 1_000_000_000);
 
-        while (!$condition()) {
+        $satisfied = self::evaluateCondition($condition);
+
+        while (!$satisfied) {
             foreach ($clients as $client) {
                 $client->pump();
             }
 
-            if ($condition()) {
+            $satisfied = self::evaluateCondition($condition);
+
+            if ($satisfied) {
                 return;
             }
 
@@ -461,7 +468,16 @@ final class WebTransportHttp2EventLoopTest extends TestCase
 
             $remaining = \min(20_000_000, $deadline - $now);
             $this->loop->runOnce(Duration::fromNanoseconds(\max(1, $remaining)));
+            $satisfied = self::evaluateCondition($condition);
         }
+    }
+
+    /**
+     * @param callable(): bool $condition
+     */
+    private static function evaluateCondition(callable $condition): bool
+    {
+        return (bool) $condition();
     }
 
     /**

@@ -160,7 +160,7 @@ final class TlsResumptionTest extends TestCase
         ]);
         self::assertInstanceOf(OpenSSLAsymmetricKey::class, $key);
         $csr = @\openssl_csr_new(['commonName' => 'localhost'], $key, ['digest_alg' => 'sha256']);
-        self::assertNotFalse($csr);
+        self::assertInstanceOf(\OpenSSLCertificateSigningRequest::class, $csr);
         $certificate = @\openssl_csr_sign($csr, null, $key, 365, ['digest_alg' => 'sha256'], 12345);
         self::assertNotFalse($certificate);
         $pem = '';

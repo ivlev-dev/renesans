@@ -97,6 +97,9 @@ final class RawClient
         $this->write(FrameCodec::encode($opcode, $payload, $fin, $mask));
     }
 
+    /**
+     * @param array<string, string|list<string>> $extraHeaders
+     */
     public function sendHandshake(
         string $host,
         string $path = '/ws',

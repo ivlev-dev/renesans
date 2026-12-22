@@ -212,14 +212,14 @@ final class RequestTest extends TestCase
     public function invalidHeaderValueTypeThrows(): void
     {
         $this->expectException(InvalidArgumentException::class);
-        (new Request('GET', '/'))->withHeader('X-Bad', new \stdClass());
+        $this->requestWithHeaderValue(new \stdClass());
     }
 
     #[Test]
     public function headerValueArrayWithInvalidElementThrows(): void
     {
         $this->expectException(InvalidArgumentException::class);
-        (new Request('GET', '/'))->withHeader('X-Bad', ['ok', new \stdClass()]);
+        $this->requestWithHeaderValue(['ok', new \stdClass()]);
     }
 
     #[Test]
@@ -334,5 +334,10 @@ final class RequestTest extends TestCase
 
         $this->expectException(InvalidArgumentException::class);
         $request->withHeader('Bad Name', 'v');
+    }
+
+    private function requestWithHeaderValue(mixed $value): Request
+    {
+        return (new Request('GET', '/'))->withHeader('X-Bad', $value);
     }
 }

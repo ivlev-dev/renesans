@@ -99,9 +99,6 @@ final class HttpServerInternalComponentsTest extends TestCase
         return \rtrim(\strtr(\base64_encode($payload), '+/', '-_'), '=');
     }
 
-    /**
-     * @param array<string, mixed> $headers
-     */
     private static function settingsRequest(
         string $settingsHeader,
         string $version = '1.1',

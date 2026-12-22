@@ -124,8 +124,10 @@ final class MailerServiceProviderTest extends TestCase
         self::assertSame($mailer->transport(), $app->get(TransportInterface::class));
         self::assertInstanceOf(MessageRenderer::class, $mailer->getRenderer());
         self::assertSame($mailer->getRenderer(), $app->get(MessageRenderer::class));
-        self::assertSame('no-reply@example.com', $mailer->getDefaultFrom()?->email);
-        self::assertNull($mailer->getDefaultFrom()?->name);
+        $defaultFrom = $mailer->getDefaultFrom();
+        self::assertInstanceOf(Address::class, $defaultFrom);
+        self::assertSame('no-reply@example.com', $defaultFrom->email);
+        self::assertNull($defaultFrom->name);
         self::assertNull($mailer->getSigner());
 
         $mailer->message()
@@ -166,8 +168,10 @@ final class MailerServiceProviderTest extends TestCase
         $transport = $mailer->transport();
         self::assertInstanceOf(MemoryTransport::class, $transport);
         self::assertSame($transport, $app->get(TransportInterface::class));
-        self::assertSame('sender@example.com', $mailer->getDefaultFrom()?->email);
-        self::assertSame('Sender Name', $mailer->getDefaultFrom()?->name);
+        $defaultFrom = $mailer->getDefaultFrom();
+        self::assertInstanceOf(Address::class, $defaultFrom);
+        self::assertSame('sender@example.com', $defaultFrom->email);
+        self::assertSame('Sender Name', $defaultFrom->name);
 
         $signer = $mailer->getSigner();
         self::assertInstanceOf(DkimSigner::class, $signer);
@@ -330,8 +334,10 @@ final class MailerServiceProviderTest extends TestCase
         $mailer = $app->get(Mailer::class);
         self::assertSame($transport, $mailer->transport());
         self::assertSame($transport, $app->get(TransportInterface::class));
-        self::assertSame('Custom', $mailer->getDefaultFrom()?->name);
-        self::assertSame('custom@example.com', $mailer->getDefaultFrom()?->email);
+        $defaultFrom = $mailer->getDefaultFrom();
+        self::assertInstanceOf(Address::class, $defaultFrom);
+        self::assertSame('Custom', $defaultFrom->name);
+        self::assertSame('custom@example.com', $defaultFrom->email);
         $app->shutdown();
 
         $customTransport = new MemoryTransport();
@@ -448,7 +454,7 @@ final class MailerServiceProviderTest extends TestCase
                 $app->get(DkimSigner::class);
                 self::fail('Expected MailerException for config: ' . json_encode($config));
             } catch (MailerException) {
-                self::assertTrue(true);
+                $this->addToAssertionCount(1);
             } finally {
                 if (!$app->isShutdown()) {
                     try {

@@ -388,6 +388,11 @@ final class HandshakeIntegrationTest extends WebSocketTestCase
         }
     }
 
+    /**
+     * @template T of \Throwable
+     * @param class-string<T> $exceptionClass
+     * @return T
+     */
     private function assertThrows(string $exceptionClass, callable $callback): \Throwable
     {
         try {
@@ -404,6 +409,7 @@ final class HandshakeIntegrationTest extends WebSocketTestCase
     private static function closeCode(string $payload): int
     {
         $unpacked = \unpack('ncode', \substr($payload, 0, 2));
+        self::assertIsArray($unpacked);
 
         return $unpacked['code'];
     }

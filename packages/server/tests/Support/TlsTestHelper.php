@@ -8,6 +8,7 @@ use Renesans\Coroutine\CancellationSource;
 use Renesans\Coroutine\Exception\OperationCancelledException;
 use Renesans\Coroutine\Exception\TimeoutException;
 use Renesans\EventLoop\Loop;
+
 use function Renesans\Coroutine\awaitReadable;
 
 final class TlsTestHelper
@@ -43,7 +44,7 @@ final class TlsTestHelper
 
         $csr = \openssl_csr_new(['commonName' => $commonName], $key, ['digest_alg' => 'sha256']);
 
-        if ($csr === false) {
+        if (!$csr instanceof \OpenSSLCertificateSigningRequest) {
             throw new \RuntimeException('Unable to generate certificate signing request');
         }
 

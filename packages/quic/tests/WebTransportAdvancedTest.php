@@ -83,8 +83,8 @@ final class WebTransportAdvancedTest extends TestCase
         }
 
         $stream->write('1234', true);
-        $serverSession?->grantMaxData(12);
-        $serverSession?->grantMaxStreams(true, 2);
+        $serverSession->grantMaxData(12);
+        $serverSession->grantMaxStreams(true, 2);
         $this->pump($clientQuic, $serverQuic);
 
         $stream2 = $session->openBidirectionalStream();
@@ -461,6 +461,9 @@ final class WebTransportAdvancedTest extends TestCase
         self::assertContains('echo:migrated-datagram', $clientDatagrams);
     }
 
+    /**
+     * @param list<string> $initial
+     */
     private function pump(QuicConnection $client, QuicConnection $server, array $initial = []): void
     {
         $toServer = [...$initial, ...$client->flush()];
@@ -503,7 +506,7 @@ final class WebTransportAdvancedTest extends TestCase
         ]);
         self::assertInstanceOf(OpenSSLAsymmetricKey::class, $key);
         $csr = @\openssl_csr_new(['commonName' => 'localhost'], $key, ['digest_alg' => 'sha256']);
-        self::assertNotFalse($csr);
+        self::assertInstanceOf(\OpenSSLCertificateSigningRequest::class, $csr);
         $certificate = @\openssl_csr_sign($csr, null, $key, 365, ['digest_alg' => 'sha256'], 12345);
         self::assertNotFalse($certificate);
         $pem = '';

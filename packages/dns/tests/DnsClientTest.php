@@ -22,6 +22,7 @@ use Renesans\Dns\SrvRecord;
 use Renesans\Dns\Tests\Support\LocalTcpDnsServer;
 use Renesans\Dns\Tests\Support\LocalUdpDnsServer;
 use Renesans\Dns\TxtRecord;
+
 use function Renesans\Coroutine\async;
 use function Renesans\Coroutine\await;
 
@@ -71,7 +72,7 @@ final class DnsClientTest extends DnsTestCase
             return DnsCodec::encode($response);
         });
         $client = new DnsClient('127.0.0.1:' . $server->port(), new DnsClientOptions(timeout: 1.0, retries: 0));
-        $future = async(static fn(): Message => $client->query('example.com', RecordType::A));
+        $future = async(static fn (): Message => $client->query('example.com', RecordType::A));
 
         $response = $this->resolveFuture($future);
         $this->assertSame($queryId, $response->id);
@@ -99,7 +100,7 @@ final class DnsClientTest extends DnsTestCase
         });
         $client = new DnsClient('127.0.0.1:' . $server->port(), new DnsClientOptions());
 
-        $response = $this->resolveFuture(async(static fn(): Message => $client->query('example.com')));
+        $response = $this->resolveFuture(async(static fn (): Message => $client->query('example.com')));
         $this->assertSame('192.0.2.2', $response->answers[0]->data);
         $this->assertCount(1, $captured);
         $this->assertCount(1, $captured[0]->additionals);
@@ -126,15 +127,15 @@ final class DnsClientTest extends DnsTestCase
         $nameserver = '127.0.0.1:' . $server->port();
 
         $noEdns = new DnsClient($nameserver, new DnsClientOptions(useEdns: false, retries: 0));
-        $this->resolveFuture(async(static fn(): Message => $noEdns->query('a.example')));
+        $this->resolveFuture(async(static fn (): Message => $noEdns->query('a.example')));
         $this->assertCount(0, $captured[0]->additionals);
 
         $smallPayload = new DnsClient($nameserver, new DnsClientOptions(udpPayloadSize: 512, retries: 0));
-        $this->resolveFuture(async(static fn(): Message => $smallPayload->query('b.example')));
+        $this->resolveFuture(async(static fn (): Message => $smallPayload->query('b.example')));
         $this->assertCount(0, $captured[1]->additionals);
 
         $customPayload = new DnsClient($nameserver, new DnsClientOptions(udpPayloadSize: 4096, retries: 0));
-        $this->resolveFuture(async(static fn(): Message => $customPayload->query('c.example')));
+        $this->resolveFuture(async(static fn (): Message => $customPayload->query('c.example')));
         $this->assertSame(4096, $captured[2]->additionals[0]->class);
     }
 
@@ -242,7 +243,7 @@ final class DnsClientTest extends DnsTestCase
         });
         $client = new DnsClient('127.0.0.1:' . $server->port(), new DnsClientOptions(retries: 0));
 
-        $addresses = $this->resolveFuture(async(static fn(): array => $client->resolve('example.com')));
+        $addresses = $this->resolveFuture(async(static fn (): array => $client->resolve('example.com')));
         $this->assertSame(['192.0.2.4', '192.0.2.5'], $addresses);
     }
 
@@ -251,7 +252,7 @@ final class DnsClientTest extends DnsTestCase
     {
         $packets = 0;
         $server = null;
-        $server = $this->startUdp(function (string $packet, string $peer) use (&$packets, &$server): ?string {
+        $server = $this->startUdp(function (string $packet, string $peer) use (&$packets, &$server): string {
             $packets++;
             $query = DnsCodec::decode($packet);
             $correct = Message::responseTo($query);
@@ -280,7 +281,7 @@ final class DnsClientTest extends DnsTestCase
         });
         $client = new DnsClient('127.0.0.1:' . $server->port(), new DnsClientOptions(timeout: 0.5, retries: 0));
 
-        $response = $this->resolveFuture(async(static fn(): Message => $client->query('example.com')));
+        $response = $this->resolveFuture(async(static fn (): Message => $client->query('example.com')));
         $this->assertSame('192.0.2.6', $response->answers[0]->data);
         $this->assertSame(1, $packets);
     }
@@ -301,7 +302,7 @@ final class DnsClientTest extends DnsTestCase
             '127.0.0.1:' . $server->port(),
             new DnsClientOptions(timeout: 0.05, retries: 0),
         );
-        $future = async(static fn(): Message => $client->query('example.com'));
+        $future = async(static fn (): Message => $client->query('example.com'));
 
         try {
             $this->resolveFuture($future);
@@ -335,7 +336,7 @@ final class DnsClientTest extends DnsTestCase
             new DnsClientOptions(timeout: 0.05, retries: 1),
         );
 
-        $response = $this->resolveFuture(async(static fn(): Message => $client->query('example.com')));
+        $response = $this->resolveFuture(async(static fn (): Message => $client->query('example.com')));
         $this->assertSame(2, $packets);
         $this->assertSame('192.0.2.7', $response->answers[0]->data);
     }
@@ -353,7 +354,7 @@ final class DnsClientTest extends DnsTestCase
             '127.0.0.1:' . $server->port(),
             new DnsClientOptions(timeout: 0.03, retries: 2),
         );
-        $future = async(static fn(): Message => $client->query('example.com'));
+        $future = async(static fn (): Message => $client->query('example.com'));
 
         $started = \hrtime(true);
 
@@ -390,11 +391,11 @@ final class DnsClientTest extends DnsTestCase
         }, port: $udp->port());
         $client = new DnsClient('127.0.0.1:' . $udp->port(), new DnsClientOptions(timeout: 1.0, retries: 0));
 
-        $response = $this->resolveFuture(async(static fn(): Message => $client->query('example.com')));
+        $response = $this->resolveFuture(async(static fn (): Message => $client->query('example.com')));
         $this->assertSame(1, $udpPackets);
         $this->assertSame(1, $tcpPackets);
         $this->assertSame('192.0.2.8', $response->answers[0]->data);
-        $this->assertTrue($tcp instanceof LocalTcpDnsServer);
+        $this->assertSame($udp->port(), $tcp->port());
     }
 
     #[Test]
@@ -417,7 +418,7 @@ final class DnsClientTest extends DnsTestCase
             new DnsClientOptions(timeout: 1.0, retries: 0, tcpFallbackOnTruncated: false),
         );
 
-        $response = $this->resolveFuture(async(static fn(): Message => $client->query('example.com')));
+        $response = $this->resolveFuture(async(static fn (): Message => $client->query('example.com')));
         $this->assertTrue($response->tc);
         $this->assertSame(0, $tcpPackets);
     }
@@ -434,14 +435,14 @@ final class DnsClientTest extends DnsTestCase
             return null;
         }, port: $udp->port());
         $client = new DnsClient('127.0.0.1:' . $udp->port(), new DnsClientOptions(timeout: 0.05, retries: 0));
-        $future = async(static fn(): Message => $client->query('example.com'));
+        $future = async(static fn (): Message => $client->query('example.com'));
 
         $this->expectException(TransportException::class);
 
         try {
             $this->resolveFuture($future);
         } finally {
-            $this->assertTrue($tcp instanceof LocalTcpDnsServer);
+            $this->assertSame($udp->port(), $tcp->port());
         }
     }
 
@@ -507,15 +508,15 @@ final class DnsClientTest extends DnsTestCase
         $this->assertSame(53, $valid->port);
 
         $invalid = [
-            static fn() => new DnsClientOptions(timeout: 0.0),
-            static fn() => new DnsClientOptions(timeout: -1.0),
-            static fn() => new DnsClientOptions(timeout: \INF),
-            static fn() => new DnsClientOptions(timeout: \NAN),
-            static fn() => new DnsClientOptions(retries: -1),
-            static fn() => new DnsClientOptions(udpPayloadSize: -1),
-            static fn() => new DnsClientOptions(udpPayloadSize: 65536),
-            static fn() => new DnsClientOptions(port: 0),
-            static fn() => new DnsClientOptions(port: 65536),
+            static fn () => new DnsClientOptions(timeout: 0.0),
+            static fn () => new DnsClientOptions(timeout: -1.0),
+            static fn () => new DnsClientOptions(timeout: \INF),
+            static fn () => new DnsClientOptions(timeout: \NAN),
+            static fn () => new DnsClientOptions(retries: -1),
+            static fn () => new DnsClientOptions(udpPayloadSize: -1),
+            static fn () => new DnsClientOptions(udpPayloadSize: 65536),
+            static fn () => new DnsClientOptions(port: 0),
+            static fn () => new DnsClientOptions(port: 65536),
         ];
 
         foreach ($invalid as $case) {
@@ -545,7 +546,7 @@ final class DnsClientTest extends DnsTestCase
         }
 
         $client = new DnsClient('[::1]:' . $server->port(), new DnsClientOptions(timeout: 1.0, retries: 0));
-        $response = $this->resolveFuture(async(static fn(): Message => $client->query('example.com', RecordType::AAAA)));
+        $response = $this->resolveFuture(async(static fn (): Message => $client->query('example.com', RecordType::AAAA)));
         $this->assertSame('2001:db8::1', $response->answers[0]->data);
         $this->assertSame(1232, $response->additionals[0]->class);
     }

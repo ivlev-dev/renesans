@@ -330,7 +330,7 @@ final class CertificateValidationSecurityTest extends TestCase
                 \fclose($connection);
             }
 
-            if ($serveSecondRequest && isset($connection) && $connection !== false) {
+            if ($serveSecondRequest && $connection !== false) {
                 $second = @\stream_socket_accept($listener, 0.2);
 
                 if ($second !== false) {
@@ -382,7 +382,7 @@ final class CertificateValidationSecurityTest extends TestCase
 
         if ($extensions === null) {
             $csr = @\openssl_csr_new($dn, $key, ['digest_alg' => 'sha256']);
-            self::assertNotFalse($csr);
+            self::assertInstanceOf(\OpenSSLCertificateSigningRequest::class, $csr);
             $certificate = @\openssl_csr_sign($csr, null, $key, 365, ['digest_alg' => 'sha256'], 1);
         } else {
             $config = self::writeOpenSslConfig($extensions);
@@ -391,7 +391,7 @@ final class CertificateValidationSecurityTest extends TestCase
                 $key,
                 ['digest_alg' => 'sha256', 'config' => $config, 'req_extensions' => 'ext'],
             );
-            self::assertNotFalse($csr);
+            self::assertInstanceOf(\OpenSSLCertificateSigningRequest::class, $csr);
             $certificate = @\openssl_csr_sign(
                 $csr,
                 null,
@@ -432,7 +432,7 @@ final class CertificateValidationSecurityTest extends TestCase
                 $key,
                 ['digest_alg' => 'sha256', 'config' => $config, 'req_extensions' => 'ext'],
             );
-            self::assertNotFalse($csr);
+            self::assertInstanceOf(\OpenSSLCertificateSigningRequest::class, $csr);
             $certificate = @\openssl_csr_sign(
                 $csr,
                 $caCertificate,
@@ -530,12 +530,12 @@ final class CertificateValidationSecurityTest extends TestCase
         $length = \strlen($value);
 
         if ($length < 128) {
-            return \chr($tag) . \chr($length) . $value;
+            return \chr($tag & 0xFF) . \chr($length) . $value;
         }
 
         $lengthBytes = \ltrim(\pack('N', $length), "\0");
 
-        return \chr($tag) . \chr(0x80 | \strlen($lengthBytes)) . $lengthBytes . $value;
+        return \chr($tag & 0xFF) . \chr((0x80 | \strlen($lengthBytes)) & 0xFF) . $lengthBytes . $value;
     }
 
     private static function derInt(int $value): string
@@ -557,7 +557,7 @@ final class CertificateValidationSecurityTest extends TestCase
     private static function generalizedTime(int $timestamp): string
     {
         $date = \gmdate('YmdHis', $timestamp) . 'Z';
-        $value = \chr(0x18) . \chr(\strlen($date)) . $date;
+        $value = \chr(0x18) . \chr(\strlen($date) & 0xFF) . $date;
 
         return $value;
     }

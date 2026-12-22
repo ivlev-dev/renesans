@@ -135,7 +135,7 @@ final class RouterAdvancedTest extends HttpTestCase
         });
         $server->setHandler($router);
 
-        $this->inCoroutine(function () use ($server, &$log): void {
+        $this->inCoroutine(function () use ($server): void {
             $response = $this->httpRequest($server, 'GET', '/api/order');
             $this->assertSame(200, $response->status);
             $this->assertSame('{"ok":true}', $response->body);
@@ -312,6 +312,9 @@ final class RouterTestGreetingService implements RouterTestGreetingServiceInterf
 
 final class RouterTestController
 {
+    /**
+     * @return array<string, mixed>
+     */
     public function show(
         int $id,
         ServerRequestInterface $request,
@@ -326,11 +329,17 @@ final class RouterTestController
         ];
     }
 
+    /**
+     * @return array<string, mixed>
+     */
     public static function staticAction(int $id): array
     {
         return ['id' => $id];
     }
 
+    /**
+     * @return array<string, mixed>
+     */
     public function create(RouterTestCreateUserDto $dto): array
     {
         return [

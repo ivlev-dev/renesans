@@ -489,13 +489,21 @@ final class WebTransportHttp2Test extends TestCase
     ): array {
         $clientTransport = new InMemoryStreamTransport(1);
         $serverTransport = new InMemoryStreamTransport(2);
+        /** @var Http2WebTransportSession|null $clientSession */
         $clientSession = null;
+        /** @var Http2WebTransportSession|null $serverSession */
         $serverSession = null;
         $responseHeaders = null;
         $connectHeaders = null;
 
         $routeToServer = static function (int $sessionId, int $streamId, string $data, bool $fin) use (&$serverSession): void {
-            if ($serverSession === null || $serverSession->isClosed()) {
+            if ($serverSession === null) {
+                return;
+            }
+
+            $serverClosed = $serverSession->isClosed();
+
+            if ($serverClosed) {
                 return;
             }
 
@@ -509,7 +517,13 @@ final class WebTransportHttp2Test extends TestCase
         };
 
         $routeToClient = static function (int $sessionId, int $streamId, string $data, bool $fin) use (&$clientSession): void {
-            if ($clientSession === null || $clientSession->isClosed()) {
+            if ($clientSession === null) {
+                return;
+            }
+
+            $clientClosed = $clientSession->isClosed();
+
+            if ($clientClosed) {
                 return;
             }
 

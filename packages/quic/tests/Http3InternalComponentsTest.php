@@ -219,7 +219,7 @@ final class Http3InternalComponentsTest extends TestCase
 
         self::assertSame(7, $manager->markClientCancelled(0, 42));
         self::assertTrue($manager->push(0)?->cancelled === true);
-        self::assertSame(42, $manager->push(0)?->cancelErrorCode);
+        self::assertSame(42, $manager->push(0)->cancelErrorCode);
         self::assertNull($manager->markClientCancelled(999, 42));
         self::assertNull($manager->bindPushStream(7, 0));
         $manager->applyPushHeaders(0, [[':status', '500']]);

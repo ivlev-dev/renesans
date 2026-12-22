@@ -88,9 +88,10 @@ final class PubSubBridgeTest extends TestCase
             [['event' => 'chat.message', 'data' => ['text' => 'hello']]],
             $connA->events(),
         );
+        $eventsBeforeReply = $connB->events();
         self::assertSame(
             [['event' => 'chat.message', 'data' => ['text' => 'hello']]],
-            $connB->events(),
+            $eventsBeforeReply,
         );
 
         self::assertSame(1, $hubB->broadcast('chat', 'chat.message', ['text' => 'reply']));
@@ -256,8 +257,6 @@ final class PubSubBridgeTest extends TestCase
         });
         self::assertCount(1, $subscriptions);
         self::assertSame('chat', $subscriptions[0][0]);
-        self::assertIsCallable($subscriptions[0][1]);
-
         $listener = $subscriptions[0][1];
         self::assertFalse($listener('chat', 'remote'));
         self::assertSame([['chat', 'remote']], $received);
@@ -271,7 +270,7 @@ final class PubSubBridgeTest extends TestCase
                 $invalidCall();
                 self::fail('Expected empty channel rejection');
             } catch (\InvalidArgumentException) {
-                self::assertTrue(true);
+                $this->addToAssertionCount(1);
             }
         }
     }

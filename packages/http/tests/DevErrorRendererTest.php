@@ -174,7 +174,9 @@ final class DevErrorRendererTest extends HttpTestCase
         $this->inCoroutine(function () use ($server): void {
             $html = $this->httpRequest($server, 'GET', '/boom', ['Accept' => 'text/html']);
             self::assertSame(500, $html->status);
-            self::assertStringStartsWith('text/html', $html->getHeader('Content-Type'));
+            $contentType = $html->getHeader('Content-Type');
+            self::assertNotNull($contentType);
+            self::assertStringStartsWith('text/html', $contentType);
             self::assertStringContainsString('RuntimeException', $html->body);
             self::assertStringContainsString('Server exploded &lt;b&gt;raw&lt;/b&gt;', $html->body);
             self::assertStringNotContainsString('<b>raw</b>', $html->body);

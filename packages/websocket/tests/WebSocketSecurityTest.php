@@ -118,7 +118,7 @@ final class WebSocketSecurityTest extends WebSocketTestCase
         $http->start();
         $address = $http->getAddress();
 
-        $this->inCoroutine(function () use ($http, $address, &$connected): void {
+        $this->inCoroutine(function () use ($http, $address): void {
             $raw = $this->connectRaw($http);
             $raw->sendHandshake($address);
             $rejected = $raw->readHttpResponse(true);
@@ -157,6 +157,11 @@ final class WebSocketSecurityTest extends WebSocketTestCase
         $this->assertStringContainsString('403', $error->getMessage());
     }
 
+    /**
+     * @template T of \Throwable
+     * @param class-string<T> $exceptionClass
+     * @return T
+     */
     private function assertThrows(string $exceptionClass, callable $callback): \Throwable
     {
         try {

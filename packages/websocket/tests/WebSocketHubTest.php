@@ -59,7 +59,7 @@ final class WebSocketHubTest extends TestCase
                 $factory();
                 self::fail('Expected invalid hub message rejection');
             } catch (\InvalidArgumentException) {
-                self::assertTrue(true);
+                $this->addToAssertionCount(1);
             }
         }
 
@@ -67,7 +67,7 @@ final class WebSocketHubTest extends TestCase
             (new HubMessage('data', ['bad' => \NAN]))->toJson();
             self::fail('Expected invalid JSON data rejection');
         } catch (\InvalidArgumentException) {
-            self::assertTrue(true);
+            $this->addToAssertionCount(1);
         }
     }
 
@@ -242,7 +242,6 @@ final class WebSocketHubTest extends TestCase
         self::assertSame(2, $hub->disconnectAll());
         self::assertSame(0, $hub->connectionCount());
         self::assertSame([], $hub->rooms());
-        self::assertIsString($hub->getNodeId());
         self::assertNotSame('', $hub->getNodeId());
         self::assertNull($hub->getBridge());
         self::assertInstanceOf(HubOptions::class, $hub->getRooms()->getOptions());
@@ -327,7 +326,7 @@ final class WebSocketHubTest extends TestCase
                 new WebSocketHub(nodeId: $nodeId);
                 self::fail('Expected invalid node id rejection');
             } catch (\InvalidArgumentException) {
-                self::assertTrue(true);
+                $this->addToAssertionCount(1);
             }
         }
 
@@ -339,7 +338,7 @@ final class WebSocketHubTest extends TestCase
             $hub->broadcastMany([], 'bad', ['x' => \NAN]);
             self::fail('Expected invalid data rejection');
         } catch (\InvalidArgumentException) {
-            self::assertTrue(true);
+            $this->addToAssertionCount(1);
         }
     }
 }

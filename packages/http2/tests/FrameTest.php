@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Renesans\Http2\Tests;
 
 use InvalidArgumentException;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 use Renesans\Http2\Exception\CompressionException;
@@ -40,8 +41,9 @@ final class FrameTest extends TestCase
         self::assertSame(7, FrameType::GOAWAY->value);
         self::assertSame(8, FrameType::WINDOW_UPDATE->value);
         self::assertSame(9, FrameType::CONTINUATION->value);
-        self::assertNull(FrameType::tryFrom(10));
-        self::assertNull(FrameType::tryFrom(255));
+        foreach (self::unknownFrameTypes() as $unknownType) {
+            self::assertNull(FrameType::tryFrom($unknownType));
+        }
     }
 
     #[Test]
@@ -196,5 +198,13 @@ final class FrameTest extends TestCase
     {
         $this->expectException(InvalidArgumentException::class);
         new Frame(0, 0, 0, str_repeat("\0", 0x1000000));
+    }
+
+    /**
+     * @return list<int>
+     */
+    private static function unknownFrameTypes(): array
+    {
+        return [10, 255];
     }
 }

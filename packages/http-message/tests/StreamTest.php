@@ -63,7 +63,7 @@ final class StreamTest extends TestCase
     public function constructorRejectsInvalidSource(): void
     {
         $this->expectException(InvalidArgumentException::class);
-        new Stream(123);
+        $this->createStream(123);
     }
 
     #[Test]
@@ -188,6 +188,7 @@ final class StreamTest extends TestCase
     public function writeToReadOnlyStreamThrows(): void
     {
         $resource = fopen('php://temp', 'r');
+        self::assertNotFalse($resource);
         $stream = new Stream($resource);
         self::assertFalse($stream->isWritable());
         $this->expectException(RuntimeException::class);
@@ -253,7 +254,7 @@ final class StreamTest extends TestCase
             $stream->seek(0);
             self::fail('Expected RuntimeException on non-seekable seek');
         } catch (RuntimeException) {
-            self::assertTrue(true);
+            $this->addToAssertionCount(1);
         }
 
         $stream->close();
@@ -265,8 +266,10 @@ final class StreamTest extends TestCase
     {
         $stream = new Stream('content');
         $stream->read(3);
-        self::assertSame('content', (string) $stream);
-        self::assertSame('content', (string) $stream);
+        $first = (string) $stream;
+        $second = (string) $stream;
+        self::assertSame($first, $second);
+        self::assertSame('content', $second);
     }
 
     #[Test]
@@ -292,5 +295,10 @@ final class StreamTest extends TestCase
         $stream->close();
         $stream->close();
         self::assertSame('', (string) $stream);
+    }
+
+    private function createStream(mixed $source): Stream
+    {
+        return new Stream($source);
     }
 }

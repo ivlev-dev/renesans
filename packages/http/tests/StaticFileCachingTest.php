@@ -48,6 +48,9 @@ final class StaticFileCachingTest extends HttpTestCase
         }
     }
 
+    /**
+     * @param array<string, string|list<string>> $headers
+     */
     private function request(string $method, string $path, array $headers = []): ServerRequestInterface
     {
         return new ServerRequest($method, 'http://localhost' . $path, $headers);

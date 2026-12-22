@@ -12,6 +12,7 @@ use Renesans\Server\Exception\ServerAlreadyRunningException;
 use Renesans\Server\Exception\ServerException;
 use Renesans\Server\ServerOptions;
 use Renesans\Server\TcpServer;
+
 use function Renesans\Coroutine\async;
 use function Renesans\Coroutine\await;
 use function Renesans\Coroutine\delay;
@@ -295,7 +296,7 @@ final class TcpServerLifecycleTest extends ServerTestCase
 
         $client = $this->connect($server->getAddress());
         $this->clientWriteAll($client, 'x');
-        $this->waitFor(static fn(): bool => $server->getConnectionCount() === 1);
+        $this->waitFor(static fn (): bool => $server->getConnectionCount() === 1);
 
         $server->stop(null);
 
@@ -321,7 +322,7 @@ final class TcpServerLifecycleTest extends ServerTestCase
 
         $client = $this->connect($server->getAddress());
         $this->clientWriteAll($client, 'x');
-        $this->waitFor(static fn(): bool => $server->getConnectionCount() === 1);
+        $this->waitFor(static fn (): bool => $server->getConnectionCount() === 1);
 
         $server->stop(0.03);
 
@@ -345,13 +346,14 @@ final class TcpServerLifecycleTest extends ServerTestCase
 
         $client = $this->connect($server->getAddress());
         $this->clientWriteAll($client, 'x');
-        $this->waitFor(static fn(): bool => $server->getConnectionCount() === 1);
+        $this->waitFor(static fn (): bool => $server->getConnectionCount() === 1);
 
         $server->stop(5.0);
-        $this->assertSame(1, $server->getConnectionCount());
+        $connectionsBeforeClose = $server->getConnectionCount();
+        $this->assertSame(1, $connectionsBeforeClose);
 
         \fclose($client);
-        $this->waitFor(static fn(): bool => $server->getConnectionCount() === 0, 1.0);
+        $this->waitFor(static fn (): bool => $server->getConnectionCount() === 0, 1.0);
 
         $this->assertTrue($this->loop->isIdle());
     }
@@ -392,7 +394,7 @@ final class TcpServerLifecycleTest extends ServerTestCase
 
         $this->assertSame('ok', $this->awaitFuture($driver));
         $this->assertNotEmpty($errors);
-        $this->assertSame('handler failure', $errors[0]?->getMessage());
+        $this->assertSame('handler failure', $errors[0]->getMessage());
         $this->assertTrue($this->loop->isIdle());
     }
 

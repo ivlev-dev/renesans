@@ -187,9 +187,7 @@ final class HpackHuffmanTest extends TestCase
             null,
             HpackHuffman::class,
         );
-        self::assertIsCallable($stats);
         $result = $stats();
-        self::assertIsArray($result);
         self::assertLessThanOrEqual(1024, $result[0]);
         self::assertLessThanOrEqual(524288, $result[1]);
         self::assertGreaterThan(0, $result[0]);

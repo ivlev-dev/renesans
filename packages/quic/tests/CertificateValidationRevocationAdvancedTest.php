@@ -199,7 +199,7 @@ final class CertificateValidationRevocationAdvancedTest extends TestCase
 
         // AIA data that does not contain the issuer must not loop or be trusted.
         $calls = 0;
-        $selfFetcher = static function (string $url) use (&$calls, $leafPem): ?string {
+        $selfFetcher = static function (string $url) use (&$calls, $leafPem): string {
             $calls++;
 
             return $leafPem;
@@ -228,7 +228,7 @@ final class CertificateValidationRevocationAdvancedTest extends TestCase
         );
         $boundedMessage = new CertificateMessage([new CertificateEntry(X509::derFromPem($boundedLeafPem))]);
         $boundedCalls = 0;
-        $boundedFetcher = static function (string $url) use (&$boundedCalls, $leafPem): ?string {
+        $boundedFetcher = static function (string $url) use (&$boundedCalls, $leafPem): string {
             $boundedCalls++;
 
             return $leafPem;
@@ -324,7 +324,7 @@ final class CertificateValidationRevocationAdvancedTest extends TestCase
         $corruptCache = new class () implements RevocationCache {
             public int $puts = 0;
 
-            public function get(string $key): ?string
+            public function get(string $key): string
             {
                 return "\x00corrupt-cache-value";
             }
@@ -804,7 +804,7 @@ final class CertificateValidationRevocationAdvancedTest extends TestCase
     }
 
     /**
-     * @param list<string> $dn
+     * @param array<string, string> $dn
      * @return array{0: OpenSSLAsymmetricKey, 1: string}
      */
     private static function generateSelfSignedCa(?string $extensions = null, array $dn = ['commonName' => 'Test CA']): array
@@ -813,12 +813,12 @@ final class CertificateValidationRevocationAdvancedTest extends TestCase
 
         if ($extensions === null) {
             $csr = @\openssl_csr_new($dn, $key, ['digest_alg' => 'sha256']);
-            self::assertNotFalse($csr);
+            self::assertInstanceOf(\OpenSSLCertificateSigningRequest::class, $csr);
             $certificate = @\openssl_csr_sign($csr, null, $key, 365, ['digest_alg' => 'sha256'], 1);
         } else {
             $config = self::writeOpenSslConfig($extensions);
             $csr = @\openssl_csr_new($dn, $key, ['digest_alg' => 'sha256', 'config' => $config, 'req_extensions' => 'ext']);
-            self::assertNotFalse($csr);
+            self::assertInstanceOf(\OpenSSLCertificateSigningRequest::class, $csr);
             $certificate = @\openssl_csr_sign(
                 $csr,
                 null,
@@ -859,7 +859,7 @@ final class CertificateValidationRevocationAdvancedTest extends TestCase
                 $key,
                 ['digest_alg' => 'sha256', 'config' => $config, 'req_extensions' => 'ext'],
             );
-            self::assertNotFalse($csr);
+            self::assertInstanceOf(\OpenSSLCertificateSigningRequest::class, $csr);
             $certificate = @\openssl_csr_sign(
                 $csr,
                 $caCertificate,
@@ -929,12 +929,12 @@ final class CertificateValidationRevocationAdvancedTest extends TestCase
         $length = \strlen($value);
 
         if ($length < 128) {
-            return \chr($tag) . \chr($length) . $value;
+            return \chr($tag & 0xFF) . \chr($length) . $value;
         }
 
         $lengthBytes = \ltrim(\pack('N', $length), "\0");
 
-        return \chr($tag) . \chr(0x80 | \strlen($lengthBytes)) . $lengthBytes . $value;
+        return \chr($tag & 0xFF) . \chr((0x80 | \strlen($lengthBytes)) & 0xFF) . $lengthBytes . $value;
     }
 
     private static function derInt(int $value): string
@@ -1001,7 +1001,7 @@ final class CertificateValidationRevocationAdvancedTest extends TestCase
                 $entryDer = self::der(0x02, $serialBytes) . self::generalizedTime($thisUpdate);
 
                 if (isset($entry['reason'])) {
-                    $reason = self::der(0x0A, \chr($entry['reason']));
+                    $reason = self::der(0x0A, \chr($entry['reason'] & 0xFF));
                     $extension = self::der(
                         0x30,
                         self::der(0x06, (string) \hex2bin('551d15')) . self::der(0x04, $reason),

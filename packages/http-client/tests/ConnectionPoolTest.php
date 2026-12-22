@@ -86,7 +86,8 @@ final class ConnectionPoolTest extends TestCase
     {
         $pair = \stream_socket_pair(\STREAM_PF_UNIX, \STREAM_SOCK_STREAM, \STREAM_IPPROTO_IP);
         $this->assertIsArray($pair);
-        $this->pairs[] = $pair;
+        $this->assertCount(2, $pair);
+        $this->pairs[] = [$pair[0], $pair[1]];
         $reflection = new \ReflectionClass(Connection::class);
         $connection = $reflection->newInstanceWithoutConstructor();
         $constructor = $reflection->getConstructor();

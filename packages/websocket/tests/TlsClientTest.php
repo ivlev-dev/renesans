@@ -96,6 +96,11 @@ final class TlsClientTest extends WebSocketTestCase
         return $server;
     }
 
+    /**
+     * @template T of \Throwable
+     * @param class-string<T> $exceptionClass
+     * @return T
+     */
     private function assertThrows(string $exceptionClass, callable $callback): \Throwable
     {
         try {

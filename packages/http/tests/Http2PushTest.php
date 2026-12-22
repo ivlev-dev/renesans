@@ -39,6 +39,19 @@ final class Http2PushTest extends HttpTestCase
         return new Http2TestClient($transport, $server->getHost() . ':' . $server->getPort());
     }
 
+    private static function pushRequest(string $path, string $method = 'GET', mixed $headers = []): PushRequest
+    {
+        return new PushRequest($path, $method, $headers);
+    }
+
+    /**
+     * @return iterable<PushRequest>
+     */
+    private static function invalidPushIterable(mixed $result): iterable
+    {
+        return $result;
+    }
+
     private function assertInvalidPushRequest(callable $factory): void
     {
         try {
@@ -92,7 +105,7 @@ final class Http2PushTest extends HttpTestCase
             ])];
         });
 
-        $this->inCoroutine(function () use ($server, &$handlerLog, &$pushHandlerLog): void {
+        $this->inCoroutine(function () use ($server): void {
             $client = $this->connectClient($server);
             $client->open(true, (new Settings(enablePush: true))->toFrame());
             $mainId = $client->nextStreamId();
@@ -581,8 +594,8 @@ final class Http2PushTest extends HttpTestCase
         $this->assertInvalidPushRequest(static fn (): PushRequest => new PushRequest('/ok', 'GET', ['bad name' => 'x']));
         $this->assertInvalidPushRequest(static fn (): PushRequest => new PushRequest('/ok', 'GET', ['x:y' => 'x']));
         $this->assertInvalidPushRequest(static fn (): PushRequest => new PushRequest('/ok', 'GET', ['x-test' => "a\r\nb"]));
-        $this->assertInvalidPushRequest(static fn (): PushRequest => new PushRequest('/ok', 'GET', ['x-test' => 123]));
-        $this->assertInvalidPushRequest(static fn (): PushRequest => new PushRequest('/ok', 'GET', ['x-test' => [123]]));
+        $this->assertInvalidPushRequest(static fn (): PushRequest => self::pushRequest('/ok', 'GET', ['x-test' => 123]));
+        $this->assertInvalidPushRequest(static fn (): PushRequest => self::pushRequest('/ok', 'GET', ['x-test' => [123]]));
 
         $valid = new PushRequest('/ok?x=1', 'head', ['X-Test' => '1']);
         $this->assertSame('/ok?x=1', $valid->path);
@@ -601,11 +614,11 @@ final class Http2PushTest extends HttpTestCase
             }
 
             if ($path === '/invalid-push-request') {
-                return [new PushRequest('/x', 'POST')];
+                return self::invalidPushIterable([new PushRequest('/x', 'POST')]);
             }
 
             if ($path === '/invalid-result') {
-                return ['not-a-push-request'];
+                return self::invalidPushIterable(['not-a-push-request']);
             }
 
             return [];

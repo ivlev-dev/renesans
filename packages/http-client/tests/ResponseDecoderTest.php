@@ -20,6 +20,7 @@ final class ResponseDecoderTest extends TestCase
     {
         $plain = 'hello gzip world';
         $gzip = gzencode($plain);
+        self::assertNotFalse($gzip);
 
         foreach (['gzip', 'x-gzip', 'GZIP'] as $encoding) {
             $decoded = ResponseDecoder::decode(
@@ -40,7 +41,12 @@ final class ResponseDecoderTest extends TestCase
         $plain = 'hello deflate world';
         $options = new HttpClientOptions();
 
-        foreach ([gzcompress($plain), gzdeflate($plain)] as $deflate) {
+        $compressed = gzcompress($plain);
+        self::assertNotFalse($compressed);
+        $deflated = gzdeflate($plain);
+        self::assertNotFalse($deflated);
+
+        foreach ([$compressed, $deflated] as $deflate) {
             $decoded = ResponseDecoder::decode(
                 ['content-encoding' => ['deflate'], 'content-length' => [(string) strlen($deflate)]],
                 $deflate,
@@ -88,7 +94,7 @@ final class ResponseDecoderTest extends TestCase
         $plain = 'combo compression';
         $options = new HttpClientOptions();
         $gzip = gzencode($plain);
-        self::assertIsString($gzip);
+        self::assertNotFalse($gzip);
         $brotliAfterGzip = brotli_compress($gzip);
         self::assertIsString($brotliAfterGzip);
         $zstdAfterBrotli = zstd_compress($brotliAfterGzip);

@@ -115,7 +115,8 @@ final class WebTransportHttp2WireTest extends TestCase
             ['x-client' => 'one', 'x-large' => $largeValue],
         );
 
-        self::assertFalse($clientSession->isEstablished());
+        $clientEstablished = $clientSession->isEstablished();
+        self::assertFalse($clientEstablished);
         $this->pumpUntil(
             $pair,
             static function () use ($clientSession, &$serverSession): bool {
@@ -178,7 +179,9 @@ final class WebTransportHttp2WireTest extends TestCase
             self::assertFalse($session->isEstablished());
             self::assertTrue($session->isClosed());
             self::assertTrue($session->isRejected());
-            self::assertSame($expectedStatus, \end($rejected)[1]);
+            $lastRejected = \end($rejected);
+            self::assertIsArray($lastRejected);
+            self::assertSame($expectedStatus, $lastRejected[1]);
             self::assertSame([], $serverAdapter->sessions());
         }
 
@@ -232,7 +235,7 @@ final class WebTransportHttp2WireTest extends TestCase
                 $stream->onData(
                     static function (string $data, bool $fin) use (&$clientReceived, $stream): void {
                         $clientReceived[$stream->id()]['data'] .= $data;
-                        $clientReceived[$stream->id()]['fin'] = $clientReceived[$stream->id()]['fin'] || $fin;
+                        $clientReceived[$stream->id()]['fin'] = ($clientReceived[$stream->id()]['fin'] ?? false) || $fin;
                     },
                 );
             },
@@ -246,7 +249,7 @@ final class WebTransportHttp2WireTest extends TestCase
             $stream->onData(
                 static function (string $data, bool $fin) use (&$clientReceived, $streamId): void {
                     $clientReceived[$streamId]['data'] .= $data;
-                    $clientReceived[$streamId]['fin'] = $clientReceived[$streamId]['fin'] || $fin;
+                    $clientReceived[$streamId]['fin'] = ($clientReceived[$streamId]['fin'] ?? false) || $fin;
                 },
             );
             $stream->write($payload, true);
@@ -276,7 +279,7 @@ final class WebTransportHttp2WireTest extends TestCase
 
         $this->pumpUntil(
             $pair,
-            static function () use (&$clientReceived, &$serverData, &$clientStreams): bool {
+            static function () use (&$clientReceived, &$serverData): bool {
                 if (\count($serverData) < 8) {
                     return false;
                 }
@@ -667,7 +670,7 @@ final class WebTransportHttp2WireTest extends TestCase
             $requests++;
         });
         $rawPair = [$rawClient, $rawServer];
-        $headersSeen = [];
+        $headersSeen = self::emptyHeadersSeen();
         $rawClient->onHeaders(static function (int $streamId, array $headers, bool $endStream) use (&$headersSeen): void {
             $headersSeen[] = [$streamId, $headers, $endStream];
         });
@@ -690,7 +693,7 @@ final class WebTransportHttp2WireTest extends TestCase
 
         // Non-WebTransport resource returns 405.
         $rawStream2 = $rawClient->openStream();
-        $headersSeen = [];
+        $headersSeen = self::emptyHeadersSeen();
         $rawClient->sendHeaders(
             $rawStream2,
             [
@@ -1132,7 +1135,8 @@ final class WebTransportHttp2WireTest extends TestCase
     }
 
     /**
-     * @return array<string, int>
+     * @param array<int, int> $overrides
+     * @return array<int, int>
      */
     private function defaultClientExtras(array $overrides = []): array
     {
@@ -1163,6 +1167,8 @@ final class WebTransportHttp2WireTest extends TestCase
     }
 
     /**
+     * @param array<int, int>|null $clientExtras
+     * @param array<int, int>|null $serverExtras
      * @return array{0: Http2WebTransportAdapter, 1: Http2WebTransportAdapter}
      */
     private function createLoopbackPair(
@@ -1285,6 +1291,14 @@ final class WebTransportHttp2WireTest extends TestCase
     }
 
     /**
+     * @return list<array{0: int, 1: list<array{0: string, 1: string}>, 2: bool}>
+     */
+    private static function emptyHeadersSeen(): array
+    {
+        return [];
+    }
+
+    /**
      * @param array{0: mixed, 1: mixed}|array<int, mixed> $targets
      */
     private function pumpUntil(array $targets, callable $condition, float $timeout = 2.0): void
@@ -1317,9 +1331,23 @@ final class WebTransportHttp2WireTest extends TestCase
     /**
      * @param list<array{0: string, 1: string}> $headers
      */
+    /**
+     * @param array<array-key, mixed> $headers
+     */
     private function headerValue(array $headers, string $name): ?string
     {
-        foreach ($headers as [$headerName, $value]) {
+        foreach ($headers as $header) {
+            if (!\is_array($header) || !\array_key_exists(0, $header) || !\array_key_exists(1, $header)) {
+                continue;
+            }
+
+            $headerName = $header[0];
+            $value = $header[1];
+
+            if (!\is_string($headerName) || !\is_string($value)) {
+                continue;
+            }
+
             if (\strtolower($headerName) === \strtolower($name)) {
                 return $value;
             }

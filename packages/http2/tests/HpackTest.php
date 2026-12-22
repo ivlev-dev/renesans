@@ -160,7 +160,7 @@ final class HpackTest extends TestCase
         $block2 = $encoder->encode($headers2);
         self::assertSame($headers2, $decoder->decode($block2));
         self::assertSame([['c', 'd']], $encoder->getDynamicTable());
-        self::assertSame($encoder->getDynamicTable(), $decoder->getDynamicTable());
+        self::assertSame([['c', 'd']], $decoder->getDynamicTable());
         self::assertSame(34, $encoder->getTableSize());
     }
 

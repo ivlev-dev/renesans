@@ -27,6 +27,9 @@ $failCode = isset($config['fail_code']) ? (int) $config['fail_code'] : 550;
 $failMessage = isset($config['fail_message']) ? (string) $config['fail_message'] : 'Scripted failure';
 $greeting = isset($config['greeting']) ? (string) $config['greeting'] : '220 test.local ESMTP ready';
 
+/**
+ * @param array<array-key, mixed> $entry
+ */
 function writeTranscript(string $path, array $entry): void
 {
     if ($path === '') {

@@ -966,7 +966,7 @@ final class Http2PushIntegrationTest extends HttpClientTestCase
 
         $csr = openssl_csr_new(['commonName' => '127.0.0.1'], $key, ['digest_alg' => 'sha256']);
 
-        if ($csr === false) {
+        if (!$csr instanceof \OpenSSLCertificateSigningRequest) {
             self::fail('Failed to generate CSR');
         }
 

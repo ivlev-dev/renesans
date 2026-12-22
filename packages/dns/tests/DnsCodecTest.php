@@ -397,18 +397,18 @@ final class DnsCodecTest extends DnsTestCase
     public function recordConstructorRejectsInvalidData(): void
     {
         $cases = [
-            static fn() => new ResourceRecord('a.test', RecordType::A, 1, '999.1.1.1'),
-            static fn() => new ResourceRecord('a.test', RecordType::A, 1, '2001:db8::1'),
-            static fn() => new ResourceRecord('a.test', RecordType::AAAA, 1, '192.0.2.1'),
-            static fn() => new ResourceRecord('a.test', RecordType::A, 1, 123),
-            static fn() => new ResourceRecord('a.test', RecordType::CNAME, 1, 123),
-            static fn() => new ResourceRecord('a.test', RecordType::MX, 1, 'mx.test'),
-            static fn() => new ResourceRecord('a.test', RecordType::MX, 1, new MxRecord(70000, 'mx.test')),
-            static fn() => new ResourceRecord('a.test', RecordType::TXT, 1, new TxtRecord([123])),
-            static fn() => new ResourceRecord('a.test', RecordType::CAA, 1, new CaaRecord(0, '', 'v')),
-            static fn() => new ResourceRecord('a.test', RecordType::OPT, 1, 5),
-            static fn() => new ResourceRecord('a.test', RecordType::A, -1, '192.0.2.1'),
-            static fn() => new ResourceRecord('a.test', RecordType::A, 4294967296, '192.0.2.1'),
+            static fn () => new ResourceRecord('a.test', RecordType::A, 1, '999.1.1.1'),
+            static fn () => new ResourceRecord('a.test', RecordType::A, 1, '2001:db8::1'),
+            static fn () => new ResourceRecord('a.test', RecordType::AAAA, 1, '192.0.2.1'),
+            static fn () => new ResourceRecord('a.test', RecordType::A, 1, 123),
+            static fn () => new ResourceRecord('a.test', RecordType::CNAME, 1, 123),
+            static fn () => new ResourceRecord('a.test', RecordType::MX, 1, 'mx.test'),
+            static fn () => new ResourceRecord('a.test', RecordType::MX, 1, new MxRecord(70000, 'mx.test')),
+            static fn () => new ResourceRecord('a.test', RecordType::TXT, 1, new TxtRecord([123])),
+            static fn () => new ResourceRecord('a.test', RecordType::CAA, 1, new CaaRecord(0, '', 'v')),
+            static fn () => new ResourceRecord('a.test', RecordType::OPT, 1, 5),
+            static fn () => new ResourceRecord('a.test', RecordType::A, -1, '192.0.2.1'),
+            static fn () => new ResourceRecord('a.test', RecordType::A, 4294967296, '192.0.2.1'),
         ];
 
         foreach ($cases as $index => $case) {
@@ -421,6 +421,11 @@ final class DnsCodecTest extends DnsTestCase
         }
     }
 
+    private function messageWithAnswers(mixed $answers): Message
+    {
+        return new Message(answers: $answers);
+    }
+
     #[Test]
     public function encodeRejectsInvalidMessageFields(): void
     {
@@ -429,7 +434,7 @@ final class DnsCodecTest extends DnsTestCase
             new Message(id: 65536),
             new Message(opcode: 16),
             new Message(rcode: 16),
-            new Message(answers: [new \stdClass()]),
+            $this->messageWithAnswers([new \stdClass()]),
         ];
 
         foreach ($invalid as $index => $message) {

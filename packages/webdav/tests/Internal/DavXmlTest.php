@@ -37,6 +37,20 @@ final class DavXmlTest extends TestCase
         return new DOMXPath($document);
     }
 
+    /**
+     * @return \DOMNodeList<\DOMNode|\DOMNameSpaceNode>
+     */
+    private function query(DOMXPath $xpath, string $expression): \DOMNodeList
+    {
+        $nodes = $xpath->query($expression);
+
+        if ($nodes === false) {
+            throw new \RuntimeException('Invalid XPath expression: ' . $expression);
+        }
+
+        return $nodes;
+    }
+
     public function testParsePropfindEmptyBodyReturnsAllprop(): void
     {
         $request = DavXml::parsePropfind('');
@@ -275,9 +289,9 @@ final class DavXmlTest extends TestCase
         $xpath->registerNamespace('d', 'DAV:');
         $xpath->registerNamespace('e', 'urn:example');
 
-        self::assertSame(1, $xpath->query('/d:multistatus/d:response')->length);
+        self::assertSame(1, $this->query($xpath, '/d:multistatus/d:response')->length);
         self::assertSame('/files/a & b.txt', $xpath->evaluate('string(/d:multistatus/d:response/d:href)'));
-        self::assertSame(2, $xpath->query('/d:multistatus/d:response/d:propstat')->length);
+        self::assertSame(2, $this->query($xpath, '/d:multistatus/d:response/d:propstat')->length);
         self::assertSame(
             'HTTP/1.1 200 OK',
             $xpath->evaluate('string(/d:multistatus/d:response/d:propstat[1]/d:status)'),
@@ -296,11 +310,11 @@ final class DavXmlTest extends TestCase
         );
         self::assertSame(
             1,
-            $xpath->query('/d:multistatus/d:response/d:propstat[2]/d:prop/d:getetag')->length,
+            $this->query($xpath, '/d:multistatus/d:response/d:propstat[2]/d:prop/d:getetag')->length,
         );
         self::assertSame(
             1,
-            $xpath->query('/d:multistatus/d:response/d:propstat[2]/d:prop/e:missing')->length,
+            $this->query($xpath, '/d:multistatus/d:response/d:propstat[2]/d:prop/e:missing')->length,
         );
         self::assertStringContainsString('&amp;', $xml);
     }
@@ -317,7 +331,7 @@ final class DavXmlTest extends TestCase
         $xpath = $this->loadXml($xml);
         $xpath->registerNamespace('d', 'DAV:');
 
-        $node = $xpath->query('/d:multistatus/d:response/d:propstat/d:prop/d:displayname')->item(0);
+        $node = $this->query($xpath, '/d:multistatus/d:response/d:propstat/d:prop/d:displayname')->item(0);
         self::assertInstanceOf(DOMElement::class, $node);
         self::assertSame('', $node->textContent);
         self::assertSame(0, $node->childNodes->length);
@@ -329,13 +343,13 @@ final class DavXmlTest extends TestCase
         $xpath = $this->loadXml($xml);
         $xpath->registerNamespace('d', 'DAV:');
 
-        self::assertSame(1, $xpath->query('/d:multistatus/d:response/d:propstat')->length);
+        self::assertSame(1, $this->query($xpath, '/d:multistatus/d:response/d:propstat')->length);
         self::assertSame(
             'HTTP/1.1 200 OK',
             $xpath->evaluate('string(/d:multistatus/d:response/d:propstat/d:status)'),
         );
-        self::assertSame(1, $xpath->query('/d:multistatus/d:response/d:propstat/d:prop')->length);
-        self::assertSame(0, $xpath->query('/d:multistatus/d:response/d:propstat/d:prop/*')->length);
+        self::assertSame(1, $this->query($xpath, '/d:multistatus/d:response/d:propstat/d:prop')->length);
+        self::assertSame(0, $this->query($xpath, '/d:multistatus/d:response/d:propstat/d:prop/*')->length);
     }
 
     public function testBuildPropfindResponsesInvalidInnerXmlIsEscaped(): void
@@ -366,8 +380,7 @@ final class DavXmlTest extends TestCase
         $xpath->registerNamespace('one', 'urn:one');
         $xpath->registerNamespace('two', 'urn:two');
 
-        self::assertSame(2, $xpath->query('/d:multistatus/d:response')->length);
-        self::assertSame('', $xpath->evaluate('string(/d:multistatus/d:response[1]/d:propstat/d:prop/one:p1/v)'));
+        self::assertSame(2, $this->query($xpath, '/d:multistatus/d:response')->length);
         self::assertSame('', $xpath->evaluate('string(/d:multistatus/d:response[1]/d:propstat/d:prop/one:p1/v)'));
         self::assertSame('x', $xpath->evaluate('string(/d:multistatus/d:response[2]/d:propstat/d:prop/two:p2)'));
     }
@@ -385,9 +398,9 @@ final class DavXmlTest extends TestCase
         $xpath->registerNamespace('d', 'DAV:');
         $xpath->registerNamespace('e', 'urn:example');
 
-        self::assertSame(1, $xpath->query('/d:multistatus/d:response')->length);
+        self::assertSame(1, $this->query($xpath, '/d:multistatus/d:response')->length);
         self::assertSame('/doc.txt', $xpath->evaluate('string(/d:multistatus/d:response/d:href)'));
-        self::assertSame(3, $xpath->query('/d:multistatus/d:response/d:propstat')->length);
+        self::assertSame(3, $this->query($xpath, '/d:multistatus/d:response/d:propstat')->length);
         self::assertSame(
             'HTTP/1.1 200 OK',
             $xpath->evaluate('string(/d:multistatus/d:response/d:propstat[1]/d:status)'),
@@ -402,15 +415,15 @@ final class DavXmlTest extends TestCase
         );
         self::assertSame(
             1,
-            $xpath->query('/d:multistatus/d:response/d:propstat[2]/d:prop/d:getetag')->length,
+            $this->query($xpath, '/d:multistatus/d:response/d:propstat[2]/d:prop/d:getetag')->length,
         );
         self::assertSame(
             1,
-            $xpath->query('/d:multistatus/d:response/d:propstat[2]/d:prop/e:color')->length,
+            $this->query($xpath, '/d:multistatus/d:response/d:propstat[2]/d:prop/e:color')->length,
         );
         self::assertSame(
             1,
-            $xpath->query('/d:multistatus/d:response/d:propstat[3]/d:prop/e:size')->length,
+            $this->query($xpath, '/d:multistatus/d:response/d:propstat[3]/d:prop/e:size')->length,
         );
     }
 
@@ -428,10 +441,10 @@ final class DavXmlTest extends TestCase
         $xpath = new DOMXPath($document);
         $xpath->registerNamespace('d', 'DAV:');
 
-        self::assertSame(2, $xpath->query('/d:supportedlock/d:lockentry')->length);
-        self::assertSame(1, $xpath->query('/d:supportedlock/d:lockentry[1]/d:lockscope/d:exclusive')->length);
-        self::assertSame(1, $xpath->query('/d:supportedlock/d:lockentry[2]/d:lockscope/d:shared')->length);
-        self::assertSame(2, $xpath->query('/d:supportedlock/d:lockentry/d:locktype/d:write')->length);
+        self::assertSame(2, $this->query($xpath, '/d:supportedlock/d:lockentry')->length);
+        self::assertSame(1, $this->query($xpath, '/d:supportedlock/d:lockentry[1]/d:lockscope/d:exclusive')->length);
+        self::assertSame(1, $this->query($xpath, '/d:supportedlock/d:lockentry[2]/d:lockscope/d:shared')->length);
+        self::assertSame(2, $this->query($xpath, '/d:supportedlock/d:lockentry/d:locktype/d:write')->length);
     }
 
     public function testLockDiscoveryXmlContent(): void
@@ -454,9 +467,9 @@ final class DavXmlTest extends TestCase
         $xpath = new DOMXPath($document);
         $xpath->registerNamespace('d', 'DAV:');
 
-        self::assertSame(1, $xpath->query('/d:lockdiscovery/d:activelock')->length);
-        self::assertSame(1, $xpath->query('/d:lockdiscovery/d:activelock/d:locktype/d:write')->length);
-        self::assertSame(1, $xpath->query('/d:lockdiscovery/d:activelock/d:lockscope/d:exclusive')->length);
+        self::assertSame(1, $this->query($xpath, '/d:lockdiscovery/d:activelock')->length);
+        self::assertSame(1, $this->query($xpath, '/d:lockdiscovery/d:activelock/d:locktype/d:write')->length);
+        self::assertSame(1, $this->query($xpath, '/d:lockdiscovery/d:activelock/d:lockscope/d:exclusive')->length);
         self::assertSame('0', $xpath->evaluate('string(/d:lockdiscovery/d:activelock/d:depth)'));
         self::assertSame('mailto:jane@example.com', $xpath->evaluate('string(/d:lockdiscovery/d:activelock/d:owner/d:href)'));
         self::assertSame('Second-1800', $xpath->evaluate('string(/d:lockdiscovery/d:activelock/d:timeout)'));
@@ -483,10 +496,10 @@ final class DavXmlTest extends TestCase
         $xpath = new DOMXPath($document);
         $xpath->registerNamespace('d', 'DAV:');
 
-        self::assertSame(1, $xpath->query('/d:lockdiscovery/d:activelock/d:lockscope/d:shared')->length);
+        self::assertSame(1, $this->query($xpath, '/d:lockdiscovery/d:activelock/d:lockscope/d:shared')->length);
         self::assertSame('infinity', $xpath->evaluate('string(/d:lockdiscovery/d:activelock/d:depth)'));
         self::assertSame('Second-600', $xpath->evaluate('string(/d:lockdiscovery/d:activelock/d:timeout)'));
-        self::assertSame(0, $xpath->query('/d:lockdiscovery/d:activelock/d:owner')->length);
+        self::assertSame(0, $this->query($xpath, '/d:lockdiscovery/d:activelock/d:owner')->length);
         self::assertSame('/', $xpath->evaluate('string(/d:lockdiscovery/d:activelock/d:lockroot/d:href)'));
     }
 
@@ -513,7 +526,7 @@ final class DavXmlTest extends TestCase
         $xpath = $this->loadXml($xml);
         $xpath->registerNamespace('d', 'DAV:');
 
-        self::assertSame(1, $xpath->query('/d:prop/d:lockdiscovery/d:activelock')->length);
+        self::assertSame(1, $this->query($xpath, '/d:prop/d:lockdiscovery/d:activelock')->length);
         self::assertSame('infinity', $xpath->evaluate('string(/d:prop/d:lockdiscovery/d:activelock/d:depth)'));
         self::assertSame('Second-50', $xpath->evaluate('string(/d:prop/d:lockdiscovery/d:activelock/d:timeout)'));
         self::assertSame('opaquelocktoken:xyz', $xpath->evaluate('string(/d:prop/d:lockdiscovery/d:activelock/d:locktoken/d:href)'));
@@ -527,8 +540,8 @@ final class DavXmlTest extends TestCase
         $xpath = $this->loadXml($xml);
         $xpath->registerNamespace('d', 'DAV:');
 
-        self::assertSame(1, $xpath->query('/d:error')->length);
-        self::assertSame(1, $xpath->query('/d:error/d:lock-token-submitted')->length);
+        self::assertSame(1, $this->query($xpath, '/d:error')->length);
+        self::assertSame(1, $this->query($xpath, '/d:error/d:lock-token-submitted')->length);
     }
 
     public function testBuildErrorInvalidConditionThrows(): void
@@ -590,7 +603,7 @@ final class DavXmlTest extends TestCase
         self::assertSame('en', $xpath->evaluate('string(/d:multistatus/d:response/d:propstat/d:prop/e:metadata/x:author/@x:lang)'));
         self::assertSame('a & b', $xpath->evaluate('string(/d:multistatus/d:response/d:propstat/d:prop/e:metadata/x:author/@data-id)'));
         self::assertSame('Jane <J> & Co', $xpath->evaluate('string(/d:multistatus/d:response/d:propstat/d:prop/e:metadata/x:author/x:name)'));
-        self::assertSame(2, $xpath->query('/d:multistatus/d:response/d:propstat/d:prop/e:metadata/x:author/ext:tags/ext:tag')->length);
+        self::assertSame(2, $this->query($xpath, '/d:multistatus/d:response/d:propstat/d:prop/e:metadata/x:author/ext:tags/ext:tag')->length);
         self::assertSame('2', $xpath->evaluate('string(/d:multistatus/d:response/d:propstat/d:prop/e:metadata/x:author/ext:tags/ext:tag[2]/@k)'));
         self::assertStringContainsString('xmlns:ext="urn:ext"', $xml);
     }
@@ -608,7 +621,7 @@ final class DavXmlTest extends TestCase
         $xpath->registerNamespace('d', 'DAV:');
         $xpath->registerNamespace('n', 'urn:deep');
 
-        self::assertSame(65, $xpath->query('//n:level')->length);
+        self::assertSame(65, $this->query($xpath, '//n:level')->length);
         self::assertSame('leaf', $xpath->evaluate('string(//n:level[not(n:level)]/text())'));
     }
 
@@ -624,7 +637,7 @@ final class DavXmlTest extends TestCase
         $xpath->registerNamespace('d', 'DAV:');
         $xpath->registerNamespace('e', 'urn:example');
 
-        self::assertSame(0, $xpath->query('/d:multistatus/d:response/d:propstat/d:prop/e:raw/*')->length);
+        self::assertSame(0, $this->query($xpath, '/d:multistatus/d:response/d:propstat/d:prop/e:raw/*')->length);
         self::assertSame('<?xml version="1.0"?><x:value/>', $xpath->evaluate('string(/d:multistatus/d:response/d:propstat/d:prop/e:raw)'));
     }
 
@@ -660,7 +673,7 @@ final class DavXmlTest extends TestCase
         $xpath = $this->loadXml('<?xml version="1.0" encoding="utf-8"?><d:lockdiscovery xmlns:d="DAV:">' . $inner . '</d:lockdiscovery>');
         $xpath->registerNamespace('d', 'DAV:');
 
-        self::assertSame(100, $xpath->query('/d:lockdiscovery/d:activelock')->length);
+        self::assertSame(100, $this->query($xpath, '/d:lockdiscovery/d:activelock')->length);
         self::assertSame('opaquelocktoken:token-0&<', $xpath->evaluate('string(/d:lockdiscovery/d:activelock[1]/d:locktoken/d:href)'));
         self::assertSame('/files/99&<.txt', $xpath->evaluate('string(/d:lockdiscovery/d:activelock[100]/d:lockroot/d:href)'));
         self::assertSame('0', $xpath->evaluate('string(/d:lockdiscovery/d:activelock[1]/d:depth)'));
@@ -688,7 +701,7 @@ final class DavXmlTest extends TestCase
         self::assertSame('primary', $xpath->evaluate('string(/d:lockdiscovery/d:activelock[1]/d:owner/x:owner/@x:role)'));
         self::assertSame('Jane & Co', $xpath->evaluate('string(/d:lockdiscovery/d:activelock[1]/d:owner/x:owner/x:name)'));
         self::assertSame('bad <owner> &', $xpath->evaluate('string(/d:lockdiscovery/d:activelock[2]/d:owner)'));
-        self::assertSame(0, $xpath->query('/d:lockdiscovery/d:activelock[2]/d:owner/*')->length);
+        self::assertSame(0, $this->query($xpath, '/d:lockdiscovery/d:activelock[2]/d:owner/*')->length);
     }
 
     public function testBuildErrorAcceptsDottedConditionAndRejectsLeadingDigit(): void
@@ -696,7 +709,7 @@ final class DavXmlTest extends TestCase
         $xml = DavXml::buildError('valid_condition-1.2');
         $xpath = $this->loadXml($xml);
         $xpath->registerNamespace('d', 'DAV:');
-        self::assertSame(1, $xpath->query('/d:error/d:valid_condition-1.2')->length);
+        self::assertSame(1, $this->query($xpath, '/d:error/d:valid_condition-1.2')->length);
 
         $this->expectException(InvalidArgumentException::class);
         DavXml::buildError('1bad');

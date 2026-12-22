@@ -211,7 +211,8 @@ final class WebTransportHttp2HttpServerTest extends TestCase
         self::assertSame(1, $webTransportCalls);
         self::assertNotSame('', $initialDataHandedOff);
         self::assertInstanceOf(Connection::class, $webTransportConnection);
-        self::assertSame(1, $wtServer->connectionCount());
+        $connectionCountAfterOpen = $wtServer->connectionCount();
+        self::assertSame(1, $connectionCountAfterOpen);
 
         $clientSession = $clientAdapter->openSession(
             'example.test',
@@ -295,6 +296,7 @@ final class WebTransportHttp2HttpServerTest extends TestCase
         self::assertArrayHasKey($clientStreamId, $serverStreams);
         self::assertTrue($serverStreams[$clientStreamId]->isRemoteFinished());
 
+        self::assertNotEmpty($serverSessions);
         $serverSession = $serverSessions[\array_key_first($serverSessions)];
         $serverSession->close(3, 'server-bye');
         $this->driveUntil([$clientAdapter], static fn (): bool => $clientSession->isClosed());
@@ -309,7 +311,6 @@ final class WebTransportHttp2HttpServerTest extends TestCase
             [$clientAdapter],
             static function () use ($wtServer, $webTransportConnection): bool {
                 return $wtServer->connectionCount() === 0
-                    && $webTransportConnection instanceof Connection
                     && $webTransportConnection->isClosed();
             },
         );
@@ -452,6 +453,7 @@ final class WebTransportHttp2HttpServerTest extends TestCase
         );
         self::assertSame(['tls-echo:secure'], $clientDatagrams);
 
+        self::assertNotEmpty($serverSessions);
         $serverSession = $serverSessions[\array_key_first($serverSessions)];
         $serverSession->close(0, 'done');
         $this->driveUntil([$clientAdapter], static fn (): bool => $clientSession->isClosed());
@@ -575,7 +577,7 @@ final class WebTransportHttp2HttpServerTest extends TestCase
         self::assertNotFalse($key, 'Unable to generate TLS test key');
 
         $csr = \openssl_csr_new(['commonName' => 'localhost'], $key, ['digest_alg' => 'sha256']);
-        self::assertNotFalse($csr, 'Unable to generate TLS test CSR');
+        self::assertInstanceOf(\OpenSSLCertificateSigningRequest::class, $csr, 'Unable to generate TLS test CSR');
 
         $certificate = \openssl_csr_sign($csr, null, $key, 1, ['digest_alg' => 'sha256']);
         self::assertNotFalse($certificate, 'Unable to sign TLS test certificate');
@@ -632,12 +634,16 @@ final class WebTransportHttp2HttpServerTest extends TestCase
     {
         $deadline = \hrtime(true) + (int) ($timeout * 1_000_000_000);
 
-        while (!$condition()) {
+        $satisfied = self::evaluateCondition($condition);
+
+        while (!$satisfied) {
             foreach ($clients as $client) {
                 $client->pump();
             }
 
-            if ($condition()) {
+            $satisfied = self::evaluateCondition($condition);
+
+            if ($satisfied) {
                 return;
             }
 
@@ -649,7 +655,16 @@ final class WebTransportHttp2HttpServerTest extends TestCase
 
             $remaining = \min(20_000_000, $deadline - $now);
             $this->loop->runOnce(Duration::fromNanoseconds(\max(1, $remaining)));
+            $satisfied = self::evaluateCondition($condition);
         }
+    }
+
+    /**
+     * @param callable(): bool $condition
+     */
+    private static function evaluateCondition(callable $condition): bool
+    {
+        return (bool) $condition();
     }
 
     private function http11Get(string $address, string $path, float $timeout = 3.0): string

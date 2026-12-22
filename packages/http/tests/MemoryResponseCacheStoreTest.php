@@ -57,7 +57,7 @@ final class MemoryResponseCacheStoreTest extends HttpTestCase
         self::assertSame(1, $store->getEvictionCount());
         self::assertSame(2, $store->count());
         self::assertNull($store->get('GET http://localhost/b', $resolver));
-        self::assertSame('a', $store->get('GET http://localhost/a', $resolver)?->body);
+        self::assertSame('a', $store->get('GET http://localhost/a', $resolver)->body);
         self::assertSame('c', $store->get('GET http://localhost/c', $resolver)?->body);
 
         self::assertFalse($store->put($this->entry('GET http://localhost/d', 'd'), 0));
@@ -81,8 +81,8 @@ final class MemoryResponseCacheStoreTest extends HttpTestCase
         self::assertTrue($store->put($replacement, 2));
         self::assertSame(2, $store->count());
         self::assertSame(0, $store->getEvictionCount());
-        self::assertSame('gzip-v2', $store->get($baseKey, static fn (string $name): string => 'gzip')?->body);
-        self::assertSame('br-v1', $store->get($baseKey, static fn (string $name): string => 'br')?->body);
+        self::assertSame('gzip-v2', $store->get($baseKey, static fn (string $name): string => 'gzip')->body);
+        self::assertSame('br-v1', $store->get($baseKey, static fn (string $name): string => 'br')->body);
     }
 
     #[Test]

@@ -93,7 +93,8 @@ final class MigrationUdpIntegrationTest extends TestCase
 
         $this->waitFor(
             static function () use ($client, &$serverConnection, &$serverStreams, &$clientStreams, $streamId): bool {
-                return $serverConnection->isPathValidated()
+                return $serverConnection !== null
+                    && $serverConnection->isPathValidated()
                     && $serverStreams !== []
                     && $clientStreams !== []
                     && $client->isStreamFinished($streamId);
@@ -104,6 +105,7 @@ final class MigrationUdpIntegrationTest extends TestCase
         self::assertSame([[$streamId, 'after-migration', true]], $serverStreams);
         self::assertSame([[$streamId, 'echo:after-migration', true]], $clientStreams);
         self::assertSame('echo:after-migration', $client->receivedStreamData($streamId));
+        self::assertNotNull($serverConnection);
         self::assertTrue($serverConnection->isPathValidated());
         self::assertCount(1, $server->connections());
         self::assertArrayHasKey($newPeer, $server->connections());
@@ -161,7 +163,7 @@ final class MigrationUdpIntegrationTest extends TestCase
         ]);
         self::assertInstanceOf(OpenSSLAsymmetricKey::class, $key);
         $csr = @\openssl_csr_new(['commonName' => 'localhost'], $key, ['digest_alg' => 'sha256']);
-        self::assertNotFalse($csr);
+        self::assertInstanceOf(\OpenSSLCertificateSigningRequest::class, $csr);
         $certificate = @\openssl_csr_sign($csr, null, $key, 365, ['digest_alg' => 'sha256'], 12345);
         self::assertNotFalse($certificate);
         $pem = '';

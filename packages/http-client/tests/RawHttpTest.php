@@ -156,10 +156,13 @@ final class RawHttpTest extends HttpClientTestCase
     {
         $gzipPlain = 'Hello gzip world';
         $gzip = gzencode($gzipPlain);
+        self::assertNotFalse($gzip);
         $zlibPlain = 'Hello zlib world';
         $zlib = gzcompress($zlibPlain);
+        self::assertNotFalse($zlib);
         $rawPlain = 'Raw deflate world';
         $raw = gzdeflate($rawPlain);
+        self::assertNotFalse($raw);
 
         $server = $this->startRawServer(function (Connection $connection) use (
             $gzip,
@@ -219,6 +222,7 @@ final class RawHttpTest extends HttpClientTestCase
     {
         $plain = 'compressed';
         $gzip = gzencode($plain);
+        self::assertNotFalse($gzip);
         $server = $this->startRawServer(function (Connection $connection) use ($gzip): void {
             $request = $this->readServerRequest($connection);
 

@@ -71,7 +71,8 @@ final class TlsHandshakeTest extends TestCase
 
         self::assertSame([], $client->receive($serverOutputs[0]->encode()));
         self::assertNotNull($client->handshakeSecrets());
-        self::assertNull($client->applicationSecrets());
+        $clientApplicationSecretsBefore = $client->applicationSecrets();
+        self::assertNull($clientApplicationSecretsBefore);
 
         $clientOutputs = $client->receive($serverOutputs[1]->encode());
         self::assertCount(1, $clientOutputs);
@@ -92,8 +93,6 @@ final class TlsHandshakeTest extends TestCase
 
         $applicationSecrets = $client->applicationSecrets();
         $serverSecrets = $server->applicationSecrets();
-        self::assertNotNull($applicationSecrets);
-        self::assertNotNull($serverSecrets);
 
         $dcid = ConnectionId::fromHex('01020304');
         $packet = new ShortPacket($dcid, 42, \str_repeat('x', 32), 4, true, false, 0);
@@ -271,7 +270,7 @@ final class TlsHandshakeTest extends TestCase
         $key = @\openssl_pkey_new($options);
         self::assertInstanceOf(OpenSSLAsymmetricKey::class, $key, 'Failed to generate key');
         $csr = @\openssl_csr_new(['commonName' => 'localhost'], $key, ['digest_alg' => $digest]);
-        self::assertNotFalse($csr, 'Failed to generate CSR');
+        self::assertInstanceOf(\OpenSSLCertificateSigningRequest::class, $csr, 'Failed to generate CSR');
         $certificate = @\openssl_csr_sign($csr, null, $key, 30, ['digest_alg' => $digest], 12345);
         self::assertNotFalse($certificate, 'Failed to sign certificate');
         $pem = '';

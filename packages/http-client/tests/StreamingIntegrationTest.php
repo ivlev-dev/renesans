@@ -57,8 +57,9 @@ final class StreamingIntegrationTest extends HttpClientTestCase
     #[Test]
     public function streamsChunkedResponseLazilyInParts(): void
     {
-        $secondSent = false;
-        $server = $this->startRawServer(function (Connection $connection) use (&$secondSent): void {
+        $state = new \stdClass();
+        $state->secondSent = false;
+        $server = $this->startRawServer(function (Connection $connection) use ($state): void {
             $request = $this->readServerRequest($connection);
 
             if ($request === null) {
@@ -71,7 +72,7 @@ final class StreamingIntegrationTest extends HttpClientTestCase
                 2.0,
             );
             delay(0.1);
-            $secondSent = true;
+            $state->secondSent = true;
             $connection->write("6\r\nsecond\r\n0\r\n\r\n", 2.0);
         });
 
@@ -80,11 +81,11 @@ final class StreamingIntegrationTest extends HttpClientTestCase
         $stream = $response->getBody();
 
         self::assertInstanceOf(ResponseBodyStream::class, $stream);
-        self::assertFalse($secondSent);
+        self::assertFalse($state->secondSent);
         self::assertSame('first', $stream->read(100));
-        self::assertFalse($secondSent);
+        self::assertFalse($state->secondSent);
         self::assertSame('second', $stream->read(6));
-        self::assertTrue($secondSent);
+        self::assertTrue($state->secondSent);
         self::assertSame('', $stream->read(1));
         self::assertTrue($stream->eof());
     }
@@ -285,6 +286,9 @@ final class StreamingIntegrationTest extends HttpClientTestCase
         self::assertSame(str_repeat('z', 10_000), $received);
     }
 
+    /**
+     * @return array{method: string, target: string, headers: array<string, list<string>>, body: string}|null
+     */
     private function readStreamingRequest(Connection $connection, float $timeout = 2.0): ?array
     {
         $requestLine = $connection->readLine(8192, $timeout);
@@ -362,8 +366,8 @@ final class StreamingIntegrationTest extends HttpClientTestCase
         }
 
         return [
-            'method' => $parts[0] ?? '',
-            'target' => $parts[1] ?? '',
+            'method' => $parts[0],
+            'target' => $parts[1],
             'headers' => $headers,
             'body' => $body,
         ];

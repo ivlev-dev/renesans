@@ -96,7 +96,7 @@ final class WebTransportHttp2HardeningTest extends TestCase
         self::assertFalse($connection->isFailed());
         $reset = $this->findFrame($transport->outbound, FrameType::RST_STREAM, 3);
         self::assertNotNull($reset);
-        self::assertSame(ErrorCode::REFUSED_STREAM->value, \unpack('N', $reset->payload)[1]);
+        self::assertSame(ErrorCode::REFUSED_STREAM->value, self::resetErrorCode($reset));
 
         $transport->outbound = '';
         $transport->inbound .= FrameCodec::encode(Frame::data(1, '', true));
@@ -156,7 +156,7 @@ final class WebTransportHttp2HardeningTest extends TestCase
         self::assertSame([[1, ErrorCode::STREAM_CLOSED->value]], $resets);
         $reset = $this->findFrame($clientTransport->outbound, FrameType::RST_STREAM, 1);
         self::assertNotNull($reset);
-        self::assertSame(ErrorCode::STREAM_CLOSED->value, \unpack('N', $reset->payload)[1]);
+        self::assertSame(ErrorCode::STREAM_CLOSED->value, self::resetErrorCode($reset));
 
         $serverTransport = new TestByteTransport();
         $server = new Http2Connection($serverTransport, true);
@@ -177,7 +177,8 @@ final class WebTransportHttp2HardeningTest extends TestCase
             Frame::headers(1, $requestBlock, Flags::END_HEADERS | Flags::END_STREAM),
         );
         $server->pump();
-        self::assertSame(1, $headersSeen);
+        $seenBeforeDuplicateHeaders = $headersSeen;
+        self::assertSame(1, $seenBeforeDuplicateHeaders);
 
         $serverTransport->inbound .= FrameCodec::encode(Frame::headers(1, '', Flags::END_HEADERS));
         $server->pump();
@@ -186,7 +187,7 @@ final class WebTransportHttp2HardeningTest extends TestCase
         self::assertFalse($server->isFailed());
         $reset = $this->findFrame($serverTransport->outbound, FrameType::RST_STREAM, 1);
         self::assertNotNull($reset);
-        self::assertSame(ErrorCode::STREAM_CLOSED->value, \unpack('N', $reset->payload)[1]);
+        self::assertSame(ErrorCode::STREAM_CLOSED->value, self::resetErrorCode($reset));
     }
 
     #[Test]
@@ -225,7 +226,7 @@ final class WebTransportHttp2HardeningTest extends TestCase
         self::assertSame([[1, ErrorCode::FLOW_CONTROL_ERROR->value]], $resets);
         $reset = $this->findFrame($transport->outbound, FrameType::RST_STREAM, 1);
         self::assertNotNull($reset);
-        self::assertSame(ErrorCode::FLOW_CONTROL_ERROR->value, \unpack('N', $reset->payload)[1]);
+        self::assertSame(ErrorCode::FLOW_CONTROL_ERROR->value, self::resetErrorCode($reset));
     }
 
     #[Test]
@@ -264,7 +265,7 @@ final class WebTransportHttp2HardeningTest extends TestCase
         self::assertFalse($connection->isFailed());
         $reset = $this->findFrame($transport->outbound, FrameType::RST_STREAM, 1);
         self::assertNotNull($reset);
-        self::assertSame(ErrorCode::FRAME_SIZE_ERROR->value, \unpack('N', $reset->payload)[1]);
+        self::assertSame(ErrorCode::FRAME_SIZE_ERROR->value, self::resetErrorCode($reset));
     }
 
     #[Test]
@@ -336,7 +337,7 @@ final class WebTransportHttp2HardeningTest extends TestCase
             self::assertFalse($connection->isFailed());
             $reset = $this->findFrame($transport->outbound, FrameType::RST_STREAM, 1);
             self::assertNotNull($reset);
-            self::assertSame(ErrorCode::PROTOCOL_ERROR->value, \unpack('N', $reset->payload)[1]);
+            self::assertSame(ErrorCode::PROTOCOL_ERROR->value, self::resetErrorCode($reset));
         }
 
         foreach ([
@@ -738,7 +739,6 @@ final class WebTransportHttp2HardeningTest extends TestCase
             $pair,
             static function () use ($clientSession, &$serverSession): bool {
                 return $clientSession->isClosed()
-                    && $serverSession instanceof Http2WebTransportSession
                     && $serverSession->isClosed();
             },
         );
@@ -1022,7 +1022,7 @@ final class WebTransportHttp2HardeningTest extends TestCase
             self::assertFalse($connection->isFailed());
             $reset = $this->findFrame($transport->outbound, FrameType::RST_STREAM, 1);
             self::assertNotNull($reset);
-            self::assertSame(ErrorCode::PROTOCOL_ERROR->value, \unpack('N', $reset->payload)[1]);
+            self::assertSame(ErrorCode::PROTOCOL_ERROR->value, self::resetErrorCode($reset));
         }
 
         foreach (['hello world', "a\tb", "x y\tz"] as $value) {
@@ -1217,7 +1217,7 @@ final class WebTransportHttp2HardeningTest extends TestCase
         self::assertFalse($forbiddenConnection->isFailed());
         $reset = $this->findFrame($forbiddenTransport->outbound, FrameType::RST_STREAM, 1);
         self::assertNotNull($reset);
-        self::assertSame(ErrorCode::PROTOCOL_ERROR->value, \unpack('N', $reset->payload)[1]);
+        self::assertSame(ErrorCode::PROTOCOL_ERROR->value, self::resetErrorCode($reset));
         self::assertFalse($forbiddenSession->isEstablished());
         self::assertTrue($forbiddenSession->isClosed());
     }
@@ -1257,7 +1257,8 @@ final class WebTransportHttp2HardeningTest extends TestCase
         self::assertNotNull($connection->receivedGoAway());
         self::assertTrue($session->isDraining());
         self::assertFalse($session->isClosed());
-        self::assertNotNull($session->openBidirectionalStream());
+        $drainingStream = $session->openBidirectionalStream();
+        self::assertSame(0, $drainingStream->receivedDataBytes());
     }
 
     #[Test]
@@ -1330,9 +1331,14 @@ final class WebTransportHttp2HardeningTest extends TestCase
         self::assertSame(10, $secondSession->receiveMaxStreams(true));
     }
 
-    /**
-     * @return array{0: Http2WebTransportAdapter, 1: Http2WebTransportAdapter}
-     */
+    private static function resetErrorCode(Frame $reset): int
+    {
+        $unpacked = \unpack('N', $reset->payload);
+        self::assertIsArray($unpacked);
+
+        return $unpacked[1];
+    }
+
     private function sessionRegistry(Http2WebTransportSession $session): StreamRegistry
     {
         $property = new ReflectionProperty(Http2WebTransportSession::class, 'streams');
@@ -1345,6 +1351,9 @@ final class WebTransportHttp2HardeningTest extends TestCase
         return $registry;
     }
 
+    /**
+     * @return array{0: Http2WebTransportAdapter, 1: Http2WebTransportAdapter}
+     */
     private function createLoopbackPair(?Settings $clientSettings = null, ?Settings $serverSettings = null): array
     {
         $errno = 0;
@@ -1446,7 +1455,7 @@ final class WebTransportHttp2HardeningTest extends TestCase
     }
 
     /**
-     * @param array<int, ByteTransport|Http2Connection|Http2WebTransportAdapter> $targets
+     * @param array<int, Http2Connection|Http2WebTransportAdapter> $targets
      */
     private function pumpUntil(array $targets, callable $condition, float $timeout = 2.0): void
     {

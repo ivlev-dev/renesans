@@ -82,6 +82,9 @@ abstract class ServerTestCase extends TestCase
         return $stream;
     }
 
+    /**
+     * @param Future<mixed> $future
+     */
     protected function awaitFuture(Future $future, float $timeout = 1.5): mixed
     {
         $deadline = \hrtime(true) + (int) ($timeout * 1_000_000_000);
@@ -189,7 +192,7 @@ abstract class ServerTestCase extends TestCase
         $buffer = '';
 
         while (\strlen($buffer) < $length) {
-            $chunk = @\fread($stream, $length - \strlen($buffer));
+            $chunk = @\fread($stream, \max(1, $length - \strlen($buffer)));
 
             if ($chunk === false) {
                 throw new \RuntimeException('Client read failed');

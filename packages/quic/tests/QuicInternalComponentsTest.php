@@ -65,6 +65,7 @@ final class QuicInternalComponentsTest extends TestCase
         $scheduler->dequeue();
         $head = $scheduler->peek();
         self::assertNotNull($head);
+        self::assertInstanceOf(StreamFrame::class, $head['frames'][0]);
         self::assertSame(8, $head['frames'][0]->streamId);
 
         $scheduler->dropLevel(3);
@@ -106,7 +107,8 @@ final class QuicInternalComponentsTest extends TestCase
         );
 
         $ack->reset(2);
-        self::assertNull($ack->buildPayload(2));
+        $resetPayload = $ack->buildPayload(2);
+        self::assertNull($resetPayload);
         $ack->registerReceived(2, 2, 0);
         $ack->registerReceived(2, 2, 2);
         $ack->registerReceived(2, 2, 3);

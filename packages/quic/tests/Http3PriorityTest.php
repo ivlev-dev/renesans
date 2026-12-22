@@ -98,7 +98,7 @@ final class Http3PriorityTest extends TestCase
         self::assertCount(4, $serverRequests);
         self::assertSame(7, $serverRequests[$streamA]->priority?->urgency);
         self::assertSame(0, $serverRequests[$streamB]->priority?->urgency);
-        self::assertTrue($serverRequests[$streamB]->priority?->incremental);
+        self::assertTrue($serverRequests[$streamB]->priority->incremental);
         self::assertSame(['urgency' => 0, 'incremental' => true], $serverPriorities[$streamB]);
         self::assertSame(['urgency' => 3, 'incremental' => false], $serverPriorities[$streamD]);
 
@@ -118,7 +118,7 @@ final class Http3PriorityTest extends TestCase
         $this->pump($clientQuic, $serverQuic);
         self::assertCount(1, $responses);
         self::assertSame(5, $responses[0]->priority?->urgency);
-        self::assertFalse($responses[0]->priority?->incremental ?? true);
+        self::assertFalse($responses[0]->priority->incremental);
         self::assertSame(['urgency' => 5, 'incremental' => false], $client->streamPriority($fresh));
         self::assertSame(['urgency' => 1, 'incremental' => true], $serverPriorities[$fresh]);
 
@@ -248,11 +248,14 @@ final class Http3PriorityTest extends TestCase
 
         self::assertArrayHasKey($fresh, $serverRequests);
         self::assertSame(1, $serverRequests[$fresh]->priority?->urgency);
-        self::assertTrue($serverRequests[$fresh]->priority?->incremental);
+        self::assertTrue($serverRequests[$fresh]->priority->incremental);
         self::assertSame(['urgency' => 5, 'incremental' => false], $serverQuic->streamPriority($fresh));
         self::assertSame(['urgency' => 5, 'incremental' => false], $clientQuic->streamPriority($fresh));
     }
 
+    /**
+     * @param list<string> $initial
+     */
     private function pump(QuicConnection $client, QuicConnection $server, array $initial = []): void
     {
         $toServer = [...$initial, ...$client->flush()];
@@ -295,7 +298,7 @@ final class Http3PriorityTest extends TestCase
         ]);
         self::assertInstanceOf(OpenSSLAsymmetricKey::class, $key);
         $csr = @\openssl_csr_new(['commonName' => 'localhost'], $key, ['digest_alg' => 'sha256']);
-        self::assertNotFalse($csr);
+        self::assertInstanceOf(\OpenSSLCertificateSigningRequest::class, $csr);
         $certificate = @\openssl_csr_sign($csr, null, $key, 365, ['digest_alg' => 'sha256'], 12345);
         self::assertNotFalse($certificate);
         $pem = '';

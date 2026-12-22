@@ -162,7 +162,7 @@ final class Http3ServerPushTest extends TestCase
         $this->pump($clientQuic, $serverQuic);
 
         self::assertNotNull($client->push(0));
-        self::assertFalse($client->push(0)?->cancelled ?? true);
+        self::assertFalse($client->push(0)->cancelled);
 
         $client->cancelPush(0);
         self::assertTrue($client->push(0)?->cancelled);
@@ -181,6 +181,9 @@ final class Http3ServerPushTest extends TestCase
         }
     }
 
+    /**
+     * @param list<string> $initial
+     */
     private function pump(QuicConnection $client, QuicConnection $server, array $initial = []): void
     {
         $toServer = [...$initial, ...$client->flush()];
@@ -223,7 +226,7 @@ final class Http3ServerPushTest extends TestCase
         ]);
         self::assertInstanceOf(OpenSSLAsymmetricKey::class, $key);
         $csr = @\openssl_csr_new(['commonName' => 'localhost'], $key, ['digest_alg' => 'sha256']);
-        self::assertNotFalse($csr);
+        self::assertInstanceOf(\OpenSSLCertificateSigningRequest::class, $csr);
         $certificate = @\openssl_csr_sign($csr, null, $key, 365, ['digest_alg' => 'sha256'], 12345);
         self::assertNotFalse($certificate);
         $pem = '';

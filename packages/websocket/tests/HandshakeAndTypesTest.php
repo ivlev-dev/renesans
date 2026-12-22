@@ -130,6 +130,9 @@ final class HandshakeAndTypesTest extends TestCase
         $this->assertThrows(\InvalidArgumentException::class, static fn () => new Message(Opcode::Ping, 'x'));
     }
 
+    /**
+     * @param class-string<\Throwable> $exceptionClass
+     */
     private function assertThrows(string $exceptionClass, callable $callback): void
     {
         try {

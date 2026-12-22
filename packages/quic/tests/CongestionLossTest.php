@@ -180,6 +180,9 @@ final class CongestionLossTest extends TestCase
         self::assertSame(0, $client->bytesInFlight());
     }
 
+    /**
+     * @param list<string> $initial
+     */
     private function exchange(QuicConnection $client, QuicConnection $server, array $initial): void
     {
         $toServer = [...$initial, ...$client->flush()];
@@ -218,7 +221,7 @@ final class CongestionLossTest extends TestCase
         ]);
         self::assertInstanceOf(OpenSSLAsymmetricKey::class, $key);
         $csr = @\openssl_csr_new(['commonName' => 'localhost'], $key, ['digest_alg' => 'sha256']);
-        self::assertNotFalse($csr);
+        self::assertInstanceOf(\OpenSSLCertificateSigningRequest::class, $csr);
         $certificate = @\openssl_csr_sign($csr, null, $key, 30, ['digest_alg' => 'sha256'], 12345);
         self::assertNotFalse($certificate);
         $pem = '';

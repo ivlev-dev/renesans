@@ -44,7 +44,7 @@ if ($name === false || $name === '') {
 fwrite(STDOUT, $name . "\n");
 fflush(STDOUT);
 
-while (true) {
+for (;;) {
     $connection = @stream_socket_accept($server, 30);
 
     if ($connection === false) {
@@ -76,5 +76,3 @@ while (true) {
 
     @fclose($connection);
 }
-
-@fclose($server);

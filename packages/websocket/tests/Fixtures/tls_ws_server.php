@@ -85,7 +85,7 @@ $readExact = static function ($stream, int $length): ?string {
     $result = '';
 
     while (strlen($result) < $length) {
-        $chunk = fread($stream, $length - strlen($result));
+        $chunk = fread($stream, max(1, $length - strlen($result)));
 
         if ($chunk === false || $chunk === '') {
             return null;
@@ -117,7 +117,13 @@ while (true) {
             break;
         }
 
-        $length = unpack('n', $extended)[1];
+        $unpackedLength = unpack('n', $extended);
+
+        if ($unpackedLength === false) {
+            break;
+        }
+
+        $length = $unpackedLength[1];
     } elseif ($length === 127) {
         $extended = $readExact($client, 8);
 
@@ -126,6 +132,11 @@ while (true) {
         }
 
         $parts = unpack('Nhi/Nlo', $extended);
+
+        if ($parts === false) {
+            break;
+        }
+
         $length = $parts['hi'] * 4294967296 + $parts['lo'];
     }
 
@@ -141,7 +152,7 @@ while (true) {
         break;
     }
 
-    if ($masked && $maskKey !== null) {
+    if ($maskKey !== null) {
         $unmasked = '';
 
         for ($i = 0; $i < $length; $i++) {
@@ -152,12 +163,12 @@ while (true) {
     }
 
     if ($opcode === 0x8) {
-        fwrite($client, chr(0x88) . chr(strlen($payload)) . $payload);
+        fwrite($client, pack('CC', 0x88, strlen($payload)) . $payload);
         break;
     }
 
     if ($opcode === 0x9) {
-        fwrite($client, chr(0x8A) . chr(strlen($payload)) . $payload);
+        fwrite($client, pack('CC', 0x8A, strlen($payload)) . $payload);
         continue;
     }
 

@@ -47,8 +47,8 @@ final class UpgradeTest extends HttpTestCase
             $captured['before'] = $context->isAccepted();
             $captured['buffered'] = $context->getBufferedData();
             $captured['path'] = $context->getRequest()->getUri()->getPath();
-            $captured['connection'] = $context->getConnection() instanceof Connection;
-            $captured['request'] = $context->getRequest() instanceof ServerRequestInterface;
+            $captured['connection'] = $context->getConnection();
+            $captured['request'] = $context->getRequest();
             $context->accept(new Response(
                 101,
                 ['Upgrade' => 'websocket', 'Connection' => 'Upgrade', 'Sec-WebSocket-Accept' => 'test'],
@@ -82,8 +82,8 @@ final class UpgradeTest extends HttpTestCase
         $this->assertTrue($captured['after']);
         $this->assertSame('FRAME-DATA', $captured['buffered']);
         $this->assertSame('/ws', $captured['path']);
-        $this->assertTrue($captured['connection']);
-        $this->assertTrue($captured['request']);
+        $this->assertInstanceOf(Connection::class, $captured['connection']);
+        $this->assertInstanceOf(ServerRequestInterface::class, $captured['request']);
         $this->assertTrue($doubleAcceptThrew);
     }
 

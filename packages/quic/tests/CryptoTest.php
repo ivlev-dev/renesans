@@ -323,6 +323,7 @@ final class CryptoTest extends TestCase
         $packet = new HandshakePacket(PacketCodec::VERSION_1, $dcid, $scid, $max32, $payload, 4);
         $protected = PacketCipher::protect($packet, $keys);
         $opened = PacketCipher::open($protected, $keys);
+        self::assertInstanceOf(HandshakePacket::class, $opened);
         self::assertEquals($packet, $opened);
         self::assertSame($max32, $opened->packetNumber);
 

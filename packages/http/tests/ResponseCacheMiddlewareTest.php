@@ -45,6 +45,9 @@ final class ResponseCacheMiddlewareTest extends HttpTestCase
         };
     }
 
+    /**
+     * @param array<string, string|list<string>> $headers
+     */
     private function request(string $method, string $uri, array $headers = []): ServerRequestInterface
     {
         return new ServerRequest($method, $uri, $headers);

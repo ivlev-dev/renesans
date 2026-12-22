@@ -108,7 +108,7 @@ final class ServerClientIntegrationTest extends WebSocketTestCase
         });
         $http->start();
 
-        $this->inCoroutine(function () use ($http, &$serverProtocols): void {
+        $this->inCoroutine(function () use ($http): void {
             $client = $this->connectWebSocket($http, options: new WebSocketOptions(subprotocols: ['v2', 'other']));
             $this->assertSame('v2', $client->getSubprotocol());
             $client->sendText('ping');
@@ -387,11 +387,11 @@ final class ServerClientIntegrationTest extends WebSocketTestCase
         $order = [];
         $ws->onConnection(static function (WebSocketConnection $connection) use (&$order): void {
             $message = $connection->receive(1.0);
-            $order[] = 'first:' . ($message?->payload ?? 'null');
+            $order[] = 'first:' . ($message->payload ?? 'null');
         });
         $ws->onConnection(static function (WebSocketConnection $connection) use (&$order): void {
             $message = $connection->receive(1.0);
-            $order[] = 'second:' . ($message?->payload ?? 'null');
+            $order[] = 'second:' . ($message->payload ?? 'null');
         });
         $http->start();
 
@@ -437,6 +437,11 @@ final class ServerClientIntegrationTest extends WebSocketTestCase
         $this->assertTrue($this->loop->isIdle());
     }
 
+    /**
+     * @template T of \Throwable
+     * @param class-string<T> $exceptionClass
+     * @return T
+     */
     private function assertThrows(string $exceptionClass, callable $callback): \Throwable
     {
         try {
@@ -453,6 +458,7 @@ final class ServerClientIntegrationTest extends WebSocketTestCase
     private static function closeCode(string $payload): int
     {
         $unpacked = \unpack('ncode', \substr($payload, 0, 2));
+        self::assertIsArray($unpacked);
 
         return $unpacked['code'];
     }

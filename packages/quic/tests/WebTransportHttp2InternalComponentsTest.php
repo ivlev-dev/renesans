@@ -427,7 +427,7 @@ final class WebTransportHttp2InternalComponentsTest extends TestCase
         self::assertSame(0, $buffer->receive($first, $process, $open, $release));
         self::assertSame($cut, $buffer->bufferedBytes());
         self::assertSame($cut, $buffer->uncreditedBytes());
-        self::assertSame([], $seen);
+        self::assertSame([], [...$seen]);
 
         self::assertSame(\strlen($second), $buffer->receive($second, $process, $open, $release));
         self::assertCount(1, $seen);

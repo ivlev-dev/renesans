@@ -179,7 +179,7 @@ final class RedisResponseCacheStoreTest extends HttpTestCase
                 self::assertSame(2, $store->count());
                 self::assertSame(1, $store->getEvictionCount());
                 self::assertNull($store->get('GET http://localhost/b', $resolver));
-                self::assertSame('a', $store->get('GET http://localhost/a', $resolver)?->body);
+                self::assertSame('a', $store->get('GET http://localhost/a', $resolver)->body);
                 self::assertSame('c', $store->get('GET http://localhost/c', $resolver)?->body);
             });
         } finally {

@@ -10,6 +10,7 @@ use Renesans\Server\Exception\ServerException;
 use Renesans\Server\ServerOptions;
 use Renesans\Server\Tests\Support\TlsTestHelper;
 use Renesans\Server\TlsOptions;
+
 use function Renesans\Coroutine\async;
 use function Renesans\Coroutine\delay;
 
@@ -437,7 +438,7 @@ final class TlsServerTest extends ServerTestCase
         $this->assertTrue(TlsTestHelper::enableClientCrypto($stream));
         $params = \stream_context_get_params($stream);
         $certificate = $params['options']['ssl']['peer_certificate'] ?? null;
-        $parsed = \is_object($certificate) ? \openssl_x509_parse($certificate) : false;
+        $parsed = $certificate instanceof \OpenSSLCertificate ? \openssl_x509_parse($certificate) : false;
         $subject = \is_array($parsed) && \is_array($parsed['subject'] ?? null) ? $parsed['subject'] : [];
         $commonName = \is_string($subject['CN'] ?? null) ? $subject['CN'] : '';
 

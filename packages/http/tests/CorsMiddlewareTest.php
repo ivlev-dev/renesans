@@ -417,7 +417,6 @@ final class CorsMiddlewareTest extends HttpTestCase
         );
         self::assertIsCallable($stats);
         $result = $stats();
-        self::assertIsArray($result);
         self::assertLessThanOrEqual(512, $result[0]);
         self::assertLessThanOrEqual(65536, $result[1]);
         self::assertGreaterThan(0, $result[0]);

@@ -761,7 +761,7 @@ CNF;
     }
 
     /**
-     * @param list<string> $dn
+     * @param array<string, string> $dn
      * @return array{0: OpenSSLAsymmetricKey, 1: string}
      */
     private static function generateSelfSignedCa(?string $extensions = null, array $dn = ['commonName' => 'Test CA']): array
@@ -770,12 +770,12 @@ CNF;
 
         if ($extensions === null) {
             $csr = @\openssl_csr_new($dn, $key, ['digest_alg' => 'sha256']);
-            self::assertNotFalse($csr);
+            self::assertInstanceOf(\OpenSSLCertificateSigningRequest::class, $csr);
             $certificate = @\openssl_csr_sign($csr, null, $key, 365, ['digest_alg' => 'sha256'], 1);
         } else {
             $config = self::writeOpenSslConfig($extensions);
             $csr = @\openssl_csr_new($dn, $key, ['digest_alg' => 'sha256', 'config' => $config, 'req_extensions' => 'ext']);
-            self::assertNotFalse($csr);
+            self::assertInstanceOf(\OpenSSLCertificateSigningRequest::class, $csr);
             $certificate = @\openssl_csr_sign(
                 $csr,
                 null,
@@ -816,7 +816,7 @@ CNF;
                 $key,
                 ['digest_alg' => 'sha256', 'config' => $config, 'req_extensions' => 'ext'],
             );
-            self::assertNotFalse($csr);
+            self::assertInstanceOf(\OpenSSLCertificateSigningRequest::class, $csr);
             $certificate = @\openssl_csr_sign(
                 $csr,
                 $caCertificate,
@@ -886,12 +886,12 @@ CNF;
         $length = \strlen($value);
 
         if ($length < 128) {
-            return \chr($tag) . \chr($length) . $value;
+            return \chr($tag & 0xFF) . \chr($length) . $value;
         }
 
         $lengthBytes = \ltrim(\pack('N', $length), "\0");
 
-        return \chr($tag) . \chr(0x80 | \strlen($lengthBytes)) . $lengthBytes . $value;
+        return \chr($tag & 0xFF) . \chr((0x80 | \strlen($lengthBytes)) & 0xFF) . $lengthBytes . $value;
     }
 
     private static function derInt(int $value): string
@@ -915,6 +915,9 @@ CNF;
         return self::der(0x18, \gmdate('YmdHis', $timestamp) . 'Z');
     }
 
+    /**
+     * @param list<array{serial: string, reason?: int}> $entries
+     */
     private static function createCrl(
         OpenSSLAsymmetricKey $signerKey,
         CertificateData $issuer,
@@ -953,7 +956,7 @@ CNF;
                 $entryDer = self::der(0x02, $serialBytes) . self::generalizedTime($thisUpdate);
 
                 if (isset($entry['reason'])) {
-                    $reason = self::der(0x0A, \chr($entry['reason']));
+                    $reason = self::der(0x0A, \chr($entry['reason'] & 0xFF));
                     $extension = self::der(
                         0x30,
                         self::der(0x06, (string) \hex2bin('551d15')) . self::der(0x04, $reason),

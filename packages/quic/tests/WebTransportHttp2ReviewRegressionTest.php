@@ -395,6 +395,7 @@ final class WebTransportHttp2ReviewRegressionTest extends TestCase
         $this->waitHandshake($pair);
         [$clientAdapter, $serverAdapter] = $pair;
 
+        /** @var Http2WebTransportSession|null $serverSession */
         $serverSession = null;
         $serverAdapter->onConnectRequest(
             static function (int $streamId) use ($serverAdapter, &$serverSession): void {
@@ -414,6 +415,7 @@ final class WebTransportHttp2ReviewRegressionTest extends TestCase
         ));
 
         for ($iteration = 0; $iteration < 12; $iteration++) {
+            /** @var Http2WebTransportSession|null $serverSession */
             $serverSession = null;
             $clientSession = $clientAdapter->openSession('example.test', '/close-' . $iteration);
             $this->pumpUntil(
@@ -438,8 +440,7 @@ final class WebTransportHttp2ReviewRegressionTest extends TestCase
             $this->pumpUntil(
                 $pair,
                 static function () use ($clientSession, $serverAdapter, &$serverSession): bool {
-                    return $serverSession instanceof Http2WebTransportSession
-                        && $serverSession->isClosed()
+                    return $serverSession->isClosed()
                         && $clientSession->isClosed()
                         && $serverAdapter->sessions() === [];
                 },
@@ -460,6 +461,7 @@ final class WebTransportHttp2ReviewRegressionTest extends TestCase
 
         // The connection can still carry a fresh session with data after all
         // those close-without-END_STREAM cycles.
+        /** @var Http2WebTransportSession|null $serverSession */
         $serverSession = null;
         $clientSession = $clientAdapter->openSession('example.test', '/after-close-cycles');
         $this->pumpUntil(
@@ -502,7 +504,8 @@ final class WebTransportHttp2ReviewRegressionTest extends TestCase
 
         self::assertFalse($session->isClosed());
         self::assertNull($session->protocolErrorCode());
-        self::assertSame([], $transport->sent());
+        $initialSent = $transport->sent();
+        self::assertSame([], $initialSent);
 
         $maxPayload = \str_repeat('b', CapsuleCodec::MAX_CAPSULE_SIZE);
         $session->sendDatagram($maxPayload);
@@ -657,7 +660,7 @@ final class WebTransportHttp2ReviewRegressionTest extends TestCase
     }
 
     /**
-     * @param array<int, Http2Connection|Http2WebTransportAdapter> $targets
+     * @param array<int, mixed> $targets
      */
     private function pumpUntil(array $targets, callable $condition, float $timeout = 2.0): void
     {

@@ -337,7 +337,7 @@ final class HttpServerTest extends HttpTestCase
             return new Response(503, ['X-Error-Handler' => 'yes'], 'handled');
         });
 
-        $this->inCoroutine(function () use ($server, &$captured): void {
+        $this->inCoroutine(function () use ($server): void {
             $response = $this->httpRequest($server, 'GET', '/boom/42');
 
             $this->assertSame(503, $response->status);

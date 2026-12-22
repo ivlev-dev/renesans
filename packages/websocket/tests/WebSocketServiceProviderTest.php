@@ -90,7 +90,7 @@ final class WebSocketServiceProviderTest extends TestCase
             $factory->connect('ws://127.0.0.1:1');
             self::fail('Expected LogicException outside coroutine');
         } catch (LogicException) {
-            self::assertTrue(true);
+            $this->addToAssertionCount(1);
         }
 
         $app->shutdown();
@@ -239,7 +239,7 @@ final class WebSocketServiceProviderTest extends TestCase
                 $app->get(WebSocketClientFactory::class);
                 self::fail('Expected WebSocketException for config: ' . json_encode($config));
             } catch (WebSocketException) {
-                self::assertTrue(true);
+                $this->addToAssertionCount(1);
             } finally {
                 if (!$app->isShutdown()) {
                     try {

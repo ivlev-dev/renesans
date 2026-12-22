@@ -19,6 +19,7 @@ use Renesans\Mailer\Transport\SmtpEncryption;
 use Renesans\Mailer\Transport\SmtpOptions;
 use Renesans\Mailer\Transport\SmtpTransport;
 use Time\Duration;
+
 use function Renesans\Coroutine\async;
 
 final class SmtpTransportTest extends TestCase
@@ -774,6 +775,9 @@ final class SmtpTransportTest extends TestCase
         );
     }
 
+    /**
+     * @param Future<mixed> $future
+     */
     private function awaitFuture(Future $future, float $timeout = 3.0): mixed
     {
         $deadline = hrtime(true) + (int) ($timeout * 1_000_000_000);

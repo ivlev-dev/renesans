@@ -53,7 +53,7 @@ final class TransportTest extends TestCase
         $transport = new NullTransport();
         $transport->send(self::message('ignored'));
 
-        self::assertTrue(true);
+        $this->addToAssertionCount(1);
     }
 
     #[Test]

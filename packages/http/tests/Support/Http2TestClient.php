@@ -125,16 +125,25 @@ final class Http2TestClient
         return new Frame($header['type'], $header['flags'], $header['streamId'], $payload);
     }
 
+    /**
+     * @return list<array{0: string, 1: string}>
+     */
     public function decodeHeaderBlock(string $block): array
     {
         return $this->decoder->decode($block);
     }
 
+    /**
+     * @param list<array{0: string, 1: string}> $pairs
+     */
     public function encodeHeaderBlock(array $pairs): string
     {
         return $this->encoder->encode($pairs);
     }
 
+    /**
+     * @param list<array{0: string, 1: string}> $pairs
+     */
     public function sendHeaders(int $streamId, array $pairs, bool $endStream = true): void
     {
         $block = $this->encoder->encode($pairs);
@@ -168,6 +177,9 @@ final class Http2TestClient
         }
     }
 
+    /**
+     * @param array<string, mixed> $headers
+     */
     public function sendRequest(
         int $streamId,
         string $method,

@@ -14,6 +14,7 @@ use Renesans\Dns\RecordType;
 use Renesans\Dns\ResourceRecord;
 use Renesans\Dns\SoaRecord;
 use Renesans\Dns\Tests\Support\LocalUdpDnsServer;
+
 use function Renesans\Coroutine\async;
 use function Renesans\Coroutine\delay;
 
@@ -35,7 +36,7 @@ final class DnsClientCacheTest extends DnsTestCase
     }
 
     /**
-     * @param \Closure(string): ?string $handler
+     * @param \Closure(string, string): ?string $handler
      */
     private function startUdp(\Closure $handler): LocalUdpDnsServer
     {
@@ -210,7 +211,7 @@ final class DnsClientCacheTest extends DnsTestCase
             $response->answers[] = new ResourceRecord('slow.example', RecordType::A, 60, '192.0.2.4');
             $encoded = DnsCodec::encode($response);
             $this->loop->delay(0.03, static function () use ($server, $encoded, $peer): void {
-                $server?->send($encoded, $peer);
+                $server->send($encoded, $peer);
             });
 
             return null;
@@ -224,7 +225,7 @@ final class DnsClientCacheTest extends DnsTestCase
 
         for ($i = 0; $i < 5; $i++) {
             $id = 1000 + $i;
-            $futures[] = async(static fn(): Message => $client->query('slow.example', RecordType::A, $id));
+            $futures[] = async(static fn (): Message => $client->query('slow.example', RecordType::A, $id));
         }
 
         $this->driveUntil(static function () use ($futures): bool {
@@ -289,11 +290,11 @@ final class DnsClientCacheTest extends DnsTestCase
         $this->assertTrue($options->coalesceInFlight);
 
         $invalid = [
-            static fn() => new DnsClientOptions(cacheMaxEntries: -1),
-            static fn() => new DnsClientOptions(cacheMaxTtl: 0.0),
-            static fn() => new DnsClientOptions(cacheMaxTtl: \INF),
-            static fn() => new DnsClientOptions(negativeCacheTtl: -1.0),
-            static fn() => new DnsClientOptions(negativeCacheTtl: \NAN),
+            static fn () => new DnsClientOptions(cacheMaxEntries: -1),
+            static fn () => new DnsClientOptions(cacheMaxTtl: 0.0),
+            static fn () => new DnsClientOptions(cacheMaxTtl: \INF),
+            static fn () => new DnsClientOptions(negativeCacheTtl: -1.0),
+            static fn () => new DnsClientOptions(negativeCacheTtl: \NAN),
         ];
 
         foreach ($invalid as $case) {

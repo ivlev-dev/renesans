@@ -18,8 +18,6 @@ final class StreamingTestBody implements StreamInterface
 
     private bool $detached = false;
 
-    private bool $rewindable;
-
     private ?string $fullContent = null;
 
     private int $fullOffset = 0;
@@ -29,8 +27,6 @@ final class StreamingTestBody implements StreamInterface
         private readonly ?int $size = null,
         private readonly bool $seekable = false,
     ) {
-        $this->rewindable = $seekable;
-
         if ($seekable) {
             if (is_string($source)) {
                 $this->fullContent = $source;
@@ -231,7 +227,8 @@ final class StreamingTestBody implements StreamInterface
         } elseif ($source instanceof \Iterator) {
             $this->iterator = $source;
         } elseif ($source instanceof \IteratorAggregate) {
-            $this->iterator = $source->getIterator();
+            $iterator = $source->getIterator();
+            $this->iterator = $iterator instanceof \Iterator ? $iterator : new \IteratorIterator($iterator);
         } elseif ($source instanceof \Traversable) {
             $this->iterator = new \IteratorIterator($source);
         } else {

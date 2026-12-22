@@ -336,7 +336,7 @@ final class RoomManagerTest extends TestCase
                 $manager->join($fixture->connection, $room);
                 self::fail('Expected room validation failure for: ' . \var_export($room, true));
             } catch (\InvalidArgumentException) {
-                self::assertTrue(true);
+                $this->addToAssertionCount(1);
             }
         }
 
@@ -345,7 +345,7 @@ final class RoomManagerTest extends TestCase
                 $manager->join($fixture->connection, 'chat', [], $participantId);
                 self::fail('Expected participant validation failure for: ' . \var_export($participantId, true));
             } catch (\InvalidArgumentException) {
-                self::assertTrue(true);
+                $this->addToAssertionCount(1);
             }
         }
 
@@ -353,14 +353,14 @@ final class RoomManagerTest extends TestCase
             $manager->join($fixture->connection, 'chat', ['n' => \INF]);
             self::fail('Expected non-serializable metadata rejection');
         } catch (\InvalidArgumentException) {
-            self::assertTrue(true);
+            $this->addToAssertionCount(1);
         }
 
         try {
             $manager->join($fixture->connection, 'chat', ['large' => \str_repeat('x', 64)]);
             self::fail('Expected metadata size rejection');
         } catch (\InvalidArgumentException) {
-            self::assertTrue(true);
+            $this->addToAssertionCount(1);
         }
 
         self::assertSame([], $manager->rooms());
@@ -369,28 +369,28 @@ final class RoomManagerTest extends TestCase
             $manager->broadcastText('chat', "\xFF");
             self::fail('Expected invalid UTF-8 rejection');
         } catch (\InvalidArgumentException) {
-            self::assertTrue(true);
+            $this->addToAssertionCount(1);
         }
 
         try {
             $manager->sendText($fixture->connection, "\xFF");
             self::fail('Expected invalid UTF-8 rejection');
         } catch (\InvalidArgumentException) {
-            self::assertTrue(true);
+            $this->addToAssertionCount(1);
         }
 
         try {
             $manager->leave($fixture->connection, '');
             self::fail('Expected invalid room name rejection');
         } catch (\InvalidArgumentException) {
-            self::assertTrue(true);
+            $this->addToAssertionCount(1);
         }
 
         try {
             $manager->presence('');
             self::fail('Expected invalid room name rejection');
         } catch (\InvalidArgumentException) {
-            self::assertTrue(true);
+            $this->addToAssertionCount(1);
         }
     }
 
@@ -426,7 +426,7 @@ final class RoomManagerTest extends TestCase
                 $factory();
                 self::fail('Expected invalid HubOptions rejection');
             } catch (\InvalidArgumentException) {
-                self::assertTrue(true);
+                $this->addToAssertionCount(1);
             }
         }
 

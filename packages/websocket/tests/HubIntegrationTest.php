@@ -58,11 +58,13 @@ final class HubIntegrationTest extends WebSocketTestCase
             $bob = $this->connectWebSocket($http, path: '/bob');
 
             $this->waitFor(static fn (): bool => \count($hub->presence('lobby')) === 2);
+            $presence = $hub->presence('lobby');
             self::assertSame(
                 ['alice' => ['name' => 'alice'], 'bob' => ['name' => 'bob']],
-                $hub->presence('lobby'),
+                $presence,
             );
-            self::assertSame(2, $hub->connectionCount());
+            $initialCount = $hub->connectionCount();
+            self::assertSame(2, $initialCount);
 
             $alice->sendText((new HubMessage('chat.send', ['text' => 'hello']))->toJson());
 
@@ -80,7 +82,8 @@ final class HubIntegrationTest extends WebSocketTestCase
                 return \count($hub->presence('lobby')) === 1;
             });
             self::assertSame(['alice' => ['name' => 'alice']], $hub->presence('lobby'));
-            self::assertSame(1, $hub->connectionCount());
+            $remainingCount = $hub->connectionCount();
+            self::assertSame(1, $remainingCount);
             self::assertSame([false], $closed);
 
             self::assertSame(1, $hub->broadcast('lobby', 'system.notice', ['text' => 'only alice']));

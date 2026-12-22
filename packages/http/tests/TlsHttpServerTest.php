@@ -54,6 +54,9 @@ final class TlsHttpServerTest extends HttpTestCase
         $this->tls->cleanup();
     }
 
+    /**
+     * @param list<string> $alpnProtocols
+     */
     private function startTlsServer(array $alpnProtocols = ['h2', 'http/1.1']): HttpServer
     {
         $cert = $this->tls->createCertificate();
@@ -425,7 +428,7 @@ final class TlsHttpServerTest extends HttpTestCase
         $this->assertTrue(TlsTestHelper::enableClientCrypto($stream));
         $params = \stream_context_get_params($stream);
         $certificate = $params['options']['ssl']['peer_certificate'] ?? null;
-        $parsed = \is_object($certificate) ? \openssl_x509_parse($certificate) : false;
+        $parsed = $certificate instanceof \OpenSSLCertificate ? \openssl_x509_parse($certificate) : false;
         $subject = \is_array($parsed) && \is_array($parsed['subject'] ?? null) ? $parsed['subject'] : [];
         $commonName = \is_string($subject['CN'] ?? null) ? $subject['CN'] : '';
 

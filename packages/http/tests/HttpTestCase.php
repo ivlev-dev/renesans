@@ -93,6 +93,9 @@ abstract class HttpTestCase extends TestCase
         return $client;
     }
 
+    /**
+     * @param Future<mixed> $future
+     */
     protected function awaitFuture(Future $future, float $timeout = 4.0): mixed
     {
         $deadline = \hrtime(true) + (int) ($timeout * 1_000_000_000);

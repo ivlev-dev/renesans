@@ -144,8 +144,8 @@ final class IfHeaderTest extends TestCase
 
         $result = $header->evaluate(
             '/file',
-            static fn(string $token): bool => true,
-            static fn(): ?string => '"a\\"b]c"',
+            static fn (string $token): bool => true,
+            static fn (): string => '"a\\"b]c"',
         );
 
         $this->assertTrue($result);
@@ -159,8 +159,8 @@ final class IfHeaderTest extends TestCase
         $this->assertSame([], $header->positiveTokens());
         $this->assertTrue($header->evaluate(
             '/file',
-            static fn(string $token): bool => false,
-            static fn(): ?string => null,
+            static fn (string $token): bool => false,
+            static fn (): ?string => null,
         ));
     }
 
@@ -171,8 +171,8 @@ final class IfHeaderTest extends TestCase
 
         $this->assertTrue($header->evaluate(
             '/file',
-            static fn(string $token): bool => $token === 'opaquelocktoken:abc',
-            static fn(): ?string => null,
+            static fn (string $token): bool => $token === 'opaquelocktoken:abc',
+            static fn (): ?string => null,
         ));
     }
 
@@ -183,8 +183,8 @@ final class IfHeaderTest extends TestCase
 
         $this->assertFalse($header->evaluate(
             '/file',
-            static fn(string $token): bool => false,
-            static fn(): ?string => null,
+            static fn (string $token): bool => false,
+            static fn (): ?string => null,
         ));
     }
 
@@ -195,8 +195,8 @@ final class IfHeaderTest extends TestCase
 
         $this->assertNull($header->evaluate(
             '/file',
-            static fn(string $token): bool => true,
-            static fn(): ?string => null,
+            static fn (string $token): bool => true,
+            static fn (): ?string => null,
             false,
         ));
     }
@@ -208,13 +208,13 @@ final class IfHeaderTest extends TestCase
 
         $this->assertTrue($header->evaluate(
             '/file',
-            static fn(string $token): bool => false,
-            static fn(): ?string => null,
+            static fn (string $token): bool => false,
+            static fn (): ?string => null,
         ));
         $this->assertFalse($header->evaluate(
             '/file',
-            static fn(string $token): bool => true,
-            static fn(): ?string => null,
+            static fn (string $token): bool => true,
+            static fn (): ?string => null,
         ));
     }
 
@@ -225,18 +225,18 @@ final class IfHeaderTest extends TestCase
 
         $this->assertTrue($header->evaluate(
             '/file',
-            static fn(string $token): bool => false,
-            static fn(): ?string => '"abc"',
+            static fn (string $token): bool => false,
+            static fn (): string => '"abc"',
         ));
         $this->assertFalse($header->evaluate(
             '/file',
-            static fn(string $token): bool => false,
-            static fn(): ?string => '"other"',
+            static fn (string $token): bool => false,
+            static fn (): string => '"other"',
         ));
         $this->assertFalse($header->evaluate(
             '/file',
-            static fn(string $token): bool => false,
-            static fn(): ?string => null,
+            static fn (string $token): bool => false,
+            static fn (): ?string => null,
         ));
     }
 
@@ -247,13 +247,13 @@ final class IfHeaderTest extends TestCase
 
         $this->assertTrue($header->evaluate(
             '/file',
-            static fn(string $token): bool => false,
-            static fn(): ?string => 'W/"abc"',
+            static fn (string $token): bool => false,
+            static fn (): string => 'W/"abc"',
         ));
         $this->assertFalse($header->evaluate(
             '/file',
-            static fn(string $token): bool => false,
-            static fn(): ?string => '"abc"',
+            static fn (string $token): bool => false,
+            static fn (): string => '"abc"',
         ));
     }
 
@@ -266,18 +266,18 @@ final class IfHeaderTest extends TestCase
 
         $this->assertTrue($header->evaluate(
             '/file',
-            static fn(string $token): bool => $token === 'opaquelocktoken:a',
-            static fn(): ?string => '"e1"',
+            static fn (string $token): bool => $token === 'opaquelocktoken:a',
+            static fn (): string => '"e1"',
         ));
         $this->assertFalse($header->evaluate(
             '/file',
-            static fn(string $token): bool => $token === 'opaquelocktoken:b',
-            static fn(): ?string => '"e2"',
+            static fn (string $token): bool => $token === 'opaquelocktoken:b',
+            static fn (): string => '"e2"',
         ));
         $this->assertTrue($header->evaluate(
             '/file',
-            static fn(string $token): bool => false,
-            static fn(): ?string => '"e2"',
+            static fn (string $token): bool => false,
+            static fn (): string => '"e2"',
         ));
     }
 
@@ -295,7 +295,7 @@ final class IfHeaderTest extends TestCase
             return $token === 'opaquelocktoken:tagged';
         };
 
-        $this->assertTrue($header->evaluate('/docs/a b.txt', $validator, static fn(): ?string => null));
+        $this->assertTrue($header->evaluate('/docs/a b.txt', $validator, static fn (): ?string => null));
         $this->assertSame(1, $calls);
     }
 
@@ -308,8 +308,8 @@ final class IfHeaderTest extends TestCase
 
         $this->assertNull($header->evaluate(
             '/docs/file.txt',
-            static fn(string $token): bool => true,
-            static fn(): ?string => null,
+            static fn (string $token): bool => true,
+            static fn (): ?string => null,
         ));
     }
 
@@ -320,8 +320,8 @@ final class IfHeaderTest extends TestCase
 
         $this->assertNull($header->evaluate(
             '/docs/file.txt',
-            static fn(string $token): bool => true,
-            static fn(): ?string => null,
+            static fn (string $token): bool => true,
+            static fn (): ?string => null,
             false,
         ));
     }
@@ -335,13 +335,13 @@ final class IfHeaderTest extends TestCase
 
         $this->assertTrue($header->evaluate(
             '/a',
-            static fn(string $token): bool => false,
-            static fn(): ?string => '"e2"',
+            static fn (string $token): bool => false,
+            static fn (): string => '"e2"',
         ));
         $this->assertFalse($header->evaluate(
             '/a',
-            static fn(string $token): bool => false,
-            static fn(): ?string => '"e3"',
+            static fn (string $token): bool => false,
+            static fn (): string => '"e3"',
         ));
     }
 
@@ -354,18 +354,18 @@ final class IfHeaderTest extends TestCase
 
         $this->assertTrue($header->evaluate(
             '/b',
-            static fn(string $token): bool => $token === 'opaquelocktoken:b',
-            static fn(): ?string => null,
+            static fn (string $token): bool => $token === 'opaquelocktoken:b',
+            static fn (): ?string => null,
         ));
         $this->assertFalse($header->evaluate(
             '/b',
-            static fn(string $token): bool => $token === 'opaquelocktoken:a',
-            static fn(): ?string => null,
+            static fn (string $token): bool => $token === 'opaquelocktoken:a',
+            static fn (): ?string => null,
         ));
         $this->assertNull($header->evaluate(
             '/c',
-            static fn(string $token): bool => true,
-            static fn(): ?string => null,
+            static fn (string $token): bool => true,
+            static fn (): ?string => null,
         ));
     }
 
@@ -376,8 +376,8 @@ final class IfHeaderTest extends TestCase
 
         $this->assertTrue($header->evaluate(
             '/docs/a',
-            static fn(string $token): bool => $token === 'opaquelocktoken:x',
-            static fn(): ?string => null,
+            static fn (string $token): bool => $token === 'opaquelocktoken:x',
+            static fn (): ?string => null,
         ));
     }
 
@@ -388,8 +388,8 @@ final class IfHeaderTest extends TestCase
 
         $this->assertNull($header->evaluate(
             '/secret',
-            static fn(string $token): bool => true,
-            static fn(): ?string => null,
+            static fn (string $token): bool => true,
+            static fn (): ?string => null,
         ));
     }
 }

@@ -32,7 +32,6 @@ final class HttpSupportTest extends TestCase
         $utc = new DateTimeImmutable('@1700000000');
         $offset = new DateTimeImmutable('2023-11-14 22:13:20', new DateTimeZone('+03:00'));
         $this->assertSame('Tue, 14 Nov 2023 22:13:20 GMT', HttpSupport::formatHttpDate($utc));
-        $this->assertSame('Tue, 14 Nov 2023 22:13:20 GMT', HttpSupport::formatHttpDate($utc));
         $this->assertSame('Tue, 14 Nov 2023 19:13:20 GMT', HttpSupport::formatHttpDate($offset));
     }
 

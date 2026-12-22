@@ -363,6 +363,9 @@ final class CertificateValidationTest extends TestCase
         }
     }
 
+    /**
+     * @param list<string> $initial
+     */
     private function pump(QuicConnection $client, QuicConnection $server, array $initial): void
     {
         $toServer = [...$initial, ...$client->flush()];
@@ -403,12 +406,12 @@ final class CertificateValidationTest extends TestCase
 
         if ($extensions === null) {
             $csr = @\openssl_csr_new(['commonName' => 'Test CA'], $key, ['digest_alg' => 'sha256']);
-            self::assertNotFalse($csr);
+            self::assertInstanceOf(\OpenSSLCertificateSigningRequest::class, $csr);
             $certificate = @\openssl_csr_sign($csr, null, $key, 365, ['digest_alg' => 'sha256'], 1);
         } else {
             $config = self::writeOpenSslConfig($extensions);
             $csr = @\openssl_csr_new(['commonName' => 'Test CA'], $key, ['digest_alg' => 'sha256']);
-            self::assertNotFalse($csr);
+            self::assertInstanceOf(\OpenSSLCertificateSigningRequest::class, $csr);
             $certificate = @\openssl_csr_sign(
                 $csr,
                 null,
@@ -443,7 +446,7 @@ final class CertificateValidationTest extends TestCase
                 $key,
                 ['digest_alg' => 'sha256', 'config' => $config, 'req_extensions' => 'ext'],
             );
-            self::assertNotFalse($csr);
+            self::assertInstanceOf(\OpenSSLCertificateSigningRequest::class, $csr);
             $certificate = @\openssl_csr_sign(
                 $csr,
                 $caCertificate,
@@ -467,12 +470,12 @@ final class CertificateValidationTest extends TestCase
         $length = \strlen($value);
 
         if ($length < 128) {
-            return \chr($tag) . \chr($length) . $value;
+            return \chr($tag & 0xFF) . \chr($length) . $value;
         }
 
         $lengthBytes = \ltrim(\pack('N', $length), "\0");
 
-        return \chr($tag) . \chr(0x80 | \strlen($lengthBytes)) . $lengthBytes . $value;
+        return \chr($tag & 0xFF) . \chr((0x80 | \strlen($lengthBytes)) & 0xFF) . $lengthBytes . $value;
     }
 
     private static function createOcspResponse(OpenSSLAsymmetricKey $issuerKey, string $serialBytes, int $statusTag): string
@@ -520,7 +523,7 @@ final class CertificateValidationTest extends TestCase
                 $key,
                 ['digest_alg' => 'sha256', 'config' => $config, 'req_extensions' => 'ext'],
             );
-            self::assertNotFalse($csr);
+            self::assertInstanceOf(\OpenSSLCertificateSigningRequest::class, $csr);
             $certificate = @\openssl_csr_sign(
                 $csr,
                 $rootCertificate,
@@ -556,7 +559,7 @@ final class CertificateValidationTest extends TestCase
                 $key,
                 ['digest_alg' => 'sha256', 'config' => $config, 'req_extensions' => 'ext'],
             );
-            self::assertNotFalse($csr);
+            self::assertInstanceOf(\OpenSSLCertificateSigningRequest::class, $csr);
             $certificate = @\openssl_csr_sign(
                 $csr,
                 $caCertificate,
@@ -589,7 +592,7 @@ final class CertificateValidationTest extends TestCase
                 $key,
                 ['digest_alg' => 'sha256', 'config' => $config, 'req_extensions' => 'ext'],
             );
-            self::assertNotFalse($csr);
+            self::assertInstanceOf(\OpenSSLCertificateSigningRequest::class, $csr);
             $certificate = @\openssl_csr_sign(
                 $csr,
                 null,

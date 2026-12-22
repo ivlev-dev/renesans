@@ -61,10 +61,10 @@ final class MessageRendererTest extends TestCase
         $mime = new MessageRenderer()->render($message);
         [$headers] = self::splitMessage($mime);
 
-        self::assertMatchesRegularExpression('/^<[0-9a-f]+@example\.com>$/', self::header($headers, 'Message-ID'));
+        self::assertMatchesRegularExpression('/^<[0-9a-f]+@example\.com>$/', self::requiredHeader($headers, 'Message-ID'));
         self::assertMatchesRegularExpression(
             '/^[A-Z][a-z]{2}, \d{2} [A-Z][a-z]{2} \d{4} \d{2}:\d{2}:\d{2} [+-]\d{4}$/',
-            self::header($headers, 'Date'),
+            self::requiredHeader($headers, 'Date'),
         );
     }
 
@@ -125,7 +125,7 @@ final class MessageRendererTest extends TestCase
         $mime = new MessageRenderer()->render($message);
         self::assertCrlfOnly($mime);
         [$headers, $body] = self::splitMessage($mime);
-        $contentType = self::header($headers, 'Content-Type');
+        $contentType = self::requiredHeader($headers, 'Content-Type');
 
         self::assertStringStartsWith('multipart/alternative; boundary="', $contentType);
         $boundary = self::boundaryFromContentType($contentType);
@@ -158,7 +158,7 @@ final class MessageRendererTest extends TestCase
         $mime = new MessageRenderer()->render($message);
         self::assertCrlfOnly($mime);
         [$headers, $body] = self::splitMessage($mime);
-        $contentType = self::header($headers, 'Content-Type');
+        $contentType = self::requiredHeader($headers, 'Content-Type');
 
         self::assertStringStartsWith('multipart/mixed; boundary="', $contentType);
         $boundary = self::boundaryFromContentType($contentType);
@@ -181,7 +181,7 @@ final class MessageRendererTest extends TestCase
         self::assertSame('<logo-cid>', self::header($parts[2]['headers'], 'Content-ID'));
         self::assertSame('inline logo', base64_decode($parts[2]['body'], true));
 
-        $disposition = self::header($parts[3]['headers'], 'Content-Disposition');
+        $disposition = self::requiredHeader($parts[3]['headers'], 'Content-Disposition');
         self::assertStringContainsString("filename*=UTF-8''", $disposition);
         self::assertStringContainsString(rawurlencode('отчёт 2026.pdf'), $disposition);
         self::assertSame('report', base64_decode($parts[3]['body'], true));
@@ -204,7 +204,7 @@ final class MessageRendererTest extends TestCase
         $mixedParts = self::splitMultipart($body, $mixedBoundary);
 
         self::assertCount(2, $mixedParts);
-        $mainContentType = self::header($mixedParts[0]['headers'], 'Content-Type');
+        $mainContentType = self::requiredHeader($mixedParts[0]['headers'], 'Content-Type');
         self::assertStringStartsWith('multipart/alternative; boundary="', $mainContentType);
         $altBoundary = self::boundaryFromContentType($mainContentType);
         $altParts = self::splitMultipart($mixedParts[0]['body'], $altBoundary);
@@ -230,7 +230,7 @@ final class MessageRendererTest extends TestCase
         $mime = new MessageRenderer()->render($message);
         [$headers, $rawHeaderBlock] = self::splitRaw($mime);
 
-        $encodedSubject = self::header($headers, 'Subject');
+        $encodedSubject = self::requiredHeader($headers, 'Subject');
         self::assertStringContainsString('=?UTF-8?B?', $encodedSubject);
         self::assertSame($subject, self::decodeEncodedWords($encodedSubject));
         $unfoldedLong = preg_replace('/\r\n(?=[ \t])/', '', self::header($headers, 'X-Long') ?? '');
@@ -291,7 +291,7 @@ final class MessageRendererTest extends TestCase
     }
 
     /**
-     * @return array{list<string>, string}
+     * @return array{array<string, string>, string}
      */
     private static function splitMessage(string $mime): array
     {
@@ -321,9 +321,7 @@ final class MessageRendererTest extends TestCase
             $currentRaw = trim(substr($line, $colon + 1), " \t");
         }
 
-        if ($currentName !== null) {
-            $headers[$currentName] = preg_replace('/\r\n(?=[ \t])/', '', $currentRaw) ?? $currentRaw;
-        }
+        $headers[$currentName] = preg_replace('/\r\n(?=[ \t])/', '', $currentRaw) ?? $currentRaw;
 
         return [$headers, $body];
     }
@@ -372,9 +370,22 @@ final class MessageRendererTest extends TestCase
         return $headers[strtolower($name)] ?? null;
     }
 
+    /**
+     * @param array<string, string> $headers
+     */
+    private static function requiredHeader(array $headers, string $name): string
+    {
+        $value = self::header($headers, $name);
+        self::assertNotNull($value, 'Missing header: ' . $name);
+
+        return $value;
+    }
+
     private static function boundaryFromContentType(string $contentType): string
     {
-        self::assertSame(1, preg_match('/boundary="([^"]+)"/', $contentType, $matches));
+        if (preg_match('/boundary="([^"]+)"/', $contentType, $matches) !== 1) {
+            self::fail('Content-Type must contain a boundary');
+        }
 
         return $matches[1];
     }

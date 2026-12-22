@@ -413,6 +413,7 @@ final class H2cUpgradeIntegrationTest extends HttpClientTestCase
         $response = $client->sendRequest(new Request('GET', $this->serverUrl($server) . '/plain'));
         self::assertSame('1.1', $response->getProtocolVersion());
         self::assertSame('ok', (string) $response->getBody());
+        self::assertIsArray($captured['headers']);
         self::assertArrayNotHasKey('upgrade', $captured['headers']);
         self::assertArrayNotHasKey('http2-settings', $captured['headers']);
     }

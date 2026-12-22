@@ -331,7 +331,7 @@ final class ConnectionWriteTest extends ServerTestCase
     public function directConnectionRejectsNonResourceStream(): void
     {
         $this->expectException(\InvalidArgumentException::class);
-        new Connection(1, 'not-a-resource', 'a', 'b', new ServerOptions(), $this->loop);
+        $this->connectionWithStream('not-a-resource');
     }
 
     #[Test]
@@ -355,5 +355,10 @@ final class ConnectionWriteTest extends ServerTestCase
         if (\is_resource($clientStream)) {
             \fclose($clientStream);
         }
+    }
+
+    private function connectionWithStream(mixed $stream): Connection
+    {
+        return new Connection(1, $stream, 'a', 'b', new ServerOptions(), $this->loop);
     }
 }

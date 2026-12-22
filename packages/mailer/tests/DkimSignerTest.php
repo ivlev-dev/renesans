@@ -35,6 +35,7 @@ final class DkimSignerTest extends TestCase
         $signed = $signer->sign($mime);
 
         self::assertStringStartsWith('DKIM-Signature: ', $signed);
+        self::assertNotEmpty($mime);
         self::assertStringEndsWith($mime, $signed);
         self::assertCrlfOnly($signed);
 
@@ -522,9 +523,7 @@ final class DkimSignerTest extends TestCase
             ];
         }
 
-        if ($current !== null) {
-            $headers[] = $current;
-        }
+        $headers[] = $current;
 
         return $headers;
     }

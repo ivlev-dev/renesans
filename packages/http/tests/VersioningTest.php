@@ -20,6 +20,7 @@ use Renesans\Http\Versioning\ApiVersionMiddleware;
 use Renesans\Http\Versioning\ApiVersionMiddlewareOptions;
 use Renesans\Http\Versioning\ApiVersionResolver;
 use Renesans\Http\Versioning\ApiVersionResolverInterface;
+use Psr\Http\Server\MiddlewareInterface;
 use Renesans\Http\Versioning\ApiVersionResolution;
 use Renesans\Http\Versioning\ApiVersionSource;
 use Renesans\Http\Versioning\DeprecationHeaders;
@@ -30,7 +31,7 @@ final class VersioningTest extends TestCase
     /**
      * @param callable(ServerRequestInterface): ResponseInterface $handler
      */
-    private function dispatch(ServerRequestInterface $request, callable $handler, object $middleware): ResponseInterface
+    private function dispatch(ServerRequestInterface $request, callable $handler, MiddlewareInterface $middleware): ResponseInterface
     {
         return (new MiddlewareDispatcher($handler))->withMiddleware($middleware)->handle($request);
     }

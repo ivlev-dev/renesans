@@ -85,7 +85,7 @@ final class UpgradeMiddlewareTest extends HttpTestCase
         $server->start();
         $host = $server->getHost() . ':' . $server->getPort();
 
-        $this->inCoroutine(function () use ($server, $host, &$calls): void {
+        $this->inCoroutine(function () use ($server, $host): void {
             $first = $this->connect($server->getAddress());
             $first->write($this->handshake($host));
             $response = $first->readResponse();
@@ -101,7 +101,9 @@ final class UpgradeMiddlewareTest extends HttpTestCase
             $this->assertSame('1', $rejected->getHeader('RateLimit-Limit'));
             $this->assertSame('0', $rejected->getHeader('RateLimit-Remaining'));
             $this->assertSame('60', $rejected->getHeader('Retry-After'));
-            $this->assertSame('close', \strtolower($rejected->getHeader('Connection')));
+            $connection = $rejected->getHeader('Connection');
+            $this->assertNotNull($connection);
+            $this->assertSame('close', \strtolower($connection));
             $this->assertSame('', $second->readUntilEof());
             $second->close();
         });
@@ -151,13 +153,15 @@ final class UpgradeMiddlewareTest extends HttpTestCase
         $server->start();
         $host = $server->getHost() . ':' . $server->getPort();
 
-        $this->inCoroutine(function () use ($server, $host, &$handlerCalls): void {
+        $this->inCoroutine(function () use ($server, $host): void {
             $unauthenticated = $this->connect($server->getAddress());
             $unauthenticated->write($this->handshake($host));
             $response401 = $unauthenticated->readResponse();
             $this->assertSame(401, $response401->status);
             $this->assertSame('Unauthenticated', $response401->body);
-            $this->assertSame('close', \strtolower($response401->getHeader('Connection')));
+            $connection = $response401->getHeader('Connection');
+            $this->assertNotNull($connection);
+            $this->assertSame('close', \strtolower($connection));
             $this->assertSame('', $unauthenticated->readUntilEof());
             $unauthenticated->close();
 

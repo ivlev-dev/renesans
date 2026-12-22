@@ -150,7 +150,8 @@ final class QuicFrameSecurityTest extends TestCase
         }
 
         self::assertTrue($client->isConnected());
-        self::assertFalse($server->isConnected());
+        $serverConnected = $server->isConnected();
+        self::assertFalse($serverConnected);
         $handshakeSecrets = self::clientTls($client)->handshakeSecrets();
         self::assertInstanceOf(TrafficSecrets::class, $handshakeSecrets);
 
@@ -170,7 +171,8 @@ final class QuicFrameSecurityTest extends TestCase
 
         self::assertTrue($server->isClosed());
         self::assertSame([], $streams);
-        self::assertFalse($server->isConnected());
+        $serverConnected = $server->isConnected();
+        self::assertFalse($serverConnected);
         self::assertSame('', $server->receivedStreamData(0));
     }
 
@@ -253,7 +255,8 @@ final class QuicFrameSecurityTest extends TestCase
         }
 
         self::assertTrue($client->isConnected());
-        self::assertFalse($server->isConnected());
+        $serverConnected = $server->isConnected();
+        self::assertFalse($serverConnected);
         $applicationSecrets = self::clientTls($client)->applicationSecrets();
         self::assertInstanceOf(TrafficSecrets::class, $applicationSecrets);
 
@@ -269,7 +272,8 @@ final class QuicFrameSecurityTest extends TestCase
 
         $server->receiveDatagram($wire);
 
-        self::assertFalse($server->isConnected());
+        $serverConnected = $server->isConnected();
+        self::assertFalse($serverConnected);
         self::assertSame([], $streams);
         self::assertSame('', $server->receivedStreamData(0));
 
@@ -305,7 +309,7 @@ final class QuicFrameSecurityTest extends TestCase
         $method = new \ReflectionMethod(Http3Connection::class, 'handleStreamData');
         $method->invoke($http3, 0, $headersFrame, true);
 
-        self::assertSame([], $seen);
+        self::assertSame([], [...$seen]);
         self::assertFalse($http3->isReady());
         self::assertFalse($serverQuic->isConnected());
 
@@ -356,7 +360,7 @@ final class QuicFrameSecurityTest extends TestCase
 
         $method->invoke($http3, 0, $headersFrame, true);
         self::assertFalse($http3->isReady());
-        self::assertSame([], $seen);
+        self::assertSame([], [...$seen]);
 
         $settingsPayload = VarInt::encode(0x00)
             . Http3FrameCodec::encodeFrame(Http3FrameType::SETTINGS, Http3Settings::encode([]));
@@ -411,23 +415,26 @@ final class QuicFrameSecurityTest extends TestCase
 
         self::assertTrue($server->isEarlyDataAccepted());
         self::assertTrue($server->isEarlyDataAuthenticated());
-        self::assertFalse($server->isConnected());
+        $serverConnected = $server->isConnected();
+        self::assertFalse($serverConnected);
 
         // Request stream arrives before SETTINGS: it must be buffered (0-RTT is authenticated).
         foreach ($earlyRequestDatagrams as $datagram) {
             $serverOutputs = [...$serverOutputs, ...$server->receiveDatagram($datagram)];
         }
 
-        self::assertFalse($server->isConnected());
+        $serverConnected = $server->isConnected();
+        self::assertFalse($serverConnected);
         self::assertFalse($http3->isReady());
-        self::assertSame([], $seen);
+        self::assertSame([], [...$seen]);
 
         // Control SETTINGS arrives in 0-RTT; the buffered request is processed, not dropped.
         foreach ($earlySettingsDatagrams as $datagram) {
             $serverOutputs = [...$serverOutputs, ...$server->receiveDatagram($datagram)];
         }
 
-        self::assertFalse($server->isConnected());
+        $serverConnected = $server->isConnected();
+        self::assertFalse($serverConnected);
         self::assertTrue($http3->isReady());
         self::assertCount(1, $seen);
         self::assertSame('GET', $seen[0]->method);
@@ -490,6 +497,9 @@ final class QuicFrameSecurityTest extends TestCase
         return $ticket;
     }
 
+    /**
+     * @param list<string> $initial
+     */
     private function exchange(QuicConnection $client, QuicConnection $server, array $initial): void
     {
         $toServer = [...$initial, ...$client->flush()];
@@ -553,7 +563,7 @@ final class QuicFrameSecurityTest extends TestCase
         ]);
         self::assertInstanceOf(OpenSSLAsymmetricKey::class, $key);
         $csr = @\openssl_csr_new(['commonName' => 'localhost'], $key, ['digest_alg' => 'sha256']);
-        self::assertNotFalse($csr);
+        self::assertInstanceOf(\OpenSSLCertificateSigningRequest::class, $csr);
         $certificate = @\openssl_csr_sign($csr, null, $key, 30, ['digest_alg' => 'sha256'], 12345);
         self::assertNotFalse($certificate);
         $pem = '';

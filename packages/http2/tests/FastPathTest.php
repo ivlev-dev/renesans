@@ -179,11 +179,15 @@ final class FastPathTest extends TestCase
             ['content-length', '0005'],
         ]);
 
-        self::assertSame(5, $head->getContentLength());
-        self::assertSame(5, $head->getContentLength());
+        $firstLength = $head->getContentLength();
+        $secondLength = $head->getContentLength();
+        self::assertSame(5, $firstLength);
+        self::assertSame(5, $secondLength);
 
         $direct = new RequestHead('GET', 'http', 'example.test', '/', [['content-length', '0007']]);
-        self::assertSame(7, $direct->getContentLength());
-        self::assertSame(7, $direct->getContentLength());
+        $firstDirectLength = $direct->getContentLength();
+        $secondDirectLength = $direct->getContentLength();
+        self::assertSame(7, $firstDirectLength);
+        self::assertSame(7, $secondDirectLength);
     }
 }

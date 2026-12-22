@@ -97,6 +97,9 @@ abstract class WebSocketTestCase extends TestCase
         return $http;
     }
 
+    /**
+     * @return array{HttpServer, WebSocketServer}
+     */
     protected function createServer(WebSocketOptions $wsOptions = new WebSocketOptions()): array
     {
         $http = $this->createHttpServer();
@@ -106,6 +109,9 @@ abstract class WebSocketTestCase extends TestCase
         return [$http, $ws];
     }
 
+    /**
+     * @return array{HttpServer, WebSocketServer}
+     */
     protected function startEchoServer(?WebSocketOptions $options = null): array
     {
         [$http, $ws] = $this->createServer($options ?? new WebSocketOptions());
@@ -130,6 +136,9 @@ abstract class WebSocketTestCase extends TestCase
         return $connection;
     }
 
+    /**
+     * @param array<string, string|list<string>> $headers
+     */
     protected function connectWebSocket(
         HttpServer $http,
         array $headers = [],
@@ -163,6 +172,9 @@ abstract class WebSocketTestCase extends TestCase
         return $client;
     }
 
+    /**
+     * @param Future<mixed> $future
+     */
     protected function awaitFuture(Future $future, float $timeout = 5.0): mixed
     {
         $deadline = \hrtime(true) + (int) ($timeout * 1_000_000_000);

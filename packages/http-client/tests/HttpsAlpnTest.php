@@ -89,6 +89,9 @@ final class HttpsAlpnTest extends HttpClientTestCase
         self::assertSame('tls-http1', (string) $response->getBody());
     }
 
+    /**
+     * @return array{string, string}
+     */
     private function createSelfSignedCertificate(): array
     {
         $key = openssl_pkey_new([
@@ -102,7 +105,7 @@ final class HttpsAlpnTest extends HttpClientTestCase
 
         $csr = openssl_csr_new(['commonName' => '127.0.0.1'], $key, ['digest_alg' => 'sha256']);
 
-        if ($csr === false) {
+        if (!$csr instanceof \OpenSSLCertificateSigningRequest) {
             self::fail('Failed to generate CSR');
         }
 
@@ -165,7 +168,7 @@ final class HttpsAlpnTest extends HttpClientTestCase
 
                 if (str_contains($stdout, "\n")) {
                     $line = strtok($stdout, "\n");
-                    $address = is_string($line) ? trim($line) : '';
+                    $address = trim($line);
                     $colon = strrpos($address, ':');
 
                     if ($colon === false) {

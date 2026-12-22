@@ -168,6 +168,9 @@ final class RequestHeaderValidatorTest extends TestCase
         ]];
     }
 
+    /**
+     * @param list<array{0: string, 1: string}> $headers
+     */
     #[Test]
     #[\PHPUnit\Framework\Attributes\DataProvider('invalidHeadersProvider')]
     public function rejectsInvalidHeaders(array $headers): void

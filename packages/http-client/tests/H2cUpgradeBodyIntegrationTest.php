@@ -54,7 +54,7 @@ final class H2cUpgradeBodyIntegrationTest extends HttpClientTestCase
             'POST',
             $this->serverUrl($server) . '/submit?x=1',
             ['Content-Type' => 'text/plain', 'X-Custom' => 'v'],
-            new Stream('payload-body', 12),
+            new Stream('payload-body'),
         ));
 
         self::assertSame(200, $response->getStatusCode());
@@ -562,6 +562,9 @@ final class H2cUpgradeBodyIntegrationTest extends HttpClientTestCase
         self::assertSame('rewindable-body', $followUp['body']);
     }
 
+    /**
+     * @return array{method: string, target: string, headers: array<string, list<string>>, body: string}|null
+     */
     private function readHttp1Head(Connection $connection, float $timeout = 2.0): ?array
     {
         $requestLine = $connection->readLine(8192, $timeout);
@@ -602,13 +605,16 @@ final class H2cUpgradeBodyIntegrationTest extends HttpClientTestCase
         }
 
         return [
-            'method' => $parts[0] ?? '',
-            'target' => $parts[1] ?? '',
+            'method' => $parts[0],
+            'target' => $parts[1],
             'headers' => $headers,
             'body' => '',
         ];
     }
 
+    /**
+     * @return array{method: string, target: string, headers: array<string, list<string>>, body: string}|null
+     */
     private function readHttp1Request(Connection $connection, float $timeout = 2.0): ?array
     {
         $request = $this->readHttp1Head($connection, $timeout);

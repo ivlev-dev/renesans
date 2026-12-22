@@ -84,7 +84,7 @@ final class HttpsTest extends HttpClientTestCase
             $client->sendRequest($request);
             self::fail('Expected TLS verification failure');
         } catch (HttpClientException $error) {
-            self::assertTrue($error instanceof NetworkException || $error instanceof HttpClientException);
+            self::assertInstanceOf(NetworkException::class, $error);
         }
     }
 
@@ -128,7 +128,7 @@ final class HttpsTest extends HttpClientTestCase
             ['digest_alg' => 'sha256'],
         );
 
-        if ($csr === false) {
+        if (!$csr instanceof \OpenSSLCertificateSigningRequest) {
             self::fail('Failed to generate CSR');
         }
 
@@ -192,7 +192,7 @@ final class HttpsTest extends HttpClientTestCase
 
                 if (str_contains($stdout, "\n")) {
                     $line = strtok($stdout, "\n");
-                    $address = is_string($line) ? trim($line) : '';
+                    $address = trim($line);
                     $colon = strrpos($address, ':');
 
                     if ($colon === false) {

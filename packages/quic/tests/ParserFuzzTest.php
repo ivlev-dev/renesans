@@ -337,8 +337,9 @@ final class ParserFuzzTest extends TestCase
         $wire = CapsuleCodec::encode($capsule);
         $offset = 0;
         $decoded = CapsuleCodec::decodeFrom($wire, $offset);
-        self::assertSame($capsule->type, $decoded?->type);
-        self::assertSame($capsule->value, $decoded?->value);
+        self::assertNotNull($decoded);
+        self::assertSame($capsule->type, $decoded->type);
+        self::assertSame($capsule->value, $decoded->value);
         self::assertSame(\strlen($wire), $offset);
 
         for ($prefix = 0; $prefix < \strlen($wire); $prefix++) {
@@ -493,7 +494,7 @@ final class ParserFuzzTest extends TestCase
         $bytes = '';
 
         for ($i = 0; $i < $length; $i++) {
-            $bytes .= \chr(self::nextInt($state, 256));
+            $bytes .= \chr(self::nextInt($state, 256) & 0xFF);
         }
 
         return $bytes;
@@ -517,7 +518,7 @@ final class ParserFuzzTest extends TestCase
 
             if ($kind === 0) {
                 $position = self::nextInt($state, $length);
-                $input[$position] = \chr(self::nextInt($state, 256));
+                $input[$position] = \chr(self::nextInt($state, 256) & 0xFF);
             } elseif ($kind === 1) {
                 $input = \substr($input, 0, self::nextInt($state, $length));
             } elseif ($kind === 2) {

@@ -57,9 +57,11 @@ final class NotificationTest extends TestCase
         self::assertSame('<p>Hello User</p>', $message->htmlBody);
         self::assertSame('Hello User', $message->textBody);
         self::assertSame(1, $memory->count());
-        self::assertSame($notifiable, $memory->last()['notifiable'] ?? null);
-        self::assertSame($notification, $memory->last()['notification'] ?? null);
-        self::assertSame(['type' => 'test', 'message' => 'Hello User'], $memory->last()['data'] ?? null);
+        $last = $memory->last();
+        self::assertNotNull($last);
+        self::assertSame($notifiable, $last['notifiable']);
+        self::assertSame($notification, $last['notification']);
+        self::assertSame(['type' => 'test', 'message' => 'Hello User'], $last['data']);
         self::assertSame([$notification], $memory->notifications());
     }
 
@@ -130,8 +132,10 @@ final class NotificationTest extends TestCase
         $channel->send($notifiable, $notification);
 
         self::assertSame(1, $channel->count());
-        self::assertSame($notification, $channel->last()['notification'] ?? null);
-        self::assertSame(['type' => 'test', 'message' => 'Hello User'], $channel->last()['data'] ?? null);
+        $last = $channel->last();
+        self::assertNotNull($last);
+        self::assertSame($notification, $last['notification']);
+        self::assertSame(['type' => 'test', 'message' => 'Hello User'], $last['data']);
 
         $channel->clear();
         self::assertSame(0, $channel->count());
@@ -415,8 +419,7 @@ final class NotificationTest extends TestCase
 
         foreach ($cases as $channels) {
             try {
-                /** @var array<array-key, mixed> $channels */
-                new NotificationManager($channels);
+                $this->newNotificationManager($channels);
                 self::fail('Expected NotificationException');
             } catch (NotificationException) {
                 self::addToAssertionCount(1);
@@ -452,6 +455,11 @@ final class NotificationTest extends TestCase
         } catch (NotificationException $error) {
             self::assertStringContainsString('channel name must be a non-empty string', $error->getMessage());
         }
+    }
+
+    private function newNotificationManager(mixed $channels): NotificationManager
+    {
+        return new NotificationManager($channels);
     }
 }
 
@@ -638,4 +646,5 @@ final class NotificationTestLogger extends AbstractLogger
             'context' => $context,
         ];
     }
+
 }

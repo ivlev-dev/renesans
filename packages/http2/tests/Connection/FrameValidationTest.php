@@ -326,7 +326,7 @@ final class FrameValidationTest extends TestCase
         }
     }
 
-    private function captureCode(callable $callback): ?ErrorCode
+    private function captureCode(callable $callback): ErrorCode
     {
         try {
             $callback();

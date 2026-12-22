@@ -304,10 +304,16 @@ final class ConnectionUnitTest extends TestCase
     private static function closeCode(string $payload): int
     {
         $unpacked = \unpack('ncode', \substr($payload, 0, 2));
+        self::assertIsArray($unpacked);
 
         return $unpacked['code'];
     }
 
+    /**
+     * @template T of \Throwable
+     * @param class-string<T> $exceptionClass
+     * @return T
+     */
     private function assertThrows(string $exceptionClass, callable $callback): \Throwable
     {
         try {

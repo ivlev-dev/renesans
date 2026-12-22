@@ -205,7 +205,9 @@ final class MailerServiceProviderNotificationsTest extends TestCase
                 ->with('name', '<User>'),
         );
         self::assertSame('<html><body><p>&lt;User&gt;</p></body></html>', $message->htmlBody);
-        self::assertSame(1, $mailer->transport()->count());
+        $transport = $mailer->transport();
+        self::assertInstanceOf(MemoryTransport::class, $transport);
+        self::assertSame(1, $transport->count());
 
         $manager = $app->get(NotificationManager::class);
         self::assertInstanceOf(NotificationManager::class, $manager);
@@ -215,8 +217,10 @@ final class MailerServiceProviderNotificationsTest extends TestCase
         self::assertTrue($manager->hasChannel('database'));
         self::assertTrue($manager->hasChannel('custom'));
         self::assertTrue($manager->hasChannel('custom_service'));
-        self::assertInstanceOf(MemoryChannel::class, $manager->channel('memory'));
-        self::assertInstanceOf(ArrayChannel::class, $manager->channel('array'));
+        $memoryChannel = $manager->channel('memory');
+        self::assertInstanceOf(MemoryChannel::class, $memoryChannel);
+        $arrayChannel = $manager->channel('array');
+        self::assertInstanceOf(ArrayChannel::class, $arrayChannel);
         self::assertInstanceOf(DatabaseChannel::class, $manager->channel('database'));
         self::assertInstanceOf(CallbackNotificationQueue::class, $manager->queueAdapter());
 
@@ -230,8 +234,8 @@ final class MailerServiceProviderNotificationsTest extends TestCase
         ]);
         $manager->send($notifiable, $notification);
 
-        self::assertSame(1, $manager->channel('memory')->count());
-        self::assertSame(1, $manager->channel('array')->count());
+        self::assertSame(1, $memoryChannel->count());
+        self::assertSame(1, $arrayChannel->count());
         self::assertCount(1, $database);
         self::assertSame($notifiable, $database[0][0]);
         self::assertSame($notification, $database[0][1]);

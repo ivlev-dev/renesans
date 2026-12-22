@@ -16,6 +16,9 @@ final class Http2Response
     ) {
     }
 
+    /**
+     * @return list<string>
+     */
     public function getHeaderValues(string $name): array
     {
         return $this->headers[\strtolower($name)] ?? [];

@@ -261,6 +261,9 @@ final class ResponseSerializationTest extends HttpTestCase
                     return $this->inner->getStatusCode();
                 }
 
+                /**
+                 * @return ResponseInterface
+                 */
                 public function withStatus(int $code, string $reasonPhrase = ''): ResponseInterface
                 {
                     return $this->inner->withStatus($code, $reasonPhrase);
@@ -276,6 +279,9 @@ final class ResponseSerializationTest extends HttpTestCase
                     return $this->inner->getProtocolVersion();
                 }
 
+                /**
+                 * @return ResponseInterface
+                 */
                 public function withProtocolVersion(string $version): ResponseInterface
                 {
                     return $this->inner->withProtocolVersion($version);
@@ -301,16 +307,25 @@ final class ResponseSerializationTest extends HttpTestCase
                     return $this->inner->getHeaderLine($name);
                 }
 
+                /**
+                 * @return ResponseInterface
+                 */
                 public function withHeader(string $name, $value): ResponseInterface
                 {
                     return $this->inner->withHeader($name, $value);
                 }
 
+                /**
+                 * @return ResponseInterface
+                 */
                 public function withAddedHeader(string $name, $value): ResponseInterface
                 {
                     return $this->inner->withAddedHeader($name, $value);
                 }
 
+                /**
+                 * @return ResponseInterface
+                 */
                 public function withoutHeader(string $name): ResponseInterface
                 {
                     return $this->inner->withoutHeader($name);
@@ -321,6 +336,9 @@ final class ResponseSerializationTest extends HttpTestCase
                     return $this->inner->getBody();
                 }
 
+                /**
+                 * @return ResponseInterface
+                 */
                 public function withBody(StreamInterface $body): ResponseInterface
                 {
                     return $this->inner->withBody($body);

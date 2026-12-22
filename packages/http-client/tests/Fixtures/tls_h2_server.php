@@ -63,7 +63,7 @@ function readExact(mixed $stream, int $length): string
     $data = '';
 
     while (strlen($data) < $length) {
-        $chunk = @fread($stream, $length - strlen($data));
+        $chunk = @fread($stream, max(1, $length - strlen($data)));
 
         if ($chunk === false || $chunk === '') {
             if (feof($stream)) {
@@ -96,7 +96,7 @@ function writeAll(mixed $stream, string $data): void
     }
 }
 
-while (true) {
+for (;;) {
     $connection = @stream_socket_accept($server, 30);
 
     if ($connection === false) {
@@ -117,7 +117,7 @@ while (true) {
         $headers = [];
         $streamId = null;
 
-        while (true) {
+        for (;;) {
             $header = readExact($connection, 9);
 
             if (strlen($header) < 9) {
@@ -200,5 +200,3 @@ while (true) {
 
     @fclose($connection);
 }
-
-@fclose($server);

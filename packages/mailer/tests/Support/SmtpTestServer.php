@@ -129,7 +129,7 @@ final class SmtpTestServer
 
         $csr = openssl_csr_new(['commonName' => $commonName], $key, ['digest_alg' => 'sha256']);
 
-        if ($csr === false) {
+        if (!$csr instanceof \OpenSSLCertificateSigningRequest) {
             throw new RuntimeException('Unable to generate certificate request');
         }
 

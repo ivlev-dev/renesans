@@ -44,7 +44,7 @@ final class TlsTestHelper
 
         $csr = \openssl_csr_new(['commonName' => $commonName], $key, ['digest_alg' => 'sha256']);
 
-        if ($csr === false) {
+        if (!$csr instanceof \OpenSSLCertificateSigningRequest) {
             throw new \RuntimeException('Unable to generate certificate signing request');
         }
 

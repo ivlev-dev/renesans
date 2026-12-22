@@ -47,8 +47,12 @@ final class QuicConnectionTest extends TestCase
         self::assertSame(65_527, $client->peerTransportParameters()->maxDatagramFrameSize);
         self::assertSame(65_527, $server->peerTransportParameters()->maxDatagramFrameSize);
         self::assertNotNull($client->serverCertificate());
-        self::assertNotNull($client->localTransportParameters()->initialSourceConnectionId);
-        self::assertNotNull($server->localTransportParameters()->originalDestinationConnectionId);
+        $clientLocalParameters = $client->localTransportParameters();
+        self::assertNotNull($clientLocalParameters);
+        self::assertNotNull($clientLocalParameters->initialSourceConnectionId);
+        $serverLocalParameters = $server->localTransportParameters();
+        self::assertNotNull($serverLocalParameters);
+        self::assertNotNull($serverLocalParameters->originalDestinationConnectionId);
 
         $streamId = $client->openBidirectionalStream();
         self::assertSame(0, $streamId);
@@ -164,7 +168,8 @@ final class QuicConnectionTest extends TestCase
         $retryPacket = PacketCodec::decode($retryDatagrams[0]);
         self::assertInstanceOf(RetryPacket::class, $retryPacket);
         self::assertNotSame('', $retryPacket->retryToken);
-        self::assertFalse($server->isConnected());
+        $serverConnected = $server->isConnected();
+        self::assertFalse($serverConnected);
 
         $clientRetryOutput = $client->receiveDatagram($retryDatagrams[0]);
         self::assertNotEmpty($clientRetryOutput);
@@ -295,7 +300,7 @@ final class QuicConnectionTest extends TestCase
         ]);
         self::assertInstanceOf(OpenSSLAsymmetricKey::class, $key);
         $csr = @\openssl_csr_new(['commonName' => 'localhost'], $key, ['digest_alg' => 'sha256']);
-        self::assertNotFalse($csr);
+        self::assertInstanceOf(\OpenSSLCertificateSigningRequest::class, $csr);
         $certificate = @\openssl_csr_sign($csr, null, $key, 30, ['digest_alg' => 'sha256'], 12345);
         self::assertNotFalse($certificate);
         $pem = '';

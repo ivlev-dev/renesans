@@ -227,7 +227,8 @@
             <directory>packages/serializer/src</directory>
             <directory>packages/http-message/src</directory>
             <directory>packages/server/src</directory>
-            <directory>packages/http/src</directory>
+            <directory>packages/http-core/src</directory>
+            <directory>packages/http-server/src</directory>
             <directory>packages/http-client/src</directory>
             <directory>packages/websocket/src</directory>
             <directory>packages/state-machine/src</directory>

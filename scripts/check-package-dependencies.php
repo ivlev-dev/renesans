@@ -60,7 +60,7 @@ $optionalReferenceAllowlist = [
     'renesans/observability' => [
         'renesans/redis' => 'Redis*-хранилища — опциональная интеграция; адаптеры остаются в пакете, пакет redis не требуется',
     ],
-    'renesans/http' => [
+    'renesans/http-core' => [
         'renesans/observability' => 'HtmlErrorRenderer извлекает trace_id из Span/SpanContext по строковым именам классов, не требуя пакет; пакет в suggest.',
         'renesans/redis' => 'Redis*-хранилища — опциональная интеграция; адаптеры остаются в пакете, пакет redis не требуется',
     ],
@@ -175,7 +175,9 @@ $layerIntegrationPackages = ['renesans/application-bindings'];
  * @var array<string, array{
  *     name: string,
  *     dir: string,
+ *     type: string,
  *     namespaces: list<string>,
+ *     psr4: array<string, list<string>>,
  *     require: array<string, string>,
  *     requireDev: array<string, string>,
  *     suggest: array<string, string>,
@@ -183,8 +185,8 @@ $layerIntegrationPackages = ['renesans/application-bindings'];
  * }> $packages
  */
 $packages = [];
-/** @var array<string, string> $namespaceToPackage */
-$namespaceToPackage = [];
+/** @var array<string, list<string>> $namespaceToPackages */
+$namespaceToPackages = [];
 $errors = [];
 $warnings = [];
 
@@ -225,25 +227,34 @@ foreach ($manifestPaths as $manifestPath) {
         continue;
     }
 
+    $isMetapackage = ($manifest['type'] ?? null) === 'metapackage';
     $autoload = $manifest['autoload'] ?? null;
     $psr4 = is_array($autoload) ? ($autoload['psr-4'] ?? null) : null;
-    if (!is_array($psr4) || $psr4 === []) {
+    if ($psr4 === null && $isMetapackage) {
+        $psr4 = [];
+    }
+    if (!is_array($psr4) || ($psr4 === [] && !$isMetapackage)) {
         $errors[] = "Пакет {$name}: отсутствует autoload.psr-4 в {$manifestPath}";
         continue;
     }
 
     $namespaces = [];
-    foreach (array_keys($psr4) as $namespace) {
+    /** @var array<string, list<string>> $psr4Map */
+    $psr4Map = [];
+    foreach ($psr4 as $namespace => $target) {
         if (!is_string($namespace) || !str_ends_with($namespace, '\\')) {
             $errors[] = "Пакет {$name}: некорректный namespace autoload.psr-4 в {$manifestPath}";
             continue;
         }
         $namespaces[] = $namespace;
-        if (isset($namespaceToPackage[$namespace]) && $namespaceToPackage[$namespace] !== $name) {
-            $errors[] = "Namespace {$namespace} объявлен в разных пакетах: {$namespaceToPackage[$namespace]} и {$name}";
-            continue;
+        $targets = is_string($target)
+            ? [$target]
+            : (is_array($target) ? array_values(array_filter($target, 'is_string')) : []);
+        $psr4Map[$namespace] = $targets;
+        $namespaceToPackages[$namespace] ??= [];
+        if (!in_array($name, $namespaceToPackages[$namespace], true)) {
+            $namespaceToPackages[$namespace][] = $name;
         }
-        $namespaceToPackage[$namespace] = $name;
     }
 
     $require = [];
@@ -271,12 +282,61 @@ foreach ($manifestPaths as $manifestPath) {
     $packages[$name] = [
         'name' => $name,
         'dir' => $packageDir,
+        'type' => isset($manifest['type']) && is_string($manifest['type']) ? $manifest['type'] : 'library',
         'namespaces' => $namespaces,
+        'psr4' => $psr4Map,
         'require' => $require,
         'requireDev' => $requireDev,
         'suggest' => $suggest,
         'srcFiles' => phpFilesInDirectory($packageDir . '/src'),
     ];
+}
+
+/**
+ * Строит карту FQCN => пакет по файлам autoload.psr-4 и проверяет дубли классов.
+ * Несколько пакетов могут делить общий namespace-префикс (например, renesans/http-core
+ * и renesans/http-server для Renesans\Http\), если их классы не пересекаются.
+ *
+ * @param array<string, array{
+ *     name: string,
+ *     dir: string,
+ *     type: string,
+ *     namespaces: list<string>,
+ *     psr4: array<string, list<string>>,
+ *     require: array<string, string>,
+ *     requireDev: array<string, string>,
+ *     suggest: array<string, string>,
+ *     srcFiles: list<string>
+ * }> $packages
+ * @return array<string, string>
+ */
+function buildClassToPackageMap(array $packages, array &$errors): array
+{
+    $classToPackage = [];
+
+    foreach ($packages as $packageName => $package) {
+        foreach ($package['psr4'] as $namespace => $targets) {
+            foreach ($targets as $target) {
+                $baseDirectory = rtrim($package['dir'] . '/' . trim($target, '/'), '/');
+                foreach (phpFilesInDirectory($baseDirectory) as $file) {
+                    $relative = substr($file, strlen($baseDirectory) + 1);
+                    if (!str_ends_with($relative, '.php')) {
+                        continue;
+                    }
+
+                    $class = $namespace . str_replace('/', '\\', substr($relative, 0, -4));
+                    if (isset($classToPackage[$class]) && $classToPackage[$class] !== $packageName) {
+                        $errors[] = "Класс {$class} объявлен в разных пакетах: {$classToPackage[$class]} и {$packageName}";
+                        continue;
+                    }
+
+                    $classToPackage[$class] = $packageName;
+                }
+            }
+        }
+    }
+
+    return $classToPackage;
 }
 
 /**
@@ -366,17 +426,25 @@ function isExtensionSymbolGuarded(string $rawSource, string $extension, string $
 }
 
 /**
- * Возвращает пакет, владеющий классом/функцией по самому длинному namespace-префиксу.
+ * Возвращает пакет, владеющий классом, а для функций/констант — по самому длинному
+ * namespace-префиксу. Классы ищутся в карте файлов, что позволяет нескольким пакетам
+ * делить общий namespace-префикс без дублирования классов.
  *
- * @param array<string, string> $namespaceToPackage
+ * @param array<string, list<string>> $namespaceToPackages
+ * @param array<string, string> $classToPackage
  */
-function packageForName(string $name, array $namespaceToPackage): ?string
+function packageForName(string $name, array $namespaceToPackages, array $classToPackage): ?string
 {
     $normalized = ltrim($name, '\\');
-    $bestPackage = null;
+
+    if (isset($classToPackage[$normalized])) {
+        return $classToPackage[$normalized];
+    }
+
+    $bestPackages = [];
     $bestLength = -1;
 
-    foreach ($namespaceToPackage as $namespace => $package) {
+    foreach ($namespaceToPackages as $namespace => $packages) {
         if (!str_starts_with($normalized, $namespace)) {
             continue;
         }
@@ -384,28 +452,34 @@ function packageForName(string $name, array $namespaceToPackage): ?string
         $length = strlen($namespace);
         if ($length > $bestLength) {
             $bestLength = $length;
-            $bestPackage = $package;
+            $bestPackages = $packages;
+        } elseif ($length === $bestLength) {
+            $bestPackages = array_merge($bestPackages, $packages);
         }
     }
 
-    return $bestPackage;
+    $bestPackages = array_values(array_unique($bestPackages));
+
+    return $bestPackages[0] ?? null;
 }
 
 /**
  * Собирает ссылки из файла на пакеты Renesans по use-инструкциям, FQCN и строковым именам классов.
  *
- * @param array<string, string> $namespaceToPackage
+ * @param array<string, list<string>> $namespaceToPackages
+ * @param array<string, string> $classToPackage
  * @return array<string, list<string>> целевой пакет => список локаций file:line
  */
 function collectRenesansReferences(
     string $relativeFile,
     string $source,
     string $selfPackage,
-    array $namespaceToPackage,
+    array $namespaceToPackages,
+    array $classToPackage,
 ): array {
     $references = [];
-    $register = static function (string $name, string $location) use (&$references, $selfPackage, $namespaceToPackage): void {
-        $target = packageForName($name, $namespaceToPackage);
+    $register = static function (string $name, string $location) use (&$references, $selfPackage, $namespaceToPackages, $classToPackage): void {
+        $target = packageForName($name, $namespaceToPackages, $classToPackage);
         if ($target === null || $target === $selfPackage) {
             return;
         }
@@ -539,6 +613,8 @@ function collectRenesansReferences(
     return $normalized;
 }
 
+$classToPackage = buildClassToPackageMap($packages, $errors);
+
 // 1. Ссылки на пакеты Renesans в src.
 $totalReferences = 0;
 foreach ($packages as $name => $package) {
@@ -553,7 +629,7 @@ foreach ($packages as $name => $package) {
         }
 
         $relativeFile = str_starts_with($file, $root . '/') ? substr($file, strlen($root) + 1) : $file;
-        foreach (collectRenesansReferences($relativeFile, $source, $name, $namespaceToPackage) as $target => $locations) {
+        foreach (collectRenesansReferences($relativeFile, $source, $name, $namespaceToPackages, $classToPackage) as $target => $locations) {
             foreach ($locations as $location) {
                 $references[$target][$location] = true;
             }
@@ -563,6 +639,20 @@ foreach ($packages as $name => $package) {
     foreach ($references as $target => $locations) {
         $totalReferences++;
         if (isset($package['require'][$target])) {
+            continue;
+        }
+
+        // Пакет-фасад (type=metapackage, например renesans/http) устанавливает свои
+        // зависимости, поэтому его require покрывает ссылки на них для BC-потребителей.
+        $satisfiedByMetapackage = false;
+        foreach (array_keys($package['require']) as $requiredDependency) {
+            $requiredPackage = $packages[$requiredDependency] ?? null;
+            if ($requiredPackage !== null && $requiredPackage['type'] === 'metapackage' && isset($requiredPackage['require'][$target])) {
+                $satisfiedByMetapackage = true;
+                break;
+            }
+        }
+        if ($satisfiedByMetapackage) {
             continue;
         }
 

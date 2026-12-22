@@ -1,0 +1,24 @@
+{
+    "name": "renesans/http-core",
+    "description": "Renesans HTTP application layer: PSR-15 middleware, router, CORS, compression, static files, Server-Sent Events, versioning and serialization",
+    "type": "library",
+    "license": "MIT",
+    "require": {
+        "php": "^8.6",
+        "psr/event-dispatcher": "^1.0",
+        "psr/http-message": "^2.0",
+        "psr/http-server-handler": "^1.0",
+        "psr/http-server-middleware": "^1.0",
+        "renesans/coroutine": "^0.1.0",
+        "renesans/http-message": "^0.1.0"
+    },
+    "autoload": {
+        "psr-4": {
+            "Renesans\\Http\\": "src/"
+        }
+    },
+    "suggest": {
+        "renesans/observability": "HtmlErrorRenderer извлекает trace_id из атрибутов Span/SpanContext по строковым именам классов (опционально)",
+        "renesans/redis": "Опциональная интеграция Redis-хранилищ (RedisClient/RedisOptions); адаптеры остаются в пакете, пакет redis не требуется"
+    }
+}

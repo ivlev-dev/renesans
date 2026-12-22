@@ -1,0 +1,24 @@
+{
+    "name": "renesans/http-server",
+    "description": "Renesans coroutine HTTP/1.1 and HTTP/2 server transport built on renesans/http-core",
+    "type": "library",
+    "license": "MIT",
+    "require": {
+        "php": "^8.6",
+        "psr/event-dispatcher": "^1.0",
+        "psr/http-message": "^2.0",
+        "psr/http-server-handler": "^1.0",
+        "psr/http-server-middleware": "^1.0",
+        "renesans/coroutine": "^0.1.0",
+        "renesans/event-loop": "^0.1.0",
+        "renesans/http-core": "^0.1.0",
+        "renesans/http-message": "^0.1.0",
+        "renesans/http2": "^0.1.0",
+        "renesans/server": "^0.1.0"
+    },
+    "autoload": {
+        "psr-4": {
+            "Renesans\\Http\\": "src/"
+        }
+    }
+}

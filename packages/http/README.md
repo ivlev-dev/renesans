@@ -4,11 +4,19 @@
 
 Пространство имён: `Renesans\Http`.
 
+> `renesans/http` — метапакет совместимости (`type: metapackage`). Он не содержит классов и устанавливает два пакета:
+> - [`renesans/http-core`](../http-core/README.md) — протокольно-независимый прикладной слой: router, PSR-15 middleware, CORS, сжатие, кеш ответов, статические файлы, multipart, SSE, versioning, сериализация, ошибки, lifecycle-события, dev/maintenance.
+> - [`renesans/http-server`](../http-server/README.md) — транспорт и сервер: `HttpServer`, `HttpServerOptions`, HTTP/1.1- и HTTP/2-соединения, `UpgradeContext`, `PushRequest`, server internals.
+>
+> Оба пакета объявляют общий namespace `Renesans\Http\` (PSR-4) без дублирования классов, поэтому все прежние FQCN и публичный API сохранены. Зависимость направлена `http-server -> http-core`; серверный пакет не является зависимостью `http-core`.
+
 ## Установка
 
 ```bash
 composer require renesans/http
 ```
+
+Для приложений, которым нужен только прикладной слой без HTTP-сервера (например, тесты router/middleware), достаточно `composer require renesans/http-core`. Для запуска сервера без метапакета — `composer require renesans/http-server` (он подтянет `http-core`).
 
 ## Быстрый старт
 
@@ -84,7 +92,7 @@ Loop::reset();
 
 ### HttpServer
 
-[`HttpServer`](src/HttpServer.php):
+[`HttpServer`](../http-server/src/HttpServer.php):
 
 ```text
 new HttpServer(
@@ -115,7 +123,7 @@ new HttpServer(
 
 ### HttpServerOptions
 
-[`HttpServerOptions`](src/HttpServerOptions.php):
+[`HttpServerOptions`](../http-server/src/HttpServerOptions.php):
 
 | Опция | По умолчанию | Описание |
 |-------|--------------|----------|
@@ -139,7 +147,7 @@ new HttpServer(
 
 ### Router
 
-[`Router`](src/Router.php) реализует `RequestHandlerInterface`:
+[`Router`](../http-core/src/Router.php) реализует `RequestHandlerInterface`:
 
 - `new Router(RequestHandlerInterface|callable|null $notFoundHandler = null, ?ControllerResolver $controllerResolver = null, ?ArgumentResolver $argumentResolver = null, ?ContentNegotiator $contentNegotiator = null)` — обработчик для несовпавших путей (по умолчанию `404`), а также опциональные резолверы/сериализатор.
 - `get/post/put/patch/delete/options/head/any(string $path, $handler, $middleware = []): self`, а также `addRoute(string $method, string $path, $handler, $middleware = [])`, где `ANY`/`*` соответствует любому методу. `$handler` — callable, PSR-15 `RequestHandlerInterface` или контроллер `[ClassName::class, 'method']` (также `[object, 'method']`, `'Class@method'`).
@@ -176,10 +184,10 @@ $url = $router->route('api.v1.users.show', ['id' => 42, 'page' => 2]); // /api/v
 
 #### Контроллеры и аргументы
 
-[`ControllerResolver`](src/Routing/ControllerResolver.php) и [`ArgumentResolver`](src/Routing/ArgumentResolver.php) вынесены в отдельные классы (`Renesans\Http\Routing`):
+[`ControllerResolver`](../http-core/src/Routing/ControllerResolver.php) и [`ArgumentResolver`](../http-core/src/Routing/ArgumentResolver.php) вынесены в отдельные классы (`Renesans\Http\Routing`):
 
 - Аргументы резолвятся по типам/именам: параметры маршрута (с приведением к `int`/`float`/`bool`/`string`, невалидное значение → `ArgumentResolutionException` `400`), query-параметры, `ServerRequestInterface`/`ServerRequest`, `UriInterface`, сервисы из `ServiceResolverInterface`, DTO из тела запроса.
-- DTO: передайте `Renesans\Serializer\RequestMapper` как body mapper и `Renesans\Validation\Validator` как validator (duck-typing по `map()`/`validateOrThrow()`, жёсткой зависимости от этих пакетов у `renesans/http` нет):
+- DTO: передайте `Renesans\Serializer\RequestMapper` как body mapper и `Renesans\Validation\Validator` как validator (duck-typing по `map()`/`validateOrThrow()`, жёсткой зависимости от этих пакетов у `renesans/http-core` нет):
 
 ```php
 $router->setBodyMapper(new \Renesans\Serializer\RequestMapper());
@@ -194,7 +202,7 @@ $router->post('/users', [UserController::class, 'store']);
 
 ### CORS
 
-[`CorsMiddleware`](src/Cors/CorsMiddleware.php) и [`CorsOptions`](src/Cors/CorsOptions.php) (`Renesans\Http\Cors`):
+[`CorsMiddleware`](../http-core/src/Cors/CorsMiddleware.php) и [`CorsOptions`](../http-core/src/Cors/CorsOptions.php) (`Renesans\Http\Cors`):
 
 ```php
 use Renesans\Http\Cors\CorsMiddleware;
@@ -217,7 +225,7 @@ $server->use(new CorsMiddleware(new CorsOptions(
 
 ### Multipart/form-data
 
-[`MultipartParser`](src/Multipart/MultipartParser.php) (`Renesans\Http\Multipart`) разбирает `multipart/form-data` как в HTTP/1.1 (`Content-Length` и `chunked`), так и в HTTP/2, заполняя `ServerRequest::getParsedBody()` и `getUploadedFiles()` (`Renesans\Http\Message\UploadedFile`).
+[`MultipartParser`](../http-core/src/Multipart/MultipartParser.php) (`Renesans\Http\Multipart`) разбирает `multipart/form-data` как в HTTP/1.1 (`Content-Length` и `chunked`), так и в HTTP/2, заполняя `ServerRequest::getParsedBody()` и `getUploadedFiles()` (`Renesans\Http\Message\UploadedFile`).
 
 Поддерживается:
 
@@ -239,7 +247,7 @@ $files = $result->getFiles(); // UploadedFileInterface (в т.ч. вложенн
 
 ### Сериализация и content negotiation
 
-[`ContentNegotiator`](src/Serialization/ContentNegotiator.php) (`Renesans\Http\Serialization`) используется `Router` для автоматической сериализации результатов handler'а: `ResponseInterface` возвращается как есть, а массив/DTO/`JsonSerializable`/scalar/`null` сериализуются по `Accept`.
+[`ContentNegotiator`](../http-core/src/Serialization/ContentNegotiator.php) (`Renesans\Http\Serialization`) используется `Router` для автоматической сериализации результатов handler'а: `ResponseInterface` возвращается как есть, а массив/DTO/`JsonSerializable`/scalar/`null` сериализуются по `Accept`.
 
 - JSON (`application/json`, `application/*+json`) работает из коробки без зависимостей: `DefaultPayloadNormalizer` поддерживает массивы, скаляры, `JsonSerializable`, `DateTimeInterface`, enum, `Traversable` и DTO с public-свойствами.
 - XML (или другой формат) подключается через `PayloadFormatterInterface`; для полного `Renesans\Serializer` можно передать его `Normalizer` напрямую (duck-typing) и `CallbackFormatter` с `XmlEncoder`:
@@ -266,7 +274,7 @@ $router = new Router(contentNegotiator: $negotiator);
 
 ### Problem Details и ошибки
 
-[`ProblemDetails`](src/Error/ProblemDetails.php) и [`ExceptionMapper`](src/Error/ExceptionMapper.php) формируют RFC 9457 ответы `application/problem+json` с полями `type` (`about:blank`), `title`, `status`, `detail`, а для валидации — `errors` (field → список сообщений).
+[`ProblemDetails`](../http-core/src/Error/ProblemDetails.php) и [`ExceptionMapper`](../http-core/src/Error/ExceptionMapper.php) формируют RFC 9457 ответы `application/problem+json` с полями `type` (`about:blank`), `title`, `status`, `detail`, а для валидации — `errors` (field → список сообщений).
 
 Маппинг исключений: `ValidationException` → `422`, `AuthenticationException` → `401`, `AuthorizationException`/`ForbiddenException` → `403`, `NotFoundException`/`RouteNotFoundException` → `404`, `MethodNotAllowedException` → `405` (+ `Allow`), `HttpException` (публичный `Renesans\Http\Exception\HttpException` и совместимые исключения с `getStatusCode()`) → его статус/заголовки, `UnsupportedMediaTypeException` → `415`, `MalformedPayloadException`/`MappingException` → `400`, прочие → `500`.
 
@@ -277,7 +285,7 @@ $router = new Router(contentNegotiator: $negotiator);
 
 ### StaticFileHandler
 
-[`StaticFileHandler`](src/StaticFileHandler.php) — раздача файлов из каталога:
+[`StaticFileHandler`](../http-core/src/StaticFileHandler.php) — раздача файлов из каталога:
 
 ```text
 new StaticFileHandler(
@@ -298,7 +306,7 @@ new StaticFileHandler(
 
 #### StaticFileHandlerOptions
 
-[`StaticFileHandlerOptions`](src/StaticFileHandlerOptions.php) — четвёртый опциональный параметр `StaticFileHandler`:
+[`StaticFileHandlerOptions`](../http-core/src/StaticFileHandlerOptions.php) — четвёртый опциональный параметр `StaticFileHandler`:
 
 | Опция | По умолчанию | Описание |
 |-------|--------------|----------|
@@ -339,7 +347,7 @@ $static = new StaticFileHandler(
 
 ### PushRequest и Server Push
 
-[`PushRequest`](src/PushRequest.php) описывает ресурс, который сервер отправит клиенту через HTTP/2 `PUSH_PROMISE`:
+[`PushRequest`](../http-server/src/PushRequest.php) описывает ресурс, который сервер отправит клиенту через HTTP/2 `PUSH_PROMISE`:
 
 ```text
 new PushRequest(
@@ -398,7 +406,7 @@ $server->setHandler(static function (ServerRequestInterface $request): ResponseI
 
 ### MiddlewareDispatcher
 
-[`MiddlewareDispatcher`](src/MiddlewareDispatcher.php) — самостоятельный PSR-15-конвейер: `new MiddlewareDispatcher($handler)`, `withMiddleware(...$middleware): self` (переданные middleware становятся внешними и выполняются первыми), `withAddedMiddleware($middleware): self` (добавляет в конец цепочки, ближе к handler). Методы `with*` возвращают новый экземпляр. `handle()` поддерживает callable-middleware/handler и `Future`.
+[`MiddlewareDispatcher`](../http-core/src/MiddlewareDispatcher.php) — самостоятельный PSR-15-конвейер: `new MiddlewareDispatcher($handler)`, `withMiddleware(...$middleware): self` (переданные middleware становятся внешними и выполняются первыми), `withAddedMiddleware($middleware): self` (добавляет в конец цепочки, ближе к handler). Методы `with*` возвращают новый экземпляр. `handle()` поддерживает callable-middleware/handler и `Future`.
 
 ### UpgradeContext и WebSocket
 
@@ -411,7 +419,7 @@ Upgrade-handshake проходит через тот же набор глоба�
 
 Middleware может отклонить handshake обычным `Response` (`401`/`403`/`429`/...): тогда `101` не отправляется, upgrade-обработчик не вызывается, соединение закрывается. Для `GET`-handshake `CsrfMiddleware` не блокирует запрос (GET — безопасный метод), `RateLimitMiddleware` расходует лимит до `101`, а `SessionMiddleware`/`AuthMiddleware` видят handshake как обычный запрос и сохраняют сессию/куки в ответе (включая `101`). Изменённые middleware заголовки и атрибуты запроса (`Session`, `AuthContext`, `CsrfToken`, `Span`, `request_id`, ...) доступны обработчику через `$request`/`$context->getRequest()` и затем в `WebSocketConnection::getRequest()`.
 
-Новый middleware-aware обработчик реализует [`UpgradeHandlerInterface`](src/UpgradeHandlerInterface.php) и возвращает ответ; `afterUpgrade()` регистрирует продолжение, выполняемое после отправки `101` в том же request scope:
+Новый middleware-aware обработчик реализует [`UpgradeHandlerInterface`](../http-server/src/UpgradeHandlerInterface.php) и возвращает ответ; `afterUpgrade()` регистрирует продолжение, выполняемое после отправки `101` в том же request scope:
 
 ```php
 use Psr\Http\Message\ResponseInterface;
@@ -453,7 +461,7 @@ $server->onUpgrade('websocket', static function (UpgradeContext $context): void 
 });
 ```
 
-[`UpgradeContext`](src/UpgradeContext.php):
+[`UpgradeContext`](../http-server/src/UpgradeContext.php):
 
 - `getRequest(): ServerRequestInterface`, `getConnection(): Connection`, `getBufferedData(): string` — байты, уже прочитанные после заголовков запроса (начало WebSocket-кадра и т.п.).
 - `accept(ResponseInterface $response): void` — legacy-отправка ответа (обычно `101`); повторный вызов бросает `LogicException`. Заголовки пост-обработки middleware (кроме transport/`Content-*`/`Upgrade`/`Sec-WebSocket-*`) добавляются к ответу.
@@ -466,7 +474,7 @@ Request scope (`RequestScopeInterface::run()`) охватывает middleware, 
 
 ### StreamingBody
 
-[`StreamingBody`](src/StreamingBody.php) — обёртка `StreamInterface` для потоковой отдачи ответа без буферизации:
+[`StreamingBody`](../http-core/src/StreamingBody.php) — обёртка `StreamInterface` для потоковой отдачи ответа без буферизации:
 
 ```text
 new StreamingBody(StreamInterface|resource|callable|iterable $source)
@@ -483,7 +491,7 @@ new StreamingBody(StreamInterface|resource|callable|iterable $source)
 
 ## Server-Sent Events (SSE)
 
-[`SseEvent`](src/Sse/SseEvent.php) и [`SseResponse`](src/Sse/SseResponse.php) формируют
+[`SseEvent`](../http-core/src/Sse/SseEvent.php) и [`SseResponse`](../http-core/src/Sse/SseResponse.php) формируют
 `text/event-stream`-ответ поверх [`StreamingBody`](#streamingbody) без буферизации:
 
 ```php
@@ -526,14 +534,14 @@ $response = SseResponse::create(static function (): Generator {
 
 Пространство имён: `Renesans\Http\Compression`. Классы:
 
-- [`CompressionAlgorithm`](src/Compression/CompressionAlgorithm.php) — enum кодировок `gzip`, `deflate`, `zstd`, `br`; `fromToken()` понимает `x-gzip` как `gzip`, `token()` возвращает токен.
-- [`CompressionOptions`](src/Compression/CompressionOptions.php) — параметры сжатия.
-- [`AcceptEncoding`](src/Compression/AcceptEncoding.php) — разбор `Accept-Encoding` (q-значения, `*`, алиасы, приоритеты) и переговоры кодировки.
-- [`CompressionEncoder`](src/Compression/CompressionEncoder.php) — потоковый кодировщик (`encode`/`finish`/`close`, `encodeAll`).
-- [`CompressedStream`](src/Compression/CompressedStream.php) — `StreamInterface`-обёртка, сжимающая исходный поток на лету.
-- [`ResponseCompressor`](src/Compression/ResponseCompressor.php) — выбор кодировки и преобразование ответа (`Content-Encoding`, `Vary`, ослабление `ETag`, пересчёт `Content-Length` и потоковая обёртка тела).
+- [`CompressionAlgorithm`](../http-core/src/Compression/CompressionAlgorithm.php) — enum кодировок `gzip`, `deflate`, `zstd`, `br`; `fromToken()` понимает `x-gzip` как `gzip`, `token()` возвращает токен.
+- [`CompressionOptions`](../http-core/src/Compression/CompressionOptions.php) — параметры сжатия.
+- [`AcceptEncoding`](../http-core/src/Compression/AcceptEncoding.php) — разбор `Accept-Encoding` (q-значения, `*`, алиасы, приоритеты) и переговоры кодировки.
+- [`CompressionEncoder`](../http-core/src/Compression/CompressionEncoder.php) — потоковый кодировщик (`encode`/`finish`/`close`, `encodeAll`).
+- [`CompressedStream`](../http-core/src/Compression/CompressedStream.php) — `StreamInterface`-обёртка, сжимающая исходный поток на лету.
+- [`ResponseCompressor`](../http-core/src/Compression/ResponseCompressor.php) — выбор кодировки и преобразование ответа (`Content-Encoding`, `Vary`, ослабление `ETag`, пересчёт `Content-Length` и потоковая обёртка тела).
 
-[`CompressionOptions`](src/Compression/CompressionOptions.php):
+[`CompressionOptions`](../http-core/src/Compression/CompressionOptions.php):
 
 | Параметр | По умолчанию | Описание |
 |----------|--------------|----------|
@@ -583,14 +591,14 @@ $options = new HttpServerOptions(
 
 Пакет предоставляет in-memory кеш HTTP-ответов уровня приложения через PSR-15 middleware. Пространство имён: `Renesans\Http\Cache`. Классы:
 
-- [`ResponseCacheMiddleware`](src/Cache/ResponseCacheMiddleware.php) — middleware, реализующий `MiddlewareInterface`; конструктор `new ResponseCacheMiddleware(?ResponseCacheOptions $options = null, ?ResponseCacheStoreInterface $store = null)`.
-- [`ResponseCacheOptions`](src/Cache/ResponseCacheOptions.php) — параметры кеширования.
-- [`ResponseCacheStoreInterface`](src/Cache/ResponseCacheStoreInterface.php) — заменяемое хранилище response-cache: `get`, `put`, `clear`, `removeWhere`, `count`, `getEvictionCount`, `getExpiredCount`.
-- [`MemoryResponseCacheStore`](src/Cache/MemoryResponseCacheStore.php) — in-memory хранилище с бакетами по базовому ключу, учётом `Vary`, истечением TTL и O(1) LRU-вытеснением (двусвязный список + map узлов; обращение через `get` обновляет recency, вытесняется хвост).
-- [`RedisResponseCacheStore`](src/Cache/RedisResponseCacheStore.php) — Redis-backed хранилище для нескольких воркеров: конструктор `new RedisResponseCacheStore(RedisClient $redis, string $prefix = 'renesans:http:cache:')`. Бакеты `Vary` лежат в `<prefix>bucket:<sha256(baseKey)>`, LRU/счётчик — в zset `<prefix>lru`; `get`/`put` обновляют LRU, `maxEntries` ограничивает общее число представлений, `removeWhere`/`clear` используют `SCAN`. Требует корутину (как и команды `RedisClient`); обновления бакета — read-modify-write (last-writer-wins при конкурентной записи одного baseKey), счётчики `expired`/`evictions` — локальные для экземпляра. Redis-адаптер размещён в `renesans/http` как опциональная интеграция: `renesans/redis` указан в `suggest` (пакет `redis` в свою очередь зависит только от `coroutine`/`event-loop` — цикла нет); HTTP-пакет не требует `renesans/redis`, `renesans/cache` или ORM.
-- [`CacheEntry`](src/Cache/CacheEntry.php) — запись кеша (ключ, метод, схема, authority, путь, target, `Vary`, статус, заголовки, тело, `storedAt`, `expiresAt`).
+- [`ResponseCacheMiddleware`](../http-core/src/Cache/ResponseCacheMiddleware.php) — middleware, реализующий `MiddlewareInterface`; конструктор `new ResponseCacheMiddleware(?ResponseCacheOptions $options = null, ?ResponseCacheStoreInterface $store = null)`.
+- [`ResponseCacheOptions`](../http-core/src/Cache/ResponseCacheOptions.php) — параметры кеширования.
+- [`ResponseCacheStoreInterface`](../http-core/src/Cache/ResponseCacheStoreInterface.php) — заменяемое хранилище response-cache: `get`, `put`, `clear`, `removeWhere`, `count`, `getEvictionCount`, `getExpiredCount`.
+- [`MemoryResponseCacheStore`](../http-core/src/Cache/MemoryResponseCacheStore.php) — in-memory хранилище с бакетами по базовому ключу, учётом `Vary`, истечением TTL и O(1) LRU-вытеснением (двусвязный список + map узлов; обращение через `get` обновляет recency, вытесняется хвост).
+- [`RedisResponseCacheStore`](../http-core/src/Cache/RedisResponseCacheStore.php) — Redis-backed хранилище для нескольких воркеров: конструктор `new RedisResponseCacheStore(RedisClient $redis, string $prefix = 'renesans:http:cache:')`. Бакеты `Vary` лежат в `<prefix>bucket:<sha256(baseKey)>`, LRU/счётчик — в zset `<prefix>lru`; `get`/`put` обновляют LRU, `maxEntries` ограничивает общее число представлений, `removeWhere`/`clear` используют `SCAN`. Требует корутину (как и команды `RedisClient`); обновления бакета — read-modify-write (last-writer-wins при конкурентной записи одного baseKey), счётчики `expired`/`evictions` — локальные для экземпляра. Redis-адаптер размещён в `renesans/http-core` как опциональная интеграция: `renesans/redis` указан в `suggest` (пакет `redis` в свою очередь зависит только от `coroutine`/`event-loop` — цикла нет); HTTP-пакет не требует `renesans/redis`, `renesans/cache` или ORM.
+- [`CacheEntry`](../http-core/src/Cache/CacheEntry.php) — запись кеша (ключ, метод, схема, authority, путь, target, `Vary`, статус, заголовки, тело, `storedAt`, `expiresAt`).
 
-[`ResponseCacheOptions`](src/Cache/ResponseCacheOptions.php):
+[`ResponseCacheOptions`](../http-core/src/Cache/ResponseCacheOptions.php):
 
 | Параметр | По умолчанию | Описание |
 |----------|--------------|----------|
@@ -765,6 +773,8 @@ $server->setEventDispatcher($dispatcher);
 
 ## Интеграция
 
+- [`renesans/http-core`](../http-core/README.md) — прикладной слой без транспорта (`Router`, middleware, CORS, compression, static, SSE, versioning, cache, multipart, serialization, errors, events).
+- [`renesans/http-server`](../http-server/README.md) — HTTP/1.1 и HTTP/2-транспорт (`HttpServer`, `HttpServerOptions`, `UpgradeContext`, `PushRequest`, server internals).
 - [`renesans/server`](../server/README.md) — транспорт (`TcpServer`, `Connection`, `ServerOptions`, `TlsOptions`).
 - [`renesans/http-message`](../http-message/README.md) — PSR-7 `Request`/`Response`/`ServerRequest`/`Stream`.
 - `psr/event-dispatcher` — интерфейсы для HTTP lifecycle-событий; `renesans/events` — готовая реализация диспетчера.

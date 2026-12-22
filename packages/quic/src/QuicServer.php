@@ -6,6 +6,7 @@ namespace Renesans\Quic;
 
 use InvalidArgumentException;
 use OpenSSLAsymmetricKey;
+use Renesans\Quic\Crypto\StatelessReset;
 use Renesans\Quic\Tls\CertificateValidator;
 use Renesans\Quic\Tls\CertificateVerify;
 use Renesans\Quic\Tls\ServerTicketStore;
@@ -32,6 +33,10 @@ final class QuicServer
 
     private ?Timer $timeoutTimer = null;
 
+    private readonly string $retrySecret;
+
+    private readonly string $statelessResetSecret;
+
     /**
      * @param OpenSSLAsymmetricKey|string $privateKey
      */
@@ -45,11 +50,20 @@ final class QuicServer
         private readonly bool $requireRetry = false,
         private readonly ?CertificateValidator $clientCertificateValidator = null,
         private readonly ?ServerTicketStore $ticketStore = null,
+        ?string $retrySecret = null,
+        private readonly int $retryTokenTtl = 60,
+        ?string $statelessResetSecret = null,
     ) {
         if ($this->alpn === '') {
             throw new InvalidArgumentException('ALPN must not be empty');
         }
 
+        if ($this->retryTokenTtl < 0) {
+            throw new InvalidArgumentException('Retry token TTL must not be negative');
+        }
+
+        $this->retrySecret = $retrySecret ?? \random_bytes(32);
+        $this->statelessResetSecret = $statelessResetSecret ?? \random_bytes(32);
         $this->socket = new UdpSocket($address);
         $this->socket->onDatagram($this->handleDatagram(...));
     }
@@ -139,6 +153,13 @@ final class QuicServer
             }
         }
 
+        if ($connection === null && $datagram->data !== ''
+            && (\ord($datagram->data[0]) & 0x80) === 0) {
+            $this->sendStatelessReset($datagram);
+
+            return;
+        }
+
         if ($connection === null) {
             $connection = QuicConnection::server(
                 $this->certificate,
@@ -147,9 +168,12 @@ final class QuicServer
                 $this->signatureScheme,
                 $this->alpn,
                 $this->requireRetry,
-                null,
+                $this->retrySecret,
                 $this->clientCertificateValidator,
                 $this->ticketStore,
+                $peer,
+                $this->retryTokenTtl,
+                $this->statelessResetSecret,
             );
             $this->connections[$peer] = $connection;
             $created = true;
@@ -185,6 +209,24 @@ final class QuicServer
         }
 
         $this->scheduleTimeout();
+    }
+
+    private function sendStatelessReset(UdpDatagram $datagram): void
+    {
+        $packet = $datagram->data;
+        $length = \strlen($packet);
+
+        if ($length <= StatelessReset::MIN_PACKET_LENGTH) {
+            return;
+        }
+
+        $maxLength = \min($length - 1, 64);
+
+        // Server connection IDs are 8 bytes; derive the reset token from the
+        // destination CID the peer used so the peer can match it locally.
+        $destinationId = \substr($packet, 1, 8);
+        $token = StatelessReset::createToken($this->statelessResetSecret, $destinationId);
+        $this->socket->sendTo(StatelessReset::createPacket($token, $maxLength), $datagram->peer);
     }
 
     private function findConnectionByDestinationId(string $datagram): ?QuicConnection

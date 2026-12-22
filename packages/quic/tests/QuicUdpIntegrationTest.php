@@ -9,9 +9,12 @@ use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 use Renesans\EventLoop\EventLoop;
 use Renesans\EventLoop\Loop;
+use Renesans\Quic\Crypto\StatelessReset;
 use Renesans\Quic\QuicClient;
 use Renesans\Quic\QuicConnection;
 use Renesans\Quic\QuicServer;
+use Renesans\Server\UdpDatagram;
+use Renesans\Server\UdpSocket;
 use Time\Duration;
 
 final class QuicUdpIntegrationTest extends TestCase
@@ -123,6 +126,49 @@ final class QuicUdpIntegrationTest extends TestCase
             self::assertSame([[0, 'retry-echo:ping', true]], $streamData);
         } finally {
             $client->stop();
+            $server->stop();
+        }
+    }
+
+    #[Test]
+    public function emitsStatelessResetForUnknownShortHeaderPacketOverUdp(): void
+    {
+        [$privateKey, $certificatePem] = self::generateCertificate();
+        $resetSecret = \str_repeat("\x5A", 32);
+        $server = new QuicServer(
+            '127.0.0.1:0',
+            $certificatePem,
+            $privateKey,
+            statelessResetSecret: $resetSecret,
+        );
+        $server->start();
+        $clientSocket = new UdpSocket('127.0.0.1:0');
+        $responses = [];
+        $clientSocket->onDatagram(static function (UdpDatagram $datagram) use (&$responses): void {
+            $responses[] = $datagram->data;
+        });
+        $clientSocket->start();
+
+        try {
+            $serverAddress = $server->getAddress();
+            $unknownConnectionId = \random_bytes(8);
+            $incomingLength = 48;
+            $unknownPacket = "\x40" . $unknownConnectionId
+                . \str_repeat("\xA5", $incomingLength - 1 - \strlen($unknownConnectionId));
+            $clientSocket->sendTo($unknownPacket, $serverAddress);
+
+            $this->waitFor(static function () use (&$responses): bool {
+                return $responses !== [];
+            }, 2.0);
+            self::assertCount(1, $responses);
+            $reset = $responses[0];
+            self::assertLessThan($incomingLength, \strlen($reset));
+            self::assertGreaterThanOrEqual(StatelessReset::MIN_PACKET_LENGTH, \strlen($reset));
+            $expectedToken = StatelessReset::createToken($resetSecret, $unknownConnectionId);
+            self::assertTrue(StatelessReset::matchesPacket($reset, $expectedToken));
+            self::assertSame([], $server->connections());
+        } finally {
+            $clientSocket->stop();
             $server->stop();
         }
     }

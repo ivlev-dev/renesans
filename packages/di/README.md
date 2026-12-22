@@ -93,6 +93,10 @@ var_dump($container instanceof ContainerInterface);
 
 `Application` из [`renesans/application`](../application/README.md) владеет `Container` и регистрирует в нём `Application`, `Config`, `Env`, `Container`, `EventLoop` и `ContainerInterface`. Сервис-провайдеры логгера и кэша регистрируют свои сервисы через этот контейнер.
 
+## Внутреннее устройство
+
+`Container` (`Renesans\DI\Container`) — фасад регистрации и резолва сервисов. Планирование сигнатур и кэш метаданных вынесены в `Internal\ReflectionPlanner`, планирование/вызов callable с автовайрингом и асинхронным разрешением аргументов — в `Internal\Invoker`, жизненный цикл root/ambient/корутинных scope и освобождение ресурсов — в `Internal\ScopeManager`. Публичный API, PSR-11 и семантика lifetime/scoped-сервисов не изменились.
+
 ## Тесты
 
 ```bash

@@ -2006,20 +2006,23 @@ Incremental HTTP/2 wire connection built directly on the renesans/http2 frame an
 - `public function failureCode(): ?Renesans\Http2\ErrorCode`
 - `public function failureMessage(): string`
 - `public function isClosed(): bool`
+- `public function isClosing(): bool`
 - `public function isFailed(): bool`
 - `public function isHandshakeComplete(): bool`
 - `public function isServer(): bool`
 - `public function localSettings(): Renesans\Http2\Settings`
 - `public function onClose(callable $listener): Renesans\Quic\WebTransport\Http2\Http2Connection`
-- `public function onData(callable $listener): Renesans\Quic\WebTransport\Http2\Http2Connection`
+- `public function onData(callable $listener): Renesans\Quic\WebTransport\Http2\Http2Connection` — The listener may return false when it buffered the payload without consuming it; flow-control credit is then withheld until release.
 - `public function onGoAway(callable $listener): Renesans\Quic\WebTransport\Http2\Http2Connection`
 - `public function onHeaders(callable $listener): Renesans\Quic\WebTransport\Http2\Http2Connection`
 - `public function onReset(callable $listener): Renesans\Quic\WebTransport\Http2\Http2Connection`
+- `public function onStreamClosed(callable $listener): Renesans\Quic\WebTransport\Http2\Http2Connection` — Called when a stream leaves the active stream table (fully closed or reset). Buffered application data is not discarded by the connection.
 - `public function openStream(): int`
 - `public function peerSettings(): Renesans\Http2\Settings`
 - `public function priorities(): array`
 - `public function pump(): bool`
 - `public function receivedGoAway(): ?array`
+- `public function releaseStreamCredit(int $streamId, int $bytes): void` — Releases flow-control credit for data that was delivered to the application and buffered there before being consumed.
 - `public function resetStream(int $streamId, int $errorCode): void`
 - `public function sendData(int $streamId, string $data, bool $endStream = false): void`
 - `public function sendHeaders(int $streamId, array $headers, bool $endStream = false): void`
@@ -2060,7 +2063,7 @@ WebTransport-over-HTTP/2 transport adapter backed by a real HTTP/2 wire connecti
 
 **Methods**
 
-- `public function __construct(Renesans\Quic\WebTransport\Http2\Http2Connection $connection)`
+- `public function __construct(Renesans\Quic\WebTransport\Http2\Http2Connection $connection, int $maxSessions = 256)`
 - `public function acceptSession(int $streamId, array $responseHeaders = [], int $status = 200, int $initialMaxData = 1048576, int $initialMaxStreamsBidi = 100, int $initialMaxStreamsUni = 100): Renesans\Quic\WebTransport\Http2\Http2WebTransportSession`
 - `public function bindSession(Renesans\Quic\WebTransport\Http2\Http2WebTransportSession $session): void`
 - `public function connectRequestHeaders(int $streamId): ?array`
@@ -2070,6 +2073,7 @@ WebTransport-over-HTTP/2 transport adapter backed by a real HTTP/2 wire connecti
 - `public function openStream(int $sessionId, bool $bidirectional = true): int`
 - `public function pump(): bool`
 - `public function rejectSession(int $streamId, int $status = 403, array $headers = []): void` — Rejects an extended CONNECT request with a non-2xx response.
+- `public function releaseStreamCredit(int $streamId, int $bytes): void`
 - `public function resetStream(int $sessionId, int $streamId, int $errorCode): void`
 - `public function sendData(int $sessionId, int $streamId, string $data, bool $fin = false): void`
 - `public function sendDatagram(int $sessionId, string $payload): void`
@@ -2085,6 +2089,8 @@ Transport-independent WebTransport-over-HTTP/2 session built on StreamTransport/
 
 **Cases / Constants**
 
+- `public const int MAX_PENDING_DATAGRAMS = 1024`
+- `public const int MAX_PENDING_DATAGRAM_BYTES = 1048576`
 - `public const string BLOCKED_DATA = 'data'`
 - `public const string BLOCKED_STREAMS_BIDI = 'streams_bidi'`
 - `public const string BLOCKED_STREAMS_UNI = 'streams_uni'`
@@ -2138,8 +2144,9 @@ Transport-independent WebTransport-over-HTTP/2 session built on StreamTransport/
 - `public static function openClient(Renesans\Quic\WebTransport\Http2\StreamTransport $transport, string $authority, string $path, array $headers = [], int $initialMaxData = 1048576, int $initialMaxStreamsBidi = 100, int $initialMaxStreamsUni = 100, ?int $sessionId = null): Renesans\Quic\WebTransport\Http2\Http2WebTransportSession`
 - `public function openUnidirectionalStream(): Renesans\Quic\WebTransport\Http2\Http2WebTransportStream`
 - `public function receiveCapsuleData(string $data): void` — Decodes a chunk of coalesced/partial session-stream capsules.
-- `public function receiveStreamData(int $streamId, string $data, bool $fin): void`
+- `public function receiveStreamData(int $streamId, string $data, bool $fin): bool`
 - `public function receivedStream(int $streamId): ?Renesans\Quic\WebTransport\Http2\Http2WebTransportStream`
+- `public function releaseStreamCredit(int $streamId, int $bytes): void`
 - `public function resetStream(int $streamId, int $errorCode = 0, int $reliableSize = 0): void`
 - `public function sendDataBlocked(?int $limit = null): void`
 - `public function sendDatagram(string $payload): void`
@@ -2151,6 +2158,11 @@ Transport-independent WebTransport-over-HTTP/2 session built on StreamTransport/
 ## `Renesans\Quic\WebTransport\Http2\Http2WebTransportStream`
 
 **final class** · namespace `Renesans\Quic\WebTransport\Http2`
+
+**Cases / Constants**
+
+- `public const int MAX_PENDING_BYTES = 1048576`
+- `public const int MAX_PENDING_EVENTS = 1024`
 
 **Properties**
 
@@ -2169,7 +2181,7 @@ Transport-independent WebTransport-over-HTTP/2 session built on StreamTransport/
 - `public function markReset(int $errorCode, int $reliableSize = 0): void`
 - `public function onData(callable $callback): Renesans\Quic\WebTransport\Http2\Http2WebTransportStream`
 - `public function onReset(callable $callback): Renesans\Quic\WebTransport\Http2\Http2WebTransportStream`
-- `public function receive(string $data, bool $fin): void`
+- `public function receive(string $data, bool $fin): bool`
 - `public function reset(int $errorCode = 0): void`
 - `public function resetErrorCode(): ?int`
 - `public function resetReliableSize(): ?int`

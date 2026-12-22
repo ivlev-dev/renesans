@@ -105,7 +105,19 @@
   unknown/malformed capsules; сессия подключается через `SessionAwareTransport::bindSession()`.
   Транспортно-независимый слой `Http2WebTransportSession`/`Http2WebTransportStream` +
   `StreamTransport`/`DatagramTransport` сохранён, `InMemoryStreamTransport` остаётся
-  тестовым/простейшим транспортом.
+  тестовым/простейшим транспортом. Hardening: проверка `maxConcurrentStreams`
+  (`REFUSED_STREAM`), опциональный лимит сессий `maxSessions`, очистка закрытых/сброшенных
+  потоков и adapter-карт по close/reset/GOAWAY/EOF, валидация заголовков/pseudo-заголовков
+  CONNECT и `:status` дочерних потоков (ошибки → `RST_STREAM(PROTOCOL_ERROR)` без вызова
+  listener), backpressure DATA credit только после доставки приложению
+  (`releaseStreamCredit()`), ограниченные очереди `pendingEvents`/`pendingDatagrams`
+  (переполнение потока → reset `ENHANCE_YOUR_CALM`, лишние датаграммы отбрасываются),
+  state machine (SETTINGS первым кадром, DATA только после HEADERS), HPACK-прескан и
+  маппинг ошибок длин кадров на `FRAME_SIZE_ERROR`.
+- HTTP/2 hardening-тест `WebTransportHttp2HardeningTest` — лимиты потоков/сессий и
+  adapter-карт, очистка, header/pseudo-валидация CONNECT, `:status`, backpressure/лимиты
+  очередей, state machine, HPACK-прескан, `FRAME_SIZE_ERROR`, close при EOF/reset
+  (15 tests / 156 assertions).
 - HTTP/2 wire-тест `WebTransportHttp2WireTest` — реальный loopback TCP с настоящими HTTP/2
   байтами: SETTINGS handshake, extended CONNECT success/403, фрагментация
   HEADERS/CONTINUATION, несколько одновременных bidi/uni потоков, серверный echo, payload
@@ -155,6 +167,7 @@
 ```bash
 php vendor/bin/phpunit packages/quic/tests
 php vendor/bin/phpunit packages/quic/tests/WebTransportHttp2WireTest.php
+php vendor/bin/phpunit packages/quic/tests/WebTransportHttp2HardeningTest.php
 php -d opcache.enable_cli=1 benchmarks/bin/run-micro.php quic
 php -d opcache.enable_cli=1 benchmarks/bin/run-micro.php webtransport
 php -d opcache.enable_cli=1 benchmarks/bin/run-micro.php quic-features

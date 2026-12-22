@@ -213,6 +213,23 @@ composer require renesans/quic
     `StreamTransport`/`DatagramTransport` сохранён; `InMemoryStreamTransport` — тестовый/
     простейший транспорт, реальный адаптер — `Http2WebTransportAdapter` + `Http2Connection` +
     `StreamByteTransport`.
+  - **Hardening HTTP/2:** проверка `maxConcurrentStreams` (`REFUSED_STREAM` при превышении),
+    лимит сессий адаптера (опциональный `maxSessions`), очистка закрытых/сброшенных потоков
+    и adapter-карт (`sessions`, `requestHeaders`, `streamSessions`, `pending*`) по
+    close/reset/GOAWAY/EOF с ограничением их размеров и очистка `$priorities`. Валидация
+    заголовков и pseudo-заголовков CONNECT/extended CONNECT (порядок, дубли, обязательные
+    pseudo, запрет connection-specific и TE кроме `trailers`) и `:status` дочерних потоков;
+    ошибки → `RST_STREAM(PROTOCOL_ERROR)`/reset без вызова listener. Backpressure: DATA
+    credit возвращается только после доставки приложению (`releaseStreamCredit()`), очереди
+    `pendingEvents` потока (по байтам/числу; переполнение → reset `ENHANCE_YOUR_CALM`) и
+    `pendingDatagrams` ограничены (лишние датаграммы отбрасываются). State machine (SETTINGS
+    первым кадром, DATA только после HEADERS, HEADERS после remote END_STREAM отклоняются),
+    HPACK-прескан блока до декодирования, маппинг ошибок длин кадров на `FRAME_SIZE_ERROR`
+    и корректное завершение close при EOF/closed/broken pipe.
+  - **Hardening-тест HTTP/2:** `packages/quic/tests/WebTransportHttp2HardeningTest.php` —
+    лимиты потоков/сессий и adapter-карт, очистка, header/pseudo-валидация CONNECT,
+    `:status` дочерних потоков, backpressure/лимиты очередей, state machine, HPACK-прескан,
+    `FRAME_SIZE_ERROR` и close при EOF/reset; 15 tests / 156 assertions.
   - **Wire-тест HTTP/2:** `packages/quic/tests/WebTransportHttp2WireTest.php` — реальный
     loopback TCP с настоящими HTTP/2 байтами (SETTINGS handshake, extended CONNECT
     success/403, фрагментация HEADERS/CONTINUATION, одновременные bidi/uni потоки, серверный

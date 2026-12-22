@@ -48,6 +48,15 @@ hardening по умолчанию.
   HTTP/2-сервера, клиента и WebTransport over HTTP/2.
 - `scripts/check-coverage.php` — консервативный coverage-гейт CI (`--min-total=20`,
   `--min-critical=10`; критичные пакеты `http`, `quic`, `jwt`, `auth`, `security`).
+- `scripts/check-code-hygiene.php` — проверка гигиены `packages/*/src` в CI (`static-analysis`):
+  пустой `catch` только с комментарием-обоснованием, `@`-подавление только с комментарием на
+  той же/предыдущей строке, языковой `eval()` запрещён вне allowlist
+  (`packages/orm/src/Internal/ProxyGenerator.php`), `unserialize()` обязан указывать
+  `allowed_classes` и не может разрешать `allowed_classes => true`.
+- BC-алиасы: все перенесённые ServiceProvider'ы сохранены под старыми FQCN через
+  `src/aliases.php` (`autoload.files` в `renesans/application-bindings`), а
+  `Renesans\Security\ClientIpRateLimitKeyResolver` — как алиас
+  `Renesans\RateLimit\ClientIpRateLimitKeyResolver` в `renesans/rate-limit`.
 - `SafeWebhookHttpClientInterface`, `WebhookReplayStoreInterface`/`InMemoryWebhookReplayStore`,
   `WebhookAddressPolicyInterface`; `WebhookConsumerVerifier` проверяет привязку `webhookId`,
   replay-защиту и legacy opt-in `allowLegacySignatures`.
@@ -72,8 +81,10 @@ hardening по умолчанию.
 - **Namespace/BC:** ServiceProvider'ы и прикладные команды перенесены из доменных пакетов в
   `Renesans\Bindings\<Domain>\*` (cache/logger/migrations/orm/queue/scheduler/csrf/events/features/
   filesystem/mailer/observability/rate-limit/security/session/webhooks/websocket; `Orm` также
-  доступен как `Renesans\Bindings\Orm\Provider\OrmServiceProvider`). `ConsoleKernel` больше не в
-  `renesans/console` и `renesans/console` не зависит от `renesans/application`.
+  доступен как `Renesans\Bindings\Orm\Provider\OrmServiceProvider`). Старые FQCN всех
+  перенесённых ServiceProvider'ов работают как BC-алиасы при установленном
+  `renesans/application-bindings`; команды и `ConsoleKernel` алиасов не имеют. `ConsoleKernel`
+  больше не в `renesans/console` и `renesans/console` не зависит от `renesans/application`.
 - **Слои:** baseline `scripts/check-package-dependencies.php` пуст; `application-bindings` —
   единственный пакет, которому разрешено зависеть от `application`/`console`; `redis` переведён в
   `suggest` для 13 пакетов; `security` и `rate-limit` развязаны; `auth-storage` развязан с
@@ -90,18 +101,28 @@ hardening по умолчанию.
 - **QUIC/HTTP-3/WebTransport:** `QuicConnection` (3581→1785 строк), `Http3Connection` (2236→1777),
   `Http2WebTransportSession` (2075→1134) декомпозированы внутренне (публичный API сохранён),
   `Http2WebTransportSession` переведена на общий слой `renesans/http2`; `quic` внутренне
-  декомпозирован.
+  декомпозирован. HTTP/3 принимает аутентифицированные 0-RTT STREAM/запросы до завершения
+  handshake (`QuicConnection::isEarlyDataAuthenticated()`, буферизация потоков до SETTINGS), а
+  pre-auth Initial/Handshake STREAM по-прежнему не доставляются.
 - **Декомпозиция без изменения API:** `HttpServer` 1169→290, DI `Container` 1920→551,
   `HttpKernel` 1190→185, `EntityManager` 2349→1108, `UnitOfWork` 1935→708, `AppServiceProvider`
   700→163, `S3Filesystem` 1107→377, `Denormalizer` 1168→47, `SchemaGenerator` 1657→128,
-  `MetadataFactory` 1470→807, `XmlMappingLoader` 958→119; длинные методы
+  `MetadataFactory` 1470→807, `XmlMappingLoader` 958→119, `RateLimitServiceProvider` 1470→31,
+  `ObservabilityServiceProvider` 1335→36, `MailerServiceProvider` 1156→72,
+  `FeaturesServiceProvider` 705→59; длинные методы
   `OperationGenerator::buildOperation` 365→95, `RequestObjectValidator::validate` 232→44,
-  `ResponseSerializer::send` 217→110, `PacketCipher::open` 232→77; внутренние классы вынесены в
-  quic/http/openapi/serializer/filesystem/orph, публичные FQCN сохранены.
+  `ResponseSerializer::send` 217→110, `PacketCipher::open` 232→77; дополнительно
+  декомпозированы 15 методов >150 строк/CC ≥ 40 (включая `HttpClient`, `QPackDecoder`,
+  `CertificateValidator`, `JsonStreamDecoder`, `DpopProof`, `RedisOptions`); внутренние классы
+  вынесены в quic/http/openapi/serializer/filesystem/orph/билдеры провайдеров, публичные FQCN
+  сохранены.
 - **Тесты/CI:** CI запускает `composer validate --strict`, `deps:check`, `composer audit --locked`,
   `php -l`, PHPUnit с PCOV и coverage-гейтом, PHPStan level 8 (текущее документированное исключение
-  `packages/*/tests` — ~1485 ошибок в ~400 файлах), API-drift, PHP-CS-Fixer по всему проекту,
-  MkDocs `build --strict` и `thresholds-check` с `run-http-client.php --h2c --quick`.
+  `packages/*/tests` — ~1485 ошибок в ~400 файлах), проверку гигиены кода
+  (`scripts/check-code-hygiene.php`: 112 обоснованных пустых `catch`, обоснованные `@`-подавления,
+  `eval` только по allowlist `ProxyGenerator`, `unserialize` с `allowed_classes`), API-drift,
+  PHP-CS-Fixer по всему проекту, MkDocs `build --strict` и `thresholds-check` с
+  `run-http-client.php --h2c --quick`.
   `PasswordAlgorithm` проверяет доступность Argon2i (тесты пропускаются, если его нет; дефолт —
   Argon2id); `packages/server` корректно ждёт запись/закрытие.
 - **Бенчмарки:** `run-packages.php --only=...` пишет частичный
@@ -121,16 +142,25 @@ hardening по умолчанию.
   работает и без Retry; `QuicServer` по умолчанию `requireRetry=true`, per-IP token-bucket
   rate-limit 100 pps/burst 200, `maxConnections=1024`, `maxConnectionsPerPeer=8`, отбрасывание
   коротких/мусорных Initial, callbacks только после валидации.
-- **QUIC TLS/revocation:** `FetchUrlPolicy` для CRL/OCSP/AIA — HTTPS-only и public IP по
-  умолчанию, private/loopback/metadata/mapped IP и `file`/`http` только явным opt-in, редиректы
-  запрещены/перепроверяются, rate-limit и IP pinning; hostname только по SAN
-  (`allowCommonNameFallback` — явный legacy opt-in); неподдерживаемые critical extensions
-  отклоняются; отзыв проверяется для leaf и промежуточных CA; `allowInsecureRevocationUrls`
-  только явно. Для 0-RTT в multi-worker —
+- **QUIC TLS/revocation:** `FetchUrlPolicy` для CRL/OCSP/AIA — HTTPS-only и только global
+  unicast по умолчанию: блокируются IPv4-mapped `::ffff:0:0/96`/translated `::ffff:0:0:0/96`,
+  NAT64 `64:ff9b::/96`/`64:ff9b:1::/48`, 6to4 `2002::/16`, Teredo `2001::/32`, ORCHID/ORCHIDv2,
+  documentation `2001:db8::/32`/`3fff::/20`, AS112, SRv6, site-local `fec0::/10`, ULA/link-local/
+  multicast и special-purpose IPv4 ranges (включая `192.31.196/24`, `192.88.99/24`,
+  `192.175.48/24`), а также decimal/octal/hex формы IPv4; проверяются все A/AAAA-ответы DNS и
+  выполняется IP pinning; private/loopback/file/http только явным opt-in, редиректы запрещены
+  (`maxRedirects: 0`), rate-limit; hostname только по SAN (`allowCommonNameFallback` — явный
+  legacy opt-in); неподдерживаемые critical extensions отклоняются; отзыв проверяется для leaf
+  и промежуточных CA; `allowInsecureRevocationUrls` только явно. Для 0-RTT в multi-worker —
   `ServerTicketStore::forMultiWorker()`/`requireSharedReplayCache: true` (fail-fast на in-memory).
 - **Web:** CORS `allowedOrigins=['*']` + `allowCredentials=true` бросает
   `InvalidArgumentException`; OIDC требует HTTPS для issuer/endpoints, хосты endpoint'ов — хост
-  issuer или `allowedEndpointHosts`, `allowInsecureHttp` только loopback/dev; WebSocket Hub
+  issuer или `allowedEndpointHosts`, `allowInsecureHttp` только loopback/dev; `renesans/oidc`
+  требует `renesans/http-client`, оборачивает `HttpClient` с `followRedirects=false`/
+  `maxRedirects=0` и `EndpointAddressPolicy` (`addressFilter`, только global unicast), отклоняет
+  произвольные PSR-18 клиенты без `NonRedirectingHttpClientInterface`/dev-флага
+  `allowUnsafeRedirectingClient: true`, все `3xx` отклоняются, cached/injected metadata
+  перевалидируется под issuer/текущие опции (несовпадение удаляет запись кеша). WebSocket Hub
   fail-closed (`allowAnonymous: false`). Webhooks: HMAC-SHA256 подпись привязана к `webhookId`
   (`v1=<hex>`/`webhookId.timestamp.payload`), legacy-подпись только `allowLegacySignatures: true`,
   replay store, редиректы/`3xx` отклоняются, произвольный PSR-18 клиент отклоняется без
@@ -140,16 +170,22 @@ hardening по умолчанию.
   (`disable` для loopback/Unix; `allowInsecure`/`sslmode=disable` — явный dev opt-out); Redis и
   MongoDB включают TLS для удалённых хостов (`tls=false` — dev opt-out); JWT пиннит `alg`/`typ`
   и отклоняет `none`/несовпадение; Qdrant/Manticore/S3 требуют HTTPS по умолчанию
-  (`allowInsecureHttp` — явный dev opt-in); `ConfigCache`/`ReflectionCache`/OpenAPI-кэш —
-  `0700`/`0600`, без небезопасного `unserialize`/PHP-include (Reflection/OpenAPI), ConfigCache
-  инвалидируется по env.
+  (`allowInsecureHttp` — явный dev opt-in); `ConfigCache` хранит JSON-конверт (`format: 2`) без
+  `include`/`require`/исполнения PHP, строго проверяет владельца/права `0700`/`0600`, отклоняет
+  symlink и игнорирует старые PHP-кэши (требуется пересборка; `ext-posix` — `suggest` с fallback
+  `getmyuid()`); `ReflectionCache`/OpenAPI-кэш — `0700`/`0600`, без небезопасного
+  `unserialize`/PHP-include; ConfigCache инвалидируется по env/конфигам.
 - **Auth/2FA:** TOTP-секреты шифруются at rest через `SecretCipher` callbacks/AAD в
   `DatabaseTwoFactorStore`/`RedisTwoFactorStore`, без callbacks fail-closed (`TwoFactorException`),
   plaintext/base64 не читаются (re-enrollment/миграция); password reset/email verification
-  выполняют dummy-работу для неизвестного пользователя (anti-enumeration); logger экранирует
-  CR/LF/control-символы; remember-me атомарно расходует токен с tombstone-таблицей
-  `auth_remember_token_consumed` и отзывает токены пользователя при reuse; Swagger UI зафиксирован
-  на `swagger-ui-dist@5.36.0` с SRI.
+  выполняют одинаковую последовательность `save()` + один `deleteByTokenHash()` для известного и
+  неизвестного пользователя (для неизвестного удаляется временный токен, для известного —
+  несовпадающий probe-hash; timing/anti-enumeration); logger экранирует CR/LF/control-символы;
+  remember-me атомарно расходует токен с tombstone-таблицей `auth_remember_token_consumed` и
+  отзывает токены пользователя при reuse; Swagger UI зафиксирован на `swagger-ui-dist@5.36.0` с
+  SRI.
+- **Security-ревью:** закрыто 21/21 замечаний внутреннего ревью (19 первоначальных + N-01/N-02)
+  с регрессионными тестами; это не гарантия отсутствия других уязвимостей (см. `SECURITY.md`).
 - `ServiceAvailability` и CI включают строгий режим сервисов/расширений; `packages/server` больше
   не теряет ожидание записи/закрытия.
 
@@ -159,17 +195,21 @@ hardening по умолчанию.
   `auth-audit`, `auth-passkeys`, `auth-storage-*`, `testing-phpunit`; корневой `autoload-dev`
   дополнен тестами новых пакетов.
 - Синхронизированы требования к PHP в документации (CLI NTS, образ `php:8.6-cli`) и закреплены
-  теги образов Qdrant/Manticore; документация обновлена под 75 пакетов, namespace, разделение
-  HTTP/auth, Loop::scoped, security-дефолты, бенчмарки и CI; API Reference перегенерирован.
+  теги образов Qdrant/Manticore; документация обновлена под 75 пакетов, namespace (включая
+  BC-алиасы ServiceProvider'ов/`ClientIpRateLimitKeyResolver`), разделение HTTP/auth, Loop::scoped,
+  security-дефолты (QUIC IPv6/IPv4 policy и HTTP/3 0-RTT, OIDC non-redirecting транспорт и
+  перевалидация discovery-кеша, JSON `ConfigCache`, timing-выравнивание reset/verification),
+  гигиену кода и декомпозицию провайдеров, бенчмарки и CI; API Reference перегенерирован.
 
 ### Removed / Breaking changes
 
-- Удалены старые namespace ServiceProvider'ов/команд в доменных пакетах и `ConsoleKernel` в
-  `renesans/console` — используйте `Renesans\Bindings\<Domain>\*` и
-  `Renesans\Bindings\Console\ConsoleKernel` из `renesans/application-bindings` (пакет нужно
-  подключать отдельно).
-- `Renesans\Security\ClientIpRateLimitKeyResolver` удалён — используйте
-  `Renesans\RateLimit\ClientIpRateLimitKeyResolver`.
+- Команды и `ConsoleKernel` удалены из старых namespace/`renesans/console` — используйте
+  `Renesans\Bindings\<Domain>\*` и `Renesans\Bindings\Console\ConsoleKernel` из
+  `renesans/application-bindings` (пакет нужно подключать отдельно). Для ServiceProvider'ов
+  старые FQCN сохранены как BC-алиасы через `autoload.files` в `renesans/application-bindings`.
+- `Renesans\Security\ClientIpRateLimitKeyResolver` перенесён в
+  `Renesans\RateLimit\ClientIpRateLimitKeyResolver`; старый FQCN сохранён как BC-алиас в
+  `renesans/rate-limit`.
 - `Renesans\Runtime\HttpServerWorker`/`TcpServerWorker` удалены — используйте
   `Renesans\Application\Runtime\*`; `Runtime` больше не принимает серверы напрямую без
   `WorkerInterface` или `$workerAdapter`.

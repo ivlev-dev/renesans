@@ -113,11 +113,21 @@
   (`releaseStreamCredit()`), ограниченные очереди `pendingEvents`/`pendingDatagrams`
   (переполнение потока → reset `ENHANCE_YOUR_CALM`, лишние датаграммы отбрасываются),
   state machine (SETTINGS первым кадром, DATA только после HEADERS), HPACK-прескан и
-  маппинг ошибок длин кадров на `FRAME_SIZE_ERROR`.
+  маппинг ошибок длин кадров на `FRAME_SIZE_ERROR`. `HeaderValidator` строго проверяет
+  имена/значения по RFC 9113 (control-символы 0x00–0x1F/0x7F и ведущие/замыкающие SP/HTAB
+  запрещены) во входящих HEADERS, отправке и `validateConnectHeaders()`. 1xx-ответы (101 →
+  `RST_STREAM(PROTOCOL_ERROR)`) пропускаются до финального ответа; partial SETTINGS
+  сохраняют прежние значения, delta `INITIAL_WINDOW_SIZE` считается от актуального
+  значения, отсутствие `MAX_CONCURRENT_STREAMS` = unlimited, явный `0` блокирует новые
+  потоки. Закрытие/сброс потоков и сессии возвращают connection flow-control credit и
+  очищают таблицы; лимиты сессии — `MAX_TRACKED_STREAMS=1024`,
+  `MAX_PENDING_INCOMING_STREAMS=256`, `MAX_PENDING_RESETS=256` (переполнение →
+  `Http3Exception`/reset).
 - HTTP/2 hardening-тест `WebTransportHttp2HardeningTest` — лимиты потоков/сессий и
   adapter-карт, очистка, header/pseudo-валидация CONNECT, `:status`, backpressure/лимиты
-  очередей, state machine, HPACK-прескан, `FRAME_SIZE_ERROR`, close при EOF/reset
-  (15 tests / 156 assertions).
+  очередей, state machine, HPACK-прескан, `FRAME_SIZE_ERROR`, close при EOF/reset,
+  возврат flow-control credit при закрытии, partial SETTINGS, строгая валидация заголовков
+  и 1xx-ответы (20 tests / 305 assertions).
 - HTTP/2 wire-тест `WebTransportHttp2WireTest` — реальный loopback TCP с настоящими HTTP/2
   байтами: SETTINGS handshake, extended CONNECT success/403, фрагментация
   HEADERS/CONTINUATION, несколько одновременных bidi/uni потоков, серверный echo, payload

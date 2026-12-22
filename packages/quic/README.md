@@ -225,11 +225,21 @@ composer require renesans/quic
     `pendingDatagrams` ограничены (лишние датаграммы отбрасываются). State machine (SETTINGS
     первым кадром, DATA только после HEADERS, HEADERS после remote END_STREAM отклоняются),
     HPACK-прескан блока до декодирования, маппинг ошибок длин кадров на `FRAME_SIZE_ERROR`
-    и корректное завершение close при EOF/closed/broken pipe.
+    и корректное завершение close при EOF/closed/broken pipe. `HeaderValidator` строго
+    проверяет имена/значения по RFC 9113 (control-символы 0x00–0x1F/0x7F и ведущие/
+    замыкающие SP/HTAB запрещены) во входящих HEADERS, отправке и `validateConnectHeaders()`.
+    1xx-ответы (101 запрещён → `RST_STREAM(PROTOCOL_ERROR)`) не завершают сессию/поток и
+    пропускаются до финального ответа; partial SETTINGS сохраняют прежние значения, delta
+    `INITIAL_WINDOW_SIZE` считается от актуального значения, отсутствие
+    `MAX_CONCURRENT_STREAMS` = unlimited, явный `0` блокирует новые потоки. Закрытие/сброс
+    потоков и сессии возвращают connection flow-control credit и очищают таблицы; лимиты
+    сессии — `MAX_TRACKED_STREAMS=1024`, `MAX_PENDING_INCOMING_STREAMS=256`,
+    `MAX_PENDING_RESETS=256` (переполнение → `Http3Exception`/reset).
   - **Hardening-тест HTTP/2:** `packages/quic/tests/WebTransportHttp2HardeningTest.php` —
     лимиты потоков/сессий и adapter-карт, очистка, header/pseudo-валидация CONNECT,
     `:status` дочерних потоков, backpressure/лимиты очередей, state machine, HPACK-прескан,
-    `FRAME_SIZE_ERROR` и close при EOF/reset; 15 tests / 156 assertions.
+    `FRAME_SIZE_ERROR`, close при EOF/reset, возврат flow-control credit при закрытии,
+    partial SETTINGS, строгая валидация заголовков и 1xx-ответы; 20 tests / 305 assertions.
   - **Wire-тест HTTP/2:** `packages/quic/tests/WebTransportHttp2WireTest.php` — реальный
     loopback TCP с настоящими HTTP/2 байтами (SETTINGS handshake, extended CONNECT
     success/403, фрагментация HEADERS/CONTINUATION, одновременные bidi/uni потоки, серверный

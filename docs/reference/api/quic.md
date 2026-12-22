@@ -2091,6 +2091,8 @@ Transport-independent WebTransport-over-HTTP/2 session built on StreamTransport/
 
 - `public const int MAX_PENDING_DATAGRAMS = 1024`
 - `public const int MAX_PENDING_DATAGRAM_BYTES = 1048576`
+- `public const int MAX_PENDING_INCOMING_STREAMS = 256`
+- `public const int MAX_TRACKED_STREAMS = 1024`
 - `public const string BLOCKED_DATA = 'data'`
 - `public const string BLOCKED_STREAMS_BIDI = 'streams_bidi'`
 - `public const string BLOCKED_STREAMS_UNI = 'streams_uni'`
@@ -2122,6 +2124,7 @@ Transport-independent WebTransport-over-HTTP/2 session built on StreamTransport/
 - `public function grantMaxData(int $maxData): void`
 - `public function grantMaxStreams(bool $bidirectional, int $maxStreams): void`
 - `public function handleCapsule(Renesans\Quic\Http3\Capsule $capsule): void`
+- `public function handleChildStreamClosed(int $streamId): void` — Called when the underlying HTTP/2 child stream left the connection's active stream table (fully closed or reset).
 - `public function handleResponseHeaders(array $headers): void`
 - `public function handleStreamReset(int $streamId, int $errorCode, int $reliableSize = 0): void`
 - `public function isClosed(): bool`

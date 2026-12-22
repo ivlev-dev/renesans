@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Renesans\Http\Tests;
 
 use RuntimeException;
+
 use function Renesans\Coroutine\awaitReadable;
 use function Renesans\Coroutine\awaitWritable;
 

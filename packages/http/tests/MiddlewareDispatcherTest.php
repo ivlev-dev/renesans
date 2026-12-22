@@ -13,6 +13,7 @@ use Renesans\Http\MiddlewareDispatcher;
 use Renesans\Http\Message\Response;
 use Renesans\Http\Message\ServerRequest;
 use UnexpectedValueException;
+
 use function Renesans\Coroutine\async;
 use function Renesans\Coroutine\delay;
 use function Renesans\Coroutine\await;
@@ -104,7 +105,7 @@ final class MiddlewareDispatcherTest extends HttpTestCase
     public function psr15MiddlewareCanShortCircuit(): void
     {
         $handlerCalled = false;
-        $middleware = new class implements MiddlewareInterface {
+        $middleware = new class () implements MiddlewareInterface {
             public function process(ServerRequestInterface $request, RequestHandlerInterface $handler): ResponseInterface
             {
                 return new Response(403, [], 'forbidden');
@@ -126,13 +127,13 @@ final class MiddlewareDispatcherTest extends HttpTestCase
     #[Test]
     public function psr15MiddlewareAndHandlerInterfacesAreSupported(): void
     {
-        $middleware = new class implements MiddlewareInterface {
+        $middleware = new class () implements MiddlewareInterface {
             public function process(ServerRequestInterface $request, RequestHandlerInterface $handler): ResponseInterface
             {
                 return $handler->handle($request)->withHeader('X-Psr', 'yes');
             }
         };
-        $handler = new class implements RequestHandlerInterface {
+        $handler = new class () implements RequestHandlerInterface {
             public function handle(ServerRequestInterface $request): ResponseInterface
             {
                 return new Response(200, [], 'psr');

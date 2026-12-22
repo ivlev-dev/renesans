@@ -379,7 +379,7 @@ final class VersioningTest extends TestCase
         );
         self::assertSame(400, $invalidFromCallable->getStatusCode());
 
-        $interfaceResolver = new class implements ApiVersionResolverInterface {
+        $interfaceResolver = new class () implements ApiVersionResolverInterface {
             public function resolve(ServerRequestInterface $request): ApiVersionResolution
             {
                 return ApiVersionResolution::found(new ApiVersion(2, 1, 0), ApiVersionSource::Resolver, '2.1');

@@ -7,6 +7,7 @@ namespace Renesans\Http\Internal;
 use Psr\Http\Message\ResponseInterface;
 use Renesans\Coroutine\Future;
 use UnexpectedValueException;
+
 use function Renesans\Coroutine\await;
 
 final class ResponseResolver

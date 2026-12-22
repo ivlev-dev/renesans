@@ -11,6 +11,7 @@ use Psr\Http\Server\RequestHandlerInterface;
 use Renesans\Http\Message\Response;
 use Renesans\Http\Message\ServerRequest;
 use Renesans\Http\Router;
+
 use function Renesans\Coroutine\async;
 use function Renesans\Coroutine\delay;
 
@@ -127,7 +128,7 @@ final class RouterTest extends HttpTestCase
         $this->assertSame('Not Found', (string) $response->getBody());
         $this->assertSame('text/plain', $response->getHeaderLine('Content-Type'));
 
-        $customInterface = new Router(new class implements RequestHandlerInterface {
+        $customInterface = new Router(new class () implements RequestHandlerInterface {
             public function handle(ServerRequestInterface $request): ResponseInterface
             {
                 return new Response(404, ['X-Custom' => '1'], 'custom-404');
@@ -186,7 +187,7 @@ final class RouterTest extends HttpTestCase
     #[Test]
     public function psr15HandlerAndFutureCallableAreSupported(): void
     {
-        $handler = new class implements RequestHandlerInterface {
+        $handler = new class () implements RequestHandlerInterface {
             public function handle(ServerRequestInterface $request): ResponseInterface
             {
                 return new Response(200, [], 'psr15');

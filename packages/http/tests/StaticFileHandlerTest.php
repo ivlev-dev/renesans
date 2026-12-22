@@ -215,7 +215,7 @@ final class StaticFileHandlerTest extends HttpTestCase
         }
 
         if (\is_link($this->root . '/link-out')) {
-            $fallback = $this->handler(new class implements RequestHandlerInterface {
+            $fallback = $this->handler(new class () implements RequestHandlerInterface {
                 public function handle(ServerRequestInterface $request): ResponseInterface
                 {
                     return new Response(200, [], 'fallback');
@@ -237,7 +237,7 @@ final class StaticFileHandlerTest extends HttpTestCase
         $emptyDir = $this->handler()->handle($this->request('GET', '/empty'));
         $this->assertSame(404, $emptyDir->getStatusCode());
 
-        $fallback = $this->handler(new class implements RequestHandlerInterface {
+        $fallback = $this->handler(new class () implements RequestHandlerInterface {
             public function handle(ServerRequestInterface $request): ResponseInterface
             {
                 return new Response(200, ['X-Fallback' => '1'], 'fallback-body');
@@ -260,7 +260,7 @@ final class StaticFileHandlerTest extends HttpTestCase
         $this->assertSame('GET, HEAD', $response->getHeaderLine('Allow'));
         $this->assertSame('Method Not Allowed', (string) $response->getBody());
 
-        $fallback = $this->handler(new class implements RequestHandlerInterface {
+        $fallback = $this->handler(new class () implements RequestHandlerInterface {
             public function handle(ServerRequestInterface $request): ResponseInterface
             {
                 return new Response(201, [], 'delegated:' . $request->getMethod());

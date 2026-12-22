@@ -15,6 +15,7 @@ use Renesans\Http2\ErrorCode;
 use Renesans\Http2\Flags;
 use Renesans\Http2\Hpack\HpackEncoder;
 use Throwable;
+
 use function Renesans\Coroutine\await;
 
 final class Http2ResponseSender

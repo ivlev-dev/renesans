@@ -29,7 +29,7 @@ final class ContentNegotiationTest extends HttpTestCase
         $router = new Router();
         $router->get('/array', static fn (): array => ['a' => 1, 'b' => [true, null]]);
         $router->get('/dto', static fn (): ContentNegotiationDto => new ContentNegotiationDto());
-        $router->get('/json', static fn (): JsonSerializable => new class implements JsonSerializable {
+        $router->get('/json', static fn (): JsonSerializable => new class () implements JsonSerializable {
             public function jsonSerialize(): array
             {
                 return ['custom' => true];

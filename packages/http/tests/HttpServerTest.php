@@ -11,6 +11,7 @@ use Psr\Http\Server\RequestHandlerInterface;
 use Renesans\Http\HttpServer;
 use Renesans\Http\Message\Response;
 use RuntimeException;
+
 use function Renesans\Coroutine\async;
 use function Renesans\Coroutine\await;
 use function Renesans\Coroutine\delay;
@@ -49,7 +50,7 @@ final class HttpServerTest extends HttpTestCase
     public function psr15HandlerWorksThroughServer(): void
     {
         $server = $this->startHttpServer();
-        $server->setHandler(new class implements RequestHandlerInterface {
+        $server->setHandler(new class () implements RequestHandlerInterface {
             public function handle(ServerRequestInterface $request): ResponseInterface
             {
                 return new Response(200, ['Content-Type' => 'text/plain'], 'psr:' . $request->getUri()->getPath());

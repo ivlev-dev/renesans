@@ -397,7 +397,7 @@ final class UpgradeMiddlewareTest extends HttpTestCase
         $server->use($sessionMiddleware);
         $server->use(new AuthMiddleware($authManager));
         $server->use(new RequireAuthMiddleware());
-        $server->onUpgrade('websocket', new class implements UpgradeHandlerInterface {
+        $server->onUpgrade('websocket', new class () implements UpgradeHandlerInterface {
             public function handleUpgrade(ServerRequestInterface $request, UpgradeContext $context): ResponseInterface
             {
                 $auth = $request->getAttribute(AuthContext::class);

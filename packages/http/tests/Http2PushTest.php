@@ -23,6 +23,7 @@ use Renesans\Http2\FrameCodec;
 use Renesans\Http2\FrameType;
 use Renesans\Http2\GoAway;
 use Renesans\Http2\Settings;
+
 use function Renesans\Coroutine\delay;
 
 require_once __DIR__ . '/HttpTestCase.php';

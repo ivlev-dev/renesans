@@ -31,13 +31,9 @@ use Renesans\Quic\Frame\ResetStreamFrame;
 use Renesans\Quic\Frame\StopSendingFrame;
 use Renesans\Quic\Frame\StreamFrame;
 use Renesans\Quic\Observability\QuicMetrics;
-use Renesans\Quic\Packet\HandshakePacket;
-use Renesans\Quic\Packet\InitialPacket;
 use Renesans\Quic\Packet\RetryPacket;
 use Renesans\Quic\Packet\LongPacketType;
-use Renesans\Quic\Packet\ShortPacket;
 use Renesans\Quic\Packet\VersionNegotiationPacket;
-use Renesans\Quic\Packet\ZeroRttPacket;
 use Renesans\Quic\Tls\CertificateMessage;
 use Renesans\Quic\Tls\CertificateValidator;
 use Renesans\Quic\Tls\CertificateVerify;
@@ -583,16 +579,19 @@ final class QuicConnection
                 throw new QuicException('Unsupported QUIC long packet type');
             }
 
-            $packet = PacketCipher::open($datagram, $keys);
+            $packet = PacketCipher::openRaw(
+                $datagram,
+                $keys,
+                0,
+                $this->peerConnectionId === null,
+            );
 
             if ($level === self::LEVEL_HANDSHAKE && $this->role === self::ROLE_SERVER) {
                 $this->addressValidated = true;
             }
 
-            if ($packet instanceof InitialPacket
-                || $packet instanceof HandshakePacket
-                || $packet instanceof ZeroRttPacket) {
-                $this->peerConnectionId ??= $packet->sourceConnectionId;
+            if ($packet['sourceConnectionId'] !== null) {
+                $this->peerConnectionId ??= $packet['sourceConnectionId'];
             }
         } else {
             $keys = $this->role === self::ROLE_CLIENT
@@ -604,7 +603,7 @@ final class QuicConnection
             }
 
             try {
-                $packet = PacketCipher::open($datagram, $keys, $this->localConnectionId()->length());
+                $packet = PacketCipher::openRaw($datagram, $keys, $this->localConnectionId()->length());
             } catch (QuicException $exception) {
                 if ($this->handleStatelessReset($datagram)) {
                     return $this->flush();
@@ -616,27 +615,21 @@ final class QuicConnection
         }
 
         $numberSpace = self::packetNumberSpace($level);
+        $packetNumber = $packet['packetNumber'];
 
-        if ($packet instanceof ShortPacket
-            || $packet instanceof InitialPacket
-            || $packet instanceof HandshakePacket
-            || $packet instanceof ZeroRttPacket) {
-            if (isset($this->receivedPacketNumbers[$numberSpace][$packet->packetNumber])) {
-                return $this->flush();
-            }
-
-            $this->receivedPacketNumbers[$numberSpace][$packet->packetNumber] = true;
-            $this->packetsReceived++;
-            unset($this->ackPayloadCache[$level]);
-
-            if ($packet->packetNumber > $this->largestReceived[$numberSpace]) {
-                $this->largestReceived[$numberSpace] = $packet->packetNumber;
-            }
-
-            $payload = $packet->payload;
-        } else {
-            throw new QuicException('Unexpected QUIC packet type');
+        if (isset($this->receivedPacketNumbers[$numberSpace][$packetNumber])) {
+            return $this->flush();
         }
+
+        $this->receivedPacketNumbers[$numberSpace][$packetNumber] = true;
+        $this->packetsReceived++;
+        unset($this->ackPayloadCache[$level]);
+
+        if ($packetNumber > $this->largestReceived[$numberSpace]) {
+            $this->largestReceived[$numberSpace] = $packetNumber;
+        }
+
+        $payload = $packet['payload'];
 
         $frames = FrameCodec::decodeAll($payload);
 

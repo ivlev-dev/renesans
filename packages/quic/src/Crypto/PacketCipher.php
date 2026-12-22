@@ -130,6 +130,212 @@ final class PacketCipher
         return $bytes;
     }
 
+    /**
+     * Fast path for QuicConnection: validates/decrypts a packet without building
+     * destination/token metadata and optional Packet objects.
+     *
+     * @return array{payload: string, packetNumber: int, sourceConnectionId: ?ConnectionId}
+     */
+    public static function openRaw(
+        string $protectedPacket,
+        PacketKeys $keys,
+        int $shortDestinationIdLength = 0,
+        bool $needSourceConnectionId = false,
+    ): array {
+        $length = \strlen($protectedPacket);
+
+        if ($length < 1) {
+            throw new QuicException('Truncated QUIC packet');
+        }
+
+        $protectedFirst = \ord($protectedPacket[0]);
+        $isLong = ($protectedFirst & 0x80) !== 0;
+        $type = null;
+        $version = 0;
+        $sourceConnectionId = null;
+
+        if ($isLong) {
+            if ($length < 5) {
+                throw new QuicException('Truncated QUIC long header');
+            }
+
+            /** @var array{1: int} $unpackedVersion */
+            $unpackedVersion = \unpack('N', $protectedPacket, 1);
+            $version = $unpackedVersion[1];
+
+            if ($version === 0) {
+                throw new QuicException('Version Negotiation packets are not protected');
+            }
+
+            if ($version !== PacketCodec::VERSION_1 && $version !== PacketCodec::VERSION_2) {
+                throw new QuicException('Unsupported QUIC version');
+            }
+
+            $type = LongPacketType::fromHeaderByte($protectedFirst);
+
+            if ($type === LongPacketType::Retry) {
+                throw new QuicException('Retry packets are not protected');
+            }
+
+            $position = 5;
+
+            if ($position >= $length) {
+                throw new QuicException('Truncated QUIC connection ID length');
+            }
+
+            $destinationLength = \ord($protectedPacket[$position++]);
+
+            if ($destinationLength > ConnectionId::MAX_LENGTH) {
+                throw new QuicException('QUIC connection ID exceeds 20 bytes');
+            }
+
+            if ($position + $destinationLength > $length) {
+                throw new QuicException('Truncated QUIC packet field');
+            }
+
+            $position += $destinationLength;
+
+            if ($position >= $length) {
+                throw new QuicException('Truncated QUIC connection ID length');
+            }
+
+            $sourceLength = \ord($protectedPacket[$position++]);
+
+            if ($sourceLength > ConnectionId::MAX_LENGTH) {
+                throw new QuicException('QUIC connection ID exceeds 20 bytes');
+            }
+
+            if ($position + $sourceLength > $length) {
+                throw new QuicException('Truncated QUIC packet field');
+            }
+
+            if ($needSourceConnectionId) {
+                $sourceConnectionId = new ConnectionId(\substr($protectedPacket, $position, $sourceLength));
+            }
+
+            $position += $sourceLength;
+
+            if ($type === LongPacketType::Initial) {
+                $tokenLength = VarInt::decode($protectedPacket, $position);
+
+                if ($position + $tokenLength > $length) {
+                    throw new QuicException('Truncated QUIC packet field');
+                }
+
+                $position += $tokenLength;
+            }
+
+            $lengthField = VarInt::decode($protectedPacket, $position);
+            $packetNumberOffset = $position;
+
+            if ($lengthField > $length - $packetNumberOffset) {
+                throw new QuicException('Truncated QUIC protected payload');
+            }
+
+            $packetEnd = $packetNumberOffset + $lengthField;
+
+            if ($packetEnd !== $length) {
+                throw new QuicException('Trailing data after protected QUIC packet');
+            }
+
+            if ($packetNumberOffset + 4 + self::SAMPLE_LENGTH > $packetEnd) {
+                throw new QuicException('QUIC packet is too short for header protection sample');
+            }
+        } else {
+            if ($shortDestinationIdLength < 0 || $shortDestinationIdLength > ConnectionId::MAX_LENGTH) {
+                throw new InvalidArgumentException('Short header destination connection ID length must be between 0 and 20');
+            }
+
+            $packetNumberOffset = 1 + $shortDestinationIdLength;
+
+            if ($packetNumberOffset > $length) {
+                throw new QuicException('Truncated QUIC short header');
+            }
+
+            $packetEnd = $length;
+
+            if ($packetNumberOffset + 4 + self::SAMPLE_LENGTH > $packetEnd) {
+                throw new QuicException('QUIC packet is too short for header protection sample');
+            }
+        }
+
+        $sample = \substr($protectedPacket, $packetNumberOffset + 4, self::SAMPLE_LENGTH);
+        $mask = \openssl_encrypt(
+            $sample,
+            'aes-128-ecb',
+            $keys->hpKey,
+            \OPENSSL_RAW_DATA | \OPENSSL_NO_PADDING,
+        );
+
+        if ($mask === false || \strlen($mask) < self::SAMPLE_LENGTH) {
+            throw new QuicException('Failed to calculate header protection mask');
+        }
+
+        $unprotectedFirst = $protectedFirst ^ (\ord($mask[0]) & ($isLong ? 0x0F : 0x1F));
+        $packetNumberLength = ($unprotectedFirst & 0x03) + 1;
+        $payloadOffset = $packetNumberOffset + $packetNumberLength;
+
+        if ($payloadOffset + self::TAG_LENGTH > $packetEnd) {
+            throw new QuicException('Truncated QUIC packet number or tag');
+        }
+
+        if ($packetNumberLength === 4) {
+            $b0 = \ord($protectedPacket[$packetNumberOffset]) ^ \ord($mask[1]);
+            $b1 = \ord($protectedPacket[$packetNumberOffset + 1]) ^ \ord($mask[2]);
+            $b2 = \ord($protectedPacket[$packetNumberOffset + 2]) ^ \ord($mask[3]);
+            $b3 = \ord($protectedPacket[$packetNumberOffset + 3]) ^ \ord($mask[4]);
+            $packetNumber = ($b0 << 24) | ($b1 << 16) | ($b2 << 8) | $b3;
+            $packetNumberBytes = \chr($b0) . \chr($b1) . \chr($b2) . \chr($b3);
+        } elseif ($packetNumberLength === 1) {
+            $b0 = \ord($protectedPacket[$packetNumberOffset]) ^ \ord($mask[1]);
+            $packetNumber = $b0;
+            $packetNumberBytes = \chr($b0);
+        } elseif ($packetNumberLength === 2) {
+            $b0 = \ord($protectedPacket[$packetNumberOffset]) ^ \ord($mask[1]);
+            $b1 = \ord($protectedPacket[$packetNumberOffset + 1]) ^ \ord($mask[2]);
+            $packetNumber = ($b0 << 8) | $b1;
+            $packetNumberBytes = \chr($b0) . \chr($b1);
+        } else {
+            $b0 = \ord($protectedPacket[$packetNumberOffset]) ^ \ord($mask[1]);
+            $b1 = \ord($protectedPacket[$packetNumberOffset + 1]) ^ \ord($mask[2]);
+            $b2 = \ord($protectedPacket[$packetNumberOffset + 2]) ^ \ord($mask[3]);
+            $packetNumber = ($b0 << 16) | ($b1 << 8) | $b2;
+            $packetNumberBytes = \chr($b0) . \chr($b1) . \chr($b2);
+        }
+
+        $header = \chr($unprotectedFirst)
+            . \substr($protectedPacket, 1, $packetNumberOffset - 1)
+            . $packetNumberBytes;
+
+        $nonce = $keys->iv ^ ("\0\0\0\0\0\0\0\0" . \pack('N', $packetNumber));
+
+        $tag = \substr($protectedPacket, $packetEnd - self::TAG_LENGTH, self::TAG_LENGTH);
+        $ciphertext = \substr(
+            $protectedPacket,
+            $payloadOffset,
+            $packetEnd - $payloadOffset - self::TAG_LENGTH,
+        );
+        $plaintext = \openssl_decrypt(
+            $ciphertext,
+            'aes-128-gcm',
+            $keys->key,
+            \OPENSSL_RAW_DATA,
+            $nonce,
+            $tag,
+            $header,
+        );
+
+        if ($plaintext === false) {
+            throw new QuicException('QUIC packet authentication failed');
+        }
+
+        return [
+            'payload' => $plaintext,
+            'packetNumber' => $packetNumber,
+            'sourceConnectionId' => $sourceConnectionId,
+        ];
+    }
+
     public static function open(string $protectedPacket, PacketKeys $keys, int $shortDestinationIdLength = 0): Packet
     {
         $length = \strlen($protectedPacket);

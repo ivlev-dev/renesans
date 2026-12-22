@@ -35,6 +35,7 @@ use Renesans\Quic\Packet\InitialPacket;
 use Renesans\Quic\Packet\ShortPacket;
 use Renesans\Quic\Packet\ZeroRttPacket;
 use Renesans\Quic\PacketCodec;
+use Renesans\Quic\Internal\ConnectionCryptoState;
 use Renesans\Quic\QuicConnection;
 use Renesans\Quic\Tls\ClientResumptionTicket;
 use Renesans\Quic\Tls\ServerTicketStore;
@@ -418,10 +419,18 @@ final class QuicFrameSecurityTest extends TestCase
         self::fail('Handshake did not converge');
     }
 
+    private static function cryptoState(QuicConnection $connection): ConnectionCryptoState
+    {
+        $property = new \ReflectionProperty(QuicConnection::class, 'crypto');
+        $crypto = $property->getValue($connection);
+        self::assertInstanceOf(ConnectionCryptoState::class, $crypto);
+
+        return $crypto;
+    }
+
     private static function clientTls(QuicConnection $connection): Tls13Client
     {
-        $property = new \ReflectionProperty(QuicConnection::class, 'tlsClient');
-        $tls = $property->getValue($connection);
+        $tls = self::cryptoState($connection)->tlsClient();
         self::assertInstanceOf(Tls13Client::class, $tls);
 
         return $tls;
@@ -429,8 +438,7 @@ final class QuicFrameSecurityTest extends TestCase
 
     private static function serverTls(QuicConnection $connection): \Renesans\Quic\Tls\Tls13Server
     {
-        $property = new \ReflectionProperty(QuicConnection::class, 'tlsServer');
-        $tls = $property->getValue($connection);
+        $tls = self::cryptoState($connection)->tlsServer();
         self::assertInstanceOf(\Renesans\Quic\Tls\Tls13Server::class, $tls);
 
         return $tls;

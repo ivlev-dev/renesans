@@ -9,6 +9,23 @@ final class ServerTicketStore
     /** @var array<string, array{psk: string, expiresAt: int, maxEarlyData: int, earlyDataUsed: bool}> */
     private array $tickets = [];
 
+    private readonly EarlyDataReplayCache $replayCache;
+
+    /** @var \Closure(): int */
+    private readonly \Closure $clock;
+
+    /**
+     * @param EarlyDataReplayCache|null $replayCache shared/distributed anti-replay backend for 0-RTT
+     * @param (\Closure(): int)|null    $clock       optional clock returning unix time (for tests)
+     */
+    public function __construct(
+        ?EarlyDataReplayCache $replayCache = null,
+        ?\Closure $clock = null,
+    ) {
+        $this->clock = $clock ?? static fn (): int => \time();
+        $this->replayCache = $replayCache ?? new InMemoryEarlyDataReplayCache($this->clock);
+    }
+
     public function store(string $ticket, string $psk, int $lifetime, int $maxEarlyData = 0): void
     {
         if ($ticket === '' || \strlen($psk) !== 32) {
@@ -17,7 +34,7 @@ final class ServerTicketStore
 
         $this->tickets[$ticket] = [
             'psk' => $psk,
-            'expiresAt' => \time() + \max(0, $lifetime),
+            'expiresAt' => $this->now() + \max(0, $lifetime),
             'maxEarlyData' => \max(0, $maxEarlyData),
             'earlyDataUsed' => false,
         ];
@@ -34,7 +51,7 @@ final class ServerTicketStore
             return null;
         }
 
-        if ($entry['expiresAt'] < \time()) {
+        if ($entry['expiresAt'] < $this->now()) {
             unset($this->tickets[$ticket]);
 
             return null;
@@ -62,7 +79,9 @@ final class ServerTicketStore
             return false;
         }
 
-        if ($entry['expiresAt'] < \time()) {
+        $now = $this->now();
+
+        if ($entry['expiresAt'] < $now) {
             unset($this->tickets[$ticket]);
 
             return false;
@@ -72,8 +91,17 @@ final class ServerTicketStore
             return false;
         }
 
+        if (!$this->replayCache->claim($ticket, $entry['expiresAt'])) {
+            return false;
+        }
+
         $this->tickets[$ticket]['earlyDataUsed'] = true;
 
         return true;
+    }
+
+    private function now(): int
+    {
+        return ($this->clock)();
     }
 }

@@ -10,6 +10,7 @@ use Renesans\Coroutine\Exception\OperationCancelledException;
 use Renesans\EventLoop\EventLoop;
 use Renesans\EventLoop\StreamWatcher;
 use Renesans\Http\Client\HttpClientOptions;
+
 use function Renesans\Coroutine\awaitWritable;
 
 final class Connection

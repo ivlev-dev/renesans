@@ -174,7 +174,7 @@ final class UserInfoRefreshEndSessionTest extends OidcTestCase
     #[Test]
     public function fetchUserInfoWrapsTransportErrors(): void
     {
-        $failing = new class implements ClientInterface {
+        $failing = new class () implements ClientInterface {
             public function sendRequest(RequestInterface $request): ResponseInterface
             {
                 throw new class ('timeout') extends \RuntimeException implements ClientExceptionInterface {

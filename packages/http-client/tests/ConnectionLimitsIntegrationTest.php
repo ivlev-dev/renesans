@@ -13,6 +13,7 @@ use Renesans\Http\Client\Exception\TimeoutException;
 use Renesans\Http\Client\HttpClientOptions;
 use Renesans\Http\Message\Request;
 use Renesans\Server\Connection;
+
 use function Renesans\Coroutine\async;
 use function Renesans\Coroutine\await;
 use function Renesans\Coroutine\delay;
@@ -45,10 +46,10 @@ final class ConnectionLimitsIntegrationTest extends HttpClientTestCase
         $base = $this->serverUrl($server);
 
         $responses = $this->inCoroutine(static function () use ($client, $base): array {
-            $first = async(static fn(): string => (string) $client->sendRequest(
+            $first = async(static fn (): string => (string) $client->sendRequest(
                 new Request('GET', $base . '/first'),
             )->getBody());
-            $second = async(static fn(): string => (string) $client->sendRequest(
+            $second = async(static fn (): string => (string) $client->sendRequest(
                 new Request('GET', $base . '/second'),
             )->getBody());
 
@@ -93,10 +94,10 @@ final class ConnectionLimitsIntegrationTest extends HttpClientTestCase
         $baseB = $this->serverUrl($serverB);
 
         $responses = $this->inCoroutine(static function () use ($client, $baseA, $baseB): array {
-            $first = async(static fn(): string => (string) $client->sendRequest(
+            $first = async(static fn (): string => (string) $client->sendRequest(
                 new Request('GET', $baseA . '/a'),
             )->getBody());
-            $second = async(static fn(): string => (string) $client->sendRequest(
+            $second = async(static fn (): string => (string) $client->sendRequest(
                 new Request('GET', $baseB . '/b'),
             )->getBody());
 

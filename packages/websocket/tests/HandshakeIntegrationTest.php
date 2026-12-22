@@ -15,6 +15,7 @@ use Renesans\WebSocket\Opcode;
 use Renesans\WebSocket\WebSocketClient;
 use Renesans\WebSocket\WebSocketConnection;
 use Renesans\WebSocket\WebSocketOptions;
+
 use function Renesans\Coroutine\async;
 use function Renesans\Coroutine\await;
 use function Renesans\Coroutine\awaitReadable;

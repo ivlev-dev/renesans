@@ -15,6 +15,7 @@ use Renesans\WebSocket\WebSocketConnection;
 use Renesans\WebSocket\WebSocketOptions;
 use Renesans\WebSocket\WebSocketServer;
 use Time\Duration;
+
 use function Renesans\Coroutine\async;
 
 require_once __DIR__ . '/Support/RawClient.php';

@@ -8,6 +8,7 @@ use Renesans\WebSocket\Exception\TimeoutException;
 use Renesans\WebSocket\Internal\Frame;
 use Renesans\WebSocket\Internal\FrameParser;
 use Renesans\WebSocket\Internal\Transport;
+
 use function Renesans\Coroutine\delay;
 
 final class ScriptedTransport implements Transport

@@ -14,6 +14,7 @@ use Renesans\WebSocket\Internal\FrameCodec;
 use Renesans\WebSocket\Opcode;
 use Renesans\WebSocket\WebSocketConnection;
 use Renesans\WebSocket\WebSocketOptions;
+
 use function Renesans\Coroutine\delay;
 
 final class ServerClientIntegrationTest extends WebSocketTestCase

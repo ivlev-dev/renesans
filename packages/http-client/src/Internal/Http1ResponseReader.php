@@ -20,8 +20,7 @@ final class Http1ResponseReader
         string $method,
         ?int $deadline,
         bool $allow101 = false,
-    ): Http1ResponseHead
-    {
+    ): Http1ResponseHead {
         $headerBytes = 0;
         $maxHeaderBytes = $this->options->maxHeaderBytes;
 

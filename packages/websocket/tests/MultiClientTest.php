@@ -11,6 +11,7 @@ use Renesans\WebSocket\WebSocketClient;
 use Renesans\WebSocket\WebSocketConnection;
 use Renesans\WebSocket\WebSocketOptions;
 use Renesans\WebSocket\Tests\Support\ScriptedTransport;
+
 use function Renesans\Coroutine\async;
 use function Renesans\Coroutine\await;
 use function Renesans\Coroutine\delay;

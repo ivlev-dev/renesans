@@ -176,7 +176,7 @@ final class FuzzOidcTest extends OidcTestCase
     private function fuzzIdTokenValidation(): void
     {
         $key = $this->rsaKey('rsa-1');
-        $jwks = new class($key) implements JwksProviderInterface {
+        $jwks = new class ($key) implements JwksProviderInterface {
             public function __construct(private readonly \Renesans\Jwt\Key\KeyInterface $key)
             {
             }

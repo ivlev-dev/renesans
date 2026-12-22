@@ -25,6 +25,7 @@ use Renesans\Http2\RstStream;
 use Renesans\Http2\WindowUpdate;
 use Renesans\Server\ServerOptions;
 use Renesans\Server\TlsOptions;
+
 use function Renesans\Coroutine\async;
 use function Renesans\Coroutine\await;
 use function Renesans\Coroutine\delay;
@@ -139,7 +140,7 @@ final class Http2PushIntegrationTest extends HttpClientTestCase
     {
         $server = $this->startHttpServer();
         $pushHookCalls = 0;
-        $server->setHandler(static fn(ServerRequestInterface $request): ResponseInterface => new Response(
+        $server->setHandler(static fn (ServerRequestInterface $request): ResponseInterface => new Response(
             200,
             ['X-Path' => $request->getUri()->getPath()],
             'body:' . $request->getUri()->getPath(),
@@ -765,7 +766,7 @@ final class Http2PushIntegrationTest extends HttpClientTestCase
     public function dispatchesPushAfterH2cUpgrade(): void
     {
         $server = $this->startHttpServer();
-        $server->setHandler(static fn(ServerRequestInterface $request): ResponseInterface => new Response(
+        $server->setHandler(static fn (ServerRequestInterface $request): ResponseInterface => new Response(
             200,
             ['X-Path' => $request->getUri()->getPath()],
             'main:' . $request->getUri()->getPath(),
@@ -810,7 +811,7 @@ final class Http2PushIntegrationTest extends HttpClientTestCase
                 alpnProtocols: ['h2', 'http/1.1'],
             )),
         );
-        $server->setHandler(static fn(ServerRequestInterface $request): ResponseInterface => new Response(
+        $server->setHandler(static fn (ServerRequestInterface $request): ResponseInterface => new Response(
             200,
             ['X-Path' => $request->getUri()->getPath()],
             'secure:' . $request->getUri()->getPath(),
@@ -862,7 +863,7 @@ final class Http2PushIntegrationTest extends HttpClientTestCase
     public function dispatchesPushWithConcurrentMainRequests(): void
     {
         $server = $this->startHttpServer();
-        $server->setHandler(static fn(ServerRequestInterface $request): ResponseInterface => new Response(
+        $server->setHandler(static fn (ServerRequestInterface $request): ResponseInterface => new Response(
             200,
             ['X-Path' => $request->getUri()->getPath()],
             'main:' . $request->getUri()->getPath(),
@@ -890,10 +891,10 @@ final class Http2PushIntegrationTest extends HttpClientTestCase
 
         $responses = $this->inCoroutine(static function () use ($client, $base): array {
             $futures = [
-                '/one' => async(static fn(): string => (string) $client->sendRequest(
+                '/one' => async(static fn (): string => (string) $client->sendRequest(
                     new Request('GET', $base . '/one'),
                 )->getBody()),
-                '/two' => async(static fn(): string => (string) $client->sendRequest(
+                '/two' => async(static fn (): string => (string) $client->sendRequest(
                     new Request('GET', $base . '/two'),
                 )->getBody()),
             ];

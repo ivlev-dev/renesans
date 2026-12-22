@@ -137,7 +137,7 @@ final class RedirectIntegrationTest extends HttpClientTestCase
     public function redirectWithoutLocationIsReturnedAsIs(): void
     {
         $server = $this->startHttpServer();
-        $server->setHandler(static fn(): ResponseInterface => new Response(302, [], 'no location'));
+        $server->setHandler(static fn (): ResponseInterface => new Response(302, [], 'no location'));
 
         $client = $this->createClient();
         $response = $client->sendRequest(new Request('GET', $this->serverUrl($server) . '/start'));
@@ -226,7 +226,7 @@ final class RedirectIntegrationTest extends HttpClientTestCase
     public function redirectToUnsupportedSchemeThrowsRequestException(): void
     {
         $server = $this->startHttpServer();
-        $server->setHandler(static fn(): ResponseInterface => new Response(
+        $server->setHandler(static fn (): ResponseInterface => new Response(
             302,
             ['Location' => 'ftp://example.com/file'],
             '',

@@ -14,6 +14,7 @@ use Renesans\Http\Client\Internal\ResponseBodyStream;
 use Renesans\Http\Client\Tests\Support\StreamingTestBody;
 use Renesans\Http\Message\Request;
 use Renesans\Server\Connection;
+
 use function Renesans\Coroutine\delay;
 
 final class StreamingIntegrationTest extends HttpClientTestCase

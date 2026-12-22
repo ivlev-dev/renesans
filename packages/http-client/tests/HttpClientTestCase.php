@@ -18,6 +18,7 @@ use Renesans\Http2\Settings;
 use Renesans\Server\ServerOptions;
 use Renesans\Server\TcpServer;
 use Time\Duration;
+
 use function Renesans\Coroutine\async;
 
 require_once __DIR__ . '/Support/Http2TestConnection.php';

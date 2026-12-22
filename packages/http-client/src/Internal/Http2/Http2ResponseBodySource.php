@@ -7,6 +7,7 @@ namespace Renesans\Http\Client\Internal\Http2;
 use Renesans\Coroutine\Deferred;
 use Renesans\Http\Client\Internal\ResponseBodySource;
 use Renesans\Http\Client\Internal\TransportException;
+
 use function Renesans\Coroutine\await;
 
 final class Http2ResponseBodySource implements ResponseBodySource

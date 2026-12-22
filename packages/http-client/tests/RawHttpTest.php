@@ -13,6 +13,7 @@ use Renesans\Http\Client\Exception\TimeoutException;
 use Renesans\Http\Client\HttpClientOptions;
 use Renesans\Http\Message\Request;
 use Renesans\Server\Connection;
+
 use function Renesans\Coroutine\delay;
 
 final class RawHttpTest extends HttpClientTestCase

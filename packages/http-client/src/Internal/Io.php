@@ -8,6 +8,7 @@ use Renesans\Coroutine\CancellationSource;
 use Renesans\Coroutine\Coroutine;
 use Renesans\Coroutine\Exception\OperationCancelledException;
 use Renesans\EventLoop\Loop;
+
 use function Renesans\Coroutine\awaitReadable;
 use function Renesans\Coroutine\awaitWritable;
 

@@ -14,6 +14,7 @@ use Renesans\Http\Client\Internal\ResponseBodyStream;
 use Renesans\Http\Client\Tests\Support\Http2TestConnection;
 use Renesans\Http\Message\Request;
 use Renesans\Server\Connection;
+
 use function Renesans\Coroutine\delay;
 
 final class CompressionIntegrationTest extends HttpClientTestCase

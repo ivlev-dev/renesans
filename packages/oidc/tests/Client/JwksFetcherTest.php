@@ -120,7 +120,7 @@ final class JwksFetcherTest extends OidcTestCase
     #[Test]
     public function wrapsTransportErrorsAndValidatesTtl(): void
     {
-        $failing = new class implements ClientInterface {
+        $failing = new class () implements ClientInterface {
             public function sendRequest(RequestInterface $request): ResponseInterface
             {
                 throw new class ('connection refused') extends \RuntimeException implements ClientExceptionInterface {

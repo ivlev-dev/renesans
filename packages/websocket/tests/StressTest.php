@@ -8,6 +8,7 @@ require_once __DIR__ . '/WebSocketTestCase.php';
 
 use PHPUnit\Framework\Attributes\Test;
 use Renesans\WebSocket\WebSocketClient;
+
 use function Renesans\Coroutine\async;
 use function Renesans\Coroutine\await;
 

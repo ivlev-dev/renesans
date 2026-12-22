@@ -17,6 +17,7 @@ use Renesans\Http\Message\Request;
 use Renesans\Http\Message\Response;
 use Renesans\Http\Message\Stream;
 use Renesans\Server\TcpServer;
+
 use function Renesans\Coroutine\async;
 use function Renesans\Coroutine\await;
 use function Renesans\Coroutine\delay;
@@ -103,7 +104,7 @@ final class HttpClientIntegrationTest extends HttpClientTestCase
     public function headResponseHasEmptyBody(): void
     {
         $server = $this->startHttpServer();
-        $server->setHandler(static fn(): ResponseInterface => new Response(200, [], 'ignored'));
+        $server->setHandler(static fn (): ResponseInterface => new Response(200, [], 'ignored'));
 
         $client = $this->createClient();
         $response = $client->sendRequest(new Request('HEAD', $this->serverUrl($server) . '/'));
@@ -116,7 +117,7 @@ final class HttpClientIntegrationTest extends HttpClientTestCase
     public function reusesKeepAliveConnectionAndCloseClosesPool(): void
     {
         $server = $this->startHttpServer();
-        $server->setHandler(static fn(): ResponseInterface => new Response(200, [], 'ok'));
+        $server->setHandler(static fn (): ResponseInterface => new Response(200, [], 'ok'));
 
         $client = $this->createClient();
         $base = $this->serverUrl($server);
@@ -156,7 +157,7 @@ final class HttpClientIntegrationTest extends HttpClientTestCase
             $futures = [];
 
             foreach (['/a', '/b', '/c'] as $path) {
-                $futures[$path] = async(static fn(): ResponseInterface => $client->sendRequest(
+                $futures[$path] = async(static fn (): ResponseInterface => $client->sendRequest(
                     new Request('GET', $base . $path),
                 ));
             }

@@ -231,7 +231,7 @@ final class RequestSerializerTest extends TestCase
     #[Test]
     public function invalidMethodThrowsRequestException(): void
     {
-        $request = new class('GET', 'http://example.com/') extends Request {
+        $request = new class ('GET', 'http://example.com/') extends Request {
             public function getMethod(): string
             {
                 return 'BAD METHOD';
@@ -245,7 +245,7 @@ final class RequestSerializerTest extends TestCase
     #[Test]
     public function invalidTargetThrowsRequestException(): void
     {
-        $request = new class('GET', 'http://example.com/') extends Request {
+        $request = new class ('GET', 'http://example.com/') extends Request {
             public function getRequestTarget(): string
             {
                 return '/bad target';
@@ -259,7 +259,7 @@ final class RequestSerializerTest extends TestCase
     #[Test]
     public function invalidHeaderNameThrowsRequestException(): void
     {
-        $request = new class('GET', 'http://example.com/') extends Request {
+        $request = new class ('GET', 'http://example.com/') extends Request {
             public function getHeaders(): array
             {
                 return ['Bad Name' => ['value']];
@@ -277,7 +277,7 @@ final class RequestSerializerTest extends TestCase
     #[Test]
     public function invalidHeaderValueThrowsRequestException(): void
     {
-        $request = new class('GET', 'http://example.com/') extends Request {
+        $request = new class ('GET', 'http://example.com/') extends Request {
             public function getHeaders(): array
             {
                 return ['X-Test' => ["a\r\nb"]];

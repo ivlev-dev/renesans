@@ -16,6 +16,7 @@ use Renesans\Http\Client\Internal\Origin;
 use Renesans\Http\Client\Internal\TimeoutManager;
 use Renesans\Http\Client\Internal\TransportException;
 use Time\Duration;
+
 use function Renesans\Coroutine\async;
 use function Renesans\Coroutine\await;
 

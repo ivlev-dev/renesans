@@ -35,6 +35,7 @@ use Renesans\Http2\Hpack\HpackEncoder;
 use Renesans\Http2\Ping;
 use Renesans\Http2\RstStream;
 use Renesans\Http2\Settings;
+
 use function Renesans\Coroutine\await;
 
 final class Http2Connection

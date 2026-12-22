@@ -23,6 +23,7 @@ use Renesans\Http\Message\Response;
 use Renesans\Http\Message\Stream;
 use Renesans\Http2\Settings;
 use Renesans\Server\Connection;
+
 use function Renesans\Coroutine\async;
 use function Renesans\Coroutine\await;
 use function Renesans\Coroutine\delay;
@@ -41,7 +42,7 @@ final class H2cUpgradeBodyIntegrationTest extends HttpClientTestCase
             }
 
             $captured = $request;
-            $this->serveH2cUpgrade($connection, 1, static fn(): array => [
+            $this->serveH2cUpgrade($connection, 1, static fn (): array => [
                 200,
                 ['X-Upgrade' => 'post'],
                 'upgraded:' . $request['body'],
@@ -90,7 +91,7 @@ final class H2cUpgradeBodyIntegrationTest extends HttpClientTestCase
                 'chunked' => strtolower($request['headers']['transfer-encoding'][0] ?? '') === 'chunked',
                 'headers' => $request['headers'],
             ];
-            $this->serveH2cUpgrade($connection, 1, static fn(): array => [
+            $this->serveH2cUpgrade($connection, 1, static fn (): array => [
                 200,
                 ['X-Length' => (string) strlen($request['body'])],
                 'chunked-ok',
@@ -391,7 +392,7 @@ final class H2cUpgradeBodyIntegrationTest extends HttpClientTestCase
             }
 
             $captured = $request;
-            $this->serveH2cUpgrade($connection, 1, static fn(): array => [200, [], 'buffered-ok']);
+            $this->serveH2cUpgrade($connection, 1, static fn (): array => [200, [], 'buffered-ok']);
         });
 
         $body = new StreamingTestBody(static function (): \Generator {
@@ -532,7 +533,7 @@ final class H2cUpgradeBodyIntegrationTest extends HttpClientTestCase
                 return;
             }
 
-            $this->serveH2cUpgrade($connection, 1, static fn(): array => [
+            $this->serveH2cUpgrade($connection, 1, static fn (): array => [
                 307,
                 ['Location' => '/next'],
                 '',

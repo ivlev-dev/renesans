@@ -181,8 +181,10 @@ sequenceDiagram
   требует от произвольного PSR-18-клиента одновременно `NonRedirectingHttpClientInterface` и
   `AddressFilteringHttpClientInterface` (`withAddressFilter()`), отклоняет marker-only/`3xx` и
   перевалидирует discovery-кеш под текущие опции через `PolicyAwareDiscoveryCacheInterface`
-  (отравленные записи удаляются); WebSocket Hub fail-closed (`allowAnonymous: false`); webhooks
-  привязывают `webhookId` к подписи, отклоняют редиректы/небезопасные PSR-18-клиенты и пиннят IP;
+  (отравленные записи удаляются); повторная обёртка OIDC-транспорта не ослабляет политику
+  (только ужесточение `allowInsecureHttp`); WebSocket Hub fail-closed
+  (`allowAnonymous: false`); webhooks привязывают `webhookId` к подписи, отклоняют редиректы/
+  небезопасные PSR-18-клиенты и пиннят IP;
   общий SSRF-блоклист `Renesans\NetworkPolicy\IpAddressPolicy` (`renesans/network-policy`)
   используется `FetchUrlPolicy`/`EndpointAddressPolicy`/`SafeWebhookUrlPolicy`;
   PostgreSQL/MySQL/Redis/MongoDB включают TLS с проверкой для удалённых хостов; Qdrant/Manticore/S3

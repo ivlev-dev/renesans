@@ -184,7 +184,9 @@ hardening по умолчанию.
   перевалидируется под issuer/текущие опции через `PolicyAwareDiscoveryCacheInterface::getForPolicy()`
   (сохранённые в записи `allowed_endpoint_hosts`/`allow_insecure_http` игнорируются, отравленная/
   несовпадающая запись удаляется; прямой `get()` валидирует под безопасную политику — endpoints
-  только на хосте issuer, без `http://`). WebSocket Hub
+  только на хосте issuer, без `http://`). Повторная обёртка уже обёрнутого транспорта не ослабляет
+  политику: `allowInsecureHttp` может только ужесточаться (`true` → `false`), для чего создаётся
+  транспорт со строгим фильтром адресов. WebSocket Hub
   fail-closed (`allowAnonymous: false`). Webhooks: HMAC-SHA256 подпись привязана к `webhookId`
   (`v1=<hex>`/`webhookId.timestamp.payload`), legacy-подпись только `allowLegacySignatures: true`,
   replay store, редиректы/`3xx` отклоняются, произвольный PSR-18 клиент отклоняется без
@@ -214,8 +216,10 @@ hardening по умолчанию.
 - **Security-ревью:** закрыто 21/21 замечаний внутреннего ревью с регрессионными тестами;
   финальные остаточные пункты N-03..N-07 закрыты в sec-residual (общий `renesans/network-policy`,
   `AddressFilteringHttpClientInterface` для custom OIDC-клиентов, policy-aware discovery-кеш,
-  fail-closed `ConfigCache` без `ext-posix`). Это не гарантия отсутствия других уязвимостей
-  (см. `SECURITY.md`).
+  fail-closed `ConfigCache` без `ext-posix`). Дополнительно закрыты R-01 (повторная обёртка
+  OIDC-транспорта не ослабляет политику) и N-06 (тестовые зависимости `renesans/security`
+  объявлены в `require-dev` для автономного запуска тестов). Это не гарантия отсутствия других
+  уязвимостей (см. `SECURITY.md`).
 - `ServiceAvailability` и CI включают строгий режим сервисов/расширений; `packages/server` больше
   не теряет ожидание записи/закрытия.
 

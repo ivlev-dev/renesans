@@ -281,5 +281,8 @@ docker compose exec -T php ./vendor/bin/phpstan analyse --memory-limit=1G packag
 (`PolicyAwareDiscoveryCacheInterface`/`getForPolicy()`, безопасный `get()` и удаление отравленных
 записей), fail-closed `ConfigCache` без `ext-posix` (с явным небезопасным opt-in), а также
 ужесточение `FetchUrlPolicy` (IPv6/IPv4 special-purpose) и timing-выравнивание password
-reset/email verification. Это не гарантирует отсутствие других уязвимостей; о проблемах
+reset/email verification. Дополнительно закрыты R-01 (повторная обёртка OIDC-транспорта не
+ослабляет политику — `allowInsecureHttp` только ужесточается) и N-06 (тестовые зависимости
+`renesans/security` объявлены в `require-dev`, тесты пакета запускаются автономно). Это не
+гарантирует отсутствие других уязвимостей; о проблемах
 сообщайте приватно через [`SECURITY.md`](../../SECURITY.md).

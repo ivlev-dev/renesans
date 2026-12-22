@@ -245,7 +245,10 @@ by QUIC/OIDC/webhooks, mandatory `AddressFilteringHttpClientInterface` for custo
 policy-aware discovery caches (`PolicyAwareDiscoveryCacheInterface`/`getForPolicy()`, safe default
 `get()`, poisoned records deleted), fail-closed `ConfigCache` without `ext-posix` (with explicit
 unsafe opt-in), QUIC `FetchUrlPolicy` IPv6/IPv4 special-purpose hardening, and password-reset/
-email-verification timing alignment. This is not a guarantee that no other
+email-verification timing alignment. R-01 (re-wrapping the OIDC transport never widens its policy;
+`allowInsecureHttp` can only become stricter) and N-06 (all test dependencies of `renesans/security`
+are declared in `require-dev`, so its tests resolve standalone) were also closed. This is not a
+guarantee that no other
 vulnerabilities exist; report issues privately via [`SECURITY.md`](../../SECURITY.md).
 
 ## Limitations

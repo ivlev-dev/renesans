@@ -156,8 +156,9 @@ ORM, миграции, очереди, планировщик, полноцен�
   issuer/endpoints и `allowedEndpointHosts`, non-redirecting/IP-pinning HTTP-транспорт
   (`NonRedirectingHttpClientInterface` + `AddressFilteringHttpClientInterface` /
   `withAddressFilter()`, `EndpointAddressPolicy`, все `3xx` отклоняются, marker-only клиенты
-  отклоняются без `allowUnsafeRedirectingClient`, `PolicyAwareDiscoveryCacheInterface`/`getForPolicy()`
-  и перевалидация discovery-кеша под текущие опции с удалением отравленных записей),
+  отклоняются без `allowUnsafeRedirectingClient`, `PolicyAwareDiscoveryCacheInterface`/`getForPolicy()`,
+  перевалидация discovery-кеша под текущие опции с удалением отравленных записей и повторная
+  обёртка транспорта без ослабления политики),
   WebSocket Hub fail-closed (`allowAnonymous: false`),
   webhooks с привязкой `webhookId` к HMAC/`v1=` и replay store; TLS по умолчанию для удалённых
   БД/Redis/MongoDB, HTTPS для Qdrant/Manticore/S3; QUIC hardening (Retry/rate-limit/лимиты
@@ -715,8 +716,9 @@ $value = $pool->getOrSet('expensive:key', fn () => compute(), ttl: 30); // singl
   CRLF в reason-phrase/заголовках, path traversal, XXE (`LIBXML_NONET`, запрет DOCTYPE),
   переполнения multipart; webhooks — `SafeWebhookUrlPolicy` против SSRF.
 - **OIDC/WebSocket/Webhooks:** OIDC HTTPS-only issuer/endpoints, `allowedEndpointHosts`,
-  `AddressFilteringHttpClientInterface::withAddressFilter()` + non-redirecting транспорт и
-  policy-aware discovery-кеш; WebSocket Hub fail-closed (`HubOptions::allowAnonymous = false`,
+  `AddressFilteringHttpClientInterface::withAddressFilter()` + non-redirecting транспорт,
+  policy-aware discovery-кеш и повторная обёртка транспорта без ослабления политики;
+  WebSocket Hub fail-closed (`HubOptions::allowAnonymous = false`,
   `join()` без authorizer отклоняется); webhooks: `WebhookSigner` подписывает
   `webhookId.timestamp.raw_body` (HMAC-SHA256, `v1=<hex>`), legacy-подпись только
   `allowLegacySignatures: true`, replay store, редиректы/`3xx` отклоняются,

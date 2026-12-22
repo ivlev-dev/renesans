@@ -224,7 +224,9 @@ URL. При неизвестном `kid` выполняется одно при�
 non-redirecting; одного маркера `NonRedirectingHttpClientInterface` недостаточно. Явный dev
 opt-in — `allowUnsafeRedirectingClient: true` (только для разработки/тестов). Любые ответы `3xx`
 от discovery, token, JWKS и UserInfo endpoint-ов отклоняются без перехода по `Location` и без
-повторной отправки `client_secret`/`code`/токенов.
+повторной отправки `client_secret`/`code`/токенов. Повторная обёртка уже обёрнутого транспорта
+не ослабляет политику: `allowInsecureHttp` может только ужесточаться (`true` → `false`), для чего
+создаётся транспорт со строгим фильтром адресов.
 
 **Кэш и перевалидация metadata:** `DiscoveryClient` перепроверяет cached/injected
 `ProviderMetadata` под запрошенный `issuer` и текущие опции (`allowedEndpointHosts`,

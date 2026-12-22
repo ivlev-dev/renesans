@@ -56,7 +56,8 @@ Russian documentation: [README.md](README.md) · [docs/index.md](docs/index.md).
   and `EndpointAddressPolicy`, all `3xx` rejected, marker-only clients rejected unless
   `allowUnsafeRedirectingClient` is set, policy-aware discovery cache
   `PolicyAwareDiscoveryCacheInterface`/`getForPolicy()` revalidated against current options with
-  poisoned entries deleted), WebAuthn/passkeys (`renesans/auth-passkeys`,
+  poisoned entries deleted, and re-wrapping the transport never widens its policy),
+  WebAuthn/passkeys (`renesans/auth-passkeys`,
   `Renesans\Auth\Passkeys\*`),
   TOTP/HOTP 2FA (secrets
   encrypted at rest via callbacks/AAD, fail-closed without `APP_KEY`), rate limiting
@@ -189,7 +190,8 @@ See [docs/en/testing.md](docs/en/testing.md) and CI workflow `.github/workflows/
   implement both `NonRedirectingHttpClientInterface` and `AddressFilteringHttpClientInterface`
   (`withAddressFilter()` applies `EndpointAddressPolicy`), rejects all `3xx` responses, and
   revalidates cached/injected metadata under the caller's current policy (poisoned entries are
-  deleted; `PolicyAwareDiscoveryCacheInterface::getForPolicy()` is used by `DiscoveryClient`).
+  deleted; `PolicyAwareDiscoveryCacheInterface::getForPolicy()` is used by `DiscoveryClient`);
+  re-wrapping an existing transport never widens the policy.
 - **Skeleton:** `SecurityHeadersMiddleware` is enabled and `/health`, `/health/live`,
   `/health/ready` are wired; `APP_KEY` (>=32 chars) is required for 2FA encryption; production
   defaults to `MAIL_MAILER=smtp` (never `log` for production).

@@ -71,7 +71,8 @@ Discovery выполняется через `GET ${issuer}/.well-known/openid-co
   фильтр адресов `EndpointAddressPolicy`; маркера `NonRedirectingHttpClientInterface` без фильтра
   недостаточно), либо явный dev opt-in `allowUnsafeRedirectingClient: true`; любые 3xx от endpoint-ов
   (discovery/token/JWKS/UserInfo) отклоняются без перехода по `Location` и без повторной отправки
-  `client_secret`/`code`/токенов;
+  `client_secret`/`code`/токенов; повторная обёртка уже обёрнутого транспорта не ослабляет
+  политику (`allowInsecureHttp` может только ужесточаться `true` → `false`);
 - cached/injected metadata перевалидируется под запрошенный `issuer` и текущие опции
   (`allowedEndpointHosts`, `allowInsecureHttp`); несовпадение инвалидирует запись кеша
   (`delete()`), после чего выполняется свежий discovery;

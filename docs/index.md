@@ -251,7 +251,8 @@ $app = new Application(__DIR__, new Config([
   `NonRedirectingHttpClientInterface` + `AddressFilteringHttpClientInterface` (`withAddressFilter()`)
   или `allowUnsafeRedirectingClient`, всех `3xx`, перевалидация cached/injected discovery metadata
   через `PolicyAwareDiscoveryCacheInterface`/`getForPolicy()` под текущие опции (отравленные
-  записи удаляются); WebSocket Hub fail-closed (`allowAnonymous: false`); webhooks привязывают
+  записи удаляются), повторная обёртка транспорта не ослабляет политику; WebSocket Hub
+  fail-closed (`allowAnonymous: false`); webhooks привязывают
   `webhookId` к HMAC-подписи,
   требуют replay-store/safe PSR-18 клиент/`HttpClient` с pinning (`SafeWebhookHttpClientInterface`,
   `allowLegacySignatures`/`allowUnsafeRedirectingClient` только opt-in), редиректы/`3xx` отклоняются;

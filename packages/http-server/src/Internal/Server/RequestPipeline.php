@@ -32,6 +32,8 @@ final class RequestPipeline
 
     private ?RequestHandlerInterface $dispatcher = null;
 
+    private ?RequestHandlerInterface $terminal = null;
+
     public function __construct(
         private readonly ErrorResponseFactory $errors,
         private readonly RequestErrorTracker $errorTracker,
@@ -42,6 +44,7 @@ final class RequestPipeline
     {
         $this->handler = $handler;
         $this->dispatcher = null;
+        $this->terminal = null;
     }
 
     public function use(MiddlewareInterface|callable $middleware): void
@@ -50,20 +53,41 @@ final class RequestPipeline
         $this->dispatcher = null;
     }
 
+    public function hasMiddlewares(): bool
+    {
+        return $this->middlewares !== [];
+    }
+
+    public function handleTerminal(ServerRequestInterface $request): ResponseInterface
+    {
+        return $this->terminal()->handle($request);
+    }
+
     public function dispatcher(): RequestHandlerInterface
     {
         if ($this->dispatcher !== null) {
             return $this->dispatcher;
         }
 
+        $this->dispatcher = $this->wrap($this->terminal());
+
+        return $this->dispatcher;
+    }
+
+    private function terminal(): RequestHandlerInterface
+    {
+        if ($this->terminal !== null) {
+            return $this->terminal;
+        }
+
         $handler = $this->handler;
 
         if ($handler instanceof RequestHandlerInterface) {
-            $pipeline = $handler;
+            $this->terminal = $handler;
         } elseif ($handler !== null) {
-            $pipeline = new CallableHandler($handler);
+            $this->terminal = new CallableHandler($handler);
         } else {
-            $pipeline = new CallableHandler(
+            $this->terminal = new CallableHandler(
                 static fn (): ResponseInterface => new Response(
                     404,
                     ['Content-Type' => 'text/plain'],
@@ -72,9 +96,7 @@ final class RequestPipeline
             );
         }
 
-        $this->dispatcher = $this->wrap($pipeline);
-
-        return $this->dispatcher;
+        return $this->terminal;
     }
 
     /**

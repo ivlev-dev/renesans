@@ -32,6 +32,11 @@ final class ArgumentResolver
     /** @var mixed PayloadValidatorInterface|callable|object with validateOrThrow() */
     private mixed $validator;
 
+    /**
+     * @var \WeakMap<ReflectionFunctionAbstract, list<array{kind: string, name: string, typeName: string|null, type: \ReflectionType|null, defaultAvailable: bool, defaultValue: mixed, allowsNull: bool}>>|null
+     */
+    private ?\WeakMap $plans = null;
+
     public function __construct(
         mixed $bodyMapper = null,
         mixed $validator = null,
@@ -102,6 +107,19 @@ final class ArgumentResolver
      */
     public function resolve(ReflectionFunctionAbstract $function, ServerRequestInterface $request): array
     {
+        $this->plans ??= new \WeakMap();
+        $plans = $this->plans;
+
+        if (!isset($plans[$function])) {
+            $plans[$function] = $this->buildPlan($function);
+        }
+
+        $plan = $plans[$function];
+
+        if ($plan === []) {
+            return [];
+        }
+
         $arguments = [];
         $routeParams = $request->getAttribute('_route_params', []);
 
@@ -109,83 +127,131 @@ final class ArgumentResolver
             $routeParams = [];
         }
 
-        $queryParams = $request->getQueryParams();
+        $queryParams = null;
 
-        foreach ($function->getParameters() as $parameter) {
-            if ($parameter->isVariadic()) {
-                break;
+        foreach ($plan as $parameter) {
+            $name = $parameter['name'];
+            $typeName = $parameter['typeName'];
+
+            if ($parameter['kind'] === 'class' && \is_string($typeName)) {
+                if ($request instanceof $typeName) {
+                    $arguments[] = $request;
+
+                    continue;
+                }
+
+                if ($typeName === \Psr\Http\Message\UriInterface::class) {
+                    $arguments[] = $request->getUri();
+
+                    continue;
+                }
+
+                $service = $this->resolveService($typeName, $name);
+
+                if ($service['found']) {
+                    $arguments[] = $service['value'];
+
+                    continue;
+                }
+
+                if (!\class_exists($typeName) || (new \ReflectionClass($typeName))->isAbstract() || \enum_exists($typeName)) {
+                    throw ArgumentResolutionException::forParameter(
+                        $name,
+                        \sprintf('No service is registered for type %s', $typeName),
+                    );
+                }
+
+                $arguments[] = $this->resolveBodyDto($request, $typeName, $name);
+
+                continue;
             }
 
-            $arguments[] = $this->resolveParameter($parameter, $request, $routeParams, $queryParams);
+            $type = $parameter['type'];
+
+            if (\array_key_exists($name, $routeParams)) {
+                $arguments[] = $this->castValue($routeParams[$name], $type, $name);
+
+                continue;
+            }
+
+            $queryParams ??= $request->getQueryParams();
+
+            if (\array_key_exists($name, $queryParams)) {
+                $arguments[] = $this->castValue($queryParams[$name], $type, $name);
+
+                continue;
+            }
+
+            if ($type === null && \in_array($name, ['request', 'serverRequest', 'server_request'], true)) {
+                $arguments[] = $request;
+
+                continue;
+            }
+
+            if ($parameter['defaultAvailable']) {
+                $arguments[] = $parameter['defaultValue'];
+
+                continue;
+            }
+
+            if ($parameter['allowsNull']) {
+                $arguments[] = null;
+
+                continue;
+            }
+
+            throw ArgumentResolutionException::forParameter(
+                $name,
+                'No route/query value, service or default value is available',
+            );
         }
 
         return $arguments;
     }
 
     /**
-     * @param array<array-key, mixed> $routeParams
-     * @param array<array-key, mixed> $queryParams
+     * @return list<array{kind: string, name: string, typeName: string|null, type: \ReflectionType|null, defaultAvailable: bool, defaultValue: mixed, allowsNull: bool}>
      */
-    private function resolveParameter(
-        ReflectionParameter $parameter,
-        ServerRequestInterface $request,
-        array $routeParams,
-        array $queryParams,
-    ): mixed {
-        $name = $parameter->getName();
-        $type = $parameter->getType();
+    private function buildPlan(ReflectionFunctionAbstract $function): array
+    {
+        $plan = [];
 
-        if ($type instanceof ReflectionNamedType && !$type->isBuiltin()) {
-            $typeName = $this->normalizeClassType($type->getName(), $parameter);
-
-            if ($request instanceof $typeName) {
-                return $request;
+        foreach ($function->getParameters() as $parameter) {
+            if ($parameter->isVariadic()) {
+                break;
             }
 
-            if ($typeName === \Psr\Http\Message\UriInterface::class) {
-                return $request->getUri();
+            $name = $parameter->getName();
+            $type = $parameter->getType();
+
+            if ($type instanceof ReflectionNamedType && !$type->isBuiltin()) {
+                $plan[] = [
+                    'kind' => 'class',
+                    'name' => $name,
+                    'typeName' => $this->normalizeClassType($type->getName(), $parameter),
+                    'type' => $type,
+                    'defaultAvailable' => false,
+                    'defaultValue' => null,
+                    'allowsNull' => $parameter->allowsNull(),
+                ];
+
+                continue;
             }
 
-            $service = $this->resolveService($typeName, $name, $parameter);
+            $defaultAvailable = $parameter->isDefaultValueAvailable();
 
-            if ($service['found']) {
-                return $service['value'];
-            }
-
-            if (!\class_exists($typeName) || (new \ReflectionClass($typeName))->isAbstract() || \enum_exists($typeName)) {
-                throw ArgumentResolutionException::forParameter(
-                    $name,
-                    \sprintf('No service is registered for type %s', $typeName),
-                );
-            }
-
-            return $this->resolveBodyDto($request, $typeName, $name);
+            $plan[] = [
+                'kind' => 'value',
+                'name' => $name,
+                'typeName' => null,
+                'type' => $type,
+                'defaultAvailable' => $defaultAvailable,
+                'defaultValue' => $defaultAvailable ? $parameter->getDefaultValue() : null,
+                'allowsNull' => $parameter->allowsNull(),
+            ];
         }
 
-        if (\array_key_exists($name, $routeParams)) {
-            return $this->castValue($routeParams[$name], $type, $name);
-        }
-
-        if (\array_key_exists($name, $queryParams)) {
-            return $this->castValue($queryParams[$name], $type, $name);
-        }
-
-        if ($type === null && \in_array($name, ['request', 'serverRequest', 'server_request'], true)) {
-            return $request;
-        }
-
-        if ($parameter->isDefaultValueAvailable()) {
-            return $parameter->getDefaultValue();
-        }
-
-        if ($parameter->allowsNull()) {
-            return null;
-        }
-
-        throw ArgumentResolutionException::forParameter(
-            $name,
-            'No route/query value, service or default value is available',
-        );
+        return $plan;
     }
 
     private function normalizeClassType(string $name, ReflectionParameter $parameter): string
@@ -216,7 +282,7 @@ final class ArgumentResolver
     /**
      * @return array{found: bool, value: mixed}
      */
-    private function resolveService(string $typeName, string $parameterName, ReflectionParameter $parameter): array
+    private function resolveService(string $typeName, string $parameterName): array
     {
         if ($this->services !== null && $this->services->has($typeName)) {
             $service = $this->services->get($typeName);

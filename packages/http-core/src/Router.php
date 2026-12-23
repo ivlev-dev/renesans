@@ -123,6 +123,7 @@ final class Router implements RequestHandlerInterface
     public function setControllerResolver(ControllerResolver $resolver): self
     {
         $this->controllerResolver = $resolver;
+        $this->routePipelines = [];
 
         return $this;
     }
@@ -135,6 +136,7 @@ final class Router implements RequestHandlerInterface
     public function setArgumentResolver(ArgumentResolver $resolver): self
     {
         $this->argumentResolver = $resolver;
+        $this->routePipelines = [];
 
         return $this;
     }
@@ -160,6 +162,7 @@ final class Router implements RequestHandlerInterface
     {
         $this->controllerResolver->setServiceResolver($resolver);
         $this->argumentResolver->setServiceResolver($resolver);
+        $this->routePipelines = [];
 
         return $this;
     }
@@ -172,6 +175,7 @@ final class Router implements RequestHandlerInterface
     public function setBodyMapper(mixed $bodyMapper): self
     {
         $this->argumentResolver->setBodyMapper($bodyMapper);
+        $this->routePipelines = [];
 
         return $this;
     }
@@ -179,6 +183,7 @@ final class Router implements RequestHandlerInterface
     public function setValidator(mixed $validator): self
     {
         $this->argumentResolver->setValidator($validator);
+        $this->routePipelines = [];
 
         return $this;
     }
@@ -613,11 +618,27 @@ final class Router implements RequestHandlerInterface
      */
     private function buildRoutePipeline(array $route): RequestHandlerInterface
     {
-        $action = new CallableHandler(function (ServerRequestInterface $current) use ($route): ResponseInterface {
-            $result = $this->invokeRoute($route, $current);
+        $handler = $route['handler'];
 
-            return $this->resolveRouteResult($result, $current);
-        });
+        if ($handler instanceof RequestHandlerInterface) {
+            $action = new CallableHandler(function (ServerRequestInterface $current) use ($handler): ResponseInterface {
+                return $this->resolveRouteResult($handler->handle($current), $current);
+            });
+        } elseif ($handler instanceof \Closure) {
+            $resolved = $this->controllerResolver->resolve($handler);
+            $reflection = $resolved->getReflection();
+            $action = new CallableHandler(function (ServerRequestInterface $current) use ($resolved, $reflection): ResponseInterface {
+                $result = $resolved->invoke($this->argumentResolver->resolve($reflection, $current));
+
+                return $this->resolveRouteResult($result, $current);
+            });
+        } else {
+            $action = new CallableHandler(function (ServerRequestInterface $current) use ($route): ResponseInterface {
+                $result = $this->invokeRoute($route, $current);
+
+                return $this->resolveRouteResult($result, $current);
+            });
+        }
 
         $pipeline = $action;
 

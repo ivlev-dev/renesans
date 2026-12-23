@@ -30,6 +30,11 @@ final class RequestLifecycleEvents
         return $this->eventDispatcher;
     }
 
+    public function isEnabled(): bool
+    {
+        return $this->eventDispatcher !== null;
+    }
+
     public function publish(object $event): void
     {
         if ($this->eventDispatcher === null) {

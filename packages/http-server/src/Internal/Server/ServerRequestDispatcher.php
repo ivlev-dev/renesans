@@ -29,11 +29,29 @@ final class ServerRequestDispatcher
 
     public function dispatch(ServerRequestInterface $request): ResponseInterface
     {
+        $eventsEnabled = $this->events->isEnabled();
+
+        if (!$eventsEnabled && !$this->pipeline->hasMiddlewares()) {
+            try {
+                $response = $this->pipeline->handleTerminal($request);
+            } catch (Throwable $error) {
+                $response = $this->pipeline->resolveError($error, $request);
+
+                if ($response->hasHeader(InternalResponseHeaders::ERROR_RESPONSE)) {
+                    $response = $response->withoutHeader(InternalResponseHeaders::ERROR_RESPONSE);
+                }
+            }
+
+            return $response;
+        }
+
         $incoming = $request;
         $context = new RequestContext($request);
         $request = $request->withAttribute(RequestContext::class, $context);
 
-        $this->events->publish(new RequestReceived($incoming));
+        if ($eventsEnabled) {
+            $this->events->publish(new RequestReceived($incoming));
+        }
 
         try {
             $response = $this->pipeline->dispatcher()->handle($request);
@@ -44,6 +62,10 @@ final class ServerRequestDispatcher
 
         if ($response->hasHeader(InternalResponseHeaders::ERROR_RESPONSE)) {
             $response = $response->withoutHeader(InternalResponseHeaders::ERROR_RESPONSE);
+        }
+
+        if (!$eventsEnabled) {
+            return $response;
         }
 
         $eventRequest = $context->getRequest();

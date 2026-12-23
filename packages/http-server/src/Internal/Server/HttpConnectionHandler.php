@@ -123,21 +123,13 @@ final class HttpConnectionHandler
             }
 
             try {
-                $close = (bool) $this->scope->run(
-                    function () use ($request, $connection, $requestConnectionTokens): bool {
-                        $response = $this->dispatcher->dispatch($request);
-
-                        return ResponseSerializer::send(
-                            $response,
-                            $this->options,
-                            $connection,
-                            $request->getMethod(),
-                            $request->getProtocolVersion(),
-                            $requestConnectionTokens,
-                            $request,
-                        );
-                    },
-                );
+                if ($this->scope->getScope() === null) {
+                    $close = $this->dispatchRequest($request, $connection, $requestConnectionTokens);
+                } else {
+                    $close = (bool) $this->scope->run(
+                        fn (): bool => $this->dispatchRequest($request, $connection, $requestConnectionTokens),
+                    );
+                }
             } catch (ConnectionClosedException | TimeoutException | LimitExceededException) {
                 return;
             } catch (Throwable) {
@@ -157,6 +149,27 @@ final class HttpConnectionHandler
                 return;
             }
         }
+    }
+
+    /**
+     * @param list<string> $requestConnectionTokens
+     */
+    private function dispatchRequest(
+        ServerRequestInterface $request,
+        Connection $connection,
+        array $requestConnectionTokens,
+    ): bool {
+        $response = $this->dispatcher->dispatch($request);
+
+        return ResponseSerializer::send(
+            $response,
+            $this->options,
+            $connection,
+            $request->getMethod(),
+            $request->getProtocolVersion(),
+            $requestConnectionTokens,
+            $request,
+        );
     }
 
     private function handleTlsHttp2(Connection $connection, ConnectionReader $reader): void

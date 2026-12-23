@@ -23,6 +23,11 @@ class DiscoveryClient
      */
     private array $normalizedIssuers = [];
 
+    /**
+     * @var list<string>|null
+     */
+    private ?array $normalizedAllowedEndpointHosts = null;
+
     private readonly ClientInterface $httpClient;
 
     /**
@@ -54,7 +59,7 @@ class DiscoveryClient
         try {
             $normalizedIssuer = $this->normalizedIssuers[$issuer]
                 ??= Url::normalizeIssuer($issuer, $this->allowInsecureHttp);
-            Url::normalizeEndpointHosts($this->allowedEndpointHosts);
+            $this->normalizedAllowedEndpointHosts ??= Url::normalizeEndpointHosts($this->allowedEndpointHosts);
         } catch (\InvalidArgumentException $exception) {
             throw new DiscoveryException($exception->getMessage(), 0, $exception);
         }
@@ -139,11 +144,21 @@ class DiscoveryClient
      */
     private function validateMetadata(ProviderMetadata $metadata, string $expectedIssuer): ?ProviderMetadata
     {
+        $allowedHosts = $this->normalizedAllowedEndpointHosts ?? $this->allowedEndpointHosts;
+
+        if (
+            $metadata->allowInsecureHttp === $this->allowInsecureHttp
+            && $metadata->allowedEndpointHosts === $allowedHosts
+            && rtrim($metadata->issuer, '/') === rtrim($expectedIssuer, '/')
+        ) {
+            return $metadata;
+        }
+
         try {
             $validated = ProviderMetadata::fromArray(
                 $metadata->toArray(),
                 $expectedIssuer,
-                $this->allowedEndpointHosts,
+                $allowedHosts,
                 $this->allowInsecureHttp,
             );
         } catch (Throwable) {

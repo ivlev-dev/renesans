@@ -61,6 +61,14 @@ final class InMemoryDiscoveryCache implements PolicyAwareDiscoveryCacheInterface
             return null;
         }
 
+        if (
+            $metadata->allowInsecureHttp === $allowInsecureHttp
+            && $metadata->allowedEndpointHosts === $allowedEndpointHosts
+            && rtrim($metadata->issuer, '/') === rtrim($issuer, '/')
+        ) {
+            return $metadata;
+        }
+
         try {
             $validated = ProviderMetadata::fromArray(
                 $metadata->toArray(),

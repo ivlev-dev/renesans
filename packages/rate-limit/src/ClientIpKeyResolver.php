@@ -38,33 +38,48 @@ final class ClientIpKeyResolver implements RateLimitKeyResolverInterface
         $params = $request->getServerParams();
         $remoteRaw = $params['REMOTE_ADDR'] ?? null;
         $remoteRaw = \is_string($remoteRaw) ? \trim($remoteRaw) : '';
-        $remote = $remoteRaw === '' ? null : self::parseIpNode($remoteRaw);
+
+        if ($remoteRaw === '') {
+            return self::UNKNOWN;
+        }
+
+        if ($this->trustedProxies === []) {
+            $ipv4 = \filter_var($remoteRaw, \FILTER_VALIDATE_IP, \FILTER_FLAG_IPV4);
+
+            if (\is_string($ipv4)) {
+                return $ipv4;
+            }
+
+            return self::parseIpNode($remoteRaw) ?? self::UNKNOWN;
+        }
+
+        $remote = self::parseIpNodeWithBinary($remoteRaw);
 
         if ($remote === null) {
             return self::UNKNOWN;
         }
 
-        if (!$this->isTrustedProxy($remote)) {
-            return $remote;
+        if (!$this->isTrustedProxyBinary($remote[1])) {
+            return $remote[0];
         }
 
         $chain = $this->xForwardedForChain($request);
 
         if ($chain !== []) {
-            return $this->resolveChain($chain, $remote);
+            return $this->resolveChain($chain, $remote[0]);
         }
 
-        $realIp = self::parseIpNode($request->getHeaderLine('X-Real-IP'));
+        $realIp = self::parseIpNodeWithBinary($request->getHeaderLine('X-Real-IP'));
 
         if ($realIp !== null) {
-            return $this->resolveChain([$realIp], $remote);
+            return $this->resolveChain([$realIp], $remote[0]);
         }
 
-        return $remote;
+        return $remote[0];
     }
 
     /**
-     * @return list<string>
+     * @return list<array{0: string, 1: string}>
      */
     private function xForwardedForChain(ServerRequestInterface $request): array
     {
@@ -78,7 +93,7 @@ final class ClientIpKeyResolver implements RateLimitKeyResolverInterface
         $chain = [];
 
         foreach (\explode(',', $combined) as $part) {
-            $ip = self::parseIpNode($part);
+            $ip = self::parseIpNodeWithBinary($part);
 
             if ($ip !== null) {
                 $chain[] = $ip;
@@ -89,16 +104,16 @@ final class ClientIpKeyResolver implements RateLimitKeyResolverInterface
     }
 
     /**
-     * @param list<string> $chain
+     * @param list<array{0: string, 1: string}> $chain
      */
     private function resolveChain(array $chain, string $remote): string
     {
         $candidate = $remote;
 
         for ($index = \count($chain) - 1; $index >= 0; $index--) {
-            $ip = $chain[$index];
+            [$ip, $binary] = $chain[$index];
 
-            if ($this->isTrustedProxy($ip)) {
+            if ($this->isTrustedProxyBinary($binary)) {
                 $candidate = $ip;
                 continue;
             }
@@ -109,18 +124,8 @@ final class ClientIpKeyResolver implements RateLimitKeyResolverInterface
         return $candidate;
     }
 
-    private function isTrustedProxy(string $ip): bool
+    private function isTrustedProxyBinary(string $binary): bool
     {
-        if ($this->trustedProxies === []) {
-            return false;
-        }
-
-        $binary = self::toBinary($ip);
-
-        if ($binary === null) {
-            return false;
-        }
-
         foreach ($this->trustedProxies as $proxy) {
             if (\strlen($binary) !== \strlen($proxy['binary'])) {
                 continue;
@@ -222,10 +227,28 @@ final class ClientIpKeyResolver implements RateLimitKeyResolverInterface
 
     private static function parseIpNode(string $value): ?string
     {
+        return self::parseIpNodeWithBinary($value)[0] ?? null;
+    }
+
+    /**
+     * @return array{0: string, 1: string}|null
+     */
+    private static function parseIpNodeWithBinary(string $value): ?array
+    {
         $value = \trim($value);
 
         if ($value === '') {
             return null;
+        }
+
+        $ipv4 = \filter_var($value, \FILTER_VALIDATE_IP, \FILTER_FLAG_IPV4);
+
+        if (\is_string($ipv4)) {
+            $binary = \inet_pton($ipv4);
+
+            if ($binary !== false) {
+                return [$ipv4, $binary];
+            }
         }
 
         if ($value[0] === '[') {
@@ -254,13 +277,19 @@ final class ClientIpKeyResolver implements RateLimitKeyResolverInterface
                 }
             }
 
-            return self::binaryToString($binary);
+            $binary = self::normalizeBinary($binary);
+            $normalized = \inet_ntop($binary);
+
+            return $normalized === false ? null : [$normalized, $binary];
         }
 
         $binary = \inet_pton($value);
 
         if ($binary !== false) {
-            return self::binaryToString($binary);
+            $binary = self::normalizeBinary($binary);
+            $normalized = \inet_ntop($binary);
+
+            return $normalized === false ? null : [$normalized, $binary];
         }
 
         $colon = \strrpos($value, ':');
@@ -276,13 +305,19 @@ final class ClientIpKeyResolver implements RateLimitKeyResolverInterface
             return null;
         }
 
-        $hostBinary = \inet_pton($host);
+        $hostIpv4 = \filter_var($host, \FILTER_VALIDATE_IP, \FILTER_FLAG_IPV4);
 
-        if ($hostBinary === false || \strlen($hostBinary) !== 4) {
+        if (!\is_string($hostIpv4)) {
             return null;
         }
 
-        return self::binaryToString($hostBinary);
+        $hostBinary = \inet_pton($hostIpv4);
+
+        if ($hostBinary === false) {
+            return null;
+        }
+
+        return [$hostIpv4, $hostBinary];
     }
 
     private static function isValidPort(string $value): bool
@@ -296,29 +331,8 @@ final class ClientIpKeyResolver implements RateLimitKeyResolverInterface
         return $port >= 1 && $port <= 65535;
     }
 
-    private static function binaryToString(string $binary): ?string
+    private static function normalizeBinary(string $binary): string
     {
-        if (\strlen($binary) === 16) {
-            $mapped = self::mappedIpv4($binary);
-
-            if ($mapped !== null) {
-                $binary = $mapped;
-            }
-        }
-
-        $normalized = \inet_ntop($binary);
-
-        return $normalized === false ? null : $normalized;
-    }
-
-    private static function toBinary(string $ip): ?string
-    {
-        $binary = \inet_pton(\trim($ip));
-
-        if ($binary === false) {
-            return null;
-        }
-
         if (\strlen($binary) === 16) {
             return self::mappedIpv4($binary) ?? $binary;
         }

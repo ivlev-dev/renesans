@@ -16,7 +16,7 @@ final class RedisQueueDriverEdgeCaseTest extends RedisQueueTestCase
     {
         $driver = $this->createDriver();
 
-        $this->runCoroutine(static function () use ($driver): void {
+        $this->runCoroutine(function () use ($driver): void {
             $driver->push(new QueueMessage(
                 id: 'delete-edge',
                 queue: 'default',
@@ -62,7 +62,7 @@ final class RedisQueueDriverEdgeCaseTest extends RedisQueueTestCase
     {
         $driver = $this->createDriver();
 
-        $this->runCoroutine(static function () use ($driver): void {
+        $this->runCoroutine(function () use ($driver): void {
             self::assertSame(0, $driver->purgeFailed('default'));
             self::assertSame([], $driver->failedJobs('default', 0));
 
@@ -96,7 +96,7 @@ final class RedisQueueDriverEdgeCaseTest extends RedisQueueTestCase
         $client = $this->createClient();
         $driver = $this->createDriver($client, ttl: 120);
 
-        $this->runCoroutine(static function () use ($client, $driver): void {
+        $this->runCoroutine(function () use ($client, $driver): void {
             $driver->push(new QueueMessage(
                 id: 'ttl-release',
                 queue: 'default',

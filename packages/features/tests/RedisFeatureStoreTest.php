@@ -245,6 +245,7 @@ final class RedisFeatureStoreTest extends RuntimeTestCase
                 connectTimeout: 0.5,
                 commandTimeout: 2.0,
                 clientName: 'renesans-features-redis-test',
+                tls: false,
             ),
             null,
             $this->loop,

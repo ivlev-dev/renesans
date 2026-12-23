@@ -117,6 +117,7 @@ abstract class RedisOidcTestCase extends OidcTestCase
             'password' => \getenv('REDIS_PASSWORD') ?: '',
             'database' => (int) (\getenv('REDIS_DB') ?: 15),
             'client_name' => 'renesans-oidc-test',
+            'tls' => false,
         ];
 
         foreach ($overrides as $key => $value) {

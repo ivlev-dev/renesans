@@ -23,7 +23,7 @@ final class RedisQueueDriverTest extends RedisQueueTestCase
     {
         $driver = $this->createDriver();
 
-        $this->runCoroutine(static function () use ($driver): void {
+        $this->runCoroutine(function () use ($driver): void {
             $id = $driver->push(new \Renesans\Queue\QueueMessage(
                 id: 'job-1',
                 queue: 'default',
@@ -58,7 +58,7 @@ final class RedisQueueDriverTest extends RedisQueueTestCase
     {
         $driver = $this->createDriver();
 
-        $this->runCoroutine(static function () use ($driver): void {
+        $this->runCoroutine(function () use ($driver): void {
             $driver->push(new \Renesans\Queue\QueueMessage(
                 id: 'delayed',
                 queue: 'default',
@@ -97,7 +97,7 @@ final class RedisQueueDriverTest extends RedisQueueTestCase
     {
         $driver = $this->createDriver();
 
-        $this->runCoroutine(static function () use ($driver): void {
+        $this->runCoroutine(function () use ($driver): void {
             $driver->push(new \Renesans\Queue\QueueMessage(
                 id: 'retry',
                 queue: 'default',
@@ -141,7 +141,7 @@ final class RedisQueueDriverTest extends RedisQueueTestCase
     {
         $driver = $this->createDriver();
 
-        $this->runCoroutine(static function () use ($driver): void {
+        $this->runCoroutine(function () use ($driver): void {
             $driver->push(new \Renesans\Queue\QueueMessage(
                 id: 'fail-1',
                 queue: 'default',
@@ -191,7 +191,7 @@ final class RedisQueueDriverTest extends RedisQueueTestCase
     {
         $driver = $this->createDriver();
 
-        $this->runCoroutine(static function () use ($driver): void {
+        $this->runCoroutine(function () use ($driver): void {
             foreach (['one', 'two', 'three'] as $id) {
                 $driver->push(new \Renesans\Queue\QueueMessage(
                     id: $id,
@@ -221,7 +221,7 @@ final class RedisQueueDriverTest extends RedisQueueTestCase
         $first = $this->createDriver($client, prefix: $this->keyPrefix . 'first:');
         $second = $this->createDriver($client, prefix: $this->keyPrefix . 'second:');
 
-        $this->runCoroutine(static function () use ($first, $second): void {
+        $this->runCoroutine(function () use ($first, $second): void {
             $first->push(new \Renesans\Queue\QueueMessage(
                 id: 'isolated',
                 queue: 'default',
@@ -258,7 +258,7 @@ final class RedisQueueDriverTest extends RedisQueueTestCase
         $driverWithTtl = $this->createDriver($client, ttl: 120);
         $driverWithoutTtl = $this->createDriver($client, prefix: $this->keyPrefix . 'no-ttl:');
 
-        $this->runCoroutine(static function () use ($client, $driverWithTtl, $driverWithoutTtl): void {
+        $this->runCoroutine(function () use ($client, $driverWithTtl, $driverWithoutTtl): void {
             $driverWithTtl->push(new \Renesans\Queue\QueueMessage(
                 id: 'ttl-job',
                 queue: 'default',
@@ -291,7 +291,7 @@ final class RedisQueueDriverTest extends RedisQueueTestCase
         $driver = $this->createDriver();
         $count = 20;
 
-        $this->runCoroutine(static function () use ($driver, $count): void {
+        $this->runCoroutine(function () use ($driver, $count): void {
             for ($index = 0; $index < $count; $index++) {
                 $driver->push(new \Renesans\Queue\QueueMessage(
                     id: 'concurrent-' . $index,
@@ -339,7 +339,7 @@ final class RedisQueueDriverTest extends RedisQueueTestCase
     {
         $driver = $this->createDriver();
 
-        $this->runCoroutine(static function () use ($driver): void {
+        $this->runCoroutine(function () use ($driver): void {
             foreach (['failed-1', 'failed-2'] as $id) {
                 $driver->push(new \Renesans\Queue\QueueMessage(
                     id: $id,
@@ -405,7 +405,7 @@ final class RedisQueueDriverTest extends RedisQueueTestCase
 
         $worker = new Worker($driver, $registry, $options, new NullLogger(), $clock);
 
-        $this->runCoroutine(static function () use ($queue, $worker, $clock, $driver): void {
+        $this->runCoroutine(function () use ($queue, $worker, $clock, $driver): void {
             $id = $queue->push('flaky.job', ['fail' => true]);
 
             $handled = $worker->run('default', 1);

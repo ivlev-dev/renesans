@@ -84,6 +84,7 @@ abstract class RateLimitRedisTestCase extends TestCase
             'password' => \getenv('REDIS_PASSWORD') ?: '',
             'database' => (int) (\getenv('REDIS_DB') ?: 15),
             'client_name' => 'renesans-rate-limit-test',
+            'tls' => false,
         ];
 
         foreach ($overrides as $key => $value) {

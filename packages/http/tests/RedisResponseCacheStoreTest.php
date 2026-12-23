@@ -52,6 +52,7 @@ final class RedisResponseCacheStoreTest extends HttpTestCase
                 connectTimeout: 0.5,
                 commandTimeout: 2.0,
                 clientName: 'renesans-http-cache-test',
+                tls: false,
             ),
             null,
             $this->loop,

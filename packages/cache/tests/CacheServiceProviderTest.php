@@ -56,15 +56,20 @@ final class CacheServiceProviderTest extends TestCase
 
     private function redisClient(): RedisClient
     {
+        $password = getenv('REDIS_PASSWORD');
+        $password = is_string($password) && $password !== '' ? $password : null;
+        $database = getenv('REDIS_DB');
+        $database = is_string($database) && $database !== '' ? (int) $database : 0;
         $client = new RedisClient(
             new RedisOptions(
                 host: 'redis',
                 port: 6379,
-                password: null,
-                database: 0,
+                password: $password,
+                database: $database,
                 connectTimeout: 2.0,
                 commandTimeout: 5.0,
                 clientName: 'renesans-cache-provider-test',
+                tls: false,
             ),
             null,
             Loop::get(),
@@ -84,13 +89,19 @@ final class CacheServiceProviderTest extends TestCase
      */
     private static function redisConnectionConfig(): array
     {
+        $password = getenv('REDIS_PASSWORD');
+        $password = is_string($password) && $password !== '' ? $password : null;
+        $database = getenv('REDIS_DB');
+        $database = is_string($database) && $database !== '' ? (int) $database : 0;
+
         return [
             'host' => 'redis',
             'port' => 6379,
-            'password' => null,
-            'database' => 0,
+            'password' => $password,
+            'database' => $database,
             'connect_timeout' => 2.0,
             'command_timeout' => 5.0,
+            'tls' => false,
         ];
     }
 

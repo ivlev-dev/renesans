@@ -84,12 +84,14 @@ final class RedisDiscoveryCacheTest extends RedisOidcTestCase
         $otherPrefix = $this->redisPrefix . 'discovery-other:';
         $cache = new RedisDiscoveryCache($client, $primaryPrefix, $this->clock());
         $other = new RedisDiscoveryCache($client, $otherPrefix, $this->clock());
-        $metadata = $this->providerMetadata();
+        $metadataA = $this->providerMetadata(['issuer' => 'https://a.example.com']);
+        $metadataB = $this->providerMetadata(['issuer' => 'https://b.example.com']);
+        $metadataOther = $this->providerMetadata(['issuer' => 'https://other.example.com']);
 
-        $result = $this->runInCoroutine(function () use ($cache, $other, $client, $primaryPrefix, $metadata): array {
-            $cache->set('https://a.example.com', $metadata);
-            $cache->set('https://b.example.com', $metadata);
-            $other->set('https://other.example.com', $metadata);
+        $result = $this->runInCoroutine(function () use ($cache, $other, $client, $primaryPrefix, $metadataA, $metadataB, $metadataOther): array {
+            $cache->set('https://a.example.com', $metadataA);
+            $cache->set('https://b.example.com', $metadataB);
+            $other->set('https://other.example.com', $metadataOther);
 
             $cache->delete('https://a.example.com');
             $afterDelete = $cache->get('https://a.example.com');
@@ -220,14 +222,13 @@ final class RedisDiscoveryCacheTest extends RedisOidcTestCase
         $prefix = $this->redisPrefix . 'discovery:';
         $cache = new RedisDiscoveryCache($client, $prefix, $this->clock(), 60);
         $issuer = 'https://op.example.com';
-        $metadata = $this->providerMetadata([
-            'token_endpoint' => 'https://api.example.com/token',
-        ]);
+        $metadata = $this->providerMetadata()->toArray();
+        $metadata['token_endpoint'] = 'https://api.example.com/token';
 
         $result = $this->runInCoroutine(function () use ($cache, $client, $prefix, $issuer, $metadata): array {
             $poisoned = json_encode([
                 'issuer' => $issuer,
-                'metadata' => $metadata->toArray(),
+                'metadata' => $metadata,
                 'allowed_endpoint_hosts' => ['api.example.com'],
                 'allow_insecure_http' => false,
                 'expires_at' => $this->now + 60,

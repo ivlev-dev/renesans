@@ -69,6 +69,7 @@ abstract class RedisQueueTestCase extends QueueTestCase
             'password' => getenv('REDIS_PASSWORD') ?: '',
             'database' => (int) (getenv('REDIS_DB') ?: 15),
             'client_name' => 'renesans-queue-test',
+            'tls' => false,
         ];
 
         foreach ($overrides as $key => $value) {

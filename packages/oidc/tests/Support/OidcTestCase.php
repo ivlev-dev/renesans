@@ -146,7 +146,9 @@ abstract class OidcTestCase extends TestCase
      */
     protected function providerMetadata(array $overrides = []): ProviderMetadata
     {
-        $issuer = 'https://op.example.com';
+        $issuer = array_key_exists('issuer', $overrides) && is_string($overrides['issuer'])
+            ? rtrim($overrides['issuer'], '/')
+            : 'https://op.example.com';
         $data = array_merge([
             'issuer' => $issuer,
             'authorization_endpoint' => $issuer . '/authorize',

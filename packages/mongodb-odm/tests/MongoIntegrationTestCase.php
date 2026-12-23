@@ -37,6 +37,7 @@ abstract class MongoIntegrationTestCase extends TestCase
             connectTimeout: 2.0,
             requestTimeout: 2.5,
             appName: 'renesans-mongodb-odm-tests',
+            tls: false,
         );
 
         $this->client = new MongoClient($options);

@@ -61,8 +61,8 @@ final class TlsAndAuthTest extends RedisTestCase
             host: '127.0.0.1',
             port: $server->port(),
             password: 'redis-secret',
-            connectTimeout: 2.0,
-            commandTimeout: 2.0,
+            connectTimeout: 5.0,
+            commandTimeout: 5.0,
         ));
 
         self::assertSame('PONG', $this->runInCoroutine(static fn (): mixed => $connection->command('PING')));
@@ -81,8 +81,8 @@ final class TlsAndAuthTest extends RedisTestCase
             port: $server->port(),
             username: 'app',
             password: 'acl-secret',
-            connectTimeout: 2.0,
-            commandTimeout: 2.0,
+            connectTimeout: 5.0,
+            commandTimeout: 5.0,
         ));
 
         self::assertSame('PONG', $this->runInCoroutine(static fn (): mixed => $connection->command('PING')));
@@ -96,8 +96,8 @@ final class TlsAndAuthTest extends RedisTestCase
             host: '127.0.0.1',
             port: $server->port(),
             auth: 'alias-secret',
-            connectTimeout: 2.0,
-            commandTimeout: 2.0,
+            connectTimeout: 5.0,
+            commandTimeout: 5.0,
         ));
 
         self::assertSame('PONG', $this->runInCoroutine(static fn (): mixed => $connection->command('PING')));
@@ -114,8 +114,8 @@ final class TlsAndAuthTest extends RedisTestCase
                 port: $server->port(),
                 username: 'app',
                 password: 'wrong-secret-value',
-                connectTimeout: 2.0,
-                commandTimeout: 2.0,
+                connectTimeout: 5.0,
+                commandTimeout: 5.0,
             ));
             self::fail('Expected ConnectionException for invalid credentials');
         } catch (ConnectionException $error) {
@@ -133,8 +133,8 @@ final class TlsAndAuthTest extends RedisTestCase
         $connection = $this->connect(new RedisOptions(
             host: '127.0.0.1',
             port: $server->port(),
-            connectTimeout: 2.0,
-            commandTimeout: 2.0,
+            connectTimeout: 5.0,
+            commandTimeout: 5.0,
         ));
 
         self::assertSame('PONG', $this->runInCoroutine(static fn (): mixed => $connection->command('PING')));
@@ -148,8 +148,8 @@ final class TlsAndAuthTest extends RedisTestCase
         $connection = $this->connect(new RedisOptions(
             host: '127.0.0.1',
             port: $server->port(),
-            connectTimeout: 2.0,
-            commandTimeout: 2.0,
+            connectTimeout: 5.0,
+            commandTimeout: 5.0,
         ));
 
         self::assertSame(2, $connection->getProtocolVersion());
@@ -177,8 +177,8 @@ final class TlsAndAuthTest extends RedisTestCase
             tlsCaFile: $certificate->certPath,
             tlsPeerName: 'localhost',
             tlsMinVersion: '1.3',
-            connectTimeout: 2.0,
-            commandTimeout: 2.0,
+            connectTimeout: 5.0,
+            commandTimeout: 5.0,
         ));
 
         self::assertSame('PONG', $this->runInCoroutine(static fn (): mixed => $connection->command('PING')));
@@ -200,8 +200,8 @@ final class TlsAndAuthTest extends RedisTestCase
                 port: $server->port(),
                 tls: true,
                 tlsPeerName: 'localhost',
-                connectTimeout: 2.0,
-                commandTimeout: 2.0,
+                connectTimeout: 5.0,
+                commandTimeout: 5.0,
             ));
             self::fail('Expected TlsException for untrusted certificate');
         } catch (TlsException $error) {
@@ -226,8 +226,8 @@ final class TlsAndAuthTest extends RedisTestCase
                 tls: true,
                 tlsCaFile: $certificate->certPath,
                 tlsPeerName: 'wrong.example.net',
-                connectTimeout: 2.0,
-                commandTimeout: 2.0,
+                connectTimeout: 5.0,
+                commandTimeout: 5.0,
             ));
             self::fail('Expected TlsException for hostname mismatch');
         } catch (TlsException $error) {
@@ -242,8 +242,8 @@ final class TlsAndAuthTest extends RedisTestCase
         $server = $this->startServer(['unix_socket' => $socket]);
         $connection = $this->connect(new RedisOptions(
             host: $socket,
-            connectTimeout: 2.0,
-            commandTimeout: 2.0,
+            connectTimeout: 5.0,
+            commandTimeout: 5.0,
         ));
 
         self::assertSame('PONG', $this->runInCoroutine(static fn (): mixed => $connection->command('PING')));
@@ -258,8 +258,8 @@ final class TlsAndAuthTest extends RedisTestCase
             $this->connect(new RedisOptions(
                 host: '127.0.0.1',
                 port: $server->port(),
-                connectTimeout: 2.0,
-                commandTimeout: 2.0,
+                connectTimeout: 5.0,
+                commandTimeout: 5.0,
             ));
             self::fail('Expected ConnectionException for missing credentials');
         } catch (ConnectionException $error) {

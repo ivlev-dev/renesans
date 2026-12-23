@@ -9,6 +9,7 @@ use Renesans\Auth\InMemoryUserProvider;
 use Renesans\Auth\PasswordAuthenticator;
 use Renesans\Auth\SessionGuard;
 use Renesans\Cookie\CookieJar;
+use Renesans\Encryption\Encrypter;
 use Renesans\EventLoop\EventLoop;
 use Renesans\EventLoop\Loop;
 use Renesans\Http\Message\ServerRequest;
@@ -206,7 +207,12 @@ $client = new RedisClient(new RedisOptions(
     password: $redisPassword,
     database: (int) (getenv('REDIS_DB') ?: 15),
     clientName: 'renesans-two-factor-redis-bench',
+    tls: false,
 ), null, $loop);
+
+$encrypter = Encrypter::fromSecret('renesans-bench-two-factor-secret-0123456789abcdef', 'bench-key');
+$encryptSecret = static fn (string $plaintext, string $aad): string => $encrypter->encrypt($plaintext, $aad);
+$decryptSecret = static fn (string $payload, string $aad): string => $encrypter->decrypt($payload, $aad);
 
 try {
     $hasher = new PasswordHasher(new PasswordHasherOptions(
@@ -226,7 +232,7 @@ try {
     $recoveryCode = $recoveryResult->plainCodes[0];
     $recoveryPayload = json_encode($recoveryHashes, JSON_THROW_ON_ERROR);
 
-    $factorStore = new RedisTwoFactorStore($client, $prefix . 'factor:', $clock);
+    $factorStore = new RedisTwoFactorStore($client, $prefix . 'factor:', $clock, $encryptSecret, $decryptSecret);
 
     $runRedisBench('redis_two_factor_store_secret', 'RedisTwoFactorStore::storeSecret HSET + HSETNX created_at', static function () use ($factorStore, $secret): void {
         $factorStore->storeSecret('user-1', $secret);
@@ -314,7 +320,7 @@ try {
         return $flowNow;
     };
     $flowOptions = new TwoFactorOptions(clock: $flowClock, recoveryCount: 4, recoveryLength: 10, recoverySegments: 2);
-    $flowFactorStore = new RedisTwoFactorStore($client, $prefix . 'flow_factor:', $flowClock);
+    $flowFactorStore = new RedisTwoFactorStore($client, $prefix . 'flow_factor:', $flowClock, $encryptSecret, $decryptSecret);
     $flowRecoveryStore = new RedisRecoveryCodeStore($client, $recoveryManager, $prefix . 'flow_recovery:');
     $runCoroutine(static function () use ($flowFactorStore, $flowRecoveryStore, $secret, $recoveryHashes): void {
         $flowFactorStore->storeSecret('user-1', $secret);

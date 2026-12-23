@@ -69,6 +69,7 @@ $client = new RedisClient(new RedisOptions(
     password: $redisPassword,
     database: (int) (getenv('REDIS_DB') ?: 15),
     clientName: 'renesans-oauth2-redis-bench',
+    tls: false,
 ), null, $loop);
 
 $now = 1_700_000_000;

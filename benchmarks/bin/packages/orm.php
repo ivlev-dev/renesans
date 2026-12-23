@@ -847,6 +847,7 @@ function networkDriverBenchmarks(
                 options: [
                     'connect_timeout' => 2.6,
                     'request_timeout' => 3.6,
+                    'sslmode' => 'disable',
                 ],
             ),
             $loop,

@@ -561,6 +561,7 @@ try {
                 'connect_timeout' => 2.0,
                 'request_timeout' => 3.0,
                 'application_name' => 'renesans-database-bench',
+                'sslmode' => 'disable',
             ],
         ),
         'renesans_bench_pg_' . $tableSuffix,
@@ -588,6 +589,7 @@ try {
             [
                 'connect_timeout' => 2.0,
                 'request_timeout' => 3.0,
+                'sslmode' => 'disable',
             ],
         ),
         'renesans_bench_my_' . $tableSuffix,

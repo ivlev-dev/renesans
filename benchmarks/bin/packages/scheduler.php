@@ -186,6 +186,7 @@ if ($redisSkipReason !== null) {
         password: (string) $redisPassword,
         database: (int) (getenv('REDIS_DB') ?: 15),
         clientName: 'renesans-scheduler-bench',
+        tls: false,
     ), null, $loop);
 
     $runRedisBench = static function (string $name, string $notes, callable $operation) use ($loop, $budget, $emit): void {

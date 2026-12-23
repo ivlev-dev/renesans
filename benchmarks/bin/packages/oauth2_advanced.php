@@ -149,6 +149,7 @@ $redis = new RedisClient(new RedisOptions(
     password: $redisPassword,
     database: (int) (getenv('REDIS_DB') ?: 15),
     clientName: 'renesans-oauth2-advanced-bench',
+    tls: false,
 ), null, $loop);
 
 $future = async(static function () use ($redis, $prefix, $budget, $warmup, $emit): void {
@@ -803,9 +804,9 @@ $future = async(static function () use ($redis, $prefix, $budget, $warmup, $emit
 
     $oidcDiscoveryCache = new InMemoryDiscoveryCache($clock);
     $oidcDiscoveryCache->set($issuer, $oidcMetadata);
-    $oidcDiscoveryClient = new DiscoveryClient($oidcHttp, $oidcDiscoveryCache, $clock);
+    $oidcDiscoveryClient = new DiscoveryClient($oidcHttp, $oidcDiscoveryCache, $clock, allowUnsafeRedirectingClient: true);
     $oidcDiscoveryClient->discover($issuer);
-    $oidcClientDiscovery = new OidcClient($oidcOptions, $oidcHttp, null, $oidcDiscoveryClient);
+    $oidcClientDiscovery = new OidcClient($oidcOptions, $oidcHttp, null, $oidcDiscoveryClient, allowUnsafeRedirectingClient: true);
 
     $runBench('oidc_client_discovery_cache', 'oidc', 'OidcClient getDiscovery served from InMemoryDiscoveryCache', static function () use ($oidcClientDiscovery): void {
         $oidcClientDiscovery->getDiscovery();
@@ -815,7 +816,8 @@ $future = async(static function () use ($redis, $prefix, $budget, $warmup, $emit
         $oidcOptions,
         $oidcHttp,
         null,
-        new DiscoveryClient($oidcHttp, null, $clock, $oidcMetadata),
+        new DiscoveryClient($oidcHttp, null, $clock, $oidcMetadata, allowUnsafeRedirectingClient: true),
+        allowUnsafeRedirectingClient: true,
     );
 
     $runBench('oidc_client_par_dpop', 'oidc', 'OidcClient createPushedAuthorizationRequest with DPoP and PAR via fake PSR-18', static function () use ($oidcClient): void {
@@ -826,15 +828,16 @@ $future = async(static function () use ($redis, $prefix, $budget, $warmup, $emit
         );
     });
 
-    $oidcJwksFetcher = new JwksFetcher($oidcHttp, $clock);
+    $oidcJwksFetcher = new JwksFetcher($oidcHttp, $clock, allowUnsafeRedirectingClient: true);
     $oidcJwksFetcher->getKeys($oidcMetadata->jwksUri);
     $oidcJarmClient = new OidcClient(
         $oidcOptions,
         $oidcHttp,
         null,
-        new DiscoveryClient($oidcHttp, null, $clock, $oidcMetadata),
+        new DiscoveryClient($oidcHttp, null, $clock, $oidcMetadata, allowUnsafeRedirectingClient: true),
         null,
         $oidcJwksFetcher,
+        allowUnsafeRedirectingClient: true,
     );
     $oidcJarmJwt = $jarmManager->issue([
         'iss' => $issuer,
@@ -849,7 +852,7 @@ $future = async(static function () use ($redis, $prefix, $budget, $warmup, $emit
         $oidcJarmClient->verifyJarmResponse($oidcJarmJwt);
     });
 
-    $rsaFetcher = new JwksFetcher($oidcHttp, $clock);
+    $rsaFetcher = new JwksFetcher($oidcHttp, $clock, allowUnsafeRedirectingClient: true);
     $rsaValidator = new IdTokenValidator($oidcOptions, $rsaFetcher, $clock);
     $rsaJwtManager = new JwtManager(new KeySet([$serverRsaKey]), new JwtOptions(typ: 'JWT', clock: $clock));
     $idTokenClaims = [

@@ -624,6 +624,7 @@ namespace {
             connectTimeout: 3.0,
             requestTimeout: 3.0,
             appName: 'renesans-mongodb-bench',
+            tls: false,
         );
 
         $client = new MongoClient($options);

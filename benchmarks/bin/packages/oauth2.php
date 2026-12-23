@@ -441,9 +441,9 @@ $discoveryHttp = new BenchFakeHttpClient(static function (RequestInterface $requ
     return new Response(200, ['Content-Type' => 'application/json'], $rsaJwksJson);
 });
 $discoveryCache = new InMemoryDiscoveryCache($clock);
-$discoveryClient = new DiscoveryClient($discoveryHttp, $discoveryCache, $clock);
+$discoveryClient = new DiscoveryClient($discoveryHttp, $discoveryCache, $clock, allowUnsafeRedirectingClient: true);
 $discoveryClient->discover($issuer);
-$oidcClientDiscovery = new OidcClient($oidcOptions, $discoveryHttp, null, $discoveryClient);
+$oidcClientDiscovery = new OidcClient($oidcOptions, $discoveryHttp, null, $discoveryClient, allowUnsafeRedirectingClient: true);
 
 $runBench('oidc_client_discovery_from_cache', 'oidc', 'OidcClient getDiscovery served from InMemoryDiscoveryCache', static function () use ($oidcClientDiscovery): void {
     $oidcClientDiscovery->getDiscovery();
@@ -482,8 +482,8 @@ $oidcTokenHttp = new BenchFakeHttpClient(static function (RequestInterface $requ
 
 $rsaJwtManager = new JwtManager(new KeySet([$rsaKey]), new JwtOptions(typ: 'JWT', clock: $clock));
 $ecJwtManager = new JwtManager(new KeySet([$ecKey]), new JwtOptions(typ: 'JWT', clock: $clock));
-$rsaFetcher = new JwksFetcher($oidcTokenHttp, $clock);
-$ecFetcher = new JwksFetcher(new BenchFakeHttpClient(static fn (): Response => new Response(200, ['Content-Type' => 'application/json'], $ecJwksJson)), $clock);
+$rsaFetcher = new JwksFetcher($oidcTokenHttp, $clock, allowUnsafeRedirectingClient: true);
+$ecFetcher = new JwksFetcher(new BenchFakeHttpClient(static fn (): Response => new Response(200, ['Content-Type' => 'application/json'], $ecJwksJson)), $clock, allowUnsafeRedirectingClient: true);
 $rsaValidator = new IdTokenValidator($oidcOptions, $rsaFetcher, $clock);
 $ecValidator = new IdTokenValidator($oidcOptions, $ecFetcher, $clock);
 $rsaClaims = [
@@ -506,8 +506,8 @@ $runBench('oidc_client_id_token_validate_es256', 'oidc', 'IdTokenValidator ES256
     $ecValidator->validate($ecIdToken, $providerMetadata);
 });
 
-$injectedDiscovery = new DiscoveryClient($oidcTokenHttp, null, $clock, $providerMetadata);
-$oidcClient = new OidcClient($oidcOptions, $oidcTokenHttp, null, $injectedDiscovery);
+$injectedDiscovery = new DiscoveryClient($oidcTokenHttp, null, $clock, $providerMetadata, allowUnsafeRedirectingClient: true);
+$oidcClient = new OidcClient($oidcOptions, $oidcTokenHttp, null, $injectedDiscovery, allowUnsafeRedirectingClient: true);
 $oidcClient->getDiscovery();
 $rsaFetcher->getKeys($providerMetadata->jwksUri);
 $sourceToken = new OidcToken(
@@ -550,18 +550,25 @@ $oidcRefreshHttp = new BenchFakeHttpClient(static function (RequestInterface $re
 
     return $json(['error' => 'not_found'], 404);
 });
-$oidcRefreshClient = new OidcClient($oidcOptions, $oidcRefreshHttp, null, new DiscoveryClient($oidcRefreshHttp, null, $clock, $providerMetadata));
+$oidcRefreshClient = new OidcClient(
+    $oidcOptions,
+    $oidcRefreshHttp,
+    null,
+    new DiscoveryClient($oidcRefreshHttp, null, $clock, $providerMetadata, allowUnsafeRedirectingClient: true),
+    allowUnsafeRedirectingClient: true,
+);
 $oidcRefreshClient->getDiscovery();
-$oidcRefreshFetcher = new JwksFetcher($oidcRefreshHttp, $clock);
+$oidcRefreshFetcher = new JwksFetcher($oidcRefreshHttp, $clock, allowUnsafeRedirectingClient: true);
 $oidcRefreshFetcher->getKeys($providerMetadata->jwksUri);
 
 $oidcRefreshClientWithCache = new OidcClient(
     $oidcOptions,
     $oidcRefreshHttp,
     null,
-    new DiscoveryClient($oidcRefreshHttp, null, $clock, $providerMetadata),
+    new DiscoveryClient($oidcRefreshHttp, null, $clock, $providerMetadata, allowUnsafeRedirectingClient: true),
     null,
     $oidcRefreshFetcher,
+    allowUnsafeRedirectingClient: true,
 );
 
 $runBench('oidc_client_refresh_with_id_token', 'oidc', 'OidcClient refreshToken with new ID token validation via cached JWKS', static function () use ($oidcRefreshClientWithCache, $sourceToken): void {

@@ -71,6 +71,7 @@ $client = new RedisClient(new RedisOptions(
     password: $redisPassword,
     database: (int) (getenv('REDIS_DB') ?: 15),
     clientName: 'renesans-webauthn-bench',
+    tls: false,
 ), null, $loop);
 
 $runCoroutine = static function (callable $callback) use ($loop): mixed {

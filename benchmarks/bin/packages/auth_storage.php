@@ -171,6 +171,7 @@ $runInCoroutine(function () use ($quick, $runBench, $emit, $scenarioNames): void
                     'connect_timeout' => 2.0,
                     'request_timeout' => 5.0,
                     'application_name' => 'renesans-auth-storage-bench',
+                    'sslmode' => 'disable',
                 ],
             ),
             'warmup' => $quick ? 3 : 5,
@@ -187,6 +188,7 @@ $runInCoroutine(function () use ($quick, $runBench, $emit, $scenarioNames): void
                 [
                     'connect_timeout' => 2.0,
                     'request_timeout' => 5.0,
+                    'sslmode' => 'disable',
                 ],
             ),
             'warmup' => $quick ? 3 : 5,

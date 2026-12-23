@@ -237,6 +237,7 @@ try {
         'password' => benchmarkRequiredEnv('REDIS_PASSWORD'),
         'database' => (int) (getenv('REDIS_DB') ?: 15),
         'client_name' => 'renesans-bench-queue',
+        'tls' => false,
     ]);
     $redisClient = new RedisClient($redisOptions, new RedisPoolOptions(maxConnections: 4, acquireTimeout: 3.0), $redisLoop);
     $redisConfigured = true;
@@ -381,6 +382,7 @@ $databaseScenarios = [
                         'connect_timeout' => 2.0,
                         'request_timeout' => 5.0,
                         'application_name' => 'renesans-queue-bench',
+                        'sslmode' => 'disable',
                     ],
                 ),
                 Loop::get(),
@@ -402,6 +404,7 @@ $databaseScenarios = [
                     [
                         'connect_timeout' => 2.0,
                         'request_timeout' => 5.0,
+                        'sslmode' => 'disable',
                     ],
                 ),
                 Loop::get(),

@@ -367,6 +367,7 @@ if ($redisSkipReason !== null) {
         password: (string) $redisPassword,
         database: (int) (getenv('REDIS_DB') ?: 15),
         clientName: 'renesans-rate-limit-bench',
+        tls: false,
     ), null, $loop);
 
     try {

@@ -759,6 +759,7 @@ final class RedisCacheBench
             connectTimeout: 2.0,
             commandTimeout: 3.0,
             clientName: 'renesans-bench-redis-cache',
+            tls: false,
         );
     }
 

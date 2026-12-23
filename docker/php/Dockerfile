@@ -33,11 +33,13 @@ COPY --from=composer:2 /usr/bin/composer /usr/bin/composer
 COPY --from=ghcr.io/php/pie:bin /pie /usr/bin/pie
 
 RUN --mount=type=secret,id=GITHUB_TOKEN,env=GITHUB_TOKEN,required=false \
-    pie install --no-cache arnaud-lb/inotify \
+    if [ -n "${GITHUB_TOKEN:-}" ]; then export COMPOSER_AUTH="{\"github-oauth\":{\"github.com\":\"${GITHUB_TOKEN}\"}}"; else :; fi \
+    && pie install --no-cache arnaud-lb/inotify \
     && pie install --no-cache "imagick/imagick:dev-master#6e058f221ce6e51173608b99da6e47e45b621934"
 
 RUN --mount=type=secret,id=GITHUB_TOKEN,env=GITHUB_TOKEN,required=false \
-    apt-get update \
+    if [ -n "${GITHUB_TOKEN:-}" ]; then export COMPOSER_AUTH="{\"github-oauth\":{\"github.com\":\"${GITHUB_TOKEN}\"}}"; else :; fi \
+    && apt-get update \
     && apt-get install -y --no-install-recommends libbrotli-dev libzstd-dev \
     && rm -rf /var/lib/apt/lists/* \
     && pie install --no-cache kjdev/zstd \
@@ -45,7 +47,8 @@ RUN --mount=type=secret,id=GITHUB_TOKEN,env=GITHUB_TOKEN,required=false \
 
 # PCOV (форк с поддержкой PHP 8.6) для покрытия кода в CI; по умолчанию выключен.
 RUN --mount=type=secret,id=GITHUB_TOKEN,env=GITHUB_TOKEN,required=false \
-    pie install --no-cache "vitaliyboyko/pcov:2.1.4" \
+    if [ -n "${GITHUB_TOKEN:-}" ]; then export COMPOSER_AUTH="{\"github-oauth\":{\"github.com\":\"${GITHUB_TOKEN}\"}}"; else :; fi \
+    && pie install --no-cache "vitaliyboyko/pcov:2.1.4" \
     && printf 'pcov.enabled=0\n' > /usr/local/etc/php/conf.d/99-pcov.ini
 
 COPY docker/php/php.ini /usr/local/etc/php/conf.d/99-renesans.ini

@@ -65,7 +65,8 @@ RUN cd /tmp \
     && rm -rf /tmp/protobuf-5.38.0RC1 /tmp/protobuf.tgz
 
 RUN --mount=type=secret,id=GITHUB_TOKEN,env=GITHUB_TOKEN,required=false \
-    apt-get update \
+    if [ -n "${GITHUB_TOKEN:-}" ]; then export COMPOSER_AUTH="{\"github-oauth\":{\"github.com\":\"${GITHUB_TOKEN}\"}}"; else :; fi \
+    && apt-get update \
     && apt-get install -y --no-install-recommends libbrotli-dev libzstd-dev \
     && rm -rf /var/lib/apt/lists/* \
     && pie install --no-cache arnaud-lb/inotify \

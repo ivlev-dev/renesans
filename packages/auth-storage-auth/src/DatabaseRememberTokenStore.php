@@ -64,7 +64,7 @@ final class DatabaseRememberTokenStore extends AbstractDatabaseStore implements 
         }
 
         return $this->run(function () use ($selector, $validatorHash, $now): RememberTokenConsumeResult {
-            return $this->connection->transaction(function () use ($selector, $validatorHash, $now): RememberTokenConsumeResult {
+            $result = $this->connection->transaction(function () use ($selector, $validatorHash, $now): ?RememberTokenConsumeResult {
                 $table = $this->table(TableNames::REMEMBER_TOKENS);
 
                 $row = $this->connection->query(
@@ -73,7 +73,7 @@ final class DatabaseRememberTokenStore extends AbstractDatabaseStore implements 
                 )->first();
 
                 if ($row === null) {
-                    return $this->reuseOrRejected($selector, $now);
+                    return null;
                 }
 
                 $token = $this->decode($selector, $row);
@@ -102,7 +102,7 @@ final class DatabaseRememberTokenStore extends AbstractDatabaseStore implements 
                 );
 
                 if ($deleted->affectedRows() !== 1) {
-                    return $this->reuseOrRejected($selector, $now);
+                    return null;
                 }
 
                 $this->upsert(
@@ -114,6 +114,8 @@ final class DatabaseRememberTokenStore extends AbstractDatabaseStore implements 
 
                 return RememberTokenConsumeResult::consumed($token);
             });
+
+            return $result ?? $this->reuseOrRejected($selector, $now);
         }, 'Failed to consume remember token', AuthException::class);
     }
 

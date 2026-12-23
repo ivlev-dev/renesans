@@ -342,6 +342,9 @@ jobs:
           docker compose logs --tail=100 qdrant manticore
           exit 1
 
+      - name: Установить зависимости composer
+        run: docker compose exec -T php composer install --no-interaction --prefer-dist --no-progress
+
       - name: Собрать benchmark-образ
         run: docker compose -f benchmarks/docker-compose.yml build
 

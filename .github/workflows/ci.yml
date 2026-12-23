@@ -80,6 +80,8 @@ jobs:
           build-args: |
             USER_ID=${{ env.LOCAL_UID }}
             GROUP_ID=${{ env.LOCAL_GID }}
+          secrets: |
+            GITHUB_TOKEN=${{ secrets.GITHUB_TOKEN }}
           cache-from: type=gha,scope=php-image
           cache-to: type=gha,scope=php-image,mode=max
 
@@ -146,7 +148,7 @@ jobs:
           -e CI=true
           -e RENESANS_REQUIRE_EXTENSIONS=1
           -e RENESANS_TEST_REQUIRE_SERVICES=1
-          php php -d pcov.enabled=1 -d pcov.directory=/app ./vendor/bin/phpunit
+          php php -d memory_limit=1G -d pcov.enabled=1 -d pcov.directory=/app ./vendor/bin/phpunit
           --colors=never --coverage-clover=coverage.xml
 
       - name: Проверить порог покрытия
@@ -198,6 +200,8 @@ jobs:
           build-args: |
             USER_ID=${{ env.LOCAL_UID }}
             GROUP_ID=${{ env.LOCAL_GID }}
+          secrets: |
+            GITHUB_TOKEN=${{ secrets.GITHUB_TOKEN }}
           cache-from: type=gha,scope=php-image
           cache-to: type=gha,scope=php-image,mode=max
 
@@ -263,6 +267,8 @@ jobs:
     name: Пороги производительности (свежие quick-отчёты)
     runs-on: ubuntu-latest
     timeout-minutes: 90
+    env:
+      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
       - name: Получить репозиторий
         uses: actions/checkout@v7
@@ -286,6 +292,8 @@ jobs:
           build-args: |
             USER_ID=${{ env.LOCAL_UID }}
             GROUP_ID=${{ env.LOCAL_GID }}
+          secrets: |
+            GITHUB_TOKEN=${{ secrets.GITHUB_TOKEN }}
           cache-from: type=gha,scope=php-image
           cache-to: type=gha,scope=php-image,mode=max
 

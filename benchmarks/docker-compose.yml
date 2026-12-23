@@ -7,6 +7,8 @@ services:
       dockerfile: benchmarks/docker/Dockerfile
       args:
         INSTALL_OPENSWOOLE: ${INSTALL_OPENSWOOLE:-1}
+      secrets:
+        - GITHUB_TOKEN
     image: renesans/benchmarks:8.6
     working_dir: /app/benchmarks
     env_file:
@@ -26,3 +28,7 @@ networks:
   renesans:
     external: true
     name: renesans_renesans
+
+secrets:
+  GITHUB_TOKEN:
+    environment: GITHUB_TOKEN

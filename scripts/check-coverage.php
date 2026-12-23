@@ -16,7 +16,7 @@ declare(strict_types=1);
  * не падая на различиях окружения. Полный список опций — --help.
  */
 
-const CRITICAL_PACKAGES = ['http', 'quic', 'jwt', 'auth', 'security'];
+const CRITICAL_PACKAGES = ['http-core', 'http-server', 'http2', 'quic', 'jwt', 'auth', 'security'];
 
 final class CoverageCheckException extends RuntimeException
 {

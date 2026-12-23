@@ -233,9 +233,11 @@
             <directory>packages/http-core/src</directory>
             <directory>packages/http-server/src</directory>
             <directory>packages/http-client/src</directory>
+            <directory>packages/application-bindings/src</directory>
             <directory>packages/websocket/src</directory>
             <directory>packages/state-machine/src</directory>
             <directory>packages/http2/src</directory>
+            <directory>packages/quic/src</directory>
             <directory>packages/dns/src</directory>
             <directory>packages/webdav/src</directory>
             <directory>packages/password/src</directory>
@@ -275,6 +277,7 @@
             <directory>packages/features/src</directory>
             <directory>packages/openapi/src</directory>
             <directory>packages/testing/src</directory>
+            <directory>packages/testing-phpunit/src</directory>
             <directory>packages/security/src</directory>
             <directory>packages/webhooks/src</directory>
             <directory>packages/network-policy/src</directory>

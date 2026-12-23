@@ -1,8 +1,10 @@
+# syntax=docker/dockerfile:1
+
 FROM ghcr.io/roadrunner-server/roadrunner:3.5.0 AS roadrunner
 
 FROM dunglas/frankenphp:1.14.1-php8.6 AS frankenphp
 
-FROM php:8.6-cli
+FROM php:8.6-nts-bookworm
 
 ARG INSTALL_OPENSWOOLE=1
 
@@ -15,6 +17,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         curl \
         git \
         libcurl4-openssl-dev \
+        libonig-dev \
         libssl-dev \
         libtool \
         m4 \
@@ -37,7 +40,7 @@ RUN apt-get update \
         apt-get update && (apt-get install -y --no-install-recommends hyperfine || true) && rm -rf /var/lib/apt/lists/*; \
     fi
 
-RUN for ext in pcntl posix sockets; do \
+RUN for ext in pcntl posix sockets mbstring; do \
         if ! php -m | grep -qi "^${ext}$"; then \
             docker-php-ext-install -j"$(nproc)" "${ext}"; \
         fi; \
@@ -61,9 +64,11 @@ RUN cd /tmp \
     && docker-php-ext-enable protobuf \
     && rm -rf /tmp/protobuf-5.38.0RC1 /tmp/protobuf.tgz
 
-RUN apt-get update \
+RUN --mount=type=secret,id=GITHUB_TOKEN,env=GITHUB_TOKEN,required=false \
+    apt-get update \
     && apt-get install -y --no-install-recommends libbrotli-dev libzstd-dev \
     && rm -rf /var/lib/apt/lists/* \
+    && pie install --no-cache arnaud-lb/inotify \
     && pie install --no-cache kjdev/zstd \
     && pie install --no-cache kjdev/brotli
 

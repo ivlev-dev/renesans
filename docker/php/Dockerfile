@@ -1,4 +1,6 @@
-FROM php:8.6-cli
+# syntax=docker/dockerfile:1
+
+FROM php:8.6-nts-bookworm
 
 ARG USER_ID=1000
 ARG GROUP_ID=1000
@@ -30,17 +32,20 @@ RUN docker-php-ext-configure gd --with-freetype --with-jpeg --with-webp \
 COPY --from=composer:2 /usr/bin/composer /usr/bin/composer
 COPY --from=ghcr.io/php/pie:bin /pie /usr/bin/pie
 
-RUN pie install --no-cache arnaud-lb/inotify \
+RUN --mount=type=secret,id=GITHUB_TOKEN,env=GITHUB_TOKEN,required=false \
+    pie install --no-cache arnaud-lb/inotify \
     && pie install --no-cache "imagick/imagick:dev-master#6e058f221ce6e51173608b99da6e47e45b621934"
 
-RUN apt-get update \
+RUN --mount=type=secret,id=GITHUB_TOKEN,env=GITHUB_TOKEN,required=false \
+    apt-get update \
     && apt-get install -y --no-install-recommends libbrotli-dev libzstd-dev \
     && rm -rf /var/lib/apt/lists/* \
     && pie install --no-cache kjdev/zstd \
     && pie install --no-cache kjdev/brotli
 
 # PCOV (форк с поддержкой PHP 8.6) для покрытия кода в CI; по умолчанию выключен.
-RUN pie install --no-cache "vitaliyboyko/pcov:2.1.4" \
+RUN --mount=type=secret,id=GITHUB_TOKEN,env=GITHUB_TOKEN,required=false \
+    pie install --no-cache "vitaliyboyko/pcov:2.1.4" \
     && printf 'pcov.enabled=0\n' > /usr/local/etc/php/conf.d/99-pcov.ini
 
 COPY docker/php/php.ini /usr/local/etc/php/conf.d/99-renesans.ini

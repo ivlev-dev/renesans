@@ -316,12 +316,12 @@ final class ArgumentResolver
             $shortName = self::shortClassName($error::class);
 
             if ($shortName === 'UnsupportedMediaTypeException') {
-                throw new UnsupportedMediaTypeException($error->getMessage(), [], $error);
+                throw new UnsupportedMediaTypeException('Unsupported Media Type', [], $error);
             }
 
             throw ArgumentResolutionException::forParameter(
                 $parameterName,
-                \sprintf('Unable to map request body to %s: %s', $class, $error->getMessage()),
+                'Invalid request body',
                 $error,
             );
         }

@@ -54,6 +54,18 @@ final class Router implements RequestHandlerInterface
 
     private const int LINEAR_DYNAMIC_LIMIT = 6;
 
+    private const array INDEXABLE_METHODS = [
+        'GET' => true,
+        'HEAD' => true,
+        'POST' => true,
+        'PUT' => true,
+        'PATCH' => true,
+        'DELETE' => true,
+        'OPTIONS' => true,
+        'TRACE' => true,
+        'CONNECT' => true,
+    ];
+
     private const array SEGMENT_PATTERNS = [
         '[^/]+' => self::SEGMENT_NON_EMPTY,
         '[^/]*' => self::SEGMENT_ANY,
@@ -72,6 +84,9 @@ final class Router implements RequestHandlerInterface
      * }>
      */
     private array $methodIndexes = [];
+
+    /** @var array<string, true> */
+    private array $registeredMethods = [];
 
     /** @var array<string, int> */
     private array $namedRoutes = [];
@@ -323,6 +338,7 @@ final class Router implements RequestHandlerInterface
             $routeMiddleware[] = $item;
         }
 
+        $this->registeredMethods[$normalizedMethod] = true;
         $this->routes[] = [
             'method' => $normalizedMethod,
             'path' => $effectivePath,
@@ -522,11 +538,7 @@ final class Router implements RequestHandlerInterface
     {
         $rawMethod = $request->getMethod();
         $method = $rawMethod === 'GET' ? 'GET' : \strtoupper($rawMethod);
-        $path = $request->getUri()->getPath();
-
-        if ($path === '') {
-            $path = '/';
-        }
+        $path = self::normalizePath($request->getUri()->getPath());
 
         $matches = [];
         $route = $this->findRoute($method, $path, $matches);
@@ -540,7 +552,7 @@ final class Router implements RequestHandlerInterface
 
             if ($route['params'] !== []) {
                 foreach ($route['params'] as $name) {
-                    $params[$name] = \rawurldecode($matches[$name] ?? '');
+                    $params[$name] = $matches[$name] ?? '';
                 }
             }
 
@@ -858,7 +870,7 @@ final class Router implements RequestHandlerInterface
      */
     private function findRoute(string $method, string $path, array &$matches): ?array
     {
-        $index = $this->methodIndexes[$method] ??= $this->buildMethodIndex($method);
+        $index = $this->methodIndex($method);
         $staticRoute = $index['static'][$path] ?? null;
 
         if ($index['linear'] !== null) {
@@ -973,6 +985,85 @@ final class Router implements RequestHandlerInterface
         }
 
         return $bestRoute;
+    }
+
+    /**
+     * @return array{
+     *     static: array<string, array{method: string, path: string, handler: callable|array<array-key, mixed>|RequestHandlerInterface, regex: string, params: list<string>, order: int, name: string|null, namePrefix: string, middleware: list<MiddlewareInterface|callable>}>,
+     *     linear: list<array{method: string, path: string, handler: callable|array<array-key, mixed>|RequestHandlerInterface, regex: string, params: list<string>, order: int, name: string|null, namePrefix: string, middleware: list<MiddlewareInterface|callable>}>|null,
+     *     trie: list<array{static: array<string, int>, dynamic: array<int, int>, route: array{method: string, path: string, handler: callable|array<array-key, mixed>|RequestHandlerInterface, regex: string, params: list<string>, order: int, name: string|null, namePrefix: string, middleware: list<MiddlewareInterface|callable>}|null, paramPositions: array<int, string>, minOrder: int}>,
+     *     complex: list<array{method: string, path: string, handler: callable|array<array-key, mixed>|RequestHandlerInterface, regex: string, params: list<string>, order: int, name: string|null, namePrefix: string, middleware: list<MiddlewareInterface|callable>}>
+     * }
+     */
+    private function methodIndex(string $method): array
+    {
+        if (isset($this->methodIndexes[$method])) {
+            return $this->methodIndexes[$method];
+        }
+
+        if (
+            isset(self::INDEXABLE_METHODS[$method])
+            || isset($this->registeredMethods[$method])
+            || $method === '*'
+        ) {
+            return $this->methodIndexes[$method] = $this->buildMethodIndex($method);
+        }
+
+        return $this->methodIndexes['*'] ??= $this->buildMethodIndex('*');
+    }
+
+    private static function normalizePath(string $path): string
+    {
+        if ($path === '') {
+            return '/';
+        }
+
+        if ($path[0] !== '/') {
+            return \rawurldecode($path);
+        }
+
+        $decoded = \rawurldecode($path);
+        $segments = \explode('/', $decoded);
+        $lastIndex = \count($segments) - 1;
+        $result = [];
+        $trailingDotSegment = false;
+
+        for ($index = 1; $index <= $lastIndex; $index++) {
+            $segment = $segments[$index];
+            $isLast = $index === $lastIndex;
+
+            if ($segment === '.') {
+                $trailingDotSegment = $isLast || $trailingDotSegment;
+
+                continue;
+            }
+
+            if ($segment === '..') {
+                if ($result !== []) {
+                    \array_pop($result);
+                }
+
+                $trailingDotSegment = $isLast || $trailingDotSegment;
+
+                continue;
+            }
+
+            if ($trailingDotSegment) {
+                $trailingDotSegment = false;
+            }
+
+            $result[] = $segment;
+        }
+
+        if ($result === []) {
+            return '/';
+        }
+
+        if ($trailingDotSegment) {
+            $result[] = '';
+        }
+
+        return '/' . \implode('/', $result);
     }
 
     /**

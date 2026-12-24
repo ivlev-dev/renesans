@@ -91,6 +91,22 @@ final class RequestSerializerTest extends TestCase
     }
 
     #[Test]
+    public function chunkedRequestNeverEmitsContentLength(): void
+    {
+        $request = new Request(
+            'POST',
+            'http://example.com/stream',
+            ['Content-Length' => '999', 'Transfer-Encoding' => 'chunked'],
+        );
+
+        $built = RequestSerializer::buildHead($request, new HttpClientOptions(), null, true);
+
+        self::assertStringContainsString("\r\nTransfer-Encoding: chunked\r\n", $built->data);
+        self::assertStringNotContainsString('Content-Length', $built->data);
+        self::assertStringNotContainsString('999', $built->data);
+    }
+
+    #[Test]
     public function emptyPostBodyStillGetsContentLengthZero(): void
     {
         $raw = RequestSerializer::serialize(

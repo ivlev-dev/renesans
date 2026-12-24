@@ -6,11 +6,13 @@ namespace Renesans\Http\Client\Tests;
 
 require_once __DIR__ . '/HttpClientTestCase.php';
 
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Test;
 use Renesans\Http\Client\Exception\HttpClientException;
 use Renesans\Http\Client\Exception\NetworkException;
 use Renesans\Http\Client\Exception\TimeoutException;
 use Renesans\Http\Client\HttpClientOptions;
+use Renesans\Http\Client\Internal\ProtocolException;
 use Renesans\Http\Message\Request;
 use Renesans\Server\Connection;
 
@@ -302,6 +304,44 @@ final class RawHttpTest extends HttpClientTestCase
 
         $this->expectException(HttpClientException::class);
         $client->sendRequest(new Request('GET', $base . '/chunked'));
+    }
+
+    /**
+     * @return array<string, array{string}>
+     */
+    public static function teAndClHeaderOrders(): array
+    {
+        return [
+            'Transfer-Encoding first' => ["Transfer-Encoding: chunked\r\nContent-Length: 5\r\n"],
+            'Content-Length first' => ["Content-Length: 5\r\nTransfer-Encoding: chunked\r\n"],
+        ];
+    }
+
+    #[Test]
+    #[DataProvider('teAndClHeaderOrders')]
+    public function rejectsResponseWithBothTransferEncodingAndContentLength(string $framingHeaders): void
+    {
+        $server = $this->startRawServer(function (Connection $connection) use ($framingHeaders): void {
+            if ($this->readServerRequest($connection) === null) {
+                return;
+            }
+
+            $connection->write(
+                "HTTP/1.1 200 OK\r\n" . $framingHeaders . "\r\n5\r\nhello\r\n0\r\n\r\n",
+                2.0,
+            );
+        });
+
+        $client = $this->createClient();
+
+        try {
+            $client->sendRequest(new Request('GET', $this->serverUrl($server) . '/'));
+            self::fail('Expected protocol error');
+        } catch (HttpClientException $error) {
+            self::assertInstanceOf(ProtocolException::class, $error->getPrevious());
+            self::assertStringContainsString('Transfer-Encoding', $error->getMessage());
+            self::assertStringContainsString('Content-Length', $error->getMessage());
+        }
     }
 
     #[Test]

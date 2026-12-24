@@ -6,6 +6,7 @@ namespace Renesans\Http\Client\Tests;
 
 require_once __DIR__ . '/Fixtures/autoload.php';
 
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Test;
 use Renesans\Http\Client\Exception\HttpClientException;
 use Renesans\Http\Client\Exception\NetworkException;
@@ -108,6 +109,61 @@ final class HttpsTest extends HttpClientTestCase
         self::assertSame('tls-ok', (string) $response->getBody());
     }
 
+    #[Test]
+    public function acceptsTls12Connection(): void
+    {
+        [$certFile, $keyFile] = $this->createSelfSignedCertificate();
+        $port = $this->startTlsServer($certFile, $keyFile, '1.2');
+
+        $client = $this->createClient(new HttpClientOptions(
+            connectTimeout: 2.0,
+            requestTimeout: 3.0,
+            verifyPeer: false,
+            verifyPeerName: false,
+            allowSelfSigned: true,
+            http2: false,
+        ));
+        $response = $client->sendRequest(new Request('GET', 'https://127.0.0.1:' . $port . '/'));
+
+        self::assertSame(200, $response->getStatusCode());
+        self::assertSame('tls-ok', (string) $response->getBody());
+    }
+
+    /**
+     * @return array<string, array{string}>
+     */
+    public static function legacyTlsVersions(): array
+    {
+        return [
+            'TLS 1.0' => ['1.0'],
+            'TLS 1.1' => ['1.1'],
+        ];
+    }
+
+    #[Test]
+    #[DataProvider('legacyTlsVersions')]
+    public function rejectsLegacyTlsVersions(string $version): void
+    {
+        [$certFile, $keyFile] = $this->createSelfSignedCertificate();
+        $port = $this->startTlsServer($certFile, $keyFile, $version);
+
+        $client = $this->createClient(new HttpClientOptions(
+            connectTimeout: 2.0,
+            requestTimeout: 3.0,
+            verifyPeer: false,
+            verifyPeerName: false,
+            allowSelfSigned: true,
+            http2: false,
+        ));
+
+        try {
+            $client->sendRequest(new Request('GET', 'https://127.0.0.1:' . $port . '/'));
+            self::fail('Expected TLS handshake failure');
+        } catch (HttpClientException $error) {
+            self::assertInstanceOf(NetworkException::class, $error);
+        }
+    }
+
     /**
      * @return array{string, string}
      */
@@ -159,16 +215,21 @@ final class HttpsTest extends HttpClientTestCase
         return [$certFile, $keyFile];
     }
 
-    private function startTlsServer(string $certFile, string $keyFile): int
+    private function startTlsServer(string $certFile, string $keyFile, ?string $version = null): int
     {
-        $script = __DIR__ . '/Fixtures/tls_server.php';
+        $script = $version === null
+            ? __DIR__ . '/Fixtures/tls_server.php'
+            : __DIR__ . '/Fixtures/tls_versioned_server.php';
+        $command = $version === null
+            ? [PHP_BINARY, $script, $certFile, $keyFile]
+            : [PHP_BINARY, $script, $certFile, $keyFile, $version];
         $descriptors = [
             0 => ['pipe', 'r'],
             1 => ['pipe', 'w'],
             2 => ['pipe', 'w'],
         ];
         $pipes = [];
-        $process = proc_open([PHP_BINARY, $script, $certFile, $keyFile], $descriptors, $pipes);
+        $process = proc_open($command, $descriptors, $pipes);
 
         if (!is_resource($process)) {
             self::fail('Failed to start TLS server process');

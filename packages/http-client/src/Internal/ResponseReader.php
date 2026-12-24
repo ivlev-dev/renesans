@@ -30,6 +30,10 @@ final class ResponseReader
             $transferEncoding = $parsedHeaders['transferEncoding'];
             $contentLength = $parsedHeaders['contentLength'];
 
+            if ($transferEncoding !== null && $contentLength !== null) {
+                throw new ProtocolException('Response contains both Transfer-Encoding and Content-Length headers');
+            }
+
             if ($status < 200) {
                 continue;
             }

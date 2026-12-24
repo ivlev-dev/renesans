@@ -85,28 +85,7 @@ final class Connection
         ];
 
         if ($origin->scheme === 'https') {
-            $ssl = [
-                'verify_peer' => $options->verifyPeer,
-                'verify_peer_name' => $options->verifyPeerName,
-                'allow_self_signed' => $options->allowSelfSigned,
-                'peer_name' => $origin->getPeerName(),
-                'SNI_enabled' => true,
-                'SNI_server_name' => $origin->getPeerName(),
-            ];
-
-            if ($options->caFile !== null) {
-                $ssl['cafile'] = $options->caFile;
-            }
-
-            if ($options->caPath !== null) {
-                $ssl['capath'] = $options->caPath;
-            }
-
-            if ($alpnProtocols !== []) {
-                $ssl['alpn_protocols'] = implode(',', $alpnProtocols);
-            }
-
-            $contextOptions['ssl'] = $ssl;
+            $contextOptions['ssl'] = TlsConfig::sslContextOptions($options, $origin, $alpnProtocols);
         }
 
         $context = stream_context_create($contextOptions);
@@ -688,7 +667,7 @@ final class Connection
     {
         while (true) {
             // Stream I/O may fail or the peer may close concurrently; warnings suppressed, result handled explicitly.
-            $result = @stream_socket_enable_crypto($stream, true, STREAM_CRYPTO_METHOD_TLS_CLIENT);
+            $result = @stream_socket_enable_crypto($stream, true, TlsConfig::cryptoMethod());
 
             if ($result === true) {
                 return;

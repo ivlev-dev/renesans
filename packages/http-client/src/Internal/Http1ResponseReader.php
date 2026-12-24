@@ -35,6 +35,10 @@ final class Http1ResponseReader
             $contentLength = $parsedHeaders['contentLength'];
             $connectionClose = $parsedHeaders['connectionClose'];
 
+            if ($transferEncoding !== null && $contentLength !== null) {
+                throw new ProtocolException('Response contains both Transfer-Encoding and Content-Length headers');
+            }
+
             if ($status < 200) {
                 if ($allow101 && $status === 101) {
                     return new Http1ResponseHead(

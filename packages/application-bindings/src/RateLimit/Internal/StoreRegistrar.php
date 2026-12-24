@@ -26,7 +26,13 @@ final class StoreRegistrar
             return;
         }
 
-        $store = array_key_exists('store', $config) ? $config['store'] : 'memory';
+        $hasStore = array_key_exists('store', $config);
+
+        if (!$hasStore) {
+            self::assertImplicitMemoryAllowed($app, $config);
+        }
+
+        $store = $hasStore ? $config['store'] : 'memory';
 
         if ($store instanceof RateLimitStoreInterface) {
             $container->value(RateLimitStoreInterface::class, $store);
@@ -53,7 +59,13 @@ final class StoreRegistrar
         }
 
         if (is_array($store)) {
-            $driverRaw = $store['driver'] ?? 'memory';
+            $hasDriver = array_key_exists('driver', $store) && $store['driver'] !== null;
+
+            if (!$hasDriver) {
+                self::assertImplicitMemoryAllowed($app, $config);
+            }
+
+            $driverRaw = $hasDriver ? $store['driver'] : 'memory';
 
             if (!is_string($driverRaw) || trim($driverRaw) === '') {
                 throw new InvalidRateLimitException("Configuration 'rate_limit.store.driver' must be a non-empty string");
@@ -74,6 +86,30 @@ final class StoreRegistrar
 
         throw new InvalidRateLimitException(
             "Configuration 'rate_limit.store' must be a driver string, array, registered service id or " . RateLimitStoreInterface::class . ' instance',
+        );
+    }
+
+    /**
+     * @param array<array-key, mixed> $config
+     */
+    private static function assertImplicitMemoryAllowed(Application $app, array $config): void
+    {
+        if (array_key_exists('allow_implicit_memory', $config)) {
+            $optIn = $config['allow_implicit_memory'];
+
+            if (!is_bool($optIn)) {
+                throw new InvalidRateLimitException("Configuration 'rate_limit.allow_implicit_memory' must be a boolean");
+            }
+
+            if ($optIn) {
+                return;
+            }
+        } elseif (!$app->isProduction()) {
+            return;
+        }
+
+        throw new InvalidRateLimitException(
+            "Default rate limit store 'memory' is disabled in production because counters are process-local and do not limit brute force across workers; configure 'rate_limit.store' with a shared store (redis/database/service) or set 'rate_limit.allow_implicit_memory' => true to explicitly opt in",
         );
     }
 

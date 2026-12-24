@@ -62,7 +62,7 @@ final class RateLimitServiceProviderTest extends TestCase
      */
     private function app(array $config): Application
     {
-        return new Application($this->tempDirectory(), new Config($config), new Env());
+        return new Application($this->tempDirectory(), new Config($config), new Env(['APP_ENV' => 'testing']));
     }
 
     private function resolveService(Application $app, string $id): mixed

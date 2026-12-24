@@ -59,6 +59,19 @@ $kernel = new ConsoleKernel($app);
 exit($kernel->run($argv));
 ```
 
+## Rate limit store в production
+
+Провайдер `RateLimitServiceProvider` не допускает неявный `memory`-store по умолчанию в production (`APP_ENV=production` или значение по умолчанию): счётчики такого хранилища локальны для процесса и не ограничивают перебор при нескольких воркерах. Укажите `rate_limit.store` с общим хранилищем (`redis`, `database`, `service`) либо явно подтвердите неявный выбор:
+
+```php
+'rate_limit' => [
+    'allow_implicit_memory' => true,
+    'store' => 'memory',
+],
+```
+
+Явный `store => 'memory'` и явный `driver => 'memory'` работают без флага. В окружениях `development`/`testing` неявный `memory` разрешён; `allow_implicit_memory => false` запрещает его в любом окружении, а небулево значение приводит к `InvalidRateLimitException`.
+
 ## Совместимость
 
 В 0.1.0 провайдеры и команды перенесены из предметных пакетов (`Renesans\Cache\CacheServiceProvider`, `Renesans\Migrations\Command\*`, `Renesans\Console\ConsoleKernel` и т. д.) в namespace `Renesans\Bindings\*`. Для всех перенесённых ServiceProvider-ов (`Renesans\Security\SecurityServiceProvider`, `Renesans\Cache\CacheServiceProvider`, `Renesans\RateLimit\RateLimitServiceProvider`, `Renesans\Webhooks\WebhooksServiceProvider` и др.) сохранены BC-алиасы через `src/aliases.php` (`autoload.files`), поэтому старые FQCN работают при установленном `renesans/application-bindings`. Команды и `ConsoleKernel` алиасов не имеют — обновите их импорты и конфигурацию `console.commands`/`app.providers`. Адаптеры рантайма (`HttpServerWorker`/`TcpServerWorker`) перенесены в `renesans/application` (`Renesans\Application\Runtime`).

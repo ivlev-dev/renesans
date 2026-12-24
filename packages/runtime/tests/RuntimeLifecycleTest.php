@@ -276,6 +276,31 @@ final class RuntimeLifecycleTest extends RuntimeTestCase
         }
     }
 
+    #[Test]
+    public function defaultMaxRestartsStopsRestartLoopForCrashingWorker(): void
+    {
+        $dir = $this->tempDir();
+        $log = $dir . '/runtime.log';
+        $starts = $dir . '/starts.log';
+        $command = \json_encode([\PHP_BINARY, $this->fixture('crash_worker.php'), $starts]);
+        $this->assertIsString($command);
+        $spawn = $this->spawnRuntime('command', $log, $command, [], [
+            'RUNTIME_WORKERS' => '1',
+            'RUNTIME_RESTART_BACKOFF' => '0.01',
+            'RUNTIME_MAX_RESTART_BACKOFF' => '0.02',
+            'RUNTIME_RESTART_RESET' => '0.0',
+        ]);
+
+        try {
+            $exitCode = $this->waitProcess($spawn['process'], 4.0);
+            $this->assertSame(1, $exitCode);
+            $this->assertCount(6, $this->readLines($starts));
+            $this->assertTrue($this->logContains($log, 'maximum restarts reached'));
+        } finally {
+            $this->cleanupSpawn($spawn['process'], $spawn['pid'], $log);
+        }
+    }
+
     private function countLogEntries(string $logFile, string $message): int
     {
         $count = 0;

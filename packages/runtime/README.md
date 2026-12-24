@@ -5,7 +5,7 @@ Production process manager для Renesans: мульти-воркерный ма
 ## Состав пакета
 
 - [`Runtime`](src/Runtime.php) — мастер-процесс: `fork` воркеров, IPC готовности через `stream_socket_pair`, отслеживание PID/статусов, рестарты с backoff и лимитом, memory limit по `VmRSS` (`/proc/<pid>/status`), обработка сигналов, `waitpid` без зомби, восстановление обработчиков сигналов в `finally`.
-- [`RuntimeOptions`](src/RuntimeOptions.php) — неизменяемая конфигурация: `workers` (>=1), `gracefulTimeout`, `maxRestarts`, `restartBackoff`, `maxRestartBackoff`, `restartResetSeconds`, `memoryLimitMb`, `memoryCheckInterval`, `startupTimeout`.
+- [`RuntimeOptions`](src/RuntimeOptions.php) — неизменяемая конфигурация: `workers` (>=1), `gracefulTimeout`, `maxRestarts` (по умолчанию `5`, `null` отклоняется), `restartBackoff`, `maxRestartBackoff`, `restartResetSeconds`, `memoryLimitMb`, `memoryCheckInterval`, `startupTimeout`, `reloadTimeout` (по умолчанию `30.0`), `maxReloadAttempts` (по умолчанию `3`).
 - [`WorkerInterface`](src/WorkerInterface.php) — контракт воркера: `start()`, `run()`, `stop(?float $timeout)`, `reload()`.
 - `Renesans\Application\Runtime\HttpServerWorker` и `TcpServerWorker` (в [`renesans/application`](../application/README.md)) — адаптеры серверов: поднимают сервер, ставят обработчики сигналов через `EventLoop`, мягко останавливают сервер и цикл, перезагружают TLS по `SIGHUP`/`SIGUSR1`, поддерживают повторный сигнал как форс-стоп.
 - [`WorkerProcess`](src/WorkerProcess.php), [`WorkerStatus`](src/WorkerStatus.php) — состояние дочернего процесса в мастере (id слота, pid, поколение, статус, дедлайн остановки, RSS).
@@ -38,14 +38,14 @@ exit($runtime->run());
 ## Сигналы мастера
 
 - `SIGTERM`, `SIGINT` — graceful stop: всем воркерам `SIGTERM`, ожидание до `gracefulTimeout`, затем `SIGKILL` оставшимся, `waitpid` всех детей, код возврата `0`.
-- `SIGHUP` — rolling reload: поднимаются воркеры нового поколения; старые получают `SIGTERM` только после готовности новых (factory-режим — `READY` по IPC, командный режим — после запуска команды с коротким окном перекрытия) и мягко завершаются. Запросы не теряются. Повторный `SIGHUP` во время reload ставится в очередь.
+- `SIGHUP` — rolling reload: поднимаются воркеры нового поколения; старые получают `SIGTERM` только после готовности новых (factory-режим — `READY` по IPC, командный режим — после запуска команды с коротким окном перекрытия) и мягко завершаются. Запросы не теряются. Повторный `SIGHUP` во время reload ставится в очередь. Reload ограничен `reloadTimeout` и `maxReloadAttempts`: при исчерпании дедлайна или попыток он прерывается с записью ошибки, а старые воркеры продолжают обслуживать слоты, где новое поколение не поднялось. Если новый воркер не может занять порт из-за старого (например, без `SO_REUSEPORT`), старый воркер мягко останавливается, чтобы освободить слот, и запуск нового повторяется.
 - `SIGUSR1` — перезагрузка TLS in-place: всем готовым воркерам отправляется `SIGUSR1`; адаптеры вызывают `reloadTlsCertificates()`.
 
 ## Перезапуски и лимиты
 
-- Падение воркера: перезапуск слота с экспоненциальным backoff (`restartBackoff * 2^n`, ограничение `maxRestartBackoff`). После `maxRestarts` мастер мягко останавливает остальных и завершается с кодом `1`. Если воркер проработал дольше `restartResetSeconds`, счётчик рестартов слота сбрасывается.
+- Падение воркера: перезапуск слота с экспоненциальным backoff (`restartBackoff * 2^n`, ограничение `maxRestartBackoff`). После `maxRestarts` мастер мягко останавливает остальных и завершается с кодом `1`. Если воркер проработал дольше `restartResetSeconds`, счётчик рестартов слота сбрасывается. `maxRestarts` по умолчанию равен `5`; неограниченные рестарты больше не поддерживаются, `null` отклоняется валидацией.
 - `memoryLimitMb`: мастер периодически читает RSS воркера; при превышении отправляет `SIGTERM`, после выхода поднимает новый воркер слота без штрафного backoff.
-- `startupTimeout`: зависший на старте воркер убивается и перезапускается.
+- `startupTimeout`: зависший на старте воркер убивается и перезапускается. Во время reload таймаут нового поколения сначала освобождает слот от старого воркера и даёт новому дополнительное окно в пределах `reloadTimeout`.
 - `ServerOptions`: `maxConnections` (лишние соединения принимаются и закрываются; счётчик — `getConnectionCount()`), `readTimeout`, `writeTimeout`, `idleTimeout` (fallback для чтения/записи, если соответствующий таймаут `0.0`), `reusePort`, `tls`.
 
 ## TLS reload без рестарта

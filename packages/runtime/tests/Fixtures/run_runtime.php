@@ -34,13 +34,15 @@ $envFloat = static function (string $name, ?float $default = null): ?float {
 $options = new RuntimeOptions(
     workers: $envInt('RUNTIME_WORKERS', 1) ?? 1,
     gracefulTimeout: $envFloat('RUNTIME_GRACEFUL', 2.0) ?? 2.0,
-    maxRestarts: $envInt('RUNTIME_MAX_RESTARTS'),
+    maxRestarts: $envInt('RUNTIME_MAX_RESTARTS', 5) ?? 5,
     restartBackoff: $envFloat('RUNTIME_RESTART_BACKOFF', 0.05) ?? 0.05,
     maxRestartBackoff: $envFloat('RUNTIME_MAX_RESTART_BACKOFF', 0.5) ?? 0.5,
     restartResetSeconds: $envFloat('RUNTIME_RESTART_RESET', 0.0) ?? 0.0,
     memoryLimitMb: $envInt('RUNTIME_MEMORY_LIMIT_MB'),
     memoryCheckInterval: $envFloat('RUNTIME_MEMORY_CHECK_INTERVAL', 0.05) ?? 0.05,
     startupTimeout: $envFloat('RUNTIME_STARTUP_TIMEOUT', 5.0) ?? 5.0,
+    reloadTimeout: $envFloat('RUNTIME_RELOAD_TIMEOUT', 30.0) ?? 30.0,
+    maxReloadAttempts: $envInt('RUNTIME_MAX_RELOAD_ATTEMPTS', 3) ?? 3,
 );
 
 $logger = static function (string $level, string $message, array $context) use ($logFile): void {
@@ -78,6 +80,67 @@ if ($mode === 'http-command') {
                     ]),
                 );
             });
+
+            return new HttpServerWorker($server, $loop, 5.0);
+        },
+        $options,
+        $logger,
+    );
+} elseif ($mode === 'http-factory-no-reuseport') {
+    $address = $target;
+    $runtime = new Runtime(
+        static function () use ($address): HttpServerWorker {
+            $loop = new EventLoop();
+            $server = new HttpServer($address, new ServerOptions(reusePort: false), $loop);
+            $server->setHandler(static fn (ServerRequestInterface $request): ResponseInterface => new Response(
+                200,
+                ['Content-Type' => 'text/plain'],
+                (string) json_encode(['pid' => getmypid(), 'path' => $request->getUri()->getPath()]),
+            ));
+
+            return new HttpServerWorker($server, $loop, 5.0);
+        },
+        $options,
+        $logger,
+    );
+} elseif ($mode === 'http-factory-reload-hang') {
+    $address = $target;
+    $runtime = new Runtime(
+        static function () use ($address): HttpServerWorker {
+            if ((int) getenv('RENESANS_WORKER_GENERATION') > 1) {
+                for (;;) {
+                    usleep(100000);
+                }
+            }
+
+            $loop = new EventLoop();
+            $server = new HttpServer($address, new ServerOptions(reusePort: true), $loop);
+            $server->setHandler(static fn (ServerRequestInterface $request): ResponseInterface => new Response(
+                200,
+                ['Content-Type' => 'text/plain'],
+                (string) json_encode(['pid' => getmypid(), 'path' => $request->getUri()->getPath()]),
+            ));
+
+            return new HttpServerWorker($server, $loop, 5.0);
+        },
+        $options,
+        $logger,
+    );
+} elseif ($mode === 'http-factory-reload-crash') {
+    $address = $target;
+    $runtime = new Runtime(
+        static function () use ($address): HttpServerWorker {
+            if ((int) getenv('RENESANS_WORKER_GENERATION') > 1) {
+                throw new RuntimeException('new generation failed to start');
+            }
+
+            $loop = new EventLoop();
+            $server = new HttpServer($address, new ServerOptions(reusePort: true), $loop);
+            $server->setHandler(static fn (ServerRequestInterface $request): ResponseInterface => new Response(
+                200,
+                ['Content-Type' => 'text/plain'],
+                (string) json_encode(['pid' => getmypid(), 'path' => $request->getUri()->getPath()]),
+            ));
 
             return new HttpServerWorker($server, $loop, 5.0);
         },

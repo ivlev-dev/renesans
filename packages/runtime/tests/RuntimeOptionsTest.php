@@ -19,10 +19,12 @@ final class RuntimeOptionsTest extends TestCase
 
         $this->assertSame(1, $options->workers);
         $this->assertSame(10.0, $options->gracefulTimeout);
-        $this->assertNull($options->maxRestarts);
+        $this->assertSame(5, $options->maxRestarts);
         $this->assertSame(0.1, $options->restartBackoff);
         $this->assertSame(5.0, $options->maxRestartBackoff);
         $this->assertNull($options->memoryLimitMb);
+        $this->assertSame(30.0, $options->reloadTimeout);
+        $this->assertSame(3, $options->maxReloadAttempts);
     }
 
     #[Test]
@@ -38,12 +40,16 @@ final class RuntimeOptionsTest extends TestCase
             memoryLimitMb: 256,
             memoryCheckInterval: 0.25,
             startupTimeout: 5.0,
+            reloadTimeout: 15.0,
+            maxReloadAttempts: 7,
         );
 
         $this->assertSame(4, $options->workers);
         $this->assertSame(3.0, $options->gracefulTimeout);
         $this->assertSame(5, $options->maxRestarts);
         $this->assertSame(256, $options->memoryLimitMb);
+        $this->assertSame(15.0, $options->reloadTimeout);
+        $this->assertSame(7, $options->maxReloadAttempts);
     }
 
     #[Test]
@@ -53,12 +59,16 @@ final class RuntimeOptionsTest extends TestCase
             static fn () => new RuntimeOptions(workers: 0),
             static fn () => new RuntimeOptions(gracefulTimeout: 0.0),
             static fn () => new RuntimeOptions(gracefulTimeout: \INF),
+            static fn () => new RuntimeOptions(maxRestarts: null),
             static fn () => new RuntimeOptions(maxRestarts: -1),
             static fn () => new RuntimeOptions(restartBackoff: -0.1),
             static fn () => new RuntimeOptions(maxRestartBackoff: \NAN),
             static fn () => new RuntimeOptions(memoryLimitMb: 0),
             static fn () => new RuntimeOptions(memoryCheckInterval: 0.0),
             static fn () => new RuntimeOptions(startupTimeout: 0.0),
+            static fn () => new RuntimeOptions(reloadTimeout: 0.0),
+            static fn () => new RuntimeOptions(reloadTimeout: \INF),
+            static fn () => new RuntimeOptions(maxReloadAttempts: -1),
         ];
 
         foreach ($cases as $case) {

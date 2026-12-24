@@ -15,6 +15,8 @@ final class Runtime
 
     private const IDLE_SLEEP_US = 50000;
 
+    private const STOPPING_WAIT_RETRY_SECONDS = 0.05;
+
     private const MANAGED_SIGNALS = [\SIGTERM, \SIGINT, \SIGHUP, \SIGUSR1];
 
     /** @var (\Closure(int): mixed)|null */
@@ -66,6 +68,13 @@ final class Runtime
     private bool $reloadActive = false;
 
     private bool $pendingReload = false;
+
+    private float $reloadDeadline = 0.0;
+
+    private int $reloadAttempts = 0;
+
+    /** @var array<int, bool> */
+    private array $suppressedRestartSlots = [];
 
     private float $memoryCheckAt = 0.0;
 
@@ -152,6 +161,9 @@ final class Runtime
         $this->reloadTlsSignal = false;
         $this->reloadActive = false;
         $this->pendingReload = false;
+        $this->reloadDeadline = 0.0;
+        $this->reloadAttempts = 0;
+        $this->suppressedRestartSlots = [];
         $this->workers = [];
         $this->restartCounts = [];
         $this->pendingStarts = [];
@@ -183,6 +195,7 @@ final class Runtime
                     continue;
                 }
 
+                $this->enforceReloadDeadline();
                 $this->processPendingStarts();
                 $this->processPendingRetire();
                 $this->enforceStopDeadlines();
@@ -274,9 +287,13 @@ final class Runtime
 
     private function beginReload(): void
     {
+        $now = \microtime(true);
         $this->generation++;
         $this->reloadActive = true;
         $this->pendingReload = false;
+        $this->reloadDeadline = $now + $this->options->reloadTimeout;
+        $this->reloadAttempts = 0;
+        $this->suppressedRestartSlots = [];
         $this->pendingStarts = [];
         $this->pendingRetire = [];
         $this->log('info', 'reload started', ['generation' => $this->generation]);
@@ -313,6 +330,9 @@ final class Runtime
         }
 
         $this->reloadActive = false;
+        $this->reloadDeadline = 0.0;
+        $this->reloadAttempts = 0;
+        $this->suppressedRestartSlots = [];
         $this->log('info', 'reload complete', ['generation' => $this->generation]);
 
         if ($this->pendingReload) {
@@ -358,7 +378,10 @@ final class Runtime
         \fclose($write);
         \stream_set_blocking($read, false);
 
-        $this->workers[$pid] = new WorkerProcess($slot, $pid, $generation, \microtime(true));
+        $now = \microtime(true);
+        $worker = new WorkerProcess($slot, $pid, $generation, $now);
+        $worker->setStartupDeadline($now + $this->options->startupTimeout);
+        $this->workers[$pid] = $worker;
         $this->pipes[$pid] = $read;
         $this->pipeBuffers[$pid] = '';
         $this->log('info', 'worker started', [
@@ -517,10 +540,12 @@ final class Runtime
         }
 
         if (\str_starts_with($line, 'ERR ')) {
+            $message = \substr($line, 4);
+            $worker->setLastError($message);
             $this->log('error', 'worker error', [
                 'worker' => $worker->getId(),
                 'pid' => $pid,
-                'message' => \substr($line, 4),
+                'message' => $message,
             ]);
         }
     }
@@ -540,9 +565,10 @@ final class Runtime
         }
     }
 
-    private function stopRetiringInSlot(int $slot): void
+    private function stopRetiringInSlot(int $slot): bool
     {
         $now = \microtime(true);
+        $stopped = false;
 
         foreach ($this->workers as $worker) {
             if (
@@ -557,12 +583,15 @@ final class Runtime
             $worker->setStatus(WorkerStatus::Stopping);
             $worker->setStopDeadline($now + $this->options->gracefulTimeout);
             $this->signalWorker($worker, \SIGTERM);
+            $stopped = true;
             $this->log('info', 'stopping retiring worker', [
                 'worker' => $slot,
                 'pid' => $worker->getPid(),
                 'generation' => $worker->getGeneration(),
             ]);
         }
+
+        return $stopped;
     }
 
     private function reapWorkers(): void
@@ -606,9 +635,23 @@ final class Runtime
         $slot = $worker->getId();
 
         if ($worker->getGeneration() < $this->generation) {
+            if ($this->suppressedRestartSlots[$slot] ?? false) {
+                $this->restoreSuppressedSlot($slot);
+            }
+
             $this->checkReloadCompletion();
 
             return;
+        }
+
+        if ($this->suppressedRestartSlots[$slot] ?? false) {
+            if ($this->hasActiveOlderWorkerInSlot($slot)) {
+                if ($worker->getGeneration() === $this->generation) {
+                    return;
+                }
+            } else {
+                unset($this->suppressedRestartSlots[$slot]);
+            }
         }
 
         if ($worker->isMemoryRestart()) {
@@ -619,6 +662,22 @@ final class Runtime
             $this->pendingStarts[$slot] = \microtime(true);
 
             return;
+        }
+
+        if ($this->reloadActive && $worker->getGeneration() === $this->generation) {
+            if (self::isPortConflictError($worker->getLastError())) {
+                $this->stopRetiringInSlot($slot);
+            }
+
+            $this->reloadAttempts++;
+            $now = \microtime(true);
+            $deadlineReached = $this->reloadDeadline > 0.0 && $now >= $this->reloadDeadline;
+
+            if ($deadlineReached || $this->reloadAttempts >= $this->options->maxReloadAttempts) {
+                $this->abortReload($deadlineReached ? 'timeout' : 'max_attempts');
+
+                return;
+            }
         }
 
         $uptime = \microtime(true) - $worker->getStartedAt();
@@ -665,6 +724,12 @@ final class Runtime
                 continue;
             }
 
+            if ($this->hasStoppingOlderWorkerInSlot($slot)) {
+                $this->pendingStarts[$slot] = $now + self::STOPPING_WAIT_RETRY_SECONDS;
+
+                continue;
+            }
+
             unset($this->pendingStarts[$slot]);
             $this->spawnWorker($slot, $this->generation);
         }
@@ -701,8 +766,31 @@ final class Runtime
                 continue;
             }
 
-            if ($now - $worker->getStartedAt() < $this->options->startupTimeout) {
+            $deadline = $worker->getStartupDeadline();
+
+            if ($deadline <= 0.0) {
+                $deadline = $worker->getStartedAt() + $this->options->startupTimeout;
+            }
+
+            if ($now < $deadline) {
                 continue;
+            }
+
+            $slot = $worker->getId();
+
+            if (
+                $this->reloadActive
+                && $worker->getGeneration() === $this->generation
+                && $this->stopRetiringInSlot($slot)
+            ) {
+                $reloadRemaining = $this->reloadDeadline - $now;
+
+                if ($reloadRemaining > 0.0) {
+                    $grace = \min($this->options->startupTimeout, $reloadRemaining);
+                    $worker->setStartupDeadline($now + $grace);
+
+                    continue;
+                }
             }
 
             $worker->setStatus(WorkerStatus::Stopping);
@@ -710,10 +798,146 @@ final class Runtime
             $worker->markKillSent();
             $this->signalWorker($worker, \SIGKILL);
             $this->log('error', 'worker startup timed out, killed', [
-                'worker' => $worker->getId(),
+                'worker' => $slot,
                 'pid' => $worker->getPid(),
             ]);
         }
+    }
+
+    private function enforceReloadDeadline(): void
+    {
+        if (!$this->reloadActive || $this->shuttingDown) {
+            return;
+        }
+
+        if ($this->reloadDeadline <= 0.0 || \microtime(true) < $this->reloadDeadline) {
+            return;
+        }
+
+        $this->abortReload('timeout');
+    }
+
+    private function abortReload(string $reason): void
+    {
+        if (!$this->reloadActive) {
+            return;
+        }
+
+        $this->reloadActive = false;
+        $this->pendingReload = false;
+        $this->reloadDeadline = 0.0;
+        $attempts = $this->reloadAttempts;
+        $this->reloadAttempts = 0;
+        $this->suppressFailedReloadSlots();
+
+        $this->log('error', $reason === 'timeout' ? 'reload timed out' : 'reload aborted after maximum attempts', [
+            'generation' => $this->generation,
+            'reason' => $reason,
+            'attempts' => $attempts,
+        ]);
+    }
+
+    private function suppressFailedReloadSlots(): void
+    {
+        $now = \microtime(true);
+
+        for ($slot = 0; $slot < $this->options->workers; $slot++) {
+            $oldActive = $this->hasActiveOlderWorkerInSlot($slot);
+            $current = $this->findTargetWorker($slot);
+
+            if ($oldActive && ($current === null || !$current->isReady())) {
+                $this->suppressedRestartSlots[$slot] = true;
+                unset($this->pendingStarts[$slot], $this->pendingRetire[$slot]);
+
+                foreach ($this->workers as $worker) {
+                    if ($worker->getId() !== $slot || $worker->getGeneration() !== $this->generation) {
+                        continue;
+                    }
+
+                    if ($worker->isReady() || $worker->getStatus() === WorkerStatus::Exited) {
+                        continue;
+                    }
+
+                    if ($worker->getStatus() !== WorkerStatus::Stopping) {
+                        $worker->setStatus(WorkerStatus::Stopping);
+                        $worker->setStopDeadline($now);
+                    }
+
+                    if (!$worker->isKillSent()) {
+                        $worker->markKillSent();
+                        $this->signalWorker($worker, \SIGKILL);
+                    }
+                }
+
+                continue;
+            }
+
+            if (!$oldActive && $current === null && !isset($this->pendingStarts[$slot])) {
+                $this->pendingStarts[$slot] = $now;
+            }
+        }
+    }
+
+    private function restoreSuppressedSlot(int $slot): void
+    {
+        unset($this->suppressedRestartSlots[$slot]);
+
+        if ($this->shuttingDown) {
+            return;
+        }
+
+        if ($this->findTargetWorker($slot) === null) {
+            $this->pendingStarts[$slot] = \microtime(true);
+        }
+    }
+
+    private function hasActiveOlderWorkerInSlot(int $slot): bool
+    {
+        foreach ($this->workers as $worker) {
+            if (
+                $worker->getId() === $slot
+                && $worker->getGeneration() < $this->generation
+                && !$worker->isStopping()
+                && $worker->getStatus() !== WorkerStatus::Exited
+            ) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private function hasStoppingOlderWorkerInSlot(int $slot): bool
+    {
+        foreach ($this->workers as $worker) {
+            if (
+                $worker->getId() === $slot
+                && $worker->getGeneration() < $this->generation
+                && $worker->isStopping()
+                && $worker->getStatus() !== WorkerStatus::Exited
+            ) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static function isPortConflictError(?string $error): bool
+    {
+        if ($error === null) {
+            return false;
+        }
+
+        $normalized = \strtolower($error);
+
+        foreach (['address already in use', 'eaddrinuse', 'failed to bind', 'bind failed'] as $needle) {
+            if (\str_contains($normalized, $needle)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private function checkMemory(): void

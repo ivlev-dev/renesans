@@ -10,11 +10,15 @@ final class WorkerProcess
 
     private float $stopDeadline = 0.0;
 
+    private float $startupDeadline = 0.0;
+
     private float $memoryMb = 0.0;
 
     private bool $killSent = false;
 
     private bool $memoryRestart = false;
+
+    private ?string $lastError = null;
 
     public function __construct(
         private readonly int $id,
@@ -72,6 +76,26 @@ final class WorkerProcess
     public function setStopDeadline(float $stopDeadline): void
     {
         $this->stopDeadline = $stopDeadline;
+    }
+
+    public function getStartupDeadline(): float
+    {
+        return $this->startupDeadline;
+    }
+
+    public function setStartupDeadline(float $startupDeadline): void
+    {
+        $this->startupDeadline = $startupDeadline;
+    }
+
+    public function getLastError(): ?string
+    {
+        return $this->lastError;
+    }
+
+    public function setLastError(string $lastError): void
+    {
+        $this->lastError = $lastError;
     }
 
     public function getMemoryMb(): float

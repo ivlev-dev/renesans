@@ -120,6 +120,9 @@ flowchart TD
 - `TwoFactorStoreInterface` — активный секрет, pending-секрет, pending recovery-хеши, флаг enabled;
 - `RecoveryCodeStoreInterface` — хеши recovery-кодов (`PasswordHasher`), атомарный `consume`;
 - `TimeStepStoreInterface` — резервация шага TOTP для replay-защиты (монотонный `lastUsed`);
+  `TwoFactorManager::create()` без явного `TimeStepStoreInterface` бросает
+  `InsecureTimeStepStoreException` (in-memory replay-защита — только явный opt-in
+  `TwoFactorOptions::allowInMemoryReplayProtection = true` для тестов/одного процесса);
 - реализации: `InMemory*`, `Redis*`, `Database*` из `auth-storage-two-factor` (SQLite/PostgreSQL/
   MySQL через `AuthSchema`). Активный и pending TOTP-секреты шифруются at rest через `SecretCipher`
   (callbacks `encrypt($plaintext, $aad)`/`decrypt($ciphertext, $aad)`, AAD = `userId` + поле) в

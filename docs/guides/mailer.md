@@ -63,6 +63,7 @@ $transport = new SmtpTransport(new SmtpOptions(
     caFile: null,
     peerName: null,
     allowSelfSigned: false,
+    allowInsecureAuth: false,
     maxResponseLineBytes: 4096,
     maxMessageBytes: null,
 ));
@@ -71,14 +72,18 @@ $mailer = new Mailer($transport, new Address('noreply@example.com'));
 ```
 
 `SmtpTransport` — корутиновый неблокирующий клиент: `EHLO` с разбором возможностей (fallback на
-`HELO`), `STARTTLS` + повторный `EHLO`, `AUTH PLAIN`/`LOGIN`, `MAIL FROM` (`sender` или `from`),
+`HELO`), `STARTTLS` + повторный `EHLO`, `AUTH PLAIN`/`LOGIN` (только после установления TLS
+`StartTls`/`Tls` либо при явном opt-in `allowInsecureAuth: true`; иначе до подключения бросается
+`SmtpException` на этапе `AUTH`), `MAIL FROM` (`sender` или `from`),
 `RCPT TO` для `to`+`cc`+`bcc`, `DATA` с dot-stuffing и нормализацией CRLF, `QUIT`. Вне корутины с
 незапущенным loop выполняется синхронный прогон; если loop уже запущен вне корутины —
 `LogicException`. Пароль и base64-данные AUTH не попадают в текст исключений.
 
 Ошибки: `TransportException` (сеть, таймаут, TLS, лимит размера) и `SmtpException` (ответ SMTP) с
 `getStage()` (`connect`, `tls`, `greeting`, `EHLO`, `HELO`, `STARTTLS`, `AUTH`, `MAIL FROM`,
-`RCPT TO`, `DATA`, `QUIT`, `send`) и `getResponseCode()`. Автоматического retry на 4xx нет.
+`RCPT TO`, `DATA`, `QUIT`, `send`) и `getResponseCode()`. Запрещённый `AUTH` без TLS (без
+`allowInsecureAuth: true`) — `SmtpException` с `getStage() === 'AUTH'` и `getResponseCode() === null`.
+Автоматического retry на 4xx нет.
 
 ## DKIM
 

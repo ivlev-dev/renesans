@@ -114,7 +114,11 @@ are revoked, not physically deleted.
 - `TwoFactorLoginService` and `Renesans\Auth\Passkeys\PasskeyLoginService` (package
   `renesans/auth-passkeys`) integrate TOTP/HOTP 2FA and WebAuthn/passkeys with `AuthManager`
   (challenge TTL/attempt limits, session rotation, clone detection via `signCount`). Distributed
-  stores: Redis/SQL (`auth-storage-two-factor`, `auth-storage-webauthn`). Active and pending TOTP
+  stores: Redis/SQL (`auth-storage-two-factor`, `auth-storage-webauthn`).
+  `TwoFactorManager::create()` without an explicit `$timeStepStore` throws
+  `InsecureTimeStepStoreException` (fail-closed; per-process `InMemoryTimeStepStore` requires the
+  explicit `TwoFactorOptions::allowInMemoryReplayProtection = true` opt-in for tests/single-process,
+  use shared `RedisTimeStepStore`/`DatabaseTimeStepStore` in production). Active and pending TOTP
   secrets are encrypted at rest in `DatabaseTwoFactorStore`/`RedisTwoFactorStore` via
   `encrypt`/`decrypt` callbacks with AAD = `userId` + field; without callbacks secret operations
   fail closed (`TwoFactorException`) and legacy base64/plaintext secrets are not read (re-enroll).
@@ -125,12 +129,19 @@ are revoked, not physically deleted.
   revokes all remember tokens of that user (`deleteForUser`). Existing databases must re-run the
   `AuthSchema` migration to create the tombstone table.
 - OAuth2 server: `authorization_code` with **mandatory PKCE for public clients**, **`S256` allowed
-  by default; `plain` is rejected unless `allowPlainPkce: true`**; refresh token rotation with reuse
-  detection; client credentials; revocation/introspection; optional JWT access tokens; discovery.
+  by default; `plain` is rejected unless `allowPlainPkce: true`**; atomic refresh token rotation
+  via `RefreshTokenStoreInterface::consumeByHash()` with reuse detection (`consumeByHash` must be
+  atomic CAS/Lua in custom stores); client credentials; revocation; introspection is deny-by-default
+  (only explicit `introspectionClients` allowlist, otherwise `403 unauthorized_client`); optional
+  JWT access tokens; discovery.
 - OAuth2 client: authorization code + PKCE (S256 challenge), refresh, client credentials, PAR,
   device grant, DPoP/JAR/JARM helpers.
 - OIDC: relying party (discovery, code + PKCE/state/nonce, ID token JWKS validation, UserInfo,
   refresh, end session) and provider (`OidcProvider`, discovery, JWKS, UserInfo, ID token).
+  Unknown-`kid` JWKS force-refresh is throttled by `refreshCooldownSeconds` (default 30 seconds,
+  atomic Redis Lua cooldown for multi-process) against kid-storms. `DatabaseTokenStore` encrypts
+  the token JSON (AEAD v2, AAD bound to `token_key`) when `encrypt`/`decrypt` callbacks are set;
+  legacy plaintext v1 records are still read and upgraded to v2 on the next `save()`.
   **HTTPS-only:** `issuer` and all endpoints must use `https://` (no userinfo/fragment);
   `http://` is allowed only for loopback hosts and only with explicit `allowInsecureHttp: true`
   (dev). Endpoint hosts must match the issuer host or be listed in `allowedEndpointHosts`
@@ -159,6 +170,9 @@ are revoked, not physically deleted.
 Key resolvers include `Renesans\RateLimit\ClientIpRateLimitKeyResolver` (with trusted proxies;
 old `Renesans\Security\ClientIpRateLimitKeyResolver` remains a BC alias; `renesans/security` no
 longer depends on rate-limit), `UserOrIpKeyResolver`, `CallableKeyResolver`.
+`RateLimitServiceProvider` forbids an implicit `memory` store in production (fail-closed): configure
+a shared store (`redis`/`database`/`service`) or explicitly opt in with
+`rate_limit.allow_implicit_memory => true` (an explicit `store => 'memory'` works without the flag).
 
 ## Security headers and trusted proxies
 
@@ -210,7 +224,11 @@ CSRF on unsafe methods, HTTPS with HSTS on the edge, explicit trusted proxies.
   `Renesans\NetworkPolicy\IpAddressPolicy` (`renesans/network-policy`), which is also used by
   OIDC `EndpointAddressPolicy` and QUIC `FetchUrlPolicy` (global unicast allowlist; IPv4/IPv6
   special-purpose, IPv4-mapped/translated, NAT64, 6to4, Teredo, ULA/link-local/site-local/
-  multicast blocked).
+  multicast blocked). Even with `allow_private=true`, metadata/link-local/special-range addresses
+  (`169.254.169.254`, `100.100.100.200`, `fd00:ec2::254`, CGNAT, multicast/reserved, mapped/NAT64
+  metadata) and hostnames `metadata*`/`instance-data` stay blocked, and DNS answers are still
+  validated. Retries are non-blocking (`delay` inside a coroutine, deferred `nextAttemptAt`
+  outside); transient `WebhookDnsResolutionException` is retryable.
 - **TLS/storage:** PostgreSQL/MySQL default to `verify-full` for remote hosts and `disable` for
   loopback/Unix sockets (`sslmode=disable`/`allowInsecure=true` are explicit dev opt-outs);
   Redis/MongoDB enable verified TLS for remote hosts by default (`tls: false` dev opt-out);
@@ -226,12 +244,16 @@ CSRF on unsafe methods, HTTPS with HSTS on the edge, explicit trusted proxies.
   bits from `lstat()` (weaker; not recommended in production).
 - **Swagger UI:** pinned to `swagger-ui-dist@5.36.0` with SRI (`integrity` +
   `crossorigin="anonymous"`).
-- **QUIC:** see [Russian QUIC guide](../guides/quic.md); `QuicServer` defaults to `requireRetry=true`,
-  per-IP rate limit (100 pps/burst 200), `maxConnections=1024`, `maxConnectionsPerPeer=8`, callbacks
+- **QUIC:** see [Russian QUIC guide](../guides/quic.md); the TLS client verifies certificates by
+  default (system trust store, mandatory `serverName`, opt-out only via explicit `insecure: true`);
+  `QuicServer` defaults to `requireRetry=true`,
+  per-IP rate limit (100 pps/burst 200), `maxConnections=1024`, `maxConnectionsPerPeer=8`,
+  `maxIdleTimeout=30s`, callbacks
   after validation; server connections start `addressValidated=false` with 3× anti-amplification,
-  frame-level enforcement, HTTP/3 callbacks after ready (authenticated 0-RTT streams accepted via
-  `QuicConnection::isEarlyDataAuthenticated()`, pre-auth Initial/Handshake rejected);
-  revocation/AIA fetcher allows global unicast only via the shared
+  frame-level enforcement, incoming stream limits (`initial_max_streams_*`), enforced idle
+  timeout/PTO limit, coalesced datagrams/PN>2³², HTTP/3 callbacks after ready (authenticated 0-RTT
+  streams accepted via `QuicConnection::isEarlyDataAuthenticated()`, pre-auth Initial/Handshake
+  rejected); revocation/AIA fetcher allows global unicast only via the shared
   `Renesans\NetworkPolicy\IpAddressPolicy` (all A/AAAA validated, IP pinning; IPv4-mapped/
   translated, NAT64, 6to4, Teredo, ULA/link-local/site-local/multicast and special IPv4 ranges
   rejected) with SAN-only hostname validation; use `ServerTicketStore::forMultiWorker()`/

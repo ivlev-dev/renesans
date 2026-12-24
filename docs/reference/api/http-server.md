@@ -12,12 +12,13 @@ Namespace: `Renesans\Http`. Публичных типов: 5.
 
 **Methods**
 
-- `public function __construct(string $address = '127.0.0.1:0', ?Renesans\Server\ServerOptions $serverOptions = null, ?Renesans\EventLoop\EventLoop $loop = null, ?Renesans\Http\HttpServerOptions $options = null, ?Renesans\Http\RequestScopeInterface $requestScope = null, ?Psr\EventDispatcher\EventDispatcherInterface $eventDispatcher = null)`
+- `public function __construct(string $address = '127.0.0.1:0', ?Renesans\Server\ServerOptions $serverOptions = null, ?Renesans\EventLoop\EventLoop $loop = null, ?Renesans\Http\HttpServerOptions $options = null, ?Renesans\Http\RequestScopeInterface $requestScope = null, ?Psr\EventDispatcher\EventDispatcherInterface $eventDispatcher = null, ?Psr\Log\LoggerInterface $logger = null)`
 - `public function getAddress(): string`
 - `public function getConnectionCount(): int`
 - `public function getErrorRenderer(): ?Renesans\Http\Dev\ErrorRendererInterface`
 - `public function getEventDispatcher(): ?Psr\EventDispatcher\EventDispatcherInterface`
 - `public function getHost(): string`
+- `public function getLogger(): ?Psr\Log\LoggerInterface`
 - `public function getLoop(): Renesans\EventLoop\EventLoop`
 - `public function getOptions(): Renesans\Http\HttpServerOptions`
 - `public function getPort(): int`
@@ -37,6 +38,7 @@ Namespace: `Renesans\Http`. Публичных типов: 5.
 - `public function setErrorRenderer(?Renesans\Http\Dev\ErrorRendererInterface $renderer): Renesans\Http\HttpServer`
 - `public function setEventDispatcher(?Psr\EventDispatcher\EventDispatcherInterface $eventDispatcher): Renesans\Http\HttpServer`
 - `public function setHandler(Psr\Http\Server\RequestHandlerInterface|callable $handler): Renesans\Http\HttpServer`
+- `public function setLogger(?Psr\Log\LoggerInterface $logger): Renesans\Http\HttpServer`
 - `public function setProblemDetails(bool $enabled = true): Renesans\Http\HttpServer`
 - `public function setPushHandler(?callable $handler): Renesans\Http\HttpServer`
 - `public function setRequestScope(?Renesans\Http\RequestScopeInterface $requestScope): Renesans\Http\HttpServer`

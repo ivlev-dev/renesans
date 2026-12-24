@@ -3,7 +3,7 @@
 > Сгенерировано `scripts/generate-api-reference.php`. Не редактируйте вручную.
 > Обновить: `php scripts/generate-api-reference.php` (или `make docs-api`).
 
-Публичный API пакетов `renesans/*` (Namespace `Renesans\...`). Внутренние типы (namespace `...\Internal` и PHPDoc `@internal`) исключены. Всего пакетов: **75**, публичных типов: **1488**.
+Публичный API пакетов `renesans/*` (Namespace `Renesans\...`). Внутренние типы (namespace `...\Internal` и PHPDoc `@internal`) исключены. Всего пакетов: **75**, публичных типов: **1496**.
 
 | Пакет | Публичных типов | Страница |
 |-------|----------------:|----------|
@@ -22,7 +22,7 @@
 | `renesans/auth-storage-webauthn` | 2 | [auth-storage-webauthn.md](auth-storage-webauthn.md) |
 | `renesans/auth-storage` | 4 | [auth-storage.md](auth-storage.md) |
 | `renesans/auth` | 50 | [auth.md](auth.md) |
-| `renesans/cache` | 13 | [cache.md](cache.md) |
+| `renesans/cache` | 15 | [cache.md](cache.md) |
 | `renesans/config` | 6 | [config.md](config.md) |
 | `renesans/console` | 17 | [console.md](console.md) |
 | `renesans/cookie` | 10 | [cookie.md](cookie.md) |
@@ -56,12 +56,12 @@
 | `renesans/oauth2-client` | 26 | [oauth2-client.md](oauth2-client.md) |
 | `renesans/oauth2-server` | 90 | [oauth2-server.md](oauth2-server.md) |
 | `renesans/observability` | 55 | [observability.md](observability.md) |
-| `renesans/oidc` | 49 | [oidc.md](oidc.md) |
+| `renesans/oidc` | 50 | [oidc.md](oidc.md) |
 | `renesans/openapi` | 33 | [openapi.md](openapi.md) |
 | `renesans/orm` | 37 | [orm.md](orm.md) |
 | `renesans/password` | 9 | [password.md](password.md) |
 | `renesans/qdrant` | 3 | [qdrant.md](qdrant.md) |
-| `renesans/queue` | 35 | [queue.md](queue.md) |
+| `renesans/queue` | 36 | [queue.md](queue.md) |
 | `renesans/quic` | 129 | [quic.md](quic.md) |
 | `renesans/rate-limit` | 18 | [rate-limit.md](rate-limit.md) |
 | `renesans/redis` | 13 | [redis.md](redis.md) |
@@ -72,13 +72,13 @@
 | `renesans/serializer` | 23 | [serializer.md](serializer.md) |
 | `renesans/server` | 11 | [server.md](server.md) |
 | `renesans/session` | 14 | [session.md](session.md) |
-| `renesans/state-machine` | 9 | [state-machine.md](state-machine.md) |
+| `renesans/state-machine` | 10 | [state-machine.md](state-machine.md) |
 | `renesans/testing-phpunit` | 4 | [testing-phpunit.md](testing-phpunit.md) |
 | `renesans/testing` | 16 | [testing.md](testing.md) |
 | `renesans/translation` | 15 | [translation.md](translation.md) |
-| `renesans/two-factor` | 36 | [two-factor.md](two-factor.md) |
+| `renesans/two-factor` | 37 | [two-factor.md](two-factor.md) |
 | `renesans/validation` | 41 | [validation.md](validation.md) |
 | `renesans/webauthn` | 37 | [webauthn.md](webauthn.md) |
-| `renesans/webdav` | 32 | [webdav.md](webdav.md) |
-| `renesans/webhooks` | 34 | [webhooks.md](webhooks.md) |
+| `renesans/webdav` | 33 | [webdav.md](webdav.md) |
+| `renesans/webhooks` | 35 | [webhooks.md](webhooks.md) |
 | `renesans/websocket` | 25 | [websocket.md](websocket.md) |

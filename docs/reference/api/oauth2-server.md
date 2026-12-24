@@ -1041,6 +1041,7 @@ _Публичных членов, объявленных в этом типе, �
 **Methods**
 
 - `public function __construct(?Closure $clock = null)`
+- `public function consumeByHash(string $tokenHash): ?Renesans\OAuth2\Server\Model\RefreshToken`
 - `public function count(): int`
 - `public function deleteByHash(string $tokenHash): void`
 - `public function findByHash(string $tokenHash): ?Renesans\OAuth2\Server\Model\RefreshToken`
@@ -1184,6 +1185,7 @@ _Публичных членов, объявленных в этом типе, �
 **Methods**
 
 - `public function __construct(Renesans\Redis\RedisClient $redis, string $prefix = 'renesans:oauth2:', ?Closure $clock = null)`
+- `public function consumeByHash(string $tokenHash): ?Renesans\OAuth2\Server\Model\RefreshToken`
 - `public function count(): int`
 - `public function deleteByHash(string $tokenHash): void`
 - `public function findByHash(string $tokenHash): ?Renesans\OAuth2\Server\Model\RefreshToken`
@@ -1200,6 +1202,7 @@ _Публичных членов, объявленных в этом типе, �
 
 **Methods**
 
+- `public function consumeByHash(string $tokenHash): ?Renesans\OAuth2\Server\Model\RefreshToken`
 - `public function count(): int`
 - `public function deleteByHash(string $tokenHash): void`
 - `public function findByHash(string $tokenHash): ?Renesans\OAuth2\Server\Model\RefreshToken`

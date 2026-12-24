@@ -43,8 +43,11 @@ $router->routeExists('api.v1.users.show'); // true
   query string по RFC 3986); неизвестное имя — `RouteNotFoundException`, пропущенный параметр —
   `InvalidArgumentException`.
 - Параметры пути `{name}` и `{name:regex}` (например `/users/{id:\d+}`) декодируются и доступны
-  как атрибуты запроса, а также `_route_params`/`_route`. `HEAD` использует явный маршрут или
-  fallback на `GET`; при совпадении пути и несовпадении метода — `405` + `Allow`.
+  как атрибуты запроса, а также `_route_params`/`_route`. Путь перед матчингом нормализуется:
+  `%2F` трактуется как `/`, сегменты `.`/`..` схлопываются и не попадают в параметры; кэш
+  method-индексов ограничен allowlist-методами и явно зарегистрированными маршрутами. `HEAD`
+  использует явный маршрут или fallback на `GET`; при совпадении пути и несовпадении метода —
+  `405` + `Allow`.
 - `throwHttpExceptions(true)` превращает `404`/`405` в `NotFoundException`/`MethodNotAllowedException`,
   которые error pipeline отдаёт как Problem Details. `setNotFoundHandler()`/
   `setMethodNotAllowedHandler()` позволяют вернуть свой `ResponseInterface`/массив.
@@ -234,7 +237,8 @@ $server->use(new ApiVersionMiddleware(new ApiVersionMiddlewareOptions(
   пропускаются без чтения.
 - `OpenApiValidationMiddleware` + `OpenApiValidationOptions`: режим `enforce`/`log`, `ignorePaths`,
   `ignoreMethods`, `validateResponse`, кастомный `failureHandler`; ошибки запроса — `400`/`422`
-  Problem Details, невалидный ответ в enforce-режиме → `500`. Полный пример — в
+  Problem Details, невалидный ответ в enforce-режиме → обобщённый `500` Problem Details без
+  внутренних подробностей (детали пишутся в логгер). Полный пример — в
   [`openapi.md`](openapi.md).
 
 ## Upgrade-запросы (WebSocket) через middleware

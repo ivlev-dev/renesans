@@ -169,8 +169,9 @@ docker compose exec -T php ./vendor/bin/phpstan analyse --memory-limit=1G packag
 - `OpenApiValidationMiddleware` (PSR-15) + `OpenApiValidationOptions`: `mode` `enforce`/`log`,
   `validateResponse`, `ignorePaths` (glob `*`), `ignoreMethods`, `statusCode`, `failureHandler`,
   `compiledCacheDirectory`. В enforce-режиме ошибка запроса → `400`/`422` `application/problem+json`
-  (существующий `ProblemDetails`), невалидный ответ → `500` Problem Details; в `log` — пишет
-  предупреждение и пропускает.
+  (существующий `ProblemDetails`), невалидный ответ → обобщённый `500` Problem Details без
+  внутренних подробностей (детали ошибок пишутся в логгер); в `log` — пишет предупреждение и
+  пропускает.
 - Ограничения: `deepObject` query-объекты и non-JSON тела (multipart/form-urlencoded) не
   валидируются; `OpenApiGenerator`/`RouteRegistry` по-прежнему читают приватный `Router::$routes`
   через рефлексию (публичного `Router::routes()` нет).

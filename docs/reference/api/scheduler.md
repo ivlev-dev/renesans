@@ -123,6 +123,10 @@ _Публичных членов, объявленных в этом типе, �
 
 **final class** · namespace `Renesans\Scheduler`
 
+**Cases / Constants**
+
+- `public const float DEFAULT_TASK_TIMEOUT_SECONDS = 300.0`
+
 **Methods**
 
 - `public function __construct(?Renesans\Scheduler\SchedulerStoreInterface $store = null, ?Renesans\EventLoop\EventLoop $loop = null, ?Psr\Log\LoggerInterface $logger = null, ?callable $clock = null, string $timezone = 'UTC')`
@@ -138,7 +142,7 @@ _Публичных членов, объявленных в этом типе, �
 - `public function nextRunAt(?int $now = null): ?int` — Earliest next run timestamp across all tasks, or null when there are no tasks with an upcoming run.
 - `public function nextRunForTask(Renesans\Scheduler\ScheduledTask $task, ?int $now = null): int` — Next run timestamp for a single task strictly after $now (or the scheduler clock).
 - `public function removeTask(string $name): void`
-- `public function runDue(?int $now = null): array`
+- `public function runDue(?int $now = null, ?float $taskTimeoutSeconds = self::DEFAULT_TASK_TIMEOUT_SECONDS): array`
 - `public function runLoop(?Renesans\Scheduler\SchedulerOptions $options = null): void`
 - `public function schedule(string $name, Renesans\Scheduler\CronExpression|string $expression, Renesans\Scheduler\JobInterface|callable $callback, ?string $timezone = null, bool $withoutOverlapping = false, int $lockTtlSeconds = 300): Renesans\Scheduler\ScheduledTask`
 - `public function stop(): void`
@@ -153,13 +157,14 @@ _Публичных членов, объявленных в этом типе, �
 **Properties**
 
 - `public readonly ?float $maxRuntimeSeconds`
+- `public readonly ?float $taskTimeoutSeconds`
 - `public readonly ?int $maxIterations`
 - `public readonly bool $runImmediately`
 - `public readonly float $tickIntervalSeconds`
 
 **Methods**
 
-- `public function __construct(float $tickIntervalSeconds = 1.0, ?int $maxIterations = null, ?float $maxRuntimeSeconds = null, bool $runImmediately = true)`
+- `public function __construct(float $tickIntervalSeconds = 1.0, ?int $maxIterations = null, ?float $maxRuntimeSeconds = null, bool $runImmediately = true, ?float $taskTimeoutSeconds = 300.0)`
 
 ## `Renesans\Scheduler\SchedulerStoreInterface`
 

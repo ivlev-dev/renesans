@@ -4,7 +4,7 @@
 
 [← API Reference](index.md)
 
-Namespace: `Renesans\Cache`, `Renesans\Cache\Exception`, `Renesans\Cache\Store`. Публичных типов: 13.
+Namespace: `Renesans\Cache`, `Renesans\Cache\Exception`, `Renesans\Cache\Store`. Публичных типов: 15.
 
 ## `Renesans\Cache\CacheItem`
 
@@ -30,7 +30,7 @@ Namespace: `Renesans\Cache`, `Renesans\Cache\Exception`, `Renesans\Cache\Store`.
 
 **final class** · namespace `Renesans\Cache`
 
-- Реализует: `Psr\Cache\CacheItemPoolInterface`
+- Реализует: `Psr\Cache\CacheItemPoolInterface`, `Renesans\Cache\LockingCacheItemPoolInterface`
 
 **Methods**
 
@@ -45,6 +45,7 @@ Namespace: `Renesans\Cache`, `Renesans\Cache\Exception`, `Renesans\Cache\Store`.
 - `public function hasItem(mixed $key): bool`
 - `public function save(mixed $item): bool`
 - `public function saveDeferred(mixed $item): bool`
+- `public function withLock(string $key, callable $callback): mixed`
 
 ## `Renesans\Cache\Exception\CacheException`
 
@@ -72,6 +73,14 @@ _Публичных членов, объявленных в этом типе, �
 - Реализует: `Psr\Cache\CacheException`, `Psr\SimpleCache\CacheException`, `Stringable`, `Throwable`
 
 _Публичных членов, объявленных в этом типе, нет._
+
+## `Renesans\Cache\LockingCacheItemPoolInterface`
+
+**interface** · namespace `Renesans\Cache`
+
+**Methods**
+
+- `public function withLock(string $key, callable $callback): mixed`
 
 ## `Renesans\Cache\SimpleCache`
 
@@ -122,7 +131,7 @@ Optional batch extension for stores. Kept separate from StoreInterface so existi
 
 **final class** · namespace `Renesans\Cache\Store`
 
-- Реализует: `Renesans\Cache\Store\BatchStoreInterface`, `Renesans\Cache\Store\StoreInterface`
+- Реализует: `Renesans\Cache\Store\BatchStoreInterface`, `Renesans\Cache\Store\LockingStoreInterface`, `Renesans\Cache\Store\StoreInterface`
 
 **Methods**
 
@@ -135,12 +144,23 @@ Optional batch extension for stores. Kept separate from StoreInterface so existi
 - `public function has(string $key): bool`
 - `public function set(string $key, mixed $value, ?float $expiresAt): void`
 - `public function setMany(array $entries): void`
+- `public function withLock(string $key, callable $callback): mixed`
+
+## `Renesans\Cache\Store\LockingStoreInterface`
+
+**interface** · namespace `Renesans\Cache\Store`
+
+- Расширяет интерфейсы: `Renesans\Cache\Store\StoreInterface`
+
+**Methods**
+
+- `public function withLock(string $key, callable $callback): mixed`
 
 ## `Renesans\Cache\Store\MemoryStore`
 
 **final class** · namespace `Renesans\Cache\Store`
 
-- Реализует: `Renesans\Cache\Store\BatchStoreInterface`, `Renesans\Cache\Store\StoreInterface`
+- Реализует: `Renesans\Cache\Store\BatchStoreInterface`, `Renesans\Cache\Store\LockingStoreInterface`, `Renesans\Cache\Store\StoreInterface`
 
 **Methods**
 
@@ -152,12 +172,13 @@ Optional batch extension for stores. Kept separate from StoreInterface so existi
 - `public function has(string $key): bool`
 - `public function set(string $key, mixed $value, ?float $expiresAt): void`
 - `public function setMany(array $entries): void`
+- `public function withLock(string $key, callable $callback): mixed`
 
 ## `Renesans\Cache\Store\RedisStore`
 
 **final class** · namespace `Renesans\Cache\Store`
 
-- Реализует: `Renesans\Cache\Store\BatchStoreInterface`, `Renesans\Cache\Store\StoreInterface`
+- Реализует: `Renesans\Cache\Store\BatchStoreInterface`, `Renesans\Cache\Store\LockingStoreInterface`, `Renesans\Cache\Store\StoreInterface`
 
 **Methods**
 
@@ -170,6 +191,7 @@ Optional batch extension for stores. Kept separate from StoreInterface so existi
 - `public function has(string $key): bool`
 - `public function set(string $key, mixed $value, ?float $expiresAt): void`
 - `public function setMany(array $entries): void`
+- `public function withLock(string $key, callable $callback): mixed`
 
 ## `Renesans\Cache\Store\StoreInterface`
 
@@ -186,8 +208,6 @@ Optional batch extension for stores. Kept separate from StoreInterface so existi
 ## `Renesans\Cache\TagAwareCacheItemPool`
 
 **final class** · namespace `Renesans\Cache`
-
-PSR-6 decorator adding group invalidation by tags. Tags are stored in auxiliary PSR-6 items next to the wrapped pool: - tag index: tag hash -&gt; list of cache keys; - item index: key hash -&gt; list of tags, used to clean stale links. Limitations: index updates are read-modify-write operations, so callers must either update the same item/tag from one process or accept that concurrent tag updates are last-writer-wins. Invalidated keys are deleted through the wrapped pool.
 
 - Реализует: `Psr\Cache\CacheItemPoolInterface`
 

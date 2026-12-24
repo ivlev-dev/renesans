@@ -47,7 +47,9 @@ with PHP-CS-Fixer (`@PSR12` config `.php-cs-fixer.dist.php`); CI runs a whole-pr
 CI (`.github/workflows/ci.yml`) runs `composer validate --strict` for root, skeleton, all packages
 and benchmarks, `scripts/check-package-dependencies.php` (`deps:check`, empty layer baseline),
 `composer audit --locked`, `php -l`, PHPUnit with PCOV coverage + `scripts/check-coverage.php
---min-total=20 --min-critical=10` (critical packages: http, quic, jwt, auth, security), skeleton
+--min-total=80 --min-critical=70` (critical packages: http-core, http-server, http2, quic, jwt,
+auth, security, application-bindings, auth-audit, auth-storage/auth-storage-*, testing-phpunit),
+skeleton
 tests, PHPStan level 8, code-hygiene check (`scripts/check-code-hygiene.php`), API-reference drift check
 (`generate-api-reference.php` must leave `docs/reference/api` unchanged), whole-project PHP-CS-Fixer
 dry-run, MkDocs `build --strict`, and quick benchmark threshold checks

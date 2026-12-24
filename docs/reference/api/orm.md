@@ -474,6 +474,7 @@ _Публичных членов, объявленных в этом типе, �
 - `public readonly ?int $length`
 - `public readonly ?int $precision`
 - `public readonly ?int $scale`
+- `public readonly ?string $enumClass`
 - `public readonly bool $generated`
 - `public readonly bool $isVersion`
 - `public readonly bool $nullable`
@@ -487,7 +488,8 @@ _Публичных членов, объявленных в этом типе, �
 
 **Methods**
 
-- `public function __construct(string $propertyName, string $columnName, string $type, bool $primary = false, bool $generated = false, bool $nullable = false, ?int $length = null, ?int $precision = null, ?int $scale = null, mixed $default = null, bool $isVersion = false, bool $unique = false, string $declaringClass = '')`
+- `public function __construct(string $propertyName, string $columnName, string $type, bool $primary = false, bool $generated = false, bool $nullable = false, ?int $length = null, ?int $precision = null, ?int $scale = null, mixed $default = null, bool $isVersion = false, bool $unique = false, string $declaringClass = '', ?string $enumClass = null)`
+- `public function isEnum(): bool`
 
 ## `Renesans\Orm\Metadata\Xml\XmlMappingLoader`
 

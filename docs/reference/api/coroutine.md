@@ -128,6 +128,7 @@ _Публичных членов, объявленных в этом типе, �
 
 **Methods**
 
+- `public function __destruct()`
 - `public static function all(iterable $futures): Renesans\Coroutine\Future`
 - `public static function any(iterable $futures): Renesans\Coroutine\Future`
 - `public function await(?Renesans\Coroutine\CancellationToken $token = null): mixed`

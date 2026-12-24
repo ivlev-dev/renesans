@@ -107,7 +107,7 @@ HTTP-тесты — в `packages/http/tests`). Сгенерированный
   `require`/`suggest`, расширения, циклы, слои). **Baseline слоёв пуст**:
   `renesans/application-bindings` — единственный интеграционный пакет, которому разрешено
   зависеть от `renesans/application` и `renesans/console`; доменные пакеты новых таких
-  зависимостей не получают. `renesans/redis` подключён через `suggest` в 13 пакетах
+  зависимостей не получают. `renesans/redis` подключён через `suggest` в 15 пакетах
   (Redis-адаптеры опциональны), `security` не зависит от `rate-limit`, а `auth-storage`
   развязан с доменными пакетами через `auth-storage-*`.
 - Provider'ы, `ConsoleKernel`, прикладные команды и `about`/`route:list`/`make:*` берите из

@@ -4,7 +4,7 @@
 
 [← API Reference](index.md)
 
-Namespace: `Renesans\Webhooks`, `Renesans\Webhooks\Exception`. Публичных типов: 34.
+Namespace: `Renesans\Webhooks`, `Renesans\Webhooks\Exception`. Публичных типов: 35.
 
 ## `Renesans\Webhooks\DeliveryResult`
 
@@ -69,6 +69,15 @@ _Публичных членов, объявленных в этом типе, �
 
 _Публичных членов, объявленных в этом типе, нет._
 
+## `Renesans\Webhooks\Exception\WebhookDnsResolutionException`
+
+**final class** · namespace `Renesans\Webhooks\Exception`
+
+- Наследует: `Renesans\Webhooks\Exception\WebhookUrlBlockedException`
+- Реализует: `Stringable`, `Throwable`
+
+_Публичных членов, объявленных в этом типе, нет._
+
 ## `Renesans\Webhooks\Exception\WebhookException`
 
 **class** · namespace `Renesans\Webhooks\Exception`
@@ -89,7 +98,7 @@ _Публичных членов, объявленных в этом типе, �
 
 ## `Renesans\Webhooks\Exception\WebhookUrlBlockedException`
 
-**final class** · namespace `Renesans\Webhooks\Exception`
+**class** · namespace `Renesans\Webhooks\Exception`
 
 - Наследует: `Renesans\Webhooks\Exception\WebhookException`
 - Реализует: `Stringable`, `Throwable`

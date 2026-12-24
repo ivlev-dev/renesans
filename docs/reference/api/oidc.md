@@ -4,7 +4,7 @@
 
 [← API Reference](index.md)
 
-Namespace: `Renesans\Oidc\Client`, `Renesans\Oidc\Exception`, `Renesans\Oidc\Provider`, `Renesans\Oidc\Support`. Публичных типов: 49.
+Namespace: `Renesans\Oidc\Client`, `Renesans\Oidc\Exception`, `Renesans\Oidc\Provider`, `Renesans\Oidc\Support`. Публичных типов: 50.
 
 ## `Renesans\Oidc\Client\AddressFilteringHttpClientInterface`
 
@@ -64,7 +64,7 @@ Contract for PSR-18 clients that can enforce connection-time IP address filterin
 
 **final class** · namespace `Renesans\Oidc\Client`
 
-- Реализует: `Renesans\Oidc\Client\JwksCacheInterface`
+- Реализует: `Renesans\Oidc\Client\JwksCacheInterface`, `Renesans\Oidc\Client\JwksRefreshThrottleInterface`
 
 **Methods**
 
@@ -72,6 +72,7 @@ Contract for PSR-18 clients that can enforce connection-time IP address filterin
 - `public function clear(): void`
 - `public function delete(string $jwksUri): void`
 - `public function get(string $jwksUri, ?int $now = null): ?Renesans\Jwt\Key\KeySet`
+- `public function reserveRefresh(string $jwksUri, int $now, int $cooldownSeconds): bool`
 - `public function set(string $jwksUri, Renesans\Jwt\Key\KeySet $keys, ?int $expiresAt = null): void`
 
 ## `Renesans\Oidc\Client\InMemoryOidcAuthorizationStateStore`
@@ -106,7 +107,7 @@ Contract for PSR-18 clients that can enforce connection-time IP address filterin
 
 **Methods**
 
-- `public function __construct(Psr\Http\Client\ClientInterface $httpClient, ?Closure $clock = null, int $ttlSeconds = 3600, ?Renesans\Oidc\Client\JwksCacheInterface $cache = null, bool $allowInsecureHttp = false, bool $allowUnsafeRedirectingClient = false)`
+- `public function __construct(Psr\Http\Client\ClientInterface $httpClient, ?Closure $clock = null, int $ttlSeconds = 3600, ?Renesans\Oidc\Client\JwksCacheInterface $cache = null, bool $allowInsecureHttp = false, bool $allowUnsafeRedirectingClient = false, int $refreshCooldownSeconds = 30)`
 - `public function clearCache(?string $jwksUri = null): void`
 - `public function getKeys(string $jwksUri, bool $forceRefresh = false): Renesans\Jwt\Key\KeySet`
 
@@ -118,6 +119,14 @@ Contract for PSR-18 clients that can enforce connection-time IP address filterin
 
 - `public function clearCache(?string $jwksUri = null): void`
 - `public function getKeys(string $jwksUri, bool $forceRefresh = false): Renesans\Jwt\Key\KeySet`
+
+## `Renesans\Oidc\Client\JwksRefreshThrottleInterface`
+
+**interface** · namespace `Renesans\Oidc\Client`
+
+**Methods**
+
+- `public function reserveRefresh(string $jwksUri, int $now, int $cooldownSeconds): bool`
 
 ## `Renesans\Oidc\Client\NonRedirectingHttpClientInterface`
 
@@ -398,7 +407,7 @@ Optional policy-aware extension of DiscoveryCacheInterface. Cached metadata is r
 
 **final class** · namespace `Renesans\Oidc\Client`
 
-- Реализует: `Renesans\Oidc\Client\JwksCacheInterface`
+- Реализует: `Renesans\Oidc\Client\JwksCacheInterface`, `Renesans\Oidc\Client\JwksRefreshThrottleInterface`
 
 **Methods**
 
@@ -406,6 +415,7 @@ Optional policy-aware extension of DiscoveryCacheInterface. Cached metadata is r
 - `public function clear(): void`
 - `public function delete(string $jwksUri): void`
 - `public function get(string $jwksUri, ?int $now = null): ?Renesans\Jwt\Key\KeySet`
+- `public function reserveRefresh(string $jwksUri, int $now, int $cooldownSeconds): bool`
 - `public function set(string $jwksUri, Renesans\Jwt\Key\KeySet $keys, ?int $expiresAt = null): void`
 
 ## `Renesans\Oidc\Client\RedisOidcAuthorizationStateStore`

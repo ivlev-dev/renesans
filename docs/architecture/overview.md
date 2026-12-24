@@ -136,7 +136,12 @@ sequenceDiagram
   криптографически (pinned `alg`/`typ`) и при необходимости отзываются.
 - **Production-хранилища взаимозаменяемы.** Для сессий, кэша, rate-limit, OAuth2/OIDC, WebAuthn и 2FA
   есть in-memory (тесты), Redis (опционально через `suggest`) и SQL (`renesans/auth-storage` +
-  адаптеры `renesans/auth-storage-*`) реализации с атомарными операциями.
+  адаптеры `renesans/auth-storage-*`) реализации с атомарными операциями. Fail-closed дефолты:
+  неявный memory-store rate-limit в production запрещён (`rate_limit.allow_implicit_memory` —
+  opt-in), `TwoFactorManager::create()` без общего `TimeStepStoreInterface` бросает
+  `InsecureTimeStepStoreException`, `IntrospectionEndpoint` denied-by-default без
+  `introspectionClients`, ротация refresh атомарна (`consumeByHash`), OIDC JWKS force-refresh
+  ограничен cooldown 30 с.
 - **Наблюдаемость и пороги.** `renesans/observability` даёт health/readiness, метрики Prometheus,
   W3C tracing с OTLP/HTTP и access log; `benchmarks/thresholds.json` фиксирует минимальные значения
   ключевых бенчмарков, а CI проверяет их на свежих quick-отчётах (job `thresholds-check`).
@@ -174,7 +179,10 @@ sequenceDiagram
   обычных HTTP/2-потоков, а также per-CID reset-токенов/rate-limit.
 - **Безопасность по умолчанию.** `renesans/security` добавляет CSP/nonce, HSTS и Permissions
   Policy; `TrustedProxies`/`ClientIpResolver` используются rate-limit и access log; парсеры
-  покрываются детерминированными fuzz/conformance-тестами. Дополнительно: CORS запрещает
+  покрываются детерминированными fuzz/conformance-тестами. HTTP/1.1 закрывает smuggling
+  (`Transfer-Encoding` в HTTP/1.0 и TE+CL отклоняются, `Content-Length` сверяется с телом),
+  HTTP/2 валидирует connection-specific/TE/Content-Length/pseudo-заголовки и логирует ошибки
+  через опциональный PSR-3 logger, Router нормализует пути и ограничивает method-кэш. Дополнительно: CORS запрещает
   `allowedOrigins=['*']` с `allowCredentials=true` (`InvalidArgumentException`); OIDC требует HTTPS
   для issuer/endpoints (`allowedEndpointHosts`, `allowInsecureHttp` только для loopback/dev),
   оборачивает HTTP-клиент без редиректов с IP-фильтром `EndpointAddressPolicy` (global unicast),
@@ -195,11 +203,16 @@ sequenceDiagram
   `0700`/`0600` без исполнения/небезопасного `unserialize`; `LineFormatter` экранирует
   CR/LF/control-символы; password reset/email verification выполняют одинаковую последовательность
   операций хранилища для известных и неизвестных пользователей.
-- **QUIC hardening.** `QuicServer` по умолчанию `requireRetry=true`, per-IP token-bucket
-  (100 pps, burst 200), `maxConnections=1024`, `maxConnectionsPerPeer=8`, отбрасывает короткие
+- **QUIC hardening.** TLS-клиент QUIC по умолчанию проверяет сертификат по системным CA с
+  обязательным `serverName` (отключение — только явным `insecure: true`); `QuicServer` по
+  умолчанию `requireRetry=true`, per-IP token-bucket
+  (100 pps, burst 200), `maxConnections=1024`, `maxConnectionsPerPeer=8`, `maxIdleTimeout=30s`,
+  отбрасывает короткие
   Initial и вызывает callbacks только после валидации; `QuicConnection` стартует с
   `addressValidated=false`, соблюдает 3× anti-amplification до валидации, проверяет допустимые
-  frame types по encryption level (`PROTOCOL_VIOLATION`) и доставляет application callbacks только
+  frame types по encryption level (`PROTOCOL_VIOLATION`), ограничивает входящие стримы
+  локальными `initial_max_streams_*`, enforced idle timeout/PTO limit (закрытие `NO_VIABLE_PATH`),
+  поддерживает coalesced-датаграммы и PN>2³², доставляет application callbacks только
   после handshake/валидации 0-RTT; HTTP/3 `onRequest` — только после ready, при этом
   аутентифицированные 0-RTT потоки принимаются (`isEarlyDataAuthenticated()`), а pre-auth
   Initial/Handshake — нет. `FetchUrlPolicy` на общем `Renesans\NetworkPolicy\IpAddressPolicy`
@@ -225,7 +238,7 @@ sequenceDiagram
   запрещены. **Baseline слоёв пуст** (`layerBaseline = []`): ServiceProvider'ы, `ConsoleKernel`,
   команды и `about`/`route:list`/`make:*` вынесены в единственный интеграционный пакет
   `renesans/application-bindings`, которому разрешено зависеть от `application`/`console`;
-- `renesans/redis` объявлен через `suggest` в 13 пакетах (Redis-адаптеры опциональны и
+- `renesans/redis` объявлен через `suggest` в 15 пакетах (Redis-адаптеры опциональны и
   проверяются guard'ами); `renesans/security` и `renesans/rate-limit` развязаны; `renesans/runtime`
   не зависит от HTTP/TCP-серверов (адаптеры `Renesans\Application\Runtime\*` живут в
   `renesans/application`);

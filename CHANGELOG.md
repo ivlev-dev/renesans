@@ -56,8 +56,9 @@ hardening по умолчанию.
 - Общий HTTP/2 connection-слой `Renesans\Http2\Connection\*` (`ConnectionCore`, `SettingsState`,
   `StreamRegistry`, `FlowControl`, `HeaderBlockAssembler`, `FrameValidator`, `PriorityStore`) для
   HTTP/2-сервера, клиента и WebTransport over HTTP/2.
-- `scripts/check-coverage.php` — консервативный coverage-гейт CI (`--min-total=20`,
-  `--min-critical=10`; критичные пакеты `http`, `quic`, `jwt`, `auth`, `security`).
+- `scripts/check-coverage.php` — coverage-гейт CI (`--min-total=80`, `--min-critical=70`;
+  критичные пакеты `http-core`, `http-server`, `http2`, `quic`, `jwt`, `auth`, `security`,
+  `application-bindings`, `auth-audit`, `auth-storage`/`auth-storage-*`, `testing-phpunit`).
 - `scripts/check-code-hygiene.php` — проверка гигиены `packages/*/src` в CI (`static-analysis`):
   пустой `catch` только с комментарием-обоснованием, `@`-подавление только с комментарием на
   той же/предыдущей строке, языковой `eval()` запрещён вне allowlist

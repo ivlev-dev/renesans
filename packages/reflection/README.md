@@ -77,7 +77,7 @@ if ($class->hasAttribute(App\Attribute\Marker::class)) {
 ## Исключения
 
 - `ClassNotFoundException` — класс/интерфейс/трейт/enum не найден или пустое имя;
-- `MemberNotFoundException` — метод, свойство или функция не найдена (включая обращение к private-методу родителя через имя потомка);
+- `MemberNotFoundException` — метод, свойство или функция не найдена (включая обращение к private-методу или private-свойству родителя через имя потомка);
 - `MetadataException` — ошибка десериализации/валидации метаданных (`fromArray`).
 
 ## Интеграция

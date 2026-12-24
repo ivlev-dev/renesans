@@ -12,11 +12,14 @@ Namespace: `Renesans\EventLoop`, `Renesans\EventLoop\Exception`. Публичн�
 
 **Methods**
 
-- `public function __construct(Io\Poll\Backend $backend = Io\Poll\Backend::Auto)`
+- `public function __construct(Io\Poll\Backend $backend = Io\Poll\Backend::Auto, ?callable $clock = null, ?callable $sleeper = null, ?Renesans\EventLoop\Internal\PollWaiter $pollWaiter = null)`
 - `public function __destruct()`
 - `public function defer(callable $callback, mixed ...$args): void`
 - `public function delay(Time\Duration|int|float $delay, callable $callback, mixed ...$args): Renesans\EventLoop\Timer`
 - `public function getBackend(): Io\Poll\Backend`
+- `public function getConsecutivePollFailures(): int`
+- `public function getPollBackoffCount(): int`
+- `public function getPollFailureCount(): int`
 - `public function isIdle(): bool`
 - `public function isRunning(): bool`
 - `public function onReadable(mixed $stream, callable $callback, bool $oneShot = false): Renesans\EventLoop\StreamWatcher`

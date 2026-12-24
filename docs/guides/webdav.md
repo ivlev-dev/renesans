@@ -104,9 +104,18 @@ $server = new DavServer(
 - Dead properties — `PropertyStoreInterface` (`get`, `set`, `remove`), `DavProperty` с `PropertyName`
   и `xmlValue`; live-свойства вычисляются сервером, менять `DAV:`-свойства через `PROPPATCH` нельзя (403).
 - Блокировки — `LockStoreInterface`, `Lock`, `LockManager`; `LOCK` на несуществующем пути создаёт
-  пустой ресурс (lock-null), если `createLockNullResources: true`.
+  пустой ресурс (lock-null), если `createLockNullResources: true`. Проверка конфликтов и
+  установка/обновление/освобождение лока выполняются атомарно: `LockManager` использует
+  `AtomicLockStoreInterface::transaction()` (реализован `InMemoryLockStore`) для распределённых
+  хранилищ, а без него координирует локальные запросы через файловый mutex (`flock`, по умолчанию
+  в `sys_get_temp_dir()`).
+- `COPY`/`MOVE` выполняются через staging-транзакцию (`TransferTransaction`): копия сначала
+  пишется во временный путь рядом с назначением и проверяется, существующее назначение
+  переносится в backup, затем staging атомарно заменяет назначение; при ошибке выполняется
+  откат/восстановление, поэтому сбой не удаляет прежний destination и не теряет исходник.
 - По умолчанию свойства и блокировки лежат в памяти процесса; для нескольких воркеров/перезапусков
-  реализуйте свои `PropertyStoreInterface` и `LockStoreInterface`.
+  реализуйте свои `PropertyStoreInterface` и `LockStoreInterface`; для истинной межузловой
+  атомарности хранилище блокировок должно реализовать `AtomicLockStoreInterface`.
 - `GET`/`HEAD` для коллекций возвращает `405`; Range-запросы и аутентификация не входят в пакет —
   добавьте auth/middleware до `DavServer`.
 

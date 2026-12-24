@@ -68,6 +68,7 @@ Namespace: `Renesans\AuthStorage\OAuth2\Server`. Публичных типов: 
 **Methods**
 
 - `public function __construct(Renesans\Database\ConnectionInterface $connection, string $tablePrefix = '', ?Closure $clock = null)`
+- `public function consumeByHash(string $tokenHash): ?Renesans\OAuth2\Server\Model\RefreshToken`
 - `public function count(): int`
 - `public function deleteByHash(string $tokenHash): void`
 - `public function findByHash(string $tokenHash): ?Renesans\OAuth2\Server\Model\RefreshToken`

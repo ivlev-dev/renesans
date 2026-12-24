@@ -112,14 +112,14 @@ docker compose exec -T php ./vendor/bin/phpunit -c skeleton/phpunit.xml
 с `require`/`suggest` манифестов, проверяет `ext-*` для критичных расширений, ищет циклы в графе
 `require` и не пропускает новые зависимости на `renesans/application`/`renesans/console`.
 Baseline слоёв пуст: единственный интеграционный пакет с такими зависимостями —
-`renesans/application-bindings`; `renesans/redis` подключён через `suggest` в 13 пакетах.
+`renesans/application-bindings`; `renesans/redis` подключён через `suggest` в 15 пакетах.
 Тот же скрипт выполняется в CI job `composer-validate`.
 
 Проверка API reference и покрытия:
 
 ```bash
 php scripts/generate-api-reference.php      # или make docs-api; CI проверяет отсутствие drift
-php scripts/check-coverage.php --coverage=coverage.xml --min-total=20 --min-critical=10
+php scripts/check-coverage.php --coverage=coverage.xml --min-total=80 --min-critical=70
 php scripts/check-package-dependencies.php
 php scripts/check-code-hygiene.php          # пустой catch/@ с обоснованием, eval allowlist, unserialize
 ```

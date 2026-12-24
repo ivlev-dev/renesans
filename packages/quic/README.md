@@ -117,7 +117,10 @@ composer require renesans/quic
   Серверный сертификат клиента доступен через `clientCertificate()`/`server->clientCertificate()`.
 - `TransportParameters` — кодирование/декодирование QUIC transport parameters (RFC 9000 §18),
   включая `initial_source_connection_id`, `original_destination_connection_id`,
-  `retry_source_connection_id`, `max_datagram_frame_size` (RFC 9221).
+  `retry_source_connection_id`, `max_datagram_frame_size` (RFC 9221). `TransportParameters::defaults()`
+  задаёт 1 MiB `initial_max_data`/`initial_max_stream_data`, по 100 `initial_max_streams_bidi/uni`,
+  `max_datagram_frame_size=65527`, `reset_stream_at=true`; `QuicServer` без явных параметров
+  дополнительно выставляет `maxIdleTimeout=30_000` мс.
 - `QuicConnection` — состояние QUIC v1 соединения: Initial/Handshake/1-RTT spaces, защита
   пакетов, CRYPTO-фрагментация и reassembly, ACK-обработка, Version Negotiation, STREAM
   reassembly, закрытие соединения, callback-события и QUIC DATAGRAM
@@ -134,10 +137,21 @@ composer require renesans/quic
     байт (лишние пакеты не отправляются/остаются в очереди, а не обрывают соединение).
     `QuicServer` дополнительно применяет per-IP token-bucket rate-limit
     (`rateLimitPerSecond: 100.0`, `rateLimitBurst: 200`), лимиты
-    `maxConnections: 1024` и `maxConnectionsPerPeer: 8`, отбрасывает мусорные/слишком
+    `maxConnections: 1024` и `maxConnectionsPerPeer: 8`, `maxIdleTimeout: 30s` по умолчанию,
+    отбрасывает мусорные/слишком
     короткие (<1200) Initial-датаграммы и вызывает пользовательские `onConnection`
     callbacks только после валидации пакета/адреса (или аутентифицированного 0-RTT),
     очищает невалидированные соединения старше 60 с.
+  - **TLS по умолчанию:** `Tls13Client`/`QuicConnection::client()`/`QuicClient::connect()` при
+    отсутствии `certificateValidator` создают `CertificateValidator::fromSystemStore()` и требуют
+    непустой `serverName` (SNI + проверка имени); отключение проверки — только явный
+    `insecure: true` (несовместим с переданным валидатором).
+  - **Idle timeout, стримы, coalesced:** `maxIdleTimeout` (минимум из локальных/peer-параметров,
+    не менее 3×PTO по RFC 9000 §10.1) закрывает соединение и уведомляет `onClose`; после
+    `MAX_CONSECUTIVE_PTO` последовательных PTO соединение закрывается `NO_VIABLE_PATH` (0x10);
+    входящие peer-стримы сверяются с локальными `initial_max_streams_bidi/uni`; поддерживаются
+    coalesced-датаграммы (`PacketCodec::splitDatagram()`/`decodeDatagram()`) и PN>2³²
+    (nonce/header protection); `ConnectionAckState` ограничивает историю 256 диапазонами.
   - **Frame-level enforcement и аутентификация:** допустимые frame types проверяются по
     encryption level (RFC 9000 Table 3): Initial/Handshake — только
     PADDING/PING/ACK/CRYPTO/CONNECTION_CLOSE (transport); 0-RTT — только
@@ -210,8 +224,8 @@ composer require renesans/quic
 - `QuicServer`/`QuicClient` — UDP-обёртки над `renesans/server::UdpSocket` и `QuicConnection`:
   сервер маршрутизирует соединения по peer-адресу, применяет безопасные дефолты
   (`requireRetry: true`, per-IP rate-limit, `maxConnections`/`maxConnectionsPerPeer`,
-  фильтрация невалидных датаграмм, callbacks после валидации), клиент устанавливает
-  QUIC-соединение.
+  `maxIdleTimeout=30s`, фильтрация невалидных датаграмм, callbacks после валидации), клиент
+  проверяет TLS по системным CA с обязательным `serverName` и устанавливает QUIC-соединение.
 - `Http3Frame`/`Http3FrameCodec`/`Http3FrameParser`, `Http3Settings`, `Http3Setting`,
   `Http3Connection` — HTTP/3: control stream SETTINGS, request/response HEADERS/DATA
   на client-initiated bidi streams, HTTP/3 Datagrams (Quarter Stream ID), QPACK
@@ -417,14 +431,14 @@ $decoded = PacketCodec::decode($datagram);
   cache рассчитан только на один процесс. RFC 5280: `strictRevocation` включается явно
   (иначе ошибка fetch откатывается к статическим CRL/OCSP), OCSP nonce не добавляется,
   для неизвестных digest OID в CertID остаётся сверка только serial; `fromFile()`/
-  `fromSystemStore()` не принимают revocation cache/fetcher; `CertificateValidator` нужно
-  подключать явно (по умолчанию проверяется только `CertificateVerify` без trust store).
+  `fromSystemStore()` не принимают revocation cache/fetcher. Клиент по умолчанию проверяет
+  сертификат через системное хранилище CA (`fromSystemStore()`); для приватного CA передайте
+  свой `CertificateValidator`, а `insecure: true` — явный opt-out только для тестов/отладки.
   `RevocationFetcher` по умолчанию не ходит по `http://`/`file://` и в приватные сети —
   это требует явного opt-in.
 - QUIC: только QUIC v1 в `QuicConnection` (кодек заголовков умеет v2), только AES-128-GCM;
   нет ECN-congestion response, persistent congestion и полноценного slow-start pacing
-  (pacing включается после первого RTT-замера); coalesced защищённые датаграммы не
-  реализованы.
+  (pacing включается после первого RTT-замера).
 - HTTP/3: нет полного backpressure очереди запросов и ограничения на число одновременных
   открытых потоков сверх QUIC transport limits; per-stream priority scheduler в
   `QuicConnection` при этом реализован.
@@ -582,8 +596,10 @@ $client = QuicConnection::client(
 );
 ```
 
-Без `CertificateValidator` клиент проверяет только подпись `CertificateVerify` листовым
-сертификатом — для production нужно передавать trust store и `serverName`.
+Если `CertificateValidator` не передан, клиент по умолчанию использует системное хранилище CA
+(`fromSystemStore()`) и требует `serverName`; для приватного trust store передайте валидатор
+явно. Полное отключение проверки сертификата — только явный `insecure: true` (несовместим с
+`certificateValidator`), предназначен для тестов/локальной отладки.
 
 ## Бенчмарки
 

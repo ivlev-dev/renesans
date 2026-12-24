@@ -115,7 +115,7 @@ new HttpClient(?HttpClientOptions $options = null, ?EventLoop $loop = null)
 | `verifyPeerName` | `true` | Проверять имя хоста в сертификате. |
 | `allowSelfSigned` | `false` | Разрешить самоподписанный сертификат. |
 | `caFile` | `null` | Путь к PEM-файлу CA. |
-| `caPath` | `null` | Каталог с CA-сертификатами. |
+| `caPath` | `null` | Каталог с CA-сертификатами. TLS floor — 1.2+: `crypto_method` включает только `TLSv1.2 | TLSv1.3` (без даунгрейда). |
 | `http2` | `true` | Включить HTTP/2: HTTPS через ALPN `h2` с fallback на HTTP/1.1, а для `http://` — h2c prior knowledge (`h2c`) или `Upgrade: h2c` (`h2cUpgrade`). При `false` всегда HTTP/1.1 и ALPN не запрашивается. |
 | `h2c` | `false` | Для `http://` использовать HTTP/2 без TLS по prior knowledge (префейс `PRI * HTTP/2.0...` сразу после TCP-соединения). Имеет приоритет над `h2cUpgrade`; fallback на HTTP/1.1 не выполняется. |
 | `h2cUpgrade` | `false` | Для `http://` при `http2: true` и `h2c: false` выполнить `Upgrade: h2c`: первый запрос на новом соединении (в том числе с телом) отправляется как HTTP/1.1 с `Connection: Upgrade, HTTP2-Settings`, `Upgrade: h2c` и `HTTP2-Settings`; при `101 Switching Protocols` клиент переключается на HTTP/2 на том же сокете. При обычном HTTP/1.1-ответе — прозрачный fallback на HTTP/1.1. |
@@ -127,6 +127,10 @@ new HttpClient(?HttpClientOptions $options = null, ?EventLoop $loop = null)
 
 ## HTTPS, ALPN и h2c
 
+- TLS-соединения используют floor TLS 1.2+ (`TLSv1.2 | TLSv1.3`); ответы, содержащие одновременно
+  `Transfer-Encoding` и `Content-Length`, отклоняются `ProtocolException` (и в HTTP/1.1, и в
+  HTTP/2 reader). В HTTP/2 запросы с connection-specific заголовками (`connection`, `keep-alive`,
+  `proxy-connection`, `transfer-encoding`, `upgrade`) и `TE` (кроме `te: trailers`) отклоняются.
 - Для `https://` при `http2: true` соединение устанавливается с ALPN-протоколами `['h2', 'http/1.1']`.
   - Если сервер выбрал `h2`, клиент запускает HTTP/2-соединение: шлёт префейс, `SETTINGS`, обслуживает один и тот же сокет для параллельных потоков (мультиплексирование), учитывает `SETTINGS`/`PING`/`GOAWAY`/`RST_STREAM`, flow control и `WINDOW_UPDATE`. Ответ имеет версию протокола `2.0`.
   - Если сервер выбрал `http/1.1` (или не поддерживает ALPN), происходит прозрачный fallback на HTTP/1.1 поверх того же TLS-соединения.

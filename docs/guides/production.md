@@ -126,6 +126,8 @@ $runtime = new Runtime(
         memoryLimitMb: 256,
         memoryCheckInterval: 5.0,
         startupTimeout: 10.0,
+        reloadTimeout: 30.0,
+        maxReloadAttempts: 3,
     ),
     $logger,
 );
@@ -154,16 +156,26 @@ accept-процесса. Вместо фабрики можно передать
 | `SIGUSR1` | Перезагрузка TLS-сертификатов на месте без рестарта воркеров |
 
 Повторный `SIGHUP` во время reload ставится в очередь. Повторный сигнал остановки в адаптерах
-работает как форс-стоп.
+работает как форс-стоп. Rolling reload ограничен `reloadTimeout` (по умолчанию `30.0` с) и
+`maxReloadAttempts` (по умолчанию `3`): при исчерпании дедлайна или попыток reload прерывается с
+записью ошибки, а старые воркеры продолжают обслуживать слоты, где новое поколение не поднялось;
+если новый воркер не может занять порт, старый мягко останавливается, чтобы освободить слот, и
+запуск повторяется. `startupTimeout` нового поколения во время reload сначала освобождает слот,
+а затем даёт новому дополнительное окно в пределах `reloadTimeout`.
 
 ### Перезапуски и лимиты
 
 - Падение воркера: экспоненциальный backoff `restartBackoff * 2^n` с ограничением `maxRestartBackoff`.
-- После `maxRestarts` мастер останавливает остальных и выходит с кодом `1`.
+- После `maxRestarts` мастер останавливает остальных и выходит с кодом `1`. По умолчанию
+  `maxRestarts = 5`; неограниченные рестарты отключены — `null` отклоняется `RuntimeOptions`.
 - Если воркер проработал дольше `restartResetSeconds`, счётчик рестартов слота сбрасывается.
 - При превышении `memoryLimitMb` (RSS из `/proc/<pid>/status`) воркер мягко перезапускается без
   штрафного backoff.
 - Зависший на старте воркер убивается по `startupTimeout`.
+- В `ServerOptions` по умолчанию `allowInfiniteTimeouts: false`: полностью отключить все
+  read/write/idle-таймауты можно только явным `allowInfiniteTimeouts: true`; переполнение буфера
+  чтения закрывает соединение (`LimitExceededException`), а ошибки accept `EMFILE`/`ENFILE`
+  обрабатываются экспоненциальным backoff без CPU-spin.
 
 ## TLS без рестарта
 
@@ -285,7 +297,9 @@ $mailer->message()
 
 Поддерживаются `SmtpEncryption::None`/`StartTls`/`Tls`, `AUTH PLAIN`/`LOGIN`/`Auto`, проверка
 сертификата (`verifyPeer`/`verifyPeerName`/`caFile`/`allowSelfSigned`), лимиты
-`maxResponseLineBytes`/`maxMessageBytes`; ошибки приходят как `TransportException`/`SmtpException` с
+`maxResponseLineBytes`/`maxMessageBytes`. `AUTH` по незашифрованному соединению запрещён по
+умолчанию (`SmtpException` на этапе `AUTH`); явный opt-in `allowInsecureAuth: true` — только
+для локальной отладки. Ошибки приходят как `TransportException`/`SmtpException` с
 этапом (`getStage()`) и кодом ответа. Автоматического retry на 4xx нет — повторяйте отправку через
 `renesans/queue` или прикладной обработчик. В тестах и dev-окружении используйте `MemoryTransport`
 (или `FakeMailer` из `renesans/testing`), `LogTransport` и `NullTransport`; `Bcc` не попадает в
@@ -301,7 +315,8 @@ MIME-заголовки и логи `LogTransport`.
   `InMemoryQueueDriver`, `RedisQueueDriver` (Lua-операции), `DatabaseQueueDriver` + `QueueSchema`
   (SQLite/PostgreSQL/MySQL). `Worker` резервирует задачу с visibility timeout, повторяет с
   экспоненциальным backoff (`retryBackoff * multiplier^(attempts-1)`), после исчерпания
-  `maxAttempts` пишет dead-letter и поддерживает `requestStop()`, `maxJobs`, `maxTime`,
+  `maxAttempts` пишет dead-letter, продлевает lease/visibility timeout долгой задачи через
+  `QueueLeaseRenewalInterface` и поддерживает `requestStop()`, `maxJobs`, `maxTime`,
   `memoryLimitBytes`, `stopWhenEmpty`. Payload сериализуется только в JSON, без `unserialize`.
   `Renesans\Bindings\Queue\QueueServiceProvider` регистрирует сервисы/воркер из конфигурации, а
   команды `queue:work` (graceful `SIGTERM`/`SIGINT` при наличии `ext-pcntl`), `queue:failed`,
@@ -309,9 +324,12 @@ MIME-заголовки и логи `LogTransport`.
 - [`renesans/scheduler`](../../packages/scheduler/README.md) — `CronExpression` (5 полей, таймзона
   и DST), `Scheduler::runDue()` с атомарным `claimRun()` и блокировками `withoutOverlapping`;
   `RedisSchedulerStore` использует Lua для занятия минуты и `SET NX EX` для блокировки.
-  `Renesans\Bindings\Scheduler\SchedulerServiceProvider` регистрирует планировщик и задачи из
-  `scheduler.tasks`, команды `schedule:run`, `schedule:list`, `schedule:work` (демон спит до
-  следующей due-минуты и корректно завершается по `SIGINT`/`SIGTERM` при наличии `ext-pcntl`);
+  Выполнение задачи ограничено `taskTimeoutSeconds` (по умолчанию `300.0` с; `null` — явное
+  отключение): зависший `Future` прерывается и помечается `Failed`, блокировка освобождается, а
+  тики демона продолжают работать. `Renesans\Bindings\Scheduler\SchedulerServiceProvider`
+  регистрирует планировщик и задачи из `scheduler.tasks`, команды `schedule:run`, `schedule:list`,
+  `schedule:work` (демон спит до следующей due-минуты и корректно завершается по
+  `SIGINT`/`SIGTERM` при наличии `ext-pcntl`);
   альтернатива — системный cron с `runDue()`.
 
 Воркеры очередей, Redis-хранилища планировщика и асинхронные обработчики должны работать внутри
@@ -347,13 +365,20 @@ MIME-заголовки и логи `LogTransport`.
 - JWT — асимметричные алгоритмы/`KeySet`, короткий TTL, pinned `alg`/`typ`, revocation при
   необходимости;
 - OAuth2 — confidential-клиенты, PKCE для public (`S256` по умолчанию, `plain` только явно),
-  ротация refresh-токенов, SQL/Redis-хранилища, при необходимости device grant/PAR/DPoP/JAR/JARM;
-  OIDC — HTTPS-only issuer/endpoints, `allowedEndpointHosts` и non-redirecting/IP-pinning клиент
-  с `AddressFilteringHttpClientInterface` + policy-aware discovery-кешем
-  `allowUnsafeRedirectingClient` — не для production;
-  см. [OAuth2/OIDC](../guides/oauth2-oidc.md));
+  атомарная ротация refresh-токенов (`RefreshTokenStoreInterface::consumeByHash`), явный
+  allowlist `introspectionClients` (по умолчанию интроспекция запрещена — 403), SQL/Redis-хранилища,
+  при необходимости device grant/PAR/DPoP/JAR/JARM; OIDC — HTTPS-only issuer/endpoints,
+  `allowedEndpointHosts`, JWKS cooldown (`refreshCooldownSeconds=30` против kid-storm),
+  non-redirecting/IP-pinning клиент с `AddressFilteringHttpClientInterface` + policy-aware
+  discovery-кешем, `allowUnsafeRedirectingClient` — не для production;
+  `DatabaseTokenStore` — только с callbacks шифрования токенов at rest (v2); см.
+  [OAuth2/OIDC](../guides/oauth2-oidc.md));
 - rate limiting на login/API через `RedisRateLimitStore` или `DatabaseRateLimitStore` (SQL-адаптер
-  `renesans/auth-storage-rate-limit`);
+  `renesans/auth-storage-rate-limit`); неявный `memory` store в production запрещён
+  (fail-closed) — задайте общий store или явный opt-in `rate_limit.allow_implicit_memory`;
+- 2FA TOTP replay-защита — общий `RedisTimeStepStore`/`DatabaseTimeStepStore` (без него
+  `TwoFactorManager::create()` бросает `InsecureTimeStepStoreException`;
+  `allowInMemoryReplayProtection: true` — только тесты/один процесс);
 - Redis/БД для сессий, кэша, auth-хранилищ (`auth-storage-*`), очередей и блокировок
   планировщика при нескольких воркерах; для существующих БД после обновления перезапустите
   `AuthSchema`/миграцию (таблица `auth_remember_token_consumed`);
@@ -363,8 +388,10 @@ MIME-заголовки и логи `LogTransport`.
 - CORS: не комбинируйте `allowedOrigins: ['*']` с `allowCredentials: true` (fail-fast);
   WebSocket Hub держите fail-closed (`allowAnonymous: false` по умолчанию);
 - webhooks: HTTPS, `SafeWebhookUrlPolicy` (общая `NetworkPolicy\IpAddressPolicy`) без
-  `allowPrivate`, IP pinning (`addressFilter`),
-  safe PSR-18 клиент (`SafeWebhookHttpClientInterface`/`HttpClient`), ротация секретов, replay store,
+  `allowPrivate` (даже при `allow_private: true` metadata/link-local/special-range блокируются
+  всегда), IP pinning (`addressFilter`), safe PSR-18 клиент
+  (`SafeWebhookHttpClientInterface`/`HttpClient`), ротация секретов, replay store, неблокирующие
+  ретраи (`delay` в корутине/отложенный `nextAttemptAt`), транзитные DNS-ошибки ретраятся,
   мониторинг DLQ; `allowLegacySignatures`/`allowUnsafeRedirectingClient` — только временно/dev;
 - кэши `ConfigCache`/`ReflectionCache`/OpenAPI — `0700`/`0600` на хосте/volume, без общего
   доступа; `ConfigCache` хранит JSON (`format: 2`), не исполняет кэш как PHP, отклоняет symlink и
@@ -376,10 +403,13 @@ MIME-заголовки и логи `LogTransport`.
 - `SecurityHeadersMiddleware` (CSP/nonce, HSTS, Permissions-Policy), `TrustedProxies`/`ClientIpResolver`
   и корректные `trustedProxies` для rate-limit/access log; CSRF на изменяющих запросах;
 - почта через SMTP с TLS/AUTH и DKIM, секреты — из `EnvSecrets`/`JsonFileSecrets`, не из репозитория;
-- QUIC/WebTransport: `QuicServer` с Retry/rate-limit/лимитами по умолчанию; 0-RTT в multi-worker
-  только с общим replay-cache (`ServerTicketStore::forMultiWorker()`/`requireSharedReplayCache`),
-  не полагайтесь на in-memory default; `CertificateValidator` с `allowInsecureRevocationUrls=false`
-  и SAN-only проверкой;
+- QUIC/WebTransport: `QuicServer` с Retry/rate-limit/лимитами и `maxIdleTimeout=30s` по умолчанию;
+  TLS-клиент проверяет сертификат по системным CA с обязательным `serverName` (без явного
+  `insecure: true`), действуют лимиты входящих стримов, idle timeout/PTO limit и coalesced
+  датаграммы; 0-RTT в multi-worker только с общим replay-cache
+  (`ServerTicketStore::forMultiWorker()`/`requireSharedReplayCache`), не полагайтесь на
+  in-memory default; `CertificateValidator` с `allowInsecureRevocationUrls=false` и SAN-only
+  проверкой;
 - миграции применяются до старта новой версии, проверка `/health/live` и `/health/ready`;
 - зависимости и образы обновляются регулярно: `composer audit` в CI, Dependabot (`.github/dependabot.yml`)
   для Composer, GitHub Actions и Docker-образов; CI также выполняет `scripts/check-code-hygiene.php`

@@ -76,7 +76,7 @@ Loop::run();
 - `getRepository(string $class): DocumentRepository` (`find`, `findAll`, `findBy`, `findOneBy`, `count`, `getClass`, `getDocumentManager`);
 - `getMetadata(string $class): ClassMetadata`, `getClient()`, `getDatabaseName()`.
 
-Criteria и sort маппятся с имён свойств на имена полей (например, `age` -> `age_years`), поддерживают операторы MongoDB (`$gt`, `$gte`, `$lt`, `$or` и т.п.). Поиск по `id` и hex-строке `ObjectId` нормализуется.
+Criteria и sort маппятся с имён свойств на имена полей (например, `age` -> `age_years`). Для защиты от operator injection разрешён только явный allowlist: логические `$and`/`$or`/`$nor` и condition-операторы `$eq`, `$ne`, `$gt`, `$gte`, `$lt`, `$lte`, `$in`, `$nin`, `$exists`, `$size`, `$type`, `$regex`, `$options`; `$where`, `$expr`, любые неизвестные `$`-ключи (включая вложенные в значения) и неизвестные поля отклоняются `OdmException`; sort допускает только `$meta`. Поиск по `id` и hex-строке `ObjectId` нормализуется.
 
 ## Особенности поведения
 

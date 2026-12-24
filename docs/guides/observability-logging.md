@@ -31,7 +31,9 @@ $handler->close();
 `StreamHandler` принимает ресурс, путь к файлу (ленивое открытие в `a`), `'stderr'`/`'stdout'`;
 внешние `STDERR`/`STDOUT` не закрываются. `LineFormatter` поддерживает плейсхолдеры `{timestamp}`
 (`Y-m-d H:i:s`), `{level}`, `{channel}`, `{message}`, `{context}` (JSON). Интерполяция `{key}`
-выполняется за один проход; массивы/объекты сериализуются в JSON с защитой от рекурсии.
+выполняется за один проход; массивы/объекты сериализуются в JSON с защитой от рекурсии и
+повторным использованием общих подграфов (каждый объект обходится один раз — графы с общими
+ссылками не дают экспоненциального обхода/OOM).
 CR/LF и управляющие ASCII-символы (0x00–0x1F, 0x7F) в channel/level/message/подставленных
 значениях экранируются, поэтому пользовательские данные не могут подделать дополнительные строки
 лога или вставить терминальные escape-последовательности.
@@ -128,8 +130,12 @@ $middleware = new MetricsMiddleware($metrics, new MetricsMiddlewareOptions(
 `MetricsMiddleware` пишет `http_requests_total{method,route,status}` и
 `http_request_duration_seconds{method,route}`; `route` берётся из атрибута `_route` роутера, иначе
 из `normalizePath`/`unmatchedRoute`; `PathNormalizer` заменяет числа/UUID/hex/токены на `{id}`.
-Набор имён меток фиксируется при первом `withLabels()`, конфликт типов/имён даёт
-`InvalidArgumentException`. `MetricsHandler`/`PrometheusHandler` отдают `200` и
+Кардинальность ограничена: `Counter`/`Gauge`/`Histogram` принимают `maxSeries` (по умолчанию
+10 000; новые серии сверх лимита сворачиваются в wildcard-метки `*`), а
+`MetricsMiddlewareOptions` — `maxRouteCardinality` (512), `maxRouteLength` (256) и
+`overflowRoute` (`*`), куда попадают неизвестные/слишком длинные route-метки (защита от OOM при
+сканировании случайных путей). Набор имён меток фиксируется при первом `withLabels()`, конфликт
+типов/имён даёт `InvalidArgumentException`. `MetricsHandler`/`PrometheusHandler` отдают `200` и
 `text/plain; version=0.0.4; charset=utf-8`.
 
 ## Трейсинг и OTLP
@@ -192,6 +198,9 @@ SecurityHeadersMiddleware/Auth/RateLimit → Router`.
 - Access log не читает тело ответа: `bytes` берётся из `getSize()`, если известен.
 - Health-чек с тяжёлым запросом выполняется на каждый `/health/ready`; не дублируйте его в
   критичном трафике и ограничивайте частоту на прокси.
+- Метрики ограничены по кардинальности (`maxSeries`/`maxRouteCardinality`/`maxRouteLength`,
+  overflow-метки wildcard `*`), но `PathNormalizer` не заменяет произвольные slug-сегменты —
+  для сложных URL задайте `normalizePath` или используйте атрибут `_route`.
 - `Logger` не буферизует и не имеет async/rotate-обработчиков; ротацию файлов выполняйте снаружи
   (logrotate/copytruncate/stderr в контейнере).
 

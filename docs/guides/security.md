@@ -210,7 +210,18 @@ docker compose exec -T php ./vendor/bin/phpstan analyse --memory-limit=1G packag
   отклоняются; минимальная длина HMAC-секрета (≥32/48/64 байт по алгоритму),
   `decodeUnverified()` помечен deprecated как debug-only; PKCE `plain` отключён по умолчанию,
   требуется явный `code_challenge_method` и `S256`; device verification требует
-  аутентифицированного пользователя из доверенного атрибута и fail-closed rate limiter.
+  аутентифицированного пользователя из доверенного атрибута и fail-closed rate limiter;
+  `IntrospectionEndpoint` deny-by-default (только `introspectionClients` allowlist, иначе 403);
+  ротация refresh-токенов атомарна через `RefreshTokenStoreInterface::consumeByHash()`;
+  OIDC JWKS force-refresh при неизвестном `kid` ограничен cooldown `refreshCooldownSeconds=30`;
+  `DatabaseTokenStore` шифрует JSON токенов (v2, AAD по ключу) при заданных callbacks, legacy
+  открытый v1 читается и перезаписывается в v2 при следующем `save()`.
+- **HTTP/HTTP-2/клиент:** сервер отклоняет `Transfer-Encoding` в HTTP/1.0 и TE+CL, сверяет
+  `Content-Length` с телом и удаляет его при переходе на chunked; HTTP/2 валидирует
+  connection-specific заголовки, `te` (только `trailers`), `content-length` и pseudo-заголовки;
+  Router нормализует пути (`%2F` → `/`, схлопывание `.`/`..`) и ограничивает method-кэш
+  allowlist/зарегистрированными методами; HTTP-клиент задаёт TLS floor 1.2+, отклоняет ответы с
+  TE+CL и в HTTP/2 — connection-specific/TE (кроме `te: trailers`).
 - **API-токены:** permissions хранятся как список; пустой список = deny-all; выпуск/отзыв
   токенов только из интерактивной сессии (не по API-токену/remember-me); permissions нового
   токена пересекаются с текущим.
@@ -220,7 +231,10 @@ docker compose exec -T php ./vendor/bin/phpstan analyse --memory-limit=1G packag
   probe-hash) и возвращают результат той же формы (anti-enumeration по ответу и времени);
   TOTP-секреты шифруются at rest через `SecretCipher` callbacks с AAD (`userId` + поле),
   fail-closed без encrypter (`APP_KEY` ≥32 символов в skeleton), старые base64-секреты не
-  читаются; remember-me атомарно расходует токен и пишет tombstone
+  читаются; `TwoFactorManager::create()` без явного `TimeStepStoreInterface` бросает
+  `InsecureTimeStepStoreException` (in-memory replay-защита — только opt-in
+  `allowInMemoryReplayProtection: true` для тестов/одного процесса), в production нужен общий
+  `RedisTimeStepStore`/`DatabaseTimeStepStore`; remember-me атомарно расходует токен и пишет tombstone
   (`auth_remember_token_consumed`), при повторном selector отзывает токены пользователя;
   для существующих БД перезапустите `AuthSchema`/миграцию.
 - **Кэши и секреты:** `ConfigCache`/`ReflectionCache`/OpenAPI-кэш создают каталоги `0700`, файлы
@@ -240,16 +254,24 @@ docker compose exec -T php ./vendor/bin/phpstan analyse --memory-limit=1G packag
   редактируют пароли в `__debugInfo()`; `.env.example` без рабочих паролей, Docker Compose
   требует явные значения.
 - **Webhooks:** `SafeWebhookUrlPolicy` (SSRF на общем `NetworkPolicy\IpAddressPolicy`, fail-closed),
-  HMAC-SHA256 подпись привязана к `{webhookId}.{timestamp}.{raw_body}`, формат `v1=<hex>`,
-  legacy-подпись без ID только по `allowLegacySignatures: true`; `WebhookConsumerVerifier` с
-  `WebhookReplayStoreInterface`; редиректы и `3xx` отклоняются; PSR-18 клиент оборачивается в
-  non-redirecting/pinning (`HttpClient` с `addressFilter`), произвольный клиент требуется пометить
-  `SafeWebhookHttpClientInterface` или явно разрешить `allowUnsafeRedirectingClient: true`
-  (только dev); см. `webhooks.md`.
-- **QUIC/HTTP-3/WebTransport:** `QuicServer` по умолчанию `requireRetry=true`, per-IP token-bucket
-  (100 pps, burst 200), `maxConnections=1024`, `maxConnectionsPerPeer=8`, короткие/мусорные
-  Initial отбрасываются, callbacks вызываются только после валидации; `QuicConnection` стартует
-  с `addressValidated=false` и соблюдает 3× anti-amplification до валидации; frame types
+  `allow_private=true` разрешает только private/loopback, но metadata/link-local/special-range и
+  запрещённые hostnames (`metadata*`, `instance-data`) блокируются всегда (DNS-ответы проверяются
+  и при `allow_private`); HMAC-SHA256 подпись привязана к `{webhookId}.{timestamp}.{raw_body}`,
+  формат `v1=<hex>`, legacy-подпись без ID только по `allowLegacySignatures: true`;
+  `WebhookConsumerVerifier` с `WebhookReplayStoreInterface`; редиректы и `3xx` отклоняются;
+  PSR-18 клиент оборачивается в non-redirecting/pinning (`HttpClient` с `addressFilter`),
+  произвольный клиент требуется пометить `SafeWebhookHttpClientInterface` или явно разрешить
+  `allowUnsafeRedirectingClient: true` (только dev); ретраи неблокирующие (`delay` в корутине,
+  вне корутины — отложенный `nextAttemptAt`), `WebhookDnsResolutionException` ретраится; см.
+  `webhooks.md`.
+- **QUIC/HTTP-3/WebTransport:** TLS-клиент QUIC проверяет сертификат по умолчанию (системное
+  хранилище CA, обязательный `serverName`, отключение только явным `insecure: true`);
+  `QuicServer` по умолчанию `requireRetry=true`, per-IP token-bucket
+  (100 pps, burst 200), `maxConnections=1024`, `maxConnectionsPerPeer=8`, `maxIdleTimeout=30s`,
+  короткие/мусорные Initial отбрасываются, callbacks вызываются только после валидации;
+  `QuicConnection` стартует с `addressValidated=false` и соблюдает 3× anti-amplification до
+  валидации; входящие стримы ограничены локальными `initial_max_streams_*`, idle timeout и PTO
+  limit enforced, поддерживаются coalesced-датаграммы и PN>2³²; frame types
   проверяются по encryption level (`PROTOCOL_VIOLATION`), application callbacks 0-RTT — только
   после проверки ticket/replay-cache, HTTP/3 `onRequest` — только после ready. Revocation/AIA
   fetcher использует `FetchUrlPolicy` на общем `Renesans\NetworkPolicy\IpAddressPolicy`
@@ -266,7 +288,8 @@ docker compose exec -T php ./vendor/bin/phpstan analyse --memory-limit=1G packag
   proxies и валидацией IP; `ClientIpRateLimitKeyResolver` находится в `Renesans\RateLimit`
   (старый FQCN `Renesans\Security\ClientIpRateLimitKeyResolver` сохранён как BC-алиас;
   `renesans/security` больше от `rate-limit` не зависит); in-memory store с TTL/LRU; Redis
-  `EVALSHA`+fallback.
+  `EVALSHA`+fallback; в production неявный `memory`-store запрещён fail-closed
+  (`rate_limit.allow_implicit_memory` — явный opt-in, нужен общий store).
 - **Swagger UI:** `SwaggerUiHandler` фиксирован на `swagger-ui-dist@5.36.0` и подключает CSS/JS с
   SRI (`integrity` + `crossorigin="anonymous"`), экранируя заголовок и URL спецификации.
 - **Логи и PII:** в production отключите `APP_DEBUG`, проверяйте `LogTransport`,

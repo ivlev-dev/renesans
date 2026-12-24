@@ -66,7 +66,7 @@ flowchart TD
 | `PostgresDriver` | wire protocol v3, SCRAM/MD5, extended query, типы, транзакции/savepoints, пул; TLS `verify-full` по умолчанию для удалённых хостов, plaintext только loopback/`sslmode=disable`/`allowInsecure` |
 | `MysqlDriver` | handshake v10, `caching_sha2_password`/`mysql_native_password`, `COM_QUERY` и prepared statements; те же TLS-дефолты |
 | `SqliteDriver` | worker-процесс на `ext-sqlite3`, неблокирующие pipes, без PDO; WAL, `busy_timeout`, `foreign_keys`, `synchronous` |
-| `MongoDb` | BSON-кодек, `OP_MSG`, SCRAM-SHA-256, CRUD/aggregate, курсоры; TLS включён для удалённых хостов; ODM с `Document`/`Id`/`Field`/`Reference` |
+| `MongoDb` | BSON-кодек, `OP_MSG`, SCRAM-SHA-256, CRUD/aggregate, курсоры; TLS включён для удалённых хостов; ODM с `Document`/`Id`/`Field`/`Reference`; criteria допускают только allowlist операторов (`$and`/`$or`/`$nor`, condition-операторы), `$where`/`$expr` и неизвестные `$`-ключи отклоняются |
 
 SQLite worker обрабатывает один запрос за раз на соединение, но несколько соединений к одному файлу
 работают параллельно в корутинах; event loop при этом не блокируется.
@@ -122,7 +122,12 @@ sequenceDiagram
   join-таблицы ManyToMany и колонки embedded-полей.
 - `Migrator`: журнал `migrations` (`version`, `name`, `batch`, `applied_at`, `execution_ms`),
   `migrate()`, `rollback()`, `status()`, `pending()`, dry-run для `AbstractMigration`, блокировки
-  `pg_advisory_lock`/`GET_LOCK`/`flock`; `OrmSchemaDiffer` строит diff ORM-схемы и БД.
+  `pg_advisory_lock`/`GET_LOCK`/`flock`; список pending перечитывается под блокировкой, `fresh()`/`wipe()`
+  также сериализуются блокировкой (без TOCTOU при параллельных запусках); `OrmSchemaDiffer` строит
+  diff ORM-схемы и БД.
+- `flush()` при ошибке откатывает состояние UnitOfWork (снимки/identity map/новые сущности),
+  eager to-one и to-many JOIN дедуплицируются/загружаются батчами без N+1; `BackedEnum` хранится
+  как backing value.
 
 ## AuthStorage: SQL-схема
 
@@ -134,7 +139,9 @@ sequenceDiagram
   detection), password reset, email verification;
 - `auth-storage-oauth2-server` (`Renesans\AuthStorage\OAuth2\Server`): clients, codes,
   access/refresh;
-- `auth-storage-oauth2-client` (`Renesans\AuthStorage\OAuth2\Client`): state, tokens;
+- `auth-storage-oauth2-client` (`Renesans\AuthStorage\OAuth2\Client`): state, tokens
+  (`DatabaseTokenStore` шифрует JSON токенов AEAD v2 при заданных callbacks, legacy v1 читает и
+  перезаписывает в v2 при следующем `save()`);
 - `auth-storage-oidc` (`Renesans\AuthStorage\Oidc`): state, discovery cache, JWKS cache;
 - `auth-storage-webauthn` (`Renesans\AuthStorage\WebAuthn`): challenges, credentials;
 - `auth-storage-two-factor` (`Renesans\AuthStorage\TwoFactor`): secrets (шифрование at rest
@@ -160,7 +167,8 @@ sequenceDiagram
   remember-me дополнительно пишет tombstone selector в `auth_remember_token_consumed` и при
   повторном предъявлении возвращает `reused($userId)` (требуется обновление схемы/повторный
   `AuthSchema` для существующих БД);
-- `revokeFamily` — отзыв всех refresh/access-токенов семейства;
+- `consumeByHash` refresh-токена и `revokeFamily` — атомарный расход и отзыв всех
+  refresh/access-токенов семейства;
 - `DatabaseRecoveryCodeStore::consume` — CAS по исходному JSON-списку хешей с повтором;
 - `DatabaseTimeStepStore::reserve` — монотонная проверка шага и отсутствие активной резервации;
 - `DatabaseRateLimitStore` — оптимистичная блокировка по `version` с повтором при конфликте, включая
@@ -184,12 +192,16 @@ flowchart LR
 - `RedisClient` — пул соединений, pipeline, `MULTI/EXEC`, pub/sub, `EVAL`; handshake `AUTH`/`HELLO 3`
   с fallback на RESP2, `SELECT`, `CLIENT SETNAME`.
 - `RedisStore` (PSR-6/16) хранит `serialize()` значения под `prefix . sha256(key)` с TTL `PX`.
+- `TagAwareCacheItemPool` сериализует тег-индексы через `LockingStoreInterface::withLock`
+  (MemoryStore Mutex, FileStore `flock`, RedisStore распределённая блокировка `SET NX PX`).
 - `MemoryStore`/`FileStore`/`RedisStore` взаимозаменяемы через `StoreInterface`;
   `Renesans\Bindings\Cache\CacheServiceProvider` собирает их по конфигурации `cache.*`.
   `FileStore`/`RedisStore` по умолчанию разрешают только скаляры/массивы (`allowedClasses = []`),
   каталоги `0700`, файлы `0600`; Redis-клиент/адаптеры подключены через `suggest` и опциональны.
 - Для rate-limit/OAuth2/WebAuthn/2FA Redis-реализации используют Lua для атомарного `consume`,
-  `revokeFamily`, `reserve` шага и CAS recovery-кодов; ошибки оборачиваются в доменные исключения.
+  `consumeByHash`, `revokeFamily`, `reserve` шага и CAS recovery-кодов; ошибки оборачиваются в
+  доменные исключения. `RedisPool` отслеживает владение соединениями, а `subscribe()` не
+  завершается по `commandTimeout`.
 
 ## Файлы, очереди, планировщик и секреты
 
@@ -202,11 +214,13 @@ flowchart LR
 - [`renesans/queue`](../../packages/queue/README.md) — `InMemoryQueueDriver`, `RedisQueueDriver`
   (Lua-операции ready/delayed/reserved) и `DatabaseQueueDriver` (SQLite/PostgreSQL/MySQL, схема
   `QueueSchema` с таблицами `queue_jobs`/`queue_failed_jobs`); воркеры с visibility timeout,
-  повторами, экспоненциальным backoff и dead-letter. Сериализация только JSON, без `unserialize`.
+  продлением lease долгих задач (`QueueLeaseRenewalInterface`), повторами, экспоненциальным backoff
+  и dead-letter. Сериализация только JSON, без `unserialize`.
 - [`renesans/scheduler`](../../packages/scheduler/README.md) — `CronExpression` (5 полей, таймзоны
   и DST), `Scheduler` с `claimRun()` и `withoutOverlapping`-блокировками; `InMemorySchedulerStore`
   для тестов и `RedisSchedulerStore` (атомарный Lua-claim минуты и `SET NX EX`-блокировки) для
-  нескольких процессов, режим `daemon()`/`runDue()`.
+  нескольких процессов, режим `daemon()`/`runDue()`; выполнение задач ограничено
+  `taskTimeoutSeconds=300` (зависшая задача не блокирует тики).
 - [`renesans/encryption`](../../packages/encryption/README.md) — XChaCha20-Poly1305 через
   ext-sodium, envelope `v1:<kid>:...`, `KeyRing` с ротацией и повторным шифрованием, секреты из
   окружения/JSON-файла/композиции провайдеров.

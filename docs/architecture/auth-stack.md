@@ -321,7 +321,9 @@ Production-хранилища реализуют те же интерфейсы,
   с remember-me и ротацией сессии. `PasskeyLoginService` объединяет `WebAuthnManager` с
   `AuthManager`, поддерживает discoverable-вход, `remember` и clone detection по `signCount`.
   Challenge/секреты/recovery-коды/time steps хранятся в Redis или SQL, recovery-коды — только
-  хеши через `renesans/password`. Активный и pending TOTP-секреты шифруются at rest в
+  хеши через `renesans/password`; `TwoFactorManager::create()` без явного `TimeStepStoreInterface`
+  fail-closed (`InsecureTimeStepStoreException`), in-memory replay-защита — только explicit
+  `allowInMemoryReplayProtection: true` для тестов/одного процесса. Активный и pending TOTP-секреты шифруются at rest в
   `DatabaseTwoFactorStore`/`RedisTwoFactorStore` через callbacks `encrypt`/`decrypt` с AAD
   `userId + field`; без callbacks операции с секретами fail-closed (`TwoFactorException`), а
   старые base64/plaintext-секреты не читаются — требуется повторный enrollment/миграция. В
@@ -339,7 +341,8 @@ Production-хранилища реализуют те же интерфейсы,
   поддерживает `FixedWindow`/`SlidingWindow`/`TokenBucket`, `InMemory`/`Redis`/SQL-хранилища и
   `Renesans\RateLimit\ClientIpRateLimitKeyResolver` (доверенные прокси/`ClientIpResolver` из
   `renesans/security`; старый FQCN `Renesans\Security\ClientIpRateLimitKeyResolver` — BC-алиас;
-  пакет `security` не зависит от `rate-limit`); `CsrfMiddleware`
+  пакет `security` не зависит от `rate-limit`); в production `RateLimitServiceProvider` запрещает
+  неявный `memory`-store (нужен общий store или `allow_implicit_memory: true`); `CsrfMiddleware`
   проверяет `X-CSRF-Token`/`_token` на небезопасных методах, токен ротируется после входа.
 - **Security-заголовки и прокси.** `SecurityHeadersMiddleware` добавляет CSP с nonce,
   Permissions-Policy, HSTS (с учётом HTTPS за `TrustedProxies`), COOP/CORP и удаляет
@@ -348,8 +351,9 @@ Production-хранилища реализуют те же интерфейсы,
 - **OAuth2/OIDC advanced flows.** Помимо code+PKCE/refresh rotation/client credentials сервер
   поддерживает device grant (RFC 8628), PAR (RFC 9126), DPoP (RFC 9449), JAR/JARM
   (RFC 9101/9205) с Redis/SQL-хранилищами базовых сущностей, Redis/in-memory replay-хранилищами
-  и расширенным discovery-документом; см.
-  [архитектуру OAuth2/OIDC](oauth2-oidc.md).
+  и расширенным discovery-документом; интроспекция deny-by-default (`introspectionClients`),
+  ротация refresh атомарна через `consumeByHash()`, OIDC JWKS refresh ограничен cooldown 30 с
+  против kid-storm; см. [архитектуру OAuth2/OIDC](oauth2-oidc.md).
 - **Тесты и conformance.** `packages/security/tests/FuzzConformanceTest.php` детерминированно
   фаззит `CookieParser`, `Uri`, CBOR/COSE WebAuthn, base64url, `ForwardedHeader`, CSP,
   Permissions-Policy и заголовки `ServerRequest`; `oauth2-server` добавляет `FuzzSecurityTest` для

@@ -57,7 +57,11 @@ Loop::reset();
 
 `Router` поддерживает `get/post/put/patch/delete/options/head/any`, параметры `{name}` и
 `{name:regex}`, атрибуты `id`, `_route_params`, `_route`, ответ `405` с `Allow` и fallback на `GET`
-для `HEAD`.
+для `HEAD`. Путь запроса нормализуется до матчинга: `rawurldecode` до сегментов (поэтому `%2F`
+трактуется как разделитель `/`), сегменты `.`/`..` схлопываются и не попадают в параметры;
+кэш method-индексов строится только для стандартных allowlist-методов и явно
+зарегистрированных маршрутов, а неизвестный метод не создаёт новую запись кэша (fallback на
+`*`-индекс).
 
 Внутри handler'а/middleware и корутин сервера `Loop::get()` возвращает цикл именно этого
 `HttpServer` (сервер исполняет pipeline внутри `Loop::scoped()`); для независимых сценариев в
@@ -266,10 +270,22 @@ $server->reloadTlsCertificates();
 
 HTTP/2 работает через ALPN `h2` поверх TLS, h2c prior knowledge и `Upgrade: h2c`. Поддерживаются
 мультиплексирование, flow control, `SETTINGS`/`PING`/`GOAWAY`/`RST_STREAM`, server push через
-`setPushHandler()` и те же middleware/router/streaming, что и в HTTP/1.1. Общий connection-слой
+`setPushHandler()` и те же middleware/router/streaming, что и в HTTP/1.1. Входящие заголовки
+HTTP/2 валидируются по RFC 9113: connection-specific заголовки (`connection`, `keep-alive`,
+`proxy-connection`, `transfer-encoding`, `upgrade`) отклоняются, `te` допускается только со
+значением `trailers`, `content-length` проверяется на нечисловые/конфликтующие/переполняющие
+значения и на несоответствие фактическому телу DATA (`PROTOCOL_ERROR`), pseudo-заголовки в
+обычных заголовках запрещены. Общий connection-слой
 (`Renesans\Http2\Connection\*`) используется HTTP/2-сервером, HTTP/2-клиентом и
 WebTransport over HTTP/2; `HttpServer::onWebTransport()` передаёт h2-соединения во внешний
-WebTransport-обработчик (см. [`quic.md`](quic.md)).
+WebTransport-обработчик (см. [`quic.md`](quic.md)). Опциональный PSR-3 `LoggerInterface`
+передаётся в `HttpServer` конструктором или `setLogger()`/`getLogger()`; ошибки HTTP/2-соединений
+и потоков логируются, а не проглатываются молча.
+
+HTTP/1.1-транспорт закрывает smuggling-векторы: `Transfer-Encoding` в `HTTP/1.0` отклоняется
+`400`, комбинация `Transfer-Encoding` + `Content-Length` отклоняется, `Content-Length` ответа
+сверяется с фактическим телом (при расхождении убирается и переходит на chunked/close), а при
+переходе на chunked заголовок `Content-Length` удаляется.
 
 ## Производительность горячего пути
 
@@ -329,9 +345,13 @@ $client->close();
 
 Клиент поддерживает пул keep-alive, редиректы, gzip/deflate/br/zstd, h2c, ALPN `h2`, server push
 (`http2Push` + `setPushHandler()`), потоковые запросы/ответы и PSR-18-исключения. Вне корутины он
-сам прокручивает event loop. Опция `addressFilter` (`withAddressFilter()`) проверяет каждый
-разрешённый IP и пиннит TCP-connect на него (защита от DNS rebinding для webhooks/SSRF), сохраняя
-`Host`/SNI. Подробности — в [`packages/http-client/README.md`](../../packages/http-client/README.md).
+сам прокручивает event loop. TLS-клиент задаёт floor TLS 1.2+ (`TLSv1.2 | TLSv1.3`, без
+даунгрейда). Ответы с одновременно `Transfer-Encoding` и `Content-Length` отклоняются
+`ProtocolException` (HTTP/1.1 и HTTP/2 reader), без молчаливого выбора chunked. HTTP/2-клиент
+запрещает connection-specific заголовки и `TE`, кроме `te: trailers`. Опция `addressFilter`
+(`withAddressFilter()`) проверяет каждый разрешённый IP и пиннит TCP-connect на него (защита от
+DNS rebinding для webhooks/SSRF), сохраняя `Host`/SNI. Подробности — в
+[`packages/http-client/README.md`](../../packages/http-client/README.md).
 
 ## Прикладной HTTP API и связанные возможности
 
@@ -348,6 +368,11 @@ $client->close();
   распространяется на request line, заголовки, тело, chunked-размеры, trailers и дренаж; при
   незавершённом теле после ответа keep-alive-соединение закрывается. Явный `0.0` в `Connection`/
   `ConnectionReader` отключает таймаут, `null` — использует серверный дефолт.
+  `ServerOptions::allowInfiniteTimeouts` (по умолчанию `false`) требуется только для явного
+  отключения всех read/write/idle-таймаутов; при превышении лимита буфера чтения соединение
+  закрывается с `LimitExceededException`; при `EMFILE`/`ENFILE` и прочих ошибках accept
+  применяется экспоненциальный backoff (метрики `TcpServer::getAcceptFailureCount()`/
+  `getConsecutiveAcceptFailures()`/`getAcceptBackoffCount()` и обработчик `setAcceptErrorHandler()`).
 - **Backpressure HTTP/2:** `WINDOW_UPDATE` отправляется по мере потребления тела приложением
   (connection/stream watermark, объединение обновлений), `FrameParser` инкрементальный (без
   повторного сканирования фрагментов), есть frame/header timeouts и лимит CONTINUATION.

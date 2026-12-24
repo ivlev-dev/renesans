@@ -101,7 +101,17 @@ $policy->isAllowed('https://hooks.example.com/hook'); // true
 $policy->isAllowed('http://169.254.169.254/latest/meta-data'); // false
 ```
 
-`allowed_hosts` действует даже при `allow_private=true`. Для защиты от DNS rebinding
+`allowed_hosts` действует даже при `allow_private=true`.
+
+`allowPrivate: true` — только для локальной разработки/тестов: он разрешает private/loopback
+адреса (но не игнорирует `allowed_hosts`), однако metadata/link-local/special-range диапазоны
+блокируются всегда: `169.254.169.254`/`100.100.100.200`, `169.254/16`/`fe80::/10`, metadata
+`fd00:ec2::254`, multicast/reserved, CGNAT, NAT64/IPv4-mapped metadata и запрещённые имена
+`metadata*`/`instance-data`. DNS-ответы проверяются и при `allowPrivate: true`, а
+connection-time фильтр (`WebhookAddressPolicyInterface::isAddressAllowed()`) не пропускает эти
+диапазоны. Пустой DNS-ответ или исключение резолвера даёт `WebhookDnsResolutionException`.
+
+Для защиты от DNS rebinding
 `WebhookDispatcher` оборачивает `HttpClient` в производный клиент с `followRedirects: false`,
 `maxRedirects: 0` и connection-time `addressFilter` (`WebhookAddressPolicyInterface::
 isAddressAllowed()`): хост резолвится один раз, каждый IP проверяется, TCP-connect идёт на
@@ -156,10 +166,16 @@ $verifier->verifyOrFail($rawBody, $headers); // InvalidWebhookSignatureException
 подпискам. Опции: `webhookId`, `deliveryId`, `maxAttempts` (1–20).
 
 - `2xx` — успех; запись DLQ удаляется.
-- `408`, `429`, `5xx`, сетевые ошибки/таймауты — retryable; backoff
-  `min(maxDelay, base * multiplier^(attempt-1))` с симметричным jitter ±`jitterRatio`.
-- прочие `4xx`, `3xx`, заблокированный URL — постоянная ошибка без повторов.
+- `408`, `429`, `5xx`, сетевые ошибки/таймауты (`ClientExceptionInterface`) и транзитные
+  DNS-ошибки (`WebhookDnsResolutionException`: исключение резолвера/пустой ответ) — retryable;
+  backoff `min(maxDelay, base * multiplier^(attempt-1))` с симметричным jitter ±`jitterRatio`.
+- прочие `4xx`, `3xx`, заблокированный политикой URL/адрес — постоянная ошибка без повторов.
 - `410 Gone` — постоянная ошибка + автоотключение endpoint'а (`disableEndpointOnGone`).
+
+Внутри корутины пауза между попытками выполняется неблокирующим `Renesans\Coroutine\delay()`.
+Вне корутины без явного `sleeper` retryable-ошибка не блокирует процесс, а сохраняется в DLQ как
+non-terminal запись с `nextAttemptAt` (отложенное планирование; дальнейшие попытки — через
+`retryFailed()` по расписанию).
 
 Каждая неудачная попытка пишется в `WebhookDeliveryStoreInterface` (payload, attempts,
 `nextAttemptAt`, `lastError`, `lastStatusCode`, snippet, `terminal`). После исчерпания попыток
@@ -193,7 +209,9 @@ $result = (new WebhookDeliveryJobHandler($dispatcher))($job->toArray());
 ```
 
 `deliverJob()` продолжает счётчик попыток и не отправляет повторно job с `terminal`-записью.
-Тело ответа читается не более `min(maxResponseBytes, responseSnippetBytes)` байт.
+`retryFailed()` выполняет по одной попытке для due-записей; фонового планировщика пакет не
+запускает — вызывайте его из `renesans/scheduler`/cron. Тело ответа читается не более
+`min(maxResponseBytes, responseSnippetBytes)` байт.
 
 ## События
 
@@ -251,7 +269,8 @@ return [
         'disable_endpoint_on_gone' => true,
         'user_agent' => 'Renesans Webhooks/0.1',
     ],
-    // 'clock' => callable | id сервиса, 'sleeper' => callable(int): void | id сервиса
+    // 'clock' => callable | id сервиса
+    // 'sleeper' => callable(int): void | id сервиса (по умолчанию coroutine delay/отложенный retry)
 ];
 ```
 
@@ -279,8 +298,9 @@ return [
 
 ## Ограничения
 
-- Ретраи синхронные (`dispatch`/`deliverJob` с `usleep`, либо одна попытка на `retryFailed`);
-  фонового воркера и автоочистки DLQ нет.
+- Повторные попытки внутри корутины неблокирующие (`delay`), вне корутины без явного `sleeper`
+  откладываются через `nextAttemptAt` (одна попытка за вызов `retryFailed()`); фонового воркера
+  и автоочистки DLQ нет. `WebhookDnsResolutionException` — транзитная retryable-ошибка.
 - Нет шифрования секретов/payload в JSON-хранилищах (только `0600`).
 - Для `HttpClient`/IP pinning закрывает TOCTOU DNS rebinding; при использовании
   `SafeWebhookHttpClientInterface`/`allowUnsafeRedirectingClient` гарантии pinning и запрета

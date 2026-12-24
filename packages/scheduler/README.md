@@ -118,7 +118,7 @@ interface JobInterface
 
 Реализация может объявить `handle(): void` или вернуть `Renesans\Coroutine\Future` — в последнем случае планировщик дождётся результата.
 
-### `runDue(?int $now = null): list<TaskResult>`
+### `runDue(?int $now = null, ?float $taskTimeoutSeconds = 300.0): list<TaskResult>`
 
 Запускает задачи, у которых cron совпадает с текущей минутой:
 
@@ -126,7 +126,7 @@ interface JobInterface
 - для подходящей задачи атомарно «занимается» минута через `SchedulerStoreInterface::claimRun()`; повторный вызов в ту же минуту возвращает `TaskStatus::Skipped`, а `lastRun` не перезаписывается;
 - при `withoutOverlapping: true` берётся блокировка с TTL и токеном владельца; если она занята — `TaskStatus::Locked`, задача не запускается; блокировка снимается в `finally` только владельцем;
 - исключения задач перехватываются: результат `TaskStatus::Failed` с `error` (`Throwable`) и записью в лог, остальные задачи продолжают выполняться;
-- `Future`, возвращённый задачей или `JobInterface::handle()`, ожидается через `await()`; для этого `runDue()` с такими задачами нужно вызывать внутри корутины.
+- `Future`, возвращённый задачей или `JobInterface::handle()`, ожидается через `await()` и ограничен `taskTimeoutSeconds` (`SchedulerOptions::$taskTimeoutSeconds`, по умолчанию `300.0`; `null` — явное отключение таймаута). По истечении таймаута задача прерывается, получает `TaskStatus::Failed`, блокировка освобождается, а тики демона продолжают работать (зависшая задача не замораживает планировщик). Для `Future`-задач `runDue()` нужно вызывать внутри корутины.
 
 `TaskResult` — `readonly`-класс с полями `taskName`, `status` (`TaskStatus`: `Success`, `Failed`, `Skipped`, `Locked`), `startedAt`, `durationSeconds`, `error` и методами `isSuccess()`, `isFailed()`, `isSkipped()`, `isLocked()`.
 

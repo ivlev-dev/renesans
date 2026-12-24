@@ -115,6 +115,9 @@ $rolledBack = $migrator->rollback();
 
 `Migrator` сам оборачивает работу в `CoroutineRunner::run()`. Журнал хранится в таблице `migrations`
 (настраивается `migrations.table`), блокировки — `pg_advisory_lock` / `GET_LOCK` / `flock`.
+`migrate()`/`rollback()`/`fresh()` перечитывают список pending-миграций уже под блокировкой (и
+проверяют `has($version)` перед каждой), поэтому параллельные запуски не выполняют одну миграцию
+дважды даже на MySQL без транзакционного DDL; `fresh()`/`wipe()` также выполняются под блокировкой.
 Команды: `migrate`, `migrate:rollback`, `migrate:status`, `migrate:diff`, `make:migration`.
 
 ## ORM
@@ -215,6 +218,11 @@ CoroutineRunner::run(static function () use ($em): void {
   хостов и оставляют plaintext только для loopback/Unix-сокета; `sslmode=disable`/`allowInsecure=true`
   — явный dev opt-out. MongoDB/Redis включают TLS для удалённых хостов; `tls: false` — явный
   dev opt-out. Передавайте CA/клиентские сертификаты для приватных/self-signed CA.
+- **Изоляция битых соединений:** ошибка протокола (в т.ч. `ProtocolException`/битый пакет MySQL,
+  сбой worker SQLite) помечает соединение закрытым и удаляет его из пула, а `ConnectionPool::close()`
+  закрывает и pinned-соединения открытых транзакций; `SqliteConnection` при ошибке протокола/
+  несовпадении id/обрыве worker завершает процесс и очищает pipes (последующие операции —
+  `ConnectionException`).
 
 ```php
 <?php
@@ -258,11 +266,17 @@ $posts = PostFactory::new($em)->count(5)->state(['published' => true])->create()
 
 - **N+1 устранён батч-загрузкой:** lazy `OneToMany`/`ManyToMany` догружаются одним
   `WHERE fk IN (...)` для всех уже гидратированных владельцев того же типа; lazy to-one прокси —
-  одним `WHERE id IN (...)`; eager-коллекции и inverse `OneToOne` — на этапе батча гидрации
-  (`findBy()` по N родителям делает константное число запросов).
+  одним `WHERE id IN (...)`; eager-коллекции, eager to-one (включая `final`-цели) и inverse
+  `OneToOne` — на этапе батча гидрации (`findBy()` по N родителям делает константное число
+  запросов).
 - **Запись:** multi-row INSERT для сущностей с явными id, одинаковым набором колонок, без
   зависимостей внутри пачки и persist-слушателей; для generated id/связей — построчный путь с
-  корректным `RETURNING`/`lastInsertId`.
+  корректным `RETURNING`/`lastInsertId`. При ошибке `flush()` состояние UnitOfWork (снимки,
+  identity map, новые сущности и отложенные изменения) откатывается, поэтому повторный `flush()`
+  после устранения причины сбоя продолжает работу. `BackedEnum` сохраняется backing value без
+  JSON-кавычек и читается обратно в enum. Выборка корневых сущностей с JOIN к to-many связи
+  дедуплицирует строки (`SELECT DISTINCT alias.*` и дедупликация гидрации), а `count()`/`paginate()`
+  считают уникальные корневые сущности.
 - **`#[Embedded]`:** value-object поля разворачиваются в колонки с префиксом (`prefix`, включая
   вложенные embedded и `prefix: ''`), nullable embedded, DDL, гидрация, частичный UPDATE и
   criteria по dotted-путям (`['home.geo.lat' => ...]`). Ограничение: внутри embedded нельзя
@@ -285,5 +299,11 @@ $posts = PostFactory::new($em)->count(5)->state(['published' => true])->create()
   `SoftDeletableTrait`; `EntityManager::remove()` при реализации интерфейса обнуляет/ставит дату
   удаления, `restore()` восстанавливает; `Query`/`QueryBuilder` поддерживают `withDeleted()`/
   `onlyDeleted()`.
+- **MongoDB-ODM:** criteria маппятся с имён свойств на поля; разрешены логические операторы
+  `$and`/`$or`/`$nor` и явный allowlist condition-операторов (`$eq`, `$ne`, `$gt`, `$gte`, `$lt`,
+  `$lte`, `$in`, `$nin`, `$exists`, `$size`, `$type`, `$regex`, ...), а `$`-операторы вне списка
+  (`$where`, `$expr` и т.п.), неизвестные поля и вложенные `$`-ключи в значениях отклоняются
+  `OdmException` (защита от operator injection); sort допускает только `$meta`. Подробнее —
+  [`packages/mongodb-odm/README.md`](../../packages/mongodb-odm/README.md).
 - **Ограничения:** составные FK в связях, XML-embedded, second-level cache, потоковая
   гидратация отсутствуют; `#[Embedded]`-критерии по вложенным полям работают в `findBy`/`QueryBuilder`.

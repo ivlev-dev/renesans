@@ -26,28 +26,43 @@
   потока через `HandshakeBuffer`), выдача `EncryptionLevel` для исходящих сообщений и
   `TrafficSecrets` с QUIC `PacketKeys`; проверка `CertificateVerify` и Finished через
   OpenSSL (ECDSA P-256/P-384, Ed25519, RSA-PSS SHA-256/384).
-- `CertificateValidator` — trust store из PEM/файла/системного хранилища, проверка
+- `CertificateValidator` — trust store из PEM/файла/системного хранилища (`fromSystemStore()` по умолчанию), проверка
   цепочки/сроков/CA Basic Constraints/SAN/wildcard/CN, pathLen, keyUsage/EKU, name
   constraints (DNS/IP/email/URI/directoryName), политик (anyPolicy/mappings/constraints),
-  CRL/delta CRL и OCSP (direct/delegated, загрузка через fetcher); включается явно вместе с
-  `serverName`; SNI (`server_name`) отправляется в ClientHello.
+  CRL/delta CRL и OCSP (direct/delegated, загрузка через fetcher); на клиенте включается по
+  умолчанию (системный trust store), `serverName` обязателен; SNI (`server_name`) отправляется в
+  ClientHello.
 - `CertificateRequest` + mTLS: сервер запрашивает и проверяет клиентский сертификат
   (`clientCertificateValidator`), клиент отправляет `Certificate`/`CertificateVerify` с
   контекстом client и завершает handshake своим `Finished`.
-- `TransportParameters` — QUIC transport parameters RFC 9000 §18 + `max_datagram_frame_size`.
+- `TransportParameters` — QUIC transport parameters RFC 9000 §18 + `max_datagram_frame_size`;
+  `TransportParameters::defaults()` задаёт безопасные дефолты (по 1 MiB `initial_max_data`/
+  `initial_max_stream_data`, `initial_max_streams_bidi`/`uni` = 100, `max_datagram_frame_size` =
+  65 527, `reset_stream_at` = true).
 - `QuicConnection`, `QuicServer`, `QuicClient` — QUIC v1 connection поверх UDP: Initial/Handshake/
   1-RTT packet protection, CRYPTO/STREAM reassembly, ACK, Version Negotiation, DATAGRAM,
   handshake и обмен потоками/датаграммами (проверено интеграционным тестом через loopback UDP).
   Retry (`requireRetry`), anti-amplification 3×, проверка transport parameters, подавление
   duplicate PN, PTO/повтор неподтверждённых пакетов (`nextTimeout`/`onTimeout`) с таймерами
   event loop, flow control (`MAX_DATA`/`MAX_STREAM_DATA`/`MAX_STREAMS`), `RESET_STREAM`/
-  `STOP_SENDING` (`resetStream`/`stopSending`).
+  `STOP_SENDING` (`resetStream`/`stopSending`); поддерживаются коалесцированные датаграммы
+  (Initial+Handshake+1-RTT) и packet number > 2³² (nonce/header protection). Входящие
+  peer-стримы сверяются с локальными `initial_max_streams_bidi`/`uni` (превышение отклоняется),
+  `maxIdleTimeout` принудительно закрывает соединение (не менее 3×PTO по RFC 9000 §10.1), а
+  после `MAX_CONSECUTIVE_PTO` последовательных PTO соединение закрывается `NO_VIABLE_PATH`
+  (0x10). `ConnectionAckState` хранит не более 256 диапазонов ACK и не пересортировывает весь
+  список на каждый пакет.
 
   **Security defaults (обязательно учитывать при деплое):**
 
+  - Клиент QUIC (`Tls13Client`, `QuicConnection::client()`, `QuicClient::connect()`) по умолчанию
+    проверяет сертификат сервера через системное хранилище CA (`CertificateValidator::fromSystemStore()`);
+    `serverName` обязателен (SNI и проверка имени) при включённой проверке. Отключение проверки
+    возможно только явным `insecure: true` (несовместим с переданным `certificateValidator`).
   - `QuicServer` по умолчанию `requireRetry: true`, per-IP token-bucket rate-limit
     (`rateLimitPerSecond: 100.0`, `rateLimitBurst: 200`), `maxConnections: 1024`,
-    `maxConnectionsPerPeer: 8`, отбрасывает слишком короткие (<1200) и мусорные Initial-датаграммы,
+    `maxConnectionsPerPeer: 8`, `maxIdleTimeout = 30_000` мс, если параметры не переданы явно,
+    отбрасывает слишком короткие (<1200) и мусорные Initial-датаграммы,
     вызывает пользовательские `onConnection` callbacks только после валидации пакета/адреса (или
     аутентифицированного 0-RTT) и очищает невалидированные соединения старше 60 с.
   - `QuicConnection` на сервере всегда стартует с `addressValidated = false` (даже при
@@ -317,10 +332,12 @@
   используйте `ServerTicketStore::forMultiWorker()`/`requireSharedReplayCache: true` с внешним
   shared callable backend, например `RedisEarlyDataReplayCache`), готового сетевого адаптера
   distributed replay-cache нет; RFC 5280 — `strictRevocation` опционален, OCSP nonce не
-  добавляется, неизвестные digest OID в CertID проверяются только по serial;
-  `CertificateValidator` подключается явно (по умолчанию trust store не проверяется).
+  добавляется, неизвестные digest OID в CertID проверяются только по serial. `CertificateValidator`
+  подключается к клиенту по умолчанию через системное хранилище CA; для приватного CA передайте
+  свой валидатор (`fromFile`/`fromPem`) вместе с `serverName`, а `insecure: true` — явный
+  opt-out только для тестов/локальной отладки.
 - QUIC: нет ECN-congestion response, persistent congestion и slow-start pacing до первого
-  RTT-замера; coalesced защищённые датаграммы; только QUIC v1 и AES-128-GCM в connection.
+  RTT-замера; только QUIC v1 и AES-128-GCM в connection.
 - HTTP/3: нет полного backpressure очереди запросов и ограничения одновременных открытых
   потоков сверх QUIC transport limits; per-stream priority scheduler в `QuicConnection`
   при этом реализован.

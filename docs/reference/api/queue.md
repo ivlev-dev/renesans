@@ -4,7 +4,7 @@
 
 [← API Reference](index.md)
 
-Namespace: `Renesans\Queue`, `Renesans\Queue\Exception`. Публичных типов: 35.
+Namespace: `Renesans\Queue`, `Renesans\Queue\Exception`. Публичных типов: 36.
 
 ## `Renesans\Queue\ClockInterface`
 
@@ -18,7 +18,7 @@ Namespace: `Renesans\Queue`, `Renesans\Queue\Exception`. Публичных ти
 
 **final class** · namespace `Renesans\Queue`
 
-- Реализует: `Renesans\Queue\FailedJobRetryInterface`, `Renesans\Queue\QueueDriverInterface`
+- Реализует: `Renesans\Queue\FailedJobRetryInterface`, `Renesans\Queue\QueueDriverInterface`, `Renesans\Queue\QueueLeaseRenewalInterface`
 
 **Methods**
 
@@ -32,6 +32,7 @@ Namespace: `Renesans\Queue`, `Renesans\Queue\Exception`. Публичных ти
 - `public function purgeFailed(string $queue): int`
 - `public function push(Renesans\Queue\QueueMessage $message): string`
 - `public function release(Renesans\Queue\QueueMessage $message, int $delaySeconds, int $now): void`
+- `public function renew(Renesans\Queue\QueueMessage $message, int $now, int $visibilityTimeout): int`
 - `public function reserve(string $queue, int $now, int $visibilityTimeout): ?Renesans\Queue\ReservedJob`
 - `public function retryFailed(string $queue, ?string $id = null): int`
 - `public function schema(): Renesans\Queue\QueueSchema`
@@ -167,7 +168,7 @@ _Публичных членов, объявленных в этом типе, �
 
 **final class** · namespace `Renesans\Queue`
 
-- Реализует: `Renesans\Queue\FailedJobRetryInterface`, `Renesans\Queue\QueueDriverInterface`
+- Реализует: `Renesans\Queue\FailedJobRetryInterface`, `Renesans\Queue\QueueDriverInterface`, `Renesans\Queue\QueueLeaseRenewalInterface`
 
 **Methods**
 
@@ -182,6 +183,7 @@ _Публичных членов, объявленных в этом типе, �
 - `public function purgeFailed(string $queue): int`
 - `public function push(Renesans\Queue\QueueMessage $message): string`
 - `public function release(Renesans\Queue\QueueMessage $message, int $delaySeconds, int $now): void`
+- `public function renew(Renesans\Queue\QueueMessage $message, int $now, int $visibilityTimeout): int`
 - `public function reserve(string $queue, int $now, int $visibilityTimeout): ?Renesans\Queue\ReservedJob`
 - `public function retryFailed(string $queue, ?string $id = null): int`
 - `public function size(string $queue): int`
@@ -318,6 +320,14 @@ _Публичных членов, объявленных в этом типе, �
 - `public function reserve(string $queue, int $now, int $visibilityTimeout): ?Renesans\Queue\ReservedJob`
 - `public function size(string $queue): int`
 
+## `Renesans\Queue\QueueLeaseRenewalInterface`
+
+**interface** · namespace `Renesans\Queue`
+
+**Methods**
+
+- `public function renew(Renesans\Queue\QueueMessage $message, int $now, int $visibilityTimeout): int`
+
 ## `Renesans\Queue\QueueManager`
 
 **final class** · namespace `Renesans\Queue`
@@ -428,7 +438,7 @@ _Публичных членов, объявленных в этом типе, �
 
 **final class** · namespace `Renesans\Queue`
 
-- Реализует: `Renesans\Queue\FailedJobRetryInterface`, `Renesans\Queue\QueueDriverInterface`
+- Реализует: `Renesans\Queue\FailedJobRetryInterface`, `Renesans\Queue\QueueDriverInterface`, `Renesans\Queue\QueueLeaseRenewalInterface`
 
 **Methods**
 
@@ -446,6 +456,7 @@ _Публичных членов, объявленных в этом типе, �
 - `public function push(Renesans\Queue\QueueMessage $message): string`
 - `public function readyKey(string $queue): string`
 - `public function release(Renesans\Queue\QueueMessage $message, int $delaySeconds, int $now): void`
+- `public function renew(Renesans\Queue\QueueMessage $message, int $now, int $visibilityTimeout): int`
 - `public function reserve(string $queue, int $now, int $visibilityTimeout): ?Renesans\Queue\ReservedJob`
 - `public function reservedKey(string $queue): string`
 - `public function retryFailed(string $queue, ?string $id = null): int`

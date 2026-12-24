@@ -63,7 +63,7 @@ $machine->getLastTransition();
 - `getState()`, `isStarted()`, `isFinal()`, `getLastTransition()`, `getGraph()`, `getContext()`, `setContext()`, `getLoop()`;
 - `toArray()`, `toMermaid()`, `toDot()` — экспорт графа.
 
-[`StateMachineBuilder`](src/StateMachineBuilder.php): `initial()`, `state()`, `finalState()`, `onEnter()`, `onExit()`, `transition($from, $to, $event, $guard = null, $action = null, $priority = 0)`, `onUnhandled(callable)`, `build(mixed $context = null, ?EventLoop $loop = null)`.
+[`StateMachineBuilder`](src/StateMachineBuilder.php): `initial()`, `state()`, `finalState()`, `onEnter()`, `onExit()`, `transition($from, $to, $event, $guard = null, $action = null, $priority = 0)`, `onUnhandled(callable)`, `maxTransitions(int $max)` (по умолчанию `StateMachine::DEFAULT_MAX_TRANSITIONS = 100`), `build(mixed $context = null, ?EventLoop $loop = null)`.
 
 [`TransitionContext`](src/TransitionContext.php) доступен во всех колбэках: `event`, `payload`, `from`, `to`, `transition`, `graph`, `machine`, плюс `getContext()`/`setContext()`.
 
@@ -77,9 +77,10 @@ $machine->getLastTransition();
 - Порядок выполнения перехода: `onExit` исходного состояния -> `action` перехода -> смена состояния -> `onEnter` целевого состояния. Исключение в guard/действии/хуке пробрасывается, состояние на момент исключения до смены (`state` меняется после action) остаётся прежним.
 - Guard, action, onEnter/onExit и `onUnhandled` могут возвращать `Renesans\Coroutine\Future` — тогда значение ожидается через `await()`. Возврат `Future` вне корутины бросает `AsyncActionOutsideCoroutineException`.
 - Если `fire()` вызван во время обработки другого события из той же корутины, событие ставится в очередь и обрабатывается после завершения текущего перехода (возвращается `null`). Из другой корутины `fire()` ждёт результата через `Deferred`/`Future`.
+- Число вложенных переходов за один drain-цикл ограничено `maxTransitions` (по умолчанию 100); превышение бросает `TransitionLimitExceededException` и прерывает цикл (рекурсивный `fire()` из action не может зациклить машину).
 - Если guard/action бросает исключение, очередь ожидающих событий отклоняется этим исключением.
 - `build()` использует переданный `EventLoop`, иначе loop текущей корутины или `Loop::get()`.
-- Ошибки графа/билдера: `InvalidGraphException` (пустые имена, дубли состояний, неизвестные состояния, повторная установка другого начального состояния, отсутствие начального состояния, пустое событие).
+- Ошибки графа/билдера: `InvalidGraphException` (пустые имена, дубли состояний, неизвестные состояния, повторная установка другого начального состояния, отсутствие начального состояния, пустое событие); превышение лимита вложенных переходов — `TransitionLimitExceededException`.
 
 ## Экспорт
 

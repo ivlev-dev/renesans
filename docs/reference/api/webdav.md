@@ -4,7 +4,17 @@
 
 [← API Reference](index.md)
 
-Namespace: `Renesans\WebDav`, `Renesans\WebDav\Exceptions`. Публичных типов: 32.
+Namespace: `Renesans\WebDav`, `Renesans\WebDav\Exceptions`. Публичных типов: 33.
+
+## `Renesans\WebDav\AtomicLockStoreInterface`
+
+**interface** · namespace `Renesans\WebDav`
+
+- Расширяет интерфейсы: `Renesans\WebDav\LockStoreInterface`
+
+**Methods**
+
+- `public function transaction(callable $operation): mixed`
 
 ## `Renesans\WebDav\DavBackendInterface`
 
@@ -214,7 +224,7 @@ Namespace: `Renesans\WebDav`, `Renesans\WebDav\Exceptions`. Публичных �
 
 **final class** · namespace `Renesans\WebDav`
 
-- Реализует: `Renesans\WebDav\LockStoreInterface`
+- Реализует: `Renesans\WebDav\AtomicLockStoreInterface`, `Renesans\WebDav\LockStoreInterface`
 
 **Methods**
 
@@ -223,6 +233,7 @@ Namespace: `Renesans\WebDav`, `Renesans\WebDav\Exceptions`. Публичных �
 - `public function get(string $token): ?Renesans\WebDav\Lock`
 - `public function isEmpty(): bool`
 - `public function save(Renesans\WebDav\Lock $lock): void`
+- `public function transaction(callable $operation): mixed`
 
 ## `Renesans\WebDav\InMemoryPropertyStore`
 
@@ -284,7 +295,7 @@ Namespace: `Renesans\WebDav`, `Renesans\WebDav\Exceptions`. Публичных �
 
 **Methods**
 
-- `public function __construct(Renesans\WebDav\LockStoreInterface $store, int $defaultTimeout = 3600, int $maxTimeout = 86400)`
+- `public function __construct(Renesans\WebDav\LockStoreInterface $store, int $defaultTimeout = 3600, int $maxTimeout = 86400, ?Renesans\WebDav\Internal\FileMutex $mutex = null)`
 - `public function activeLocks(): array`
 - `public function create(string $path, Renesans\WebDav\LockScope $scope, int $depth, string $ownerXml, ?int $timeout = null, ?int $now = null): Renesans\WebDav\Lock`
 - `public function createUnchecked(string $path, Renesans\WebDav\LockScope $scope, int $depth, string $ownerXml, ?int $timeout = null, ?int $now = null): Renesans\WebDav\Lock`

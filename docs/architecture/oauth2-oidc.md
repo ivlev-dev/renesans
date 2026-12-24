@@ -60,24 +60,28 @@ sequenceDiagram
 
 ```mermaid
 flowchart TD
-    Req["POST /token grant_type=refresh_token"] --> Find["RefreshStore.findByHash(tokenHash)"]
-    Find -->|not found| Invalid["400 invalid_grant"]
-    Find -->|revoked == true| Reuse["Reuse detected"]
+    Req["POST /token grant_type=refresh_token"] --> Consume["RefreshStore.consumeByHash(tokenHash) — atomic CAS/Lua"]
+    Consume -->|not found| Invalid["400 invalid_grant"]
+    Consume -->|already revoked| Reuse["Reuse detected"]
     Reuse --> RevokeFamily["revokeFamily(familyId) for refresh and access tokens"]
     RevokeFamily --> Invalid
-    Find -->|active| Check["verify client, expiry, scope subset"]
+    Consume -->|active| Check["verify client, expiry, scope subset"]
     Check -->|invalid| Invalid
-    Check -->|valid| Rotate["revoke old refresh, save new refresh with same familyId and parentTokenHash"]
+    Check -->|valid| Rotate["save new refresh with same familyId and parentTokenHash"]
     Rotate --> Issue["issue new access token (opaque or JWT)"]
     Issue --> Resp["200 access_token + rotated refresh_token"]
 ```
 
-- rotation включена по умолчанию (`enableRefreshRotation: true`);
+- rotation включена по умолчанию (`enableRefreshRotation: true`); старый токен атомарно
+  потребляется `RefreshTokenStoreInterface::consumeByHash()` (in-memory/Redis Lua/SQL CAS),
+  поэтому конкурентные запросы не получают двух валидных потомков, а повторное/конкурентное
+  использование отзывает всё семейство;
 - scope при refresh можно сужать, но не расширять относительно исходного grant/scope клиента;
 - отзыв refresh-токена отзывает access-токены того же семейства;
 - `RevocationEndpoint` по RFC 7009 всегда отвечает `200` для валидного запроса и не раскрывает
-  существование токена; `IntrospectionEndpoint` по RFC 7662 возвращает `{"active": false}` для
-  неизвестных/истёкших/отозванных токенов.
+  существование токена; `IntrospectionEndpoint` по RFC 7662 deny-by-default — доступен только
+  `client_id` из явного `introspectionClients` allowlist (иначе `403 unauthorized_client`) и
+  возвращает `{"active": false}` для неизвестных/истёкших/отозванных токенов.
 
 ## JWT access-токены и resource middleware
 
@@ -176,7 +180,10 @@ sequenceDiagram
 ```
 
 - discovery кешируется (`InMemoryDiscoveryCache`/`RedisDiscoveryCache`/`DatabaseDiscoveryCache`);
-- JWKS кешируются с TTL; при неизвестном `kid` выполняется одно принудительное обновление;
+- JWKS кешируются с TTL; при неизвестном `kid` выполняется одно принудительное обновление с
+  cooldown-троттлингом `refreshCooldownSeconds` (по умолчанию 30 с, для multi-process в Redis
+  атомарно через Lua) против kid-storm; неудачная попытка тоже учитывается, `clearJwksCache()`
+  сбрасывает cooldown;
 - запрещены `alg=none` и HMAC-алгоритмы при публичном JWKS, алгоритм должен входить в
   `id_token_signing_alg_values_supported`;
 - проверяются `iss` (точное совпадение), `aud` (строка/массив с `client_id`, `azp` при нескольких
@@ -237,12 +244,12 @@ ES256/384/512 и EdDSA.
 | Authorization codes | `InMemoryAuthorizationCodeStore` | `RedisAuthorizationCodeStore` | `DatabaseAuthorizationCodeStore` (`auth-storage-oauth2-server`) |
 | Access tokens | `InMemoryAccessTokenStore` | `RedisAccessTokenStore` | `DatabaseAccessTokenStore` (`auth-storage-oauth2-server`) |
 | Refresh tokens | `InMemoryRefreshTokenStore` | `RedisRefreshTokenStore` | `DatabaseRefreshTokenStore` (`auth-storage-oauth2-server`) |
-| OAuth2 client state/token | `InMemory*Store` | `Redis*Store` | `DatabaseAuthorizationStateStore`, `DatabaseTokenStore` (`auth-storage-oauth2-client`) |
+| OAuth2 client state/token | `InMemory*Store` | `Redis*Store` | `DatabaseAuthorizationStateStore`, `DatabaseTokenStore` (`auth-storage-oauth2-client`; токены шифруются AEAD v2 при callbacks, legacy v1 читается и перезаписывается в v2) |
 | OIDC state/discovery/JWKS | `InMemory*` | `Redis*Cache`, `RedisOidcAuthorizationStateStore` | `DatabaseOidcAuthorizationStateStore`, `DatabaseDiscoveryCache`, `DatabaseJwksCache` (`auth-storage-oidc`) |
 | Device codes / PAR / DPoP replay | `InMemoryDeviceCodeStore`, `InMemoryPushedAuthorizationRequestStore`, `InMemoryDpopReplayStore` | `RedisDeviceCodeStore`, `RedisPushedAuthorizationRequestStore`, `RedisDpopReplayStore` | — |
 
-Redis-реализации используют Lua для атомарного `consume()` и `revokeFamily()`; SQL-реализации —
-транзакции и условные `UPDATE`/`DELETE` (CAS), старые имена `Renesans\AuthStorage\Database*`
+Redis-реализации используют Lua для атомарного `consume()`/`consumeByHash()` и `revokeFamily()`;
+SQL-реализации — транзакции и условные `UPDATE`/`DELETE` (CAS), старые имена `Renesans\AuthStorage\Database*`
 доступны как BC-алиасы при установленном соответствующем `auth-storage-*` адаптере. TTL в SQL не
 удаляет записи сам: вызывайте `purge()`/`cleanup()`/`gc()` по расписанию.
 

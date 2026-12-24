@@ -60,7 +60,8 @@ Loop::run();
 
 Есть типизированные хелперы для строк/счётчиков, хэшей, списков, множеств, sorted set, а также
 `command()`, `eval()`, `subscribe()`, `getPool()`. `RedisPool` поддерживает `acquire()`, `release()`,
-`withConnection()`, `stats()`, `close()`.
+`withConnection()`, `stats()`, `close()`. Пул проверяет владение соединениями (повторный
+`release()` игнорируется), `subscribe()` не применяет `commandTimeout` к ожиданию сообщений.
 
 ## PSR-6 и PSR-16 кэш
 

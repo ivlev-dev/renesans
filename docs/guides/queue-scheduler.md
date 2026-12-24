@@ -77,6 +77,13 @@ return [
 `queue:work`, `queue:failed`, `queue:retry`, `queue:flush`. Таблицы очереди для database-драйвера
 создаются через `QueueSchema` (см. [`database.md`](database.md)).
 
+Во время выполнения долгой задачи `Worker` автоматически продлевает lease/visibility timeout
+через `QueueLeaseRenewalInterface::renew()` (реализован InMemory/Redis/Database драйверами;
+проверяет reservation token) в отдельной корутине и останавливает продление перед
+`ack`/`release`/`fail`. Это не даёт другому воркеру перехватить задачу дольше
+`visibility_timeout` и не приводит к двойному выполнению; ошибки продления логируются и не
+прерывают обработку. Сторонние драйверы/декораторы могут реализовать интерфейс опционально.
+
 Обработчики регистрируйте в `HandlerRegistry` из контейнера:
 
 ```php
@@ -209,6 +216,13 @@ return [
 `Scheduler` с хранилищем `memory`/`redis`, таймзоной, логгером и добавляет команды
 `schedule:run`, `schedule:work`, `schedule:list`.
 
+Выполнение задач ограничено по времени: `Scheduler::runDue(?int $now = null, ?float
+$taskTimeoutSeconds = 300.0)` и `SchedulerOptions::$taskTimeoutSeconds` (по умолчанию `300.0`
+секунд; `null` — явное отключение таймаута). `Future`-задача по истечении таймаута прерывается,
+получает `TaskStatus::Failed` с ошибкой, блокировка `withoutOverlapping` освобождается в
+`finally`, и тики демона продолжают работать — зависшая задача больше не замораживает
+планировщик. `schedule:work` выполняет тики с этим дефолтом.
+
 ## Планировщик: CLI-команды
 
 ```bash
@@ -229,9 +243,9 @@ php bin/console schedule:work --no-immediate
   (`nextRunForTask()`), `withoutOverlapping`, TTL блокировки.
 
 По `SIGTERM`/`SIGINT` (при наличии `ext-pcntl`) демон завершает текущий тик (включая
-`Future`-задачи), освобождает `withoutOverlapping`-блокировки в `finally` и выходит с кодом `0`.
-Для нескольких экземпляров используйте `RedisSchedulerStore` — `claimRun()` и блокировки
-атомарны.
+`Future`-задачи, ограниченные `taskTimeoutSeconds`), освобождает `withoutOverlapping`-блокировки
+в `finally` и выходит с кодом `0`. Для нескольких экземпляров используйте `RedisSchedulerStore` —
+`claimRun()` и блокировки атомарны.
 
 ```ini
 # /etc/systemd/system/app-schedule.service

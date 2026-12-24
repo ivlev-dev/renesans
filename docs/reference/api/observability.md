@@ -406,7 +406,7 @@ _Публичных членов, объявленных в этом типе, �
 
 **Methods**
 
-- `public function __construct(string $name, string $help = '')`
+- `public function __construct(string $name, string $help = '', int $maxSeries = 10000)`
 - `public function help(): string`
 - `public function inc(float $amount = 1.0): Renesans\Observability\Metrics\Counter`
 - `public function name(): string`
@@ -423,7 +423,7 @@ _Публичных членов, объявленных в этом типе, �
 
 **Methods**
 
-- `public function __construct(string $name, string $help = '')`
+- `public function __construct(string $name, string $help = '', int $maxSeries = 10000)`
 - `public function dec(float $amount = 1.0): Renesans\Observability\Metrics\Gauge`
 - `public function help(): string`
 - `public function inc(float $amount = 1.0): Renesans\Observability\Metrics\Gauge`
@@ -446,7 +446,7 @@ _Публичных членов, объявленных в этом типе, �
 
 **Methods**
 
-- `public function __construct(string $name, string $help = '', array $buckets = self::DEFAULT_BUCKETS)`
+- `public function __construct(string $name, string $help = '', array $buckets = self::DEFAULT_BUCKETS, int $maxSeries = 10000)`
 - `public function buckets(): array`
 - `public function count(): int`
 - `public function help(): string`
@@ -501,11 +501,14 @@ _Публичных членов, объявленных в этом типе, �
 **Properties**
 
 - `public readonly array $excludePaths`
+- `public readonly int $maxRouteCardinality`
+- `public readonly int $maxRouteLength`
+- `public readonly string $overflowRoute`
 - `public readonly string $unmatchedRoute`
 
 **Methods**
 
-- `public function __construct(array $excludePaths = [0 => '/health', 1 => '/health/live', 2 => '/health/ready', 3 => '/metrics'], string $unmatchedRoute = 'unmatched', ?callable $normalizePath = null)`
+- `public function __construct(array $excludePaths = [0 => '/health', 1 => '/health/live', 2 => '/health/ready', 3 => '/metrics'], string $unmatchedRoute = 'unmatched', ?callable $normalizePath = null, string $overflowRoute = '*', int $maxRouteCardinality = 512, int $maxRouteLength = 256)`
 - `public function isExcluded(string $path, ?string $route): bool`
 - `public function normalizePath(string $path): ?string`
 

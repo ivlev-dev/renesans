@@ -95,9 +95,12 @@ $authEndpoint = AuthorizationEndpoint::withDecision(
 - `authorization_code` с обязательным PKCE для public-клиентов: по умолчанию разрешён только
   `S256`, `plain` запрещён (`allowPlainPkce: false`) и включается только явной опцией; одноразовые
   коды, точное сравнение `redirect_uri`;
-- `refresh_token` с ротацией и отзывом всего семейства при повторном использовании;
+- `refresh_token` с атомарной ротацией через `RefreshTokenStoreInterface::consumeByHash()` и
+  отзывом всего семейства при повторном или конкурентном использовании;
 - `client_credentials` только для confidential-клиентов;
-- `RevocationEndpoint` (RFC 7009) и `IntrospectionEndpoint` (RFC 7662);
+- `RevocationEndpoint` (RFC 7009) и `IntrospectionEndpoint` (RFC 7662, deny-by-default:
+  интроспекция разрешена только `client_id` из явного allowlist `introspectionClients`; если
+  опция `null` или пуста — `403 unauthorized_client`);
 - `BearerTokenMiddleware` с проверкой scopes, `401`/`403` и `WWW-Authenticate`;
 - опциональные JWT access-токены через `jwtManager`/`jwtAlgorithm` в `ServerOptions`;
 - discovery-документ RFC 8414 (`metadata()`/`ServerMetadata`).
@@ -108,6 +111,10 @@ $authEndpoint = AuthorizationEndpoint::withDecision(
 `Renesans\AuthStorage\OAuth2\Server`; старые `Renesans\AuthStorage\Database*` — BC-алиасы).
 JWT access-токен всё равно сохраняется в
 `AccessTokenStore` (по хешу/`jti`), чтобы работали revocation и introspection.
+`RefreshTokenStoreInterface` требует `consumeByHash(string $tokenHash): ?RefreshToken`: кастомная
+реализация обязана атомарно (CAS/транзакция/Lua) отзывать токен и возвращать его только один раз,
+иначе конкурентные refresh-запросы могут получить двух валидных потомков; встроенные
+in-memory/Redis (Lua) и SQL (compare-and-swap) реализации это гарантируют.
 
 ## OAuth2 client
 
@@ -198,10 +205,15 @@ $logoutUrl = $client->buildEndSessionUrl($result->idToken(), null, 'logout-state
 `OidcClient` самостоятельно выполняет discovery (`${issuer}/.well-known/openid-configuration`) с
 кешем, генерирует `state`/`nonce`/PKCE, проверяет ID Token по JWKS (подпись, `iss`, `aud`/`azp`,
 `exp`/`iat`/`nbf`, `nonce`, `at_hash`/`c_hash`, `max_age`), загружает UserInfo и строит end-session
-URL. При неизвестном `kid` выполняется одно принудительное обновление JWKS. Redis-кеши:
-`RedisOidcAuthorizationStateStore`, `RedisDiscoveryCache`, `RedisJwksCache`; SQL-адаптер —
-`renesans/auth-storage-oidc` (`DatabaseOidcAuthorizationStateStore`, `DatabaseDiscoveryCache`,
-`DatabaseJwksCache`).
+URL. При неизвестном `kid` выполняется одно принудительное обновление JWKS, после чего повторные
+force-refresh ограничиваются cooldown-интервалом `refreshCooldownSeconds` (по умолчанию 30 с):
+в пределах окна возвращается закешированный набор, а токен с неизвестным `kid` отклоняется
+(защита от kid-storm); cooldown хранится в `InMemoryJwksCache`/`RedisJwksCache` (в Redis —
+атомарно через Lua, общий для процессов), неудачное обновление тоже учитывается, сброс кеша
+(`clearJwksCache()`) сбрасывает и cooldown, `refreshCooldownSeconds: 0` отключает ограничение.
+Redis-кеши: `RedisOidcAuthorizationStateStore`, `RedisDiscoveryCache`, `RedisJwksCache`;
+SQL-адаптер — `renesans/auth-storage-oidc` (`DatabaseOidcAuthorizationStateStore`,
+`DatabaseDiscoveryCache`, `DatabaseJwksCache`).
 
 **HTTPS-only endpoints:** `issuer` и все endpoint-ы (`authorization`, `token`, `jwks_uri`,
 `userinfo`, `revocation`, `end_session`, `introspection`, PAR, device) должны использовать
@@ -365,7 +377,16 @@ $dpopMiddleware = $server->dpopMiddleware(['read']);
 выполняется условным удалением/обновлением в транзакции, отзыв семейства — по `family_id`.
 SQL-адаптеры разнесены по пакетам `renesans/auth-storage-oauth2-server`,
 `renesans/auth-storage-oauth2-client`, `renesans/auth-storage-oidc` с BC-алиасами старых FQCN
-`Renesans\AuthStorage\Database*`.
+`Renesans\AuthStorage\Database*`. `DatabaseRefreshTokenStore` реализует атомарный
+`consumeByHash()` через compare-and-swap; `DatabaseTokenStore` (OAuth2 client) принимает
+опциональные callbacks `encrypt(string $plaintext, string $aad): string` и
+`decrypt(string $ciphertext, string $aad): string` (например, `Encrypter::encrypt/decrypt` с
+ключом вне БД): при них весь JSON токена (`access_token`, `refresh_token`, `raw_response`)
+шифруется AEAD с AAD по `token_key` и хранится в формате
+`{"version":2,"ciphertext":"v1:<kid>:<nonce>:<ciphertext>:<tag>"}`. Без callbacks сохраняется
+legacy-открытый JSON (v1) для обратной совместимости — в production callbacks обязательны;
+`get()` читает оба формата, а следующий `save()` перезаписывает запись в v2 (перестановка
+строки, неверный ключ или отсутствие `decrypt` дают `OAuth2ClientException` fail-closed).
 
 См. также [`packages/oidc/README.md`](../../packages/oidc/README.md),
 [`packages/oauth2-server/README.md`](../../packages/oauth2-server/README.md),

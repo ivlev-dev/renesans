@@ -4,7 +4,7 @@
 
 [← API Reference](index.md)
 
-Namespace: `Renesans\StateMachine`, `Renesans\StateMachine\Exception`. Публичных типов: 9.
+Namespace: `Renesans\StateMachine`, `Renesans\StateMachine\Exception`. Публичных типов: 10.
 
 ## `Renesans\StateMachine\Exception\AsyncActionOutsideCoroutineException`
 
@@ -29,6 +29,15 @@ _Публичных членов, объявленных в этом типе, �
 **class** · namespace `Renesans\StateMachine\Exception`
 
 - Наследует: `RuntimeException`
+- Реализует: `Stringable`, `Throwable`
+
+_Публичных членов, объявленных в этом типе, нет._
+
+## `Renesans\StateMachine\Exception\TransitionLimitExceededException`
+
+**final class** · namespace `Renesans\StateMachine\Exception`
+
+- Наследует: `Renesans\StateMachine\Exception\StateMachineException`
 - Реализует: `Stringable`, `Throwable`
 
 _Публичных членов, объявленных в этом типе, нет._
@@ -77,9 +86,13 @@ _Публичных членов, объявленных в этом типе, �
 
 **final class** · namespace `Renesans\StateMachine`
 
+**Cases / Constants**
+
+- `public const DEFAULT_MAX_TRANSITIONS = 100`
+
 **Methods**
 
-- `public function __construct(Renesans\StateMachine\StateGraph $graph, mixed $context = null, ?Renesans\EventLoop\EventLoop $loop = null, ?callable $unhandledHandler = null)`
+- `public function __construct(Renesans\StateMachine\StateGraph $graph, mixed $context = null, ?Renesans\EventLoop\EventLoop $loop = null, ?callable $unhandledHandler = null, int $maxTransitions = self::DEFAULT_MAX_TRANSITIONS)`
 - `public function can(string $event, mixed $payload = null): bool`
 - `public static function define(?string $initial = null): Renesans\StateMachine\StateMachineBuilder`
 - `public function fire(string $event, mixed $payload = null): ?Renesans\StateMachine\Transition`
@@ -87,6 +100,7 @@ _Публичных членов, объявленных в этом типе, �
 - `public function getGraph(): Renesans\StateMachine\StateGraph`
 - `public function getLastTransition(): ?Renesans\StateMachine\Transition`
 - `public function getLoop(): Renesans\EventLoop\EventLoop`
+- `public function getMaxTransitions(): int`
 - `public function getState(): string`
 - `public function isFinal(): bool`
 - `public function isStarted(): bool`
@@ -106,6 +120,7 @@ _Публичных членов, объявленных в этом типе, �
 - `public function build(mixed $context = null, ?Renesans\EventLoop\EventLoop $loop = null): Renesans\StateMachine\StateMachine`
 - `public function finalState(string $name): Renesans\StateMachine\StateMachineBuilder`
 - `public function initial(string $state): Renesans\StateMachine\StateMachineBuilder`
+- `public function maxTransitions(int $maxTransitions): Renesans\StateMachine\StateMachineBuilder`
 - `public function onEnter(string $state, callable $action): Renesans\StateMachine\StateMachineBuilder`
 - `public function onExit(string $state, callable $action): Renesans\StateMachine\StateMachineBuilder`
 - `public function onUnhandled(callable $handler): Renesans\StateMachine\StateMachineBuilder`

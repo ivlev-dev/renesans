@@ -73,7 +73,7 @@ Volumes: `postgres_data`, `mysql_data`, `mongo_data`, `redis_data`, `qdrant_data
 | `APP_ENV` | `production` | Окружение (`production`/`development`/`testing`; `production` включает `Secure` cookie; `.env.example` явно задаёт `development`) |
 | `APP_DEBUG` | `false` | Флаг отладки (`.env.example` явно задаёт `true`) |
 | `APP_URL` | `http://localhost:8080` | Базовый URL для ссылок в письмах и origin WebAuthn |
-| `APP_KEY` | не задан (2FA fail-closed) | Секрет шифрования TOTP-секретов at rest (`DatabaseTwoFactorStore`/`RedisTwoFactorStore`, ≥32 символа); читается из окружения и не кэшируется в `ConfigCache`; сгенерировать: `php -r "echo bin2hex(random_bytes(32)), PHP_EOL;"` |
+| `APP_KEY` | не задан (2FA/токены fail-closed) | Секрет шифрования at rest (`DatabaseTwoFactorStore`/`RedisTwoFactorStore`, а также callbacks шифрования `DatabaseTokenStore`, ≥32 символа); читается из окружения и не кэшируется в `ConfigCache`; сгенерировать: `php -r "echo bin2hex(random_bytes(32)), PHP_EOL;"` |
 | `HTTP_ADDRESS` | `127.0.0.1:8080` | Адрес HTTP-сервера |
 | `DB_CONNECTION` | `sqlite` | Имя соединения из `config/database.php` |
 | `DB_DATABASE` | `storage/database.sqlite` | Путь к файлу SQLite |
@@ -148,12 +148,12 @@ ServiceProvider'ы из `renesans/application-bindings` (`Renesans\Bindings\<Dom
 | `session` (`driver`/`store`, `cookie`, `lifetime`, ...) | `SessionServiceProvider` | Файловые/Redis/in-memory сессии, middleware, параметры cookie |
 | `csrf` | `CsrfServiceProvider` | Токен, исключения путей, обработчик `403` |
 | `security` | `SecurityServiceProvider` | CSP (`strict`/`default`/строка/массив), Permissions-Policy, HSTS, заголовки, `trusted_proxies` |
-| `rate_limit` / `rate_limits` (fallback `auth.rate_limits`) | `RateLimitServiceProvider` | Хранилище (`memory`/`redis`/`database`), правила, ключи, `on_exceeded` |
+| `rate_limit` / `rate_limits` (fallback `auth.rate_limits`) | `RateLimitServiceProvider` | Хранилище (`memory`/`redis`/`database`), правила, ключи, `on_exceeded`; неявный `memory` в production запрещён (нужен общий store или явный `allow_implicit_memory: true`) |
 | `events` | `EventServiceProvider` | `listeners` (callable/класс/сервис/`[listener, priority]`), `subscribers` |
 | `queue` | `QueueServiceProvider` | `default`, `connections.*` (`memory`/`redis`/`database`), `worker`, команды `queue:*` |
-| `scheduler` | `SchedulerServiceProvider` | `timezone`, `store` (`memory`/`redis`), `tasks`, `lock_ttl_seconds`, команды `schedule:*` |
+| `scheduler` | `SchedulerServiceProvider` | `timezone`, `store` (`memory`/`redis`), `tasks`, `lock_ttl_seconds`, таймаут задач `taskTimeoutSeconds=300` (в `SchedulerOptions`/`runDue`), команды `schedule:*` |
 | `observability` | `ObservabilityServiceProvider` | Health-чеки, метрики, tracing/OTLP, access log, `instrumentation.<database|queue|http_client|redis>` |
-| `mailer` (совместимо с `mail`) | `MailerServiceProvider` | Транспорт (`smtp`/`log`/`memory`/`null`), TLS/AUTH, DKIM, шаблоны, уведомления/каналы |
+| `mailer` (совместимо с `mail`) | `MailerServiceProvider` | Транспорт (`smtp`/`log`/`memory`/`null`), TLS/AUTH (SMTP `AUTH` без TLS запрещён по умолчанию; `allowInsecureAuth` в `SmtpOptions` — только явный dev opt-in), DKIM, шаблоны, уведомления/каналы |
 | `filesystem` | `FilesystemServiceProvider` | Диски `local`/`s3`/`minio`, URL signing, алиасы, `UploadManager` |
 | `websocket` | `WebSocketServiceProvider` | `allowedOrigins`, лимиты, TLS, фабрика клиентов, параметры сервера |
 | `features` | `FeaturesServiceProvider` | Драйвер хранилища (`array`/`memory`/`json_file`/`redis`/`database`), префикс/TTL/кеш, `audit` |

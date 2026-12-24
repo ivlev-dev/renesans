@@ -24,16 +24,27 @@ Russian documentation: [README.md](README.md) · [docs/index.md](docs/index.md).
   transport, upgrade/push/WebTransport hook), both sharing namespace `Renesans\Http\`; own TCP/TLS
   transport, keep-alive, pipelining, chunked/streaming bodies, gzip/deflate/zstd/brotli, TLS/ALPN,
   h2c, server push; shared HTTP/2 connection layer (`Renesans\Http2\Connection\*`); PSR-18 HTTP
-  client with `addressFilter` IP pinning;
+  client with `addressFilter` IP pinning and TLS 1.2+ floor (TE+CL responses rejected, HTTP/2
+  forbids connection-specific headers/`TE` except `te: trailers`);
+  HTTP/1.1 rejects `TE` in HTTP/1.0 and TE+CL, verifies response `Content-Length`; HTTP/2 validates
+  connection-specific/TE/Content-Length/pseudo headers and logs errors via optional PSR-3 logger;
+  Router normalizes paths (`%2F` → `/`, dot-segments collapsed) and bounds its method cache;
   WebSocket RFC 6455; QUIC v1 / TLS 1.3 / HTTP/3 / WebTransport-h3 / WebTransport over HTTP/2
-  with hardened defaults (Retry, per-IP rate limit, connection limits, frame-level enforcement,
-  3× anti-amplification, SAN-only validation, HTTPS-only/global-unicast revocation fetcher with
-  all-A/AAAA validation and IP pinning, HTTP/3 accepts only authenticated 0-RTT early streams,
-  0-RTT replay-cache contract for multi-worker).
+  with hardened defaults (TLS verification via system CAs with mandatory `serverName`, opt-out
+  only via `insecure: true`; Retry, per-IP rate limit, connection limits, `maxIdleTimeout=30s`,
+  incoming stream limits, enforced idle timeout/PTO limit, coalesced datagrams/PN>2³²,
+  frame-level enforcement, 3× anti-amplification, SAN-only validation, HTTPS-only/global-unicast
+  revocation fetcher with all-A/AAAA validation and IP pinning, HTTP/3 accepts only authenticated
+  0-RTT early streams, 0-RTT replay-cache contract for multi-worker).
 - **Data** — connection pool, own PostgreSQL/MySQL/SQLite wire drivers (no PDO), MongoDB/ODM,
   RESP3 Redis client, PSR-6/PSR-16 cache, DataMapper ORM, migrations, queues
-  (`InMemory`/`Redis`/`Database`) with workers/dead-letter, cron scheduler with distributed locks,
-  local and S3/MinIO storage with SigV4 and signed URLs. Remote DB/Redis/MongoDB connections use
+  (`InMemory`/`Redis`/`Database`) with workers/dead-letter and lease renewal for long jobs, cron
+  scheduler with distributed locks and `taskTimeoutSeconds=300` task timeout, atomic tag indexes
+  with `withLock` (Mutex/`flock`/Redis lock), local and S3/MinIO storage with SigV4 and signed
+  URLs. Migrations recompute pending under lock (`fresh()`/`wipe()` locked too); ORM flushes roll
+  back UoW state on failure, batch eager to-one without N+1 and store `BackedEnum` as backing
+  values; MongoDB-ODM criteria use an operator allowlist (`$where`/`$expr` rejected); pool closes
+  pinned connections and isolates protocol errors. Remote DB/Redis/MongoDB connections use
   verified TLS by default (loopback remains plaintext; explicit dev opt-out); Qdrant/Manticore/S3
   require HTTPS by default. `ConfigCache`/`ReflectionCache`/OpenAPI caches use `0700`/`0600`;
   `ConfigCache` stores JSON (`format: 2`) and is never included/required as PHP (symlink/foreign
@@ -50,34 +61,46 @@ Russian documentation: [README.md](README.md) · [docs/index.md](docs/index.md).
   AuthorizationException}`, BC aliases), remember-me (atomic consume + tombstone reuse detection),
   password reset/email verification (anti-enumeration timing alignment: same `save()` +
   one `deleteByTokenHash()` sequence for known/unknown users), OAuth2 server/client (PAR,
-  device grant, DPoP, JAR/JARM), OIDC RP/provider (HTTPS-only issuer/endpoints,
+  device grant, DPoP, JAR/JARM; atomic refresh rotation via
+  `RefreshTokenStoreInterface::consumeByHash()`, introspection deny-by-default via explicit
+  `introspectionClients` allowlist otherwise `403`), OIDC RP/provider (HTTPS-only issuer/endpoints,
   `allowedEndpointHosts`, non-redirecting/IP-pinning transport via
   `NonRedirectingHttpClientInterface` + `AddressFilteringHttpClientInterface`/`withAddressFilter()`
   and `EndpointAddressPolicy`, all `3xx` rejected, marker-only clients rejected unless
   `allowUnsafeRedirectingClient` is set, policy-aware discovery cache
   `PolicyAwareDiscoveryCacheInterface`/`getForPolicy()` revalidated against current options with
-  poisoned entries deleted, and re-wrapping the transport never widens its policy),
+  poisoned entries deleted, and re-wrapping the transport never widens its policy; JWKS
+  force-refresh throttled by `refreshCooldownSeconds=30`; `DatabaseTokenStore` encrypts token JSON
+  AEAD v2 when callbacks are set, legacy v1 read/upgraded on save),
   WebAuthn/passkeys (`renesans/auth-passkeys`,
   `Renesans\Auth\Passkeys\*`),
   TOTP/HOTP 2FA (secrets
-  encrypted at rest via callbacks/AAD, fail-closed without `APP_KEY`), rate limiting
-  (`Renesans\RateLimit\ClientIpRateLimitKeyResolver`), auth audit (`renesans/auth-audit`),
+  encrypted at rest via callbacks/AAD, fail-closed without `APP_KEY`;
+  `TwoFactorManager::create()` without a shared `TimeStepStoreInterface` throws
+  `InsecureTimeStepStoreException`, in-memory replay is an explicit opt-in for tests/single process),
+  rate limiting (`Renesans\RateLimit\ClientIpRateLimitKeyResolver`; implicit memory store forbidden
+  in production via fail-closed provider, shared store or `allow_implicit_memory: true`), auth
+  audit (`renesans/auth-audit`), SMTP `AUTH` rejected without TLS unless `allowInsecureAuth: true`,
   SQL adapters split into `renesans/auth-storage-*` (BC aliases for old FQCN), security
   headers/CSP and trusted proxies. Shared SSRF/IP policy lives in `renesans/network-policy`
   (`Renesans\NetworkPolicy\IpAddressPolicy`, global unicast allowlist) and is used by QUIC
   `FetchUrlPolicy`, OIDC `EndpointAddressPolicy` and `SafeWebhookUrlPolicy`. CORS rejects wildcard
   origins + credentials; WebSocket Hub is fail-closed (`allowAnonymous: false`); webhooks bind
   `webhookId` to the HMAC signature, require replay store/safe PSR-18 client
-  (`SafeWebhookHttpClientInterface`/`HttpClient` with pinning, redirects rejected), and JWT
-  validation pins `alg`/`typ`.
+  (`SafeWebhookHttpClientInterface`/`HttpClient` with pinning, redirects rejected), use
+  non-blocking retries (coroutine `delay`/deferred `nextAttemptAt`), retry transient
+  `WebhookDnsResolutionException`, and even `allow_private=true` keeps metadata/link-local/special
+  ranges blocked with DNS validation; JWT validation pins `alg`/`typ`.
 - **Platform** — Application/DI/Config/Console/Logger, `renesans/application-bindings` (all
   ServiceProviders `Renesans\Bindings\<Domain>`, `ConsoleKernel`, commands), events dispatcher,
   mailer (MIME/SMTP/TLS/DKIM), translation/pluralization, feature flags, XChaCha20-Poly1305
   encryption and secrets, OpenAPI 3.1 generation (Swagger UI pinned `5.36.0` + SRI), health/
   readiness/Prometheus/OTel-compatible tracing/access log, WebDAV Class 2, dev supervisor with
   inotify, multi-worker production runtime (`WorkerInterface`, `Renesans\Application\Runtime\*`
-  adapters). Dependency layer baseline is empty: `application-bindings` is the only integration
-  package depending on `application`/`console`, and Redis is optional (`suggest`) in 13 packages.
+  adapters; `maxRestarts=5` default with `null` rejected, `reloadTimeout=30`/`maxReloadAttempts=3`,
+  `ServerOptions::allowInfiniteTimeouts=false`, read-buffer limit closes connections and accept
+  errors back off). Dependency layer baseline is empty: `application-bindings` is the only integration
+  package depending on `application`/`console`, and Redis is optional (`suggest`) in 15 packages.
   Shared SSRF address policy is provided by `renesans/network-policy` (`IpAddressPolicy`).
 
 ## Requirements
@@ -162,8 +185,9 @@ coroutine/HTTP scenarios use `new EventLoop()` with `Loop::scoped($loop, fn () =
 coroutine `Loop::get()` returns its own loop); keep `Loop::set()`/`reset()` for the process
 fallback. CI runs
 `composer validate --strict`, `deps:check`, `composer audit --locked`, `php -l`, PHPUnit + PCOV
-and `scripts/check-coverage.php --min-total=20 --min-critical=10` (critical packages: http, quic,
-jwt, auth, security), skeleton tests, PHPStan level 8 over all `phpstan.neon` paths (`src`,
+and `scripts/check-coverage.php --min-total=80 --min-critical=70` (critical packages: http-core,
+http-server, http2, quic, jwt, auth, security, application-bindings, auth-audit,
+auth-storage/auth-storage-*, testing-phpunit), skeleton tests, PHPStan level 8 over all `phpstan.neon` paths (`src`,
 `packages` including `packages/*/tests`, `skeleton/src`, root `tests`, `benchmarks/src`; 0 errors),
 code-hygiene check, API drift check, PHP-CS-Fixer
 whole-project dry-run, MkDocs `build --strict`, and `thresholds-check`. Benchmarks: `run-packages.php
@@ -182,7 +206,15 @@ See [docs/en/testing.md](docs/en/testing.md) and CI workflow `.github/workflows/
   pinned by `JwtOptions` (`typ: null` disables the `typ` check explicitly); `none`/algorithm
   mismatch are rejected.
 - **OAuth2 PKCE:** public clients must use PKCE; only `S256` is allowed by default, `plain`
-  requires explicit `allowPlainPkce: true`.
+  requires explicit `allowPlainPkce: true`; refresh rotation is atomic via
+  `RefreshTokenStoreInterface::consumeByHash()`; introspection is deny-by-default (explicit
+  `introspectionClients` allowlist, otherwise `403`); `DatabaseTokenStore` encrypts token JSON
+  (AEAD v2) when callbacks are set.
+- **Fail-closed stores:** the rate-limit provider forbids an implicit `memory` store in production
+  (`rate_limit.allow_implicit_memory: true` is an explicit opt-in, or configure a shared store);
+  `TwoFactorManager::create()` without an explicit `TimeStepStoreInterface` throws
+  `InsecureTimeStepStoreException` (`allowInMemoryReplayProtection: true` is tests/single-process
+  only); SMTP `AUTH` without TLS is rejected unless `allowInsecureAuth: true`.
 - **OIDC:** HTTPS-only issuer/endpoints; `http://` only for loopback with explicit
   `allowInsecureHttp: true` (dev); endpoint hosts must match the issuer host or be listed in
   `allowedEndpointHosts`; the HTTP transport disables redirects, pins resolved addresses to global
@@ -191,10 +223,12 @@ See [docs/en/testing.md](docs/en/testing.md) and CI workflow `.github/workflows/
   (`withAddressFilter()` applies `EndpointAddressPolicy`), rejects all `3xx` responses, and
   revalidates cached/injected metadata under the caller's current policy (poisoned entries are
   deleted; `PolicyAwareDiscoveryCacheInterface::getForPolicy()` is used by `DiscoveryClient`);
-  re-wrapping an existing transport never widens the policy.
+  re-wrapping an existing transport never widens the policy; unknown-`kid` JWKS refresh is
+  throttled by `refreshCooldownSeconds=30` against kid-storms.
 - **Skeleton:** `SecurityHeadersMiddleware` is enabled and `/health`, `/health/live`,
   `/health/ready` are wired; `APP_KEY` (>=32 chars) is required for 2FA encryption; production
-  defaults to `MAIL_MAILER=smtp` (never `log` for production).
+  defaults to `MAIL_MAILER=smtp` (never `log` for production); the runtime default is
+  `maxRestarts=5`, rolling reload bounds `reloadTimeout=30`/`maxReloadAttempts=3`.
 - **Namespaces/BC:** ServiceProviders, `ConsoleKernel`, commands and `about`/`route:list`/`make:*`
   moved to `renesans/application-bindings` (`Renesans\Bindings\...`); old ServiceProvider FQCNs
   remain BC aliases via `autoload.files` when `application-bindings` is installed (commands and

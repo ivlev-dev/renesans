@@ -64,6 +64,20 @@ $server->setHandler($router);
 $server->start();
 ```
 
+## Безопасность протокола и логирование
+
+- HTTP/1.x: `Transfer-Encoding` в `HTTP/1.0` и сочетание `Transfer-Encoding` + `Content-Length`
+  отклоняются `400`; `Content-Length` ответа сверяется с фактическим телом, при расхождении
+  убирается и ответ переходит на chunked (HTTP/1.1) или close-delimited (HTTP/1.0); при
+  chunked-ответе заголовок `Content-Length` удаляется.
+- HTTP/2: `Http2RequestValidator` запрещает connection-specific заголовки
+  (`connection`, `keep-alive`, `proxy-connection`, `transfer-encoding`, `upgrade`), допускает `te`
+  только со значением `trailers`, валидирует `content-length` (число, отсутствие конфликтов и
+  переполнения, совпадение с длиной DATA) и pseudo-заголовки в обычных позициях.
+- `HttpServer` принимает опциональный PSR-3 `LoggerInterface` в конструкторе и через
+  `setLogger()`/`getLogger()`; ошибки HTTP/2-соединений, потоков и send/credit-ошибки пишутся
+  в логгер.
+
 ## Обратная совместимость
 
 - Namespace `Renesans\Http\...` и все публичные FQCN (`HttpServer`, `HttpServerOptions`, `UpgradeContext`, `UpgradeHandlerInterface`, `PushRequest`) сохранены.

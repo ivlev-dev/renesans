@@ -81,6 +81,7 @@ _Публичных членов, объявленных в этом типе, �
 **Properties**
 
 - `public readonly ?Renesans\Server\TlsOptions $tls`
+- `public readonly bool $allowInfiniteTimeouts`
 - `public readonly bool $reusePort`
 - `public readonly float $idleTimeout`
 - `public readonly float $readTimeout`
@@ -91,7 +92,7 @@ _Публичных членов, объявленных в этом типе, �
 
 **Methods**
 
-- `public function __construct(int $backlog = 511, int $maxConnections = 10000, float $readTimeout = 15.0, float $writeTimeout = 30.0, int $readChunkSize = 65536, bool $reusePort = false, ?Renesans\Server\TlsOptions $tls = null, float $idleTimeout = 60.0)`
+- `public function __construct(int $backlog = 511, int $maxConnections = 10000, float $readTimeout = 15.0, float $writeTimeout = 30.0, int $readChunkSize = 65536, bool $reusePort = false, ?Renesans\Server\TlsOptions $tls = null, float $idleTimeout = 60.0, bool $allowInfiniteTimeouts = false)`
 
 ## `Renesans\Server\TcpServer`
 
@@ -101,8 +102,11 @@ _Публичных членов, объявленных в этом типе, �
 
 - `public function __construct(string $address = '127.0.0.1:0', ?Renesans\Server\ServerOptions $options = null, ?Renesans\EventLoop\EventLoop $loop = null)`
 - `public function __destruct()`
+- `public function getAcceptBackoffCount(): int`
+- `public function getAcceptFailureCount(): int`
 - `public function getAddress(): string`
 - `public function getConnectionCount(): int`
+- `public function getConsecutiveAcceptFailures(): int`
 - `public function getHost(): string`
 - `public function getLoop(): Renesans\EventLoop\EventLoop`
 - `public function getPort(): int`
@@ -112,6 +116,7 @@ _Публичных членов, объявленных в этом типе, �
 - `public function reload(?Renesans\Server\TlsOptions $tls = null): void`
 - `public function reloadTlsCertificates(?Renesans\Server\TlsOptions $tls = null): void`
 - `public function serve(): void`
+- `public function setAcceptErrorHandler(?callable $handler): Renesans\Server\TcpServer`
 - `public function start(): void`
 - `public function stop(?float $timeout = null): void`
 

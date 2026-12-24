@@ -60,6 +60,10 @@ sequenceDiagram
 - лимиты `maxRequestLineBytes` (414), `maxHeaderBytes`/`maxHeaderCount` (431), `maxBodyBytes` (413),
   неизвестный `Transfer-Encoding` (501), неподдерживаемая версия (505);
 - `application/x-www-form-urlencoded` разбирается в `getParsedBody()`, cookies — в `getCookieParams()`;
+- HTTP/1.0 с `Transfer-Encoding` и запросы с `Transfer-Encoding` + `Content-Length` отклоняются
+  `400`; сериализатор проверяет `Content-Length` ответа против фактического тела и удаляет
+  `Content-Length` при переходе на chunked;
+- путь нормализуется Router'ом (`rawurldecode` до сегментов, `%2F` → `/`, схлопывание `.`/`..`);
 - `StreamingBody` или поток с `getSize() === null` отдаётся chunked (HTTP/1.1) без буферизации;
 - `upgrade` (`Connection: upgrade` + зарегистрированный протокол) передаёт соединение в
   `UpgradeContext` (`101 Switching Protocols`), например для WebSocket.
@@ -96,8 +100,11 @@ HTTP/2 поддерживает:
   `Scoped`-сервисы изолированы между параллельными потоками и освобождаются после завершения потока;
 - h2c prior knowledge (`PRI * HTTP/2.0...`), `Upgrade: h2c` (с `HTTP2-Settings`) и HTTPS с ALPN `h2`;
 - фреймы `HEADERS`/`CONTINUATION`/`DATA`/`SETTINGS`/`PING`/`WINDOW_UPDATE`/`RST_STREAM`/`GOAWAY`;
-- строгую валидацию заголовков (`RequestHeaderValidator`): псевдозаголовки, запрет
-  connection-specific заголовков, нижний регистр, `TE: trailers`;
+- строгую валидацию заголовков (`RequestHeaderValidator` + `Http2RequestValidator`):
+  псевдозаголовки только в начале блока, запрет connection-specific заголовков, нижний регистр,
+  `TE: trailers` (иное значение `te` отклоняется), проверка нечисловых/конфликтующих/переполняющих
+  `content-length` и несоответствия фактическим DATA; ошибки потоков/соединений логируются через
+  опциональный PSR-3 logger (`HttpServer` конструктор/`setLogger()`);
 - HPACK с Huffman и динамической таблицей;
 - `http2MaxConcurrentStreams`, `http2MaxFrameSize`, `http2InitialWindowSize`, лимиты тела/заголовков;
 - server push через `setPushHandler()`/`onPush()` и `PushRequest` (с учётом `SETTINGS_ENABLE_PUSH`);

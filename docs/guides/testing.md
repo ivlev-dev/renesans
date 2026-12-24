@@ -282,8 +282,10 @@ php benchmarks/bin/check-thresholds.php --quick
   (`CI=true`, `RENESANS_REQUIRE_EXTENSIONS=1`, `RENESANS_TEST_REQUIRE_SERVICES=1`; локально
   `RENESANS_TEST_SKIP_SERVICES=1|all|<list>` принудительно пропускает сервисные тесты) и покрытием
   PCOV (`coverage.xml`), затем coverage-гейт
-  `php scripts/check-coverage.php --coverage=coverage.xml --min-total=20 --min-critical=10`
-  (критичные пакеты: `http`, `quic`, `jwt`, `auth`, `security` — минимум 10% строк каждый), затем
+  `php scripts/check-coverage.php --coverage=coverage.xml --min-total=80 --min-critical=70`
+  (критичные пакеты: `http-core`, `http-server`, `http2`, `quic`, `jwt`, `auth`, `security`,
+  `application-bindings`, `auth-audit`, `auth-storage`/`auth-storage-*`, `testing-phpunit` —
+  минимум 70% строк каждый, общее покрытие — не ниже 80%), затем
   PHPUnit `-c skeleton/phpunit.xml`;
 - `static-analysis` — PHPStan level 8 (`phpstan.neon`, все пути включая `packages/*/tests`,
   0 ошибок), проверка гигиены кода (`scripts/check-code-hygiene.php`: пустой `catch`/`@` только

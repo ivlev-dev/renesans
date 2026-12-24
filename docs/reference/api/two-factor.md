@@ -4,7 +4,7 @@
 
 [← API Reference](index.md)
 
-Namespace: `Renesans\TwoFactor`. Публичных типов: 36.
+Namespace: `Renesans\TwoFactor`. Публичных типов: 37.
 
 ## `Renesans\TwoFactor\Base32`
 
@@ -105,6 +105,15 @@ _Публичных членов, объявленных в этом типе, �
 - `public function storePendingRecoveryCodes(string $userId, array $hashedCodes): void`
 - `public function storePendingSecret(string $userId, string $secretBytes): void`
 - `public function storeSecret(string $userId, string $secretBytes): void`
+
+## `Renesans\TwoFactor\InsecureTimeStepStoreException`
+
+**final class** · namespace `Renesans\TwoFactor`
+
+- Наследует: `Renesans\TwoFactor\TwoFactorException`
+- Реализует: `Stringable`, `Throwable`
+
+_Публичных членов, объявленных в этом типе, нет._
 
 ## `Renesans\TwoFactor\InvalidCodeException`
 
@@ -496,6 +505,7 @@ _Публичных членов, объявленных в этом типе, �
 
 - `public readonly ?Closure $clock`
 - `public readonly Renesans\TwoFactor\TotpAlgorithm $algorithm`
+- `public readonly bool $allowInMemoryReplayProtection`
 - `public readonly int $challengeTtl`
 - `public readonly int $digits`
 - `public readonly int $maxAttempts`
@@ -509,7 +519,7 @@ _Публичных членов, объявленных в этом типе, �
 
 **Methods**
 
-- `public function __construct(string $issuer = 'Renesans', int $digits = 6, int $period = 30, Renesans\TwoFactor\TotpAlgorithm $algorithm = Renesans\TwoFactor\TotpAlgorithm::Sha1, int $window = 1, int $recoveryCount = 10, int $recoveryLength = 10, int $recoverySegments = 2, int $challengeTtl = 300, int $maxAttempts = 5, int $secretBytes = 20, ?Closure $clock = null)`
+- `public function __construct(string $issuer = 'Renesans', int $digits = 6, int $period = 30, Renesans\TwoFactor\TotpAlgorithm $algorithm = Renesans\TwoFactor\TotpAlgorithm::Sha1, int $window = 1, int $recoveryCount = 10, int $recoveryLength = 10, int $recoverySegments = 2, int $challengeTtl = 300, int $maxAttempts = 5, int $secretBytes = 20, ?Closure $clock = null, bool $allowInMemoryReplayProtection = false)`
 - `public function now(): int`
 - `public function recoveryOptions(): Renesans\TwoFactor\RecoveryCodeOptions`
 

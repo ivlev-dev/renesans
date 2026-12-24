@@ -70,6 +70,11 @@ $dispatcher = $dispatcher->withMiddleware(new CorsMiddleware(new CorsOptions(
 
 Сервер (`Renesans\Http\HttpServer`) подключается из `renesans/http-server` и использует `Router`/middleware как `RequestHandlerInterface`.
 
+`Router` нормализует путь запроса до матчинга: `rawurldecode` выполняется до разбиения на
+сегменты (поэтому `%2F` трактуется как `/`), сегменты `.`/`..` схлопываются и не попадают в
+значения параметров; method-индекс кэшируется только для allowlist стандартных методов и явно
+зарегистрированных маршрутов, неизвестные методы используют `*`-индекс без роста кэша.
+
 ## Обратная совместимость
 
 - Namespace `Renesans\Http\...` сохранён для всех классов; FQCN не менялись.

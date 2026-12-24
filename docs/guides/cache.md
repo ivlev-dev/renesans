@@ -48,13 +48,19 @@ $scoped = new SimpleCache($fileStore, namespace: 'http');
 int|DateInterval|null $ttl = null)` выполняет single-flight: параллельные корутины с одним ключом
 ждут вычисление первой (рекурсивный вызов того же ключа из той же корутины — `LogicException`).
 `TagAwareCacheItemPool` добавляет теги: `saveWithTags($item, ['users'])`, `invalidateTag()`,
-`invalidateTags()`; индексы тегов обновляются read-modify-write (последняя запись побеждает).
+`invalidateTags()`; операции с тег-индексами сериализуются через
+`LockingCacheItemPoolInterface::withLock`/`LockingStoreInterface::withLock` (MemoryStore — Mutex,
+FileStore — `flock`, RedisStore — распределённая блокировка `SET NX PX` с Lua-снятием; для
+сторонних store — in-process Mutex), что исключает потерю связей при конкурентной записи и гонку
+`invalidateTag` с сохранением.
 
 ## Хранилища
 
 `StoreInterface`: `get(string $key): ?CacheEntry`, `set(string $key, mixed $value, ?float $expiresAt)`,
 `delete()`, `clear()`, `has()`. `BatchStoreInterface` (опциональное расширение) добавляет
 `getMany()`, `setMany()`, `deleteMany()`; сторонние store работают через последовательный fallback.
+`LockingStoreInterface` (опциональное расширение) добавляет `withLock(string $key, callable
+$callback): mixed`; реализовано в `MemoryStore`/`FileStore`/`RedisStore`.
 `CacheEntry` — readonly `value` и `expiresAt`.
 
 - `MemoryStore` — массив в памяти процесса, ленивое удаление просроченных записей.
@@ -127,8 +133,9 @@ $cache->set('key', 'value', 10);
 - `RedisStore::clear()` не агрессивнее `SCAN` + `DEL`, зависит от размера namespace и может быть
   медленным на больших базах.
 - `FileStore::clear()` удаляет только свой namespace; чужие файлы не трогает.
-- Нет тегов в PSR-6-интерфейсе: теги доступны только через `TagAwareCacheItemPool`, индексы не
-  атомарны при конкурентной записи из нескольких процессов.
+- Нет тегов в PSR-6-интерфейсе: теги доступны только через `TagAwareCacheItemPool`; его
+  тег-индексы сериализуются `LockingStoreInterface::withLock` (для `RedisStore` — распределённая
+  блокировка; для сторонних store без блокировки действует только in-process Mutex).
 - TTL в `FileStore` проверяется при чтении; фоновой сборки мусора нет (выполняйте очистку
   каталога/периодический `clear()` по расписанию).
 - `ExpiresAt`/`DateTimeInterface` поддерживаются, но точность TTL в Redis — миллисекунды, в
@@ -155,7 +162,10 @@ docker compose exec -T php ./vendor/bin/phpstan analyse --memory-limit=1G packag
   запись temp+rename).
 - **Теги:** `TagAwareCacheItemPool` — PSR-6 декоратор: `saveWithTags($key, $value, $ttl, $tags)`,
   `invalidateTag()`, `invalidateTags()`; хранит обратный индекс и очищает связи при
-  пересохранении/удалении. `saveDeferred`/`commit` теги не переносят.
+  пересохранении/удалении. Обновление индексов сериализуется через
+  `LockingCacheItemPoolInterface`/`LockingStoreInterface::withLock` (MemoryStore — Mutex, FileStore
+  — `flock`, RedisStore — `SET NX PX` + Lua unlock; сторонние store — in-process Mutex), поэтому
+  конкурентные сохранения и `invalidateTag` не теряют связи. `saveDeferred`/`commit` теги не переносят.
 - **Single-flight:** `CacheItemPool::getOrSet($key, $factory, $ttl = null)` объединяет
   конкурентные вызовы одного ключа в процессе/воркере (ожидание через корутины), ошибка
   пробрасывается ожидающим, рекурсивный вызов — `LogicException`. Работает в пределах одного

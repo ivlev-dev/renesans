@@ -68,7 +68,7 @@ read by bundled providers and `HttpKernel`:
 | `logging` | `channel`, `level`, `format`, `handlers` (see [Logger](../../packages/logger/README.md)) |
 | `database` / `orm` | connections and entity classes for `Bindings\Orm\OrmServiceProvider` / `Bindings\Migrations\MigrationServiceProvider` (`renesans/application-bindings`) |
 | `cache` | default store and `stores` (`memory`, `file`, `redis`) for `Bindings\Cache\CacheServiceProvider` |
-| `session`, `auth`, `mail`, `queue`, `scheduler` | package-specific configuration consumed by their providers and `skeleton` |
+| `session`, `auth`, `mail`, `queue`, `scheduler`, `rate_limit`, `webhooks` | package-specific configuration consumed by their providers and `skeleton`; `rate_limit` forbids an implicit `memory` store in production (set a shared store or `allow_implicit_memory: true`), `scheduler`/`runDue` defaults to `taskTimeoutSeconds=300`, SMTP `AUTH` without TLS is rejected unless `allowInsecureAuth` is explicitly enabled |
 
 ```php
 use Renesans\Application\Application;
@@ -121,7 +121,7 @@ Full template: [`skeleton/.env.example`](../../skeleton/.env.example).
 | `APP_ENV` | `production` | Environment (`production` enables `Secure` cookies) |
 | `APP_DEBUG` | `false` | Debug flag |
 | `APP_URL` | `http://localhost:8080` | Base URL for emails/WebAuthn origin |
-| `APP_KEY` | unset (2FA fails closed) | TOTP secret encryption secret for at-rest storage (`DatabaseTwoFactorStore`, >=32 chars); read from env, not cached; generate with `php -r "echo bin2hex(random_bytes(32)), PHP_EOL;"` |
+| `APP_KEY` | unset (2FA/tokens fail closed) | Encryption secret for at-rest storage (`DatabaseTwoFactorStore`, `DatabaseTokenStore` encryption callbacks, >=32 chars); read from env, not cached; generate with `php -r "echo bin2hex(random_bytes(32)), PHP_EOL;"` |
 | `HTTP_ADDRESS` | `127.0.0.1:8080` | HTTP listen address |
 | `DB_CONNECTION` | `sqlite` | Connection name from `config/database.php` |
 | `DB_DATABASE` | `storage/database.sqlite` | SQLite file path |
@@ -153,6 +153,8 @@ Full template: [`skeleton/.env.example`](../../skeleton/.env.example).
 - `ext-pcntl` is optional for `application`/`console`/`event-loop`; without it `HttpKernel::run()`
   runs without signal handlers and `onSignal()` throws `EventLoopException`.
 - For multi-worker deployments, session/auth/rate-limit/cache state must live in shared Redis/SQL
-  stores rather than local files or memory (see [Production](production.md)).
+  stores rather than local files or memory (see [Production](production.md)). The rate-limit
+  provider fails closed on an implicit `memory` store in production, and `TwoFactorManager::create()`
+  requires an explicit shared `TimeStepStoreInterface` (`InsecureTimeStepStoreException` otherwise).
 
 Next: [Dependency injection](di.md), [HTTP server](http-server.md).

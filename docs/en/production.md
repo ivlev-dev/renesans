@@ -28,8 +28,10 @@ creates its own server with `ServerOptions(reusePort: true)` so Linux distribute
 connections via `SO_REUSEPORT` (works for HTTP, WebSocket, TCP). Workers receive
 `RENESANS_WORKER_ID` and `RENESANS_WORKER_GENERATION`.
 
-`RuntimeOptions`: `workers`, `gracefulTimeout`, `maxRestarts`, `restartBackoff`,
-`maxRestartBackoff`, `memoryLimitMb`, `memoryCheckInterval`, `startupTimeout`. A worker factory
+`RuntimeOptions`: `workers`, `gracefulTimeout`, `maxRestarts` (default `5`; `null` is rejected),
+`restartBackoff`, `maxRestartBackoff`, `restartResetSeconds`, `memoryLimitMb`,
+`memoryCheckInterval`, `startupTimeout`, `reloadTimeout` (default `30.0`), `maxReloadAttempts`
+(default `3`). A worker factory
 must return `Renesans\Runtime\WorkerInterface`; adapters
 `Renesans\Application\Runtime\HttpServerWorker`/`TcpServerWorker` live in
 `renesans/application` (`renesans/runtime` has no HTTP/TCP dependency). If a factory returns a
@@ -43,11 +45,19 @@ pass a command/argv. `Runtime` requires `pcntl`/`posix`; `Application`/`HttpKern
 | `SIGHUP` | Rolling reload: new workers start and receive traffic, old ones drain |
 | `SIGUSR1` | Reload TLS certificates in place without restarting workers |
 
-A repeated `SIGHUP` during reload is queued; a repeated stop signal forces immediate stop. Worker
+A repeated `SIGHUP` during reload is queued; a repeated stop signal forces immediate stop. Rolling
+reload is bounded by `reloadTimeout` and `maxReloadAttempts`: on deadline/attempt exhaustion it
+aborts with an error log while old workers keep serving slots where the new generation failed; if a
+new worker cannot bind the port held by an old one, the old worker is stopped gracefully so the slot
+is freed and the start is retried. Worker
 crash: backoff `restartBackoff * 2^n` capped by `maxRestartBackoff`; after `maxRestarts` the master
 stops others and exits with code `1`. If a worker ran longer than `restartResetSeconds`, its restart
 counter resets. Exceeding `memoryLimitMb` (RSS from `/proc/<pid>/status`) triggers a graceful worker
 restart without penalty backoff. A worker stuck at startup is killed after `startupTimeout`.
+`ServerOptions::allowInfiniteTimeouts` defaults to `false` (disabling all read/write/idle timeouts
+requires an explicit opt-in); exceeding the read-buffer limit closes the connection, and accept
+errors such as `EMFILE`/`ENFILE` use exponential backoff with metrics (`TcpServer` accept counters and
+`setAcceptErrorHandler()`).
 
 ## TLS reload and graceful shutdown
 
@@ -101,10 +111,16 @@ Prometheus scraping and OTLP/HTTP export (`POST <endpoint>/v1/traces`) in stagin
 ## Mail, files, queues and scheduler
 
 - Mailer: `SmtpTransport` with `SmtpEncryption::StartTls`/`Tls`, AUTH, certificate verification
-  (`verifyPeer`/`verifyPeerName`/`caFile`), optional `DkimSigner` (RSA). No automatic retry — use
+  (`verifyPeer`/`verifyPeerName`/`caFile`), optional `DkimSigner` (RSA). SMTP `AUTH` over an
+  unencrypted connection is rejected by default (`SmtpException` at stage `AUTH`);
+  `allowInsecureAuth: true` is an explicit dev opt-in only. No automatic retry — use
   queues or an app-level handler. Never use `LogTransport` in production (it can log email tokens
   when `includeBody` is enabled; body is off by default). Skeleton defaults to `MAIL_MAILER=smtp` in
   production and `memory` otherwise.
+- Background tasks: queue `Worker` renews the lease/visibility timeout of long-running jobs via
+  `QueueLeaseRenewalInterface` and `Scheduler` bounds task execution with `taskTimeoutSeconds=300`
+  (a hung task fails without freezing daemon ticks); use Redis/SQL stores for multi-worker queues,
+  rate limits, scheduler locks, sessions/auth tokens.
 - Remote stores use verified TLS by default: PostgreSQL/MySQL `verify-full` for remote hosts
   (`disable` only for loopback/Unix; explicit `sslmode=disable`/`allowInsecure=true` is a dev
   opt-out), Redis/MongoDB TLS enabled for remote hosts (`tls: false` dev opt-out). Qdrant/
@@ -137,32 +153,44 @@ Prometheus scraping and OTLP/HTTP export (`POST <endpoint>/v1/traces`) in stagin
   in validation (`requireExpiration: true`), **`alg`/`typ` are pinned by `JwtOptions`**, do not
   disable checks; configure revocation if needed.
 - OAuth2: confidential clients for server-side apps; PKCE mandatory for public clients, **`S256` is
-  the default and `plain` is rejected unless `allowPlainPkce: true`**; rotate refresh tokens with
-  reuse detection; use Redis/SQL stores in production (`auth-storage-*` adapters). OIDC requires
+  the default and `plain` is rejected unless `allowPlainPkce: true`**; rotate refresh tokens
+  atomically via `RefreshTokenStoreInterface::consumeByHash()` with reuse detection; set an explicit
+  `introspectionClients` allowlist (introspection is deny-by-default, otherwise `403`);
+  `DatabaseTokenStore` should use encryption callbacks (v2); use Redis/SQL stores in production
+  (`auth-storage-*` adapters). OIDC requires
   HTTPS for issuer/endpoints, `allowedEndpointHosts` for non-issuer hosts, and a non-redirecting/
   IP-pinning HTTP client (no `allowUnsafeRedirectingClient` in production) implementing both
   `NonRedirectingHttpClientInterface` and `AddressFilteringHttpClientInterface`, with
-  policy-aware discovery cache (`PolicyAwareDiscoveryCacheInterface`).
+  policy-aware discovery cache (`PolicyAwareDiscoveryCacheInterface`) and JWKS refresh cooldown
+  (`refreshCooldownSeconds=30` against kid-storms).
 - 2FA/passkeys: `APP_KEY` >=32 chars for TOTP secret encryption at rest (fail-closed without it;
   re-run `AuthSchema` migration for `auth_remember_token_consumed`, old base64 secrets require
-  re-enrollment); WebSocket Hub stays fail-closed (`allowAnonymous: false`); CORS never combines
+  re-enrollment). `TwoFactorManager::create()` requires an explicit shared `TimeStepStoreInterface`
+  (otherwise `InsecureTimeStepStoreException`; `allowInMemoryReplayProtection: true` is tests/
+  single-process only); use `RedisTimeStepStore`/`DatabaseTimeStepStore` in production. WebSocket
+  Hub stays fail-closed (`allowAnonymous: false`); CORS never combines
   wildcard origins with credentials; webhooks use `webhookId`-bound signatures, replay store,
-  `SafeWebhookUrlPolicy` (shared `NetworkPolicy\IpAddressPolicy`) + IP pinning and a safe
-  non-redirecting PSR-18 client.
-- QUIC: `QuicServer` defaults (Retry, rate-limit, connection limits), SAN-only certificate
-  validation with HTTPS-only revocation fetcher; multi-worker 0-RTT requires
+  `SafeWebhookUrlPolicy` (shared `NetworkPolicy\IpAddressPolicy`; even `allow_private=true` blocks
+  metadata/link-local/special ranges, DNS is still checked) + IP pinning, non-blocking retries and
+  a safe non-redirecting PSR-18 client.
+- QUIC: TLS client verifies certificates by default (system CAs, mandatory `serverName`, opt-out
+  only via `insecure: true`); `QuicServer` defaults (Retry, rate-limit, connection limits,
+  `maxIdleTimeout=30s`), incoming stream limits, idle timeout/PTO enforcement, coalesced datagrams,
+  SAN-only certificate validation with HTTPS-only revocation fetcher; multi-worker 0-RTT requires
   `ServerTicketStore::forMultiWorker()`/`requireSharedReplayCache: true` (in-memory only for a
   single worker).
 - Rate limiting on login/API via `RedisRateLimitStore` or `DatabaseRateLimitStore`
-  (`renesans/auth-storage-rate-limit`); configure `trustedProxies` explicitly for rate limit,
-  access log and security headers; `ClientIpRateLimitKeyResolver` lives in `Renesans\RateLimit`
-  (old `Renesans\Security\ClientIpRateLimitKeyResolver` is a BC alias).
+  (`renesans/auth-storage-rate-limit`); implicit `memory` store is forbidden in production
+  (fail-closed; set a shared store or explicit `rate_limit.allow_implicit_memory`); configure
+  `trustedProxies` explicitly for rate limit, access log and security headers;
+  `ClientIpRateLimitKeyResolver` lives in `Renesans\RateLimit` (old
+  `Renesans\Security\ClientIpRateLimitKeyResolver` is a BC alias).
 - `SecurityHeadersMiddleware` with strict CSP/nonce, HSTS for HTTPS (not HTTP unless intentional),
   `TrustedProxies`/`ClientIpResolver`; CSRF protection on all state-changing requests.
 - TLS terminated at proxy/edge with HSTS; `reloadTlsCertificates()`/`SIGUSR1` for in-place reload.
 - Secrets from env/secret store, not repository; logs redact tokens/passwords (`Logger` masks known
   secret keys); monitor `/health/ready`, Prometheus metrics, traces and error logs.
-- CI: tests with coverage gate (`scripts/check-coverage.php --min-total=20 --min-critical=10`),
+- CI: tests with coverage gate (`scripts/check-coverage.php --min-total=80 --min-critical=70`),
   PHPStan level 8 over all paths including `packages/*/tests`, code-hygiene check
   (`scripts/check-code-hygiene.php`), whole-project
   PHP-CS-Fixer, API-drift check, MkDocs strict and benchmark thresholds

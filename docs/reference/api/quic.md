@@ -110,8 +110,8 @@ AES-128-GCM QUIC v1 packet protection and header protection (RFC 9001 Section 5)
 
 - `public static function headerMask(string $sample, string $hpKey): string`
 - `public static function nonce(string $iv, int $packetNumber): string`
-- `public static function open(string $protectedPacket, Renesans\Quic\Crypto\PacketKeys $keys, int $shortDestinationIdLength = 0): Renesans\Quic\Packet\Packet`
-- `public static function openRaw(string $protectedPacket, Renesans\Quic\Crypto\PacketKeys $keys, int $shortDestinationIdLength = 0, bool $needSourceConnectionId = false): array` — Fast path for QuicConnection: validates/decrypts a packet without building destination/token metadata and optional Packet objects.
+- `public static function open(string $protectedPacket, Renesans\Quic\Crypto\PacketKeys $keys, int $shortDestinationIdLength = 0, int $largestReceived = -1): Renesans\Quic\Packet\Packet`
+- `public static function openRaw(string $protectedPacket, Renesans\Quic\Crypto\PacketKeys $keys, int $shortDestinationIdLength = 0, bool $needSourceConnectionId = false, int $largestReceived = -1): array` — Fast path for QuicConnection: validates/decrypts a packet without building destination/token metadata and optional Packet objects.
 - `public static function protect(Renesans\Quic\Packet\Packet $packet, Renesans\Quic\Crypto\PacketKeys $keys): string`
 - `public static function protectRaw(string $headerBytes, string $payload, int $packetNumber, int $packetNumberLength, bool $isLong, Renesans\Quic\Crypto\PacketKeys $keys): string`
 
@@ -1013,6 +1013,7 @@ QUIC v1 packet header codec (RFC 9000 Section 17). Operates on unprotected packe
 - `public static function headerBytes(Renesans\Quic\Packet\Packet $packet, ?int $payloadLength = null): string`
 - `public static function longHeaderBytes(Renesans\Quic\Packet\LongPacketType $type, int $version, Renesans\Quic\ConnectionId $destinationConnectionId, Renesans\Quic\ConnectionId $sourceConnectionId, ?string $token, int $packetNumber, int $packetNumberLength, int $payloadLength): string`
 - `public static function shortHeaderBytesFor(Renesans\Quic\ConnectionId $destinationConnectionId, int $packetNumber, int $packetNumberLength, bool $spinBit = false, bool $keyPhase = false, int $reserved = 0): string`
+- `public static function splitDatagram(string $datagram, int $shortDestinationIdLength = 0): array`
 
 ## `Renesans\Quic\PacketNumber`
 
@@ -1190,7 +1191,7 @@ UDP client wrapping a single QUIC connection.
 **Methods**
 
 - `public function __construct()`
-- `public function connect(string $address, ?Renesans\Quic\Transport\TransportParameters $parameters = null, string $alpn = 'h3', ?Renesans\Quic\Tls\CertificateValidator $certificateValidator = null, ?string $serverName = null, OpenSSLAsymmetricKey|string|null $clientPrivateKey = null, ?string $clientCertificatePem = null, int $clientSignatureScheme = Renesans\Quic\Tls\CertificateVerify::ECDSA_SECP256R1_SHA256, ?Renesans\Quic\Tls\ClientResumptionTicket $resumptionTicket = null): Renesans\Quic\QuicConnection`
+- `public function connect(string $address, ?Renesans\Quic\Transport\TransportParameters $parameters = null, string $alpn = 'h3', ?Renesans\Quic\Tls\CertificateValidator $certificateValidator = null, ?string $serverName = null, OpenSSLAsymmetricKey|string|null $clientPrivateKey = null, ?string $clientCertificatePem = null, int $clientSignatureScheme = Renesans\Quic\Tls\CertificateVerify::ECDSA_SECP256R1_SHA256, ?Renesans\Quic\Tls\ClientResumptionTicket $resumptionTicket = null, bool $insecure = false): Renesans\Quic\QuicConnection`
 - `public function connection(): ?Renesans\Quic\QuicConnection`
 - `public function flush(): void`
 - `public function getAddress(): string`
@@ -1214,7 +1215,7 @@ QUIC v1 connection state machine for client and server over datagram transport. 
 **Methods**
 
 - `public function bytesInFlight(): int`
-- `public static function client(?Renesans\Quic\Transport\TransportParameters $parameters = null, string $alpn = 'h3', ?Renesans\Quic\Tls\CertificateValidator $certificateValidator = null, ?string $serverName = null, OpenSSLAsymmetricKey|string|null $clientPrivateKey = null, ?string $clientCertificatePem = null, int $clientSignatureScheme = Renesans\Quic\Tls\CertificateVerify::ECDSA_SECP256R1_SHA256, ?Renesans\Quic\Tls\ClientResumptionTicket $resumptionTicket = null): Renesans\Quic\QuicConnection`
+- `public static function client(?Renesans\Quic\Transport\TransportParameters $parameters = null, string $alpn = 'h3', ?Renesans\Quic\Tls\CertificateValidator $certificateValidator = null, ?string $serverName = null, OpenSSLAsymmetricKey|string|null $clientPrivateKey = null, ?string $clientCertificatePem = null, int $clientSignatureScheme = Renesans\Quic\Tls\CertificateVerify::ECDSA_SECP256R1_SHA256, ?Renesans\Quic\Tls\ClientResumptionTicket $resumptionTicket = null, bool $insecure = false): Renesans\Quic\QuicConnection`
 - `public function clientCertificate(): ?Renesans\Quic\Tls\CertificateMessage`
 - `public function close(int $errorCode = 0, string $reason = ''): array`
 - `public function congestionWindow(): int`
@@ -1728,7 +1729,7 @@ Client-side TLS 1.3 1-RTT handshake state machine for QUIC CRYPTO streams.
 
 **Methods**
 
-- `public function __construct(?string $alpn = 'h3', string $quicTransportParameters = '', ?Renesans\Quic\Tls\CertificateValidator $certificateValidator = null, ?string $serverName = null, OpenSSLAsymmetricKey|string|null $clientPrivateKey = null, ?string $clientCertificatePem = null, int $clientSignatureScheme = Renesans\Quic\Tls\CertificateVerify::ECDSA_SECP256R1_SHA256, ?Renesans\Quic\Tls\ClientResumptionTicket $resumptionTicket = null)`
+- `public function __construct(?string $alpn = 'h3', string $quicTransportParameters = '', ?Renesans\Quic\Tls\CertificateValidator $certificateValidator = null, ?string $serverName = null, OpenSSLAsymmetricKey|string|null $clientPrivateKey = null, ?string $clientCertificatePem = null, int $clientSignatureScheme = Renesans\Quic\Tls\CertificateVerify::ECDSA_SECP256R1_SHA256, ?Renesans\Quic\Tls\ClientResumptionTicket $resumptionTicket = null, bool $insecure = false)`
 - `public function applicationSecrets(): ?Renesans\Quic\Tls\TrafficSecrets`
 - `public function consumeKeyUpdateRequest(): bool`
 - `public function createKeyUpdateMessage(bool $requestPeerUpdate = false): Renesans\Quic\Tls\HandshakeMessage`

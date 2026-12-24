@@ -612,6 +612,7 @@ Inline string templates with \`{{ path.to.value }}\` placeholders. Interpolated 
 - `public readonly ?string $username`
 - `public readonly Renesans\Mailer\Transport\SmtpAuthMethod $authMethod`
 - `public readonly Renesans\Mailer\Transport\SmtpEncryption $encryption`
+- `public readonly bool $allowInsecureAuth`
 - `public readonly bool $allowSelfSigned`
 - `public readonly bool $verifyPeer`
 - `public readonly bool $verifyPeerName`
@@ -622,7 +623,7 @@ Inline string templates with \`{{ path.to.value }}\` placeholders. Interpolated 
 
 **Methods**
 
-- `public function __construct(string $host, int $port = 25, Renesans\Mailer\Transport\SmtpEncryption $encryption = Renesans\Mailer\Transport\SmtpEncryption::None, ?string $username = null, ?string $password = null, Renesans\Mailer\Transport\SmtpAuthMethod $authMethod = Renesans\Mailer\Transport\SmtpAuthMethod::Auto, float $timeout = 10.0, ?string $heloDomain = null, bool $verifyPeer = true, bool $verifyPeerName = true, ?string $caFile = null, ?string $peerName = null, bool $allowSelfSigned = false, int $maxResponseLineBytes = 4096, ?int $maxMessageBytes = null)`
+- `public function __construct(string $host, int $port = 25, Renesans\Mailer\Transport\SmtpEncryption $encryption = Renesans\Mailer\Transport\SmtpEncryption::None, ?string $username = null, ?string $password = null, Renesans\Mailer\Transport\SmtpAuthMethod $authMethod = Renesans\Mailer\Transport\SmtpAuthMethod::Auto, float $timeout = 10.0, ?string $heloDomain = null, bool $verifyPeer = true, bool $verifyPeerName = true, ?string $caFile = null, ?string $peerName = null, bool $allowSelfSigned = false, int $maxResponseLineBytes = 4096, ?int $maxMessageBytes = null, bool $allowInsecureAuth = false)`
 
 ## `Renesans\Mailer\Transport\SmtpTransport`
 

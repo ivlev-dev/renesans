@@ -21,20 +21,25 @@ WebDAV, dev-супервизор и production process manager.
   precompressed-сайдкарами, сжатие gzip/deflate/zstd/brotli, in-memory и Redis-кэш ответов, TLS
   с ALPN `h2`/`http/1.1`, h2c prior knowledge/`Upgrade`, Server Push, защита от slowloris,
   backpressure/инкрементальный парсер HTTP/2, upgrade через middleware, maintenance mode,
-  версионирование API, dev error pages/профайлер.
+  версионирование API, dev error pages/профайлер; HTTP/1.1 закрывает TE+CL/HTTP-1.0-TE и сверяет
+  `Content-Length`, HTTP/2 валидирует connection-specific/TE/Content-Length/pseudo-заголовки и
+  логирует ошибки через опциональный PSR-3 logger, Router нормализует `%2F`/dot-segments и
+  ограничивает method-кэш.
 - **HTTP-клиент** — PSR-18, keep-alive пул, лимиты активных соединений, h2c, ALPN, редиректы,
   сжатие, потоковые запросы/ответы, server push, асинхронный DNS с кешем/coalescing, лимиты и
-  idle-sweep, синхронный режим вне корутин.
+  idle-sweep, синхронный режим вне корутин; TLS floor 1.2+, отклонение ответов TE+CL. 
 - **WebSocket** — сервер/клиент RFC 6455 (`ws://`/`wss://`), Origin/аутентификация до `101`,
   hub с комнатами/presence/broadcast и pub/sub-мостом для нескольких воркеров.
 - **QUIC, TLS 1.3, HTTP/3 и WebTransport** — `renesans/quic` поверх `UdpSocket`
   (`renesans/server`): QUIC v1 connection (Initial/Handshake/1-RTT, CRYPTO/STREAM reassembly,
   ACK, DATAGRAM, Version Negotiation, Retry, anti-amplification, PTO, flow control,
   RESET_STREAM/STOP_SENDING, `RESET_STREAM_AT`, loss detection/PTO, congestion window + pacing,
-  CID rotation, PATH_CHALLENGE и миграция), TLS 1.3 1-RTT (X25519, ECDSA/Ed25519/RSA-PSS,
+  CID rotation, PATH_CHALLENGE и миграция, idle timeout/PTO limit, лимиты входящих стримов,
+  coalesced-датаграммы/PN>2³²), TLS 1.3 1-RTT (X25519, ECDSA/Ed25519/RSA-PSS,
   KeyUpdate, PSK/session tickets, 0-RTT с replay protection (HTTP/3 принимает аутентифицированные
   0-RTT STREAM/запросы через `isEarlyDataAuthenticated()`, pre-auth Initial/Handshake — нет), mTLS,
-  опциональный
+  проверка сертификата клиентом по умолчанию через системные CA с обязательным `serverName`
+  (`insecure: true` — только явный opt-out),
   `CertificateValidator` с pathLen/keyUsage/EKU/policies, name constraints DNS/IP/email/URI/
   DirName, политики anyPolicy/mappings/constraints, CRL/delta CRL, direct/delegated OCSP,
   OCSP POST/AIA-загрузкой и TTL-кэшем отзыва), HTTP/3 (SETTINGS, HEADERS/DATA, QPACK
@@ -233,8 +238,11 @@ $app = new Application(__DIR__, new Config([
   `Renesans\Application\Runtime\{HttpServerWorker,TcpServerWorker}`; SQL-хранилища auth
   разнесены по `auth-storage-*` с BC-алиасами старых FQCN; `testing` не требует PHPUnit в runtime
   (`testing-phpunit`), `console`/`application` — без обязательного `ext-pcntl`.
-- **QUIC/HTTP-3/WebTransport:** `QuicServer` по умолчанию `requireRetry=true`, per-IP rate-limit
-  100 pps/burst 200, `maxConnections=1024`, `maxConnectionsPerPeer=8`, callbacks после валидации;
+- **QUIC/HTTP-3/WebTransport:** TLS-клиент проверяет сертификат по системным CA с обязательным
+  `serverName` (отключение только явным `insecure: true`); `QuicServer` по умолчанию
+  `requireRetry=true`, per-IP rate-limit
+  100 pps/burst 200, `maxConnections=1024`, `maxConnectionsPerPeer=8`, `maxIdleTimeout=30s`,
+  callbacks после валидации;
   frame-level enforcement по encryption level, 3× anti-amplification до `addressValidated`,
   HTTP/3 `onRequest` после ready (аутентифицированные 0-RTT потоки принимаются, pre-auth
   Initial/Handshake не доставляются); `FetchUrlPolicy` для revocation/AIA — HTTPS-only и только
@@ -255,7 +263,12 @@ $app = new Application(__DIR__, new Config([
   fail-closed (`allowAnonymous: false`); webhooks привязывают
   `webhookId` к HMAC-подписи,
   требуют replay-store/safe PSR-18 клиент/`HttpClient` с pinning (`SafeWebhookHttpClientInterface`,
-  `allowLegacySignatures`/`allowUnsafeRedirectingClient` только opt-in), редиректы/`3xx` отклоняются;
+  `allowLegacySignatures`/`allowUnsafeRedirectingClient` только opt-in), редиректы/`3xx` отклоняются,
+  ретраи неблокирующие, `WebhookDnsResolutionException` ретраится, `allow_private=true` не
+  открывает metadata/link-local/special ranges; fail-closed: неявный memory-store rate-limit в
+  production запрещён (`allow_implicit_memory` opt-in), `TwoFactorManager::create()` без общего
+  `TimeStepStoreInterface` бросает `InsecureTimeStepStoreException`, introspection deny-by-default
+  (`introspectionClients`), атомарная ротация refresh (`consumeByHash`), OIDC JWKS cooldown 30 с;
   JWT пиннит `alg`/`typ`; password reset/email verification anti-enumeration: одинаковая
   последовательность `save()` + один `deleteByTokenHash()` для известного и неизвестного
   пользователя;
@@ -277,7 +290,7 @@ $app = new Application(__DIR__, new Config([
   гигиены кода (`scripts/check-code-hygiene.php`: обоснованные пустые `catch`/`@`, временных
   allowlist нет, `eval` только по allowlist `ProxyGenerator`, `unserialize` с `allowed_classes`),
   PHP-CS-Fixer по всему проекту, API-drift, MkDocs strict и coverage-гейт
-  `scripts/check-coverage.php --min-total=20 --min-critical=10`; `run-packages.php --only=...`
+  `scripts/check-coverage.php --min-total=80 --min-critical=70`; `run-packages.php --only=...`
   пишет частичный отчёт, `run-micro.php --self-test` проверяет медиану (чётные/нечётные раунды).
 - **English docs** поддерживаются с частичным паритетом (ключевые auth/cache/console/queue/
   installation/production обновлены; канонический полный набор — русские гайды в этом индексе).

@@ -56,7 +56,10 @@ Loop::reset();
 
 `Router` supports `get/post/put/patch/delete/options/head/any`, parameters `{name}` and
 `{name:regex}`, request attributes `id`, `_route_params`, `_route`, `405` with `Allow` and `HEAD`
-fallback to `GET`.
+fallback to `GET`. Paths are normalized before matching: `rawurldecode` up to segments (`%2F`
+is treated as `/`), `.`/`..` segments are collapsed and never leak into parameters; the method
+index cache is limited to allowlisted/registered methods (unknown methods fall back to the `*`
+index without growing the cache).
 
 Inside server handlers/middleware/coroutines `Loop::get()` returns that `HttpServer`'s loop (the
 pipeline runs inside `Loop::scoped()`); for independent scenarios in one process create
@@ -101,6 +104,19 @@ control, `SETTINGS`/`PING`/`GOAWAY`, h2c prior knowledge/`Upgrade: h2c`, TLS/ALP
 `http/1.1`), and server push (`setPushHandler()`). `HttpServerOptions` configures limits
 (`maxRequestLineBytes`, `maxHeaderBytes`, `maxHeaderCount`, `maxBodyBytes`, timeouts,
 `http2Enabled`, `http2MaxConcurrentStreams`, compression, etc.).
+
+HTTP/1.1 hardening: `Transfer-Encoding` in `HTTP/1.0` and `Transfer-Encoding` + `Content-Length`
+in requests are rejected with `400`; the response serializer verifies declared `Content-Length`
+against the actual body, switches to chunked/close on mismatch and removes `Content-Length` when
+using chunked. HTTP/2 validates incoming headers per RFC 9113: connection-specific headers are
+forbidden, `te` may only be `trailers`, `content-length` is checked for numeric/conflicting/
+overflow values and against actual DATA length, and pseudo-headers in regular header positions are
+rejected. An optional PSR-3 `LoggerInterface` can be passed to the `HttpServer` constructor or
+`setLogger()`/`getLogger()`; HTTP/2 connection/stream errors are logged instead of swallowed.
+`ServerOptions::allowInfiniteTimeouts` defaults to `false`; exceeding the read-buffer limit closes
+the connection with `LimitExceededException`, and accept errors (`EMFILE`/`ENFILE`) use exponential
+backoff (metrics via `TcpServer::getAcceptFailureCount()`/`getConsecutiveAcceptFailures()`/
+`getAcceptBackoffCount()` and `setAcceptErrorHandler()`).
 
 ## Static files, compression and response cache
 
@@ -179,7 +195,10 @@ $server = new HttpServer(
 `reloadTlsCertificates()`/`reload()` reload the certificate files without restarting; an invalid
 certificate throws `ServerException` and keeps the old context. The PSR-18 client
 `Renesans\Http\Client\HttpClient` supports HTTP/1.1, HTTPS with ALPN `h2`, h2c, keep-alive pooling,
-redirects, gzip/deflate/br/zstd, streaming requests/responses and server push.
+redirects, gzip/deflate/br/zstd, streaming requests/responses and server push. Its TLS floor is
+TLS 1.2+ (`TLSv1.2 | TLSv1.3`, no downgrade); responses carrying both `Transfer-Encoding` and
+`Content-Length` are rejected with `ProtocolException` (HTTP/1.1 and HTTP/2 readers), and HTTP/2
+requests forbid connection-specific headers and `TE` except `te: trailers`.
 
 ## Skeleton middleware pipeline
 

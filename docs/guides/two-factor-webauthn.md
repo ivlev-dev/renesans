@@ -23,6 +23,7 @@ use Renesans\Auth\RememberMeOptions;
 use Renesans\Auth\SessionGuard;
 use Renesans\Password\PasswordHasher;
 use Renesans\TwoFactor\InMemoryRecoveryCodeStore;
+use Renesans\TwoFactor\InMemoryTimeStepStore;
 use Renesans\TwoFactor\InMemoryTwoFactorStore;
 use Renesans\TwoFactor\RecoveryCodeManager;
 use Renesans\TwoFactor\TwoFactorChallengeManager;
@@ -36,7 +37,8 @@ $options = new TwoFactorOptions(issuer: 'Renesans', digits: 6, period: 30);
 $twoFactorStore = new InMemoryTwoFactorStore();
 $recoveryCodeManager = new RecoveryCodeManager($hasher, $options->recoveryOptions());
 $recoveryStore = new InMemoryRecoveryCodeStore($recoveryCodeManager);
-$twoFactor = TwoFactorManager::create($options, $twoFactorStore, $recoveryStore, $hasher);
+$timeStepStore = new InMemoryTimeStepStore($options->clock);
+$twoFactor = TwoFactorManager::create($options, $twoFactorStore, $recoveryStore, $hasher, $timeStepStore);
 
 $provider = new InMemoryUserProvider();
 $rememberMe = new RememberMeManager(
@@ -97,6 +99,13 @@ $disabled = $twoFactor->disable('user-1', '123456');
 `Totp` поддерживает SHA1/SHA256/SHA512, 6–8 цифр, окно `[-window, +window]` и constant-time
 сравнение. `Hotp` дополнительно умеет `resync()`. `TotpManager`/`TotpService` формируют
 `otpauth://` URI и защищают от replay через `TimeStepStoreInterface`.
+
+`TwoFactorManager::create()` fail-closed: без явно переданного `$timeStepStore` он бросает
+`InsecureTimeStepStoreException` (молчаливое создание per-process `InMemoryTimeStepStore`
+отключено). В тестах/однопроцессном приложении прежнее поведение включается явно:
+`new TwoFactorOptions(..., allowInMemoryReplayProtection: true)`. В production передавайте общий
+`RedisTimeStepStore`/`DatabaseTimeStepStore` — иначе одноразовый TOTP-код может быть принят
+повторно в другом воркере в пределах шага.
 
 ### Вход с 2FA
 
@@ -212,7 +221,10 @@ BC-алиас `Renesans\Auth\PasskeyLoginService` сохранён) провер
 
 - `InMemory*` хранилища подходят только для тестов и однопроцессных сценариев; используйте
   `RedisChallengeStore`/`RedisCredentialStore` или `DatabaseChallengeStore`/`DatabaseCredentialStore`
-  из `renesans/auth-storage-webauthn` (SQLite/PostgreSQL/MySQL через `AuthSchema`).
+  из `renesans/auth-storage-webauthn` (SQLite/PostgreSQL/MySQL через `AuthSchema`), а для
+  replay-защиты TOTP — общий `RedisTimeStepStore`/`DatabaseTimeStepStore` из
+  `renesans/auth-storage-two-factor` (без него `TwoFactorManager::create()` fail-closed;
+  `allowInMemoryReplayProtection: true` — только тесты/один процесс).
 - Хранилища 2FA из `renesans/auth-storage-two-factor` требуют callbacks шифрования для операций с
   секретами; recovery-коды хранятся только как хеши `PasswordHasher` (Argon2id в production).
 - Для `packed` attestation с `x5c` передайте в `WebAuthnManager` callback проверки цепочки

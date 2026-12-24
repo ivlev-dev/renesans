@@ -51,6 +51,8 @@ $machine->can('load');                         // проверка guard без 
 - `initial()`, `state()`, `finalState()`, `onEnter()`, `onExit()`;
 - `transition($from, $to, $event, $guard = null, $action = null, $priority = 0)`;
 - `onUnhandled(callable)` — вызывается, если ни один переход не подошёл;
+- `maxTransitions(int $max)` — лимит вложенных переходов за один прогон (по умолчанию
+  `StateMachine::DEFAULT_MAX_TRANSITIONS = 100`);
 - `build(mixed $context = null, ?EventLoop $loop = null): StateMachine`.
 
 `StateMachine`: `start()`, `fire(string $event, mixed $payload = null): ?Transition`,
@@ -79,6 +81,11 @@ $machine->can('load');                         // проверка guard без 
 `null`) и обрабатывает после текущего; из другой корутины `fire()` ждёт результата. При исключении
 очередь ожидающих событий отклоняется этим исключением.
 
+Вложенные (рекурсивные/очередные) переходы внутри одного прогона ограничены
+`maxTransitions` (по умолчанию 100): превышение бросает `TransitionLimitExceededException` и
+прерывает drain-цикл, поэтому рекурсивный `fire()` из action больше не может зациклить машину
+бесконечно. Лимит задаётся в `StateMachineBuilder::maxTransitions()`.
+
 ## Экспорт
 
 ```php
@@ -94,7 +101,7 @@ Mermaid/DOT экранируют специальные символы и пом
 - Граф статичен после `build()`; нельзя добавлять состояния/переходы во время работы.
 - Ошибки графа (`InvalidGraphException`): пустые имена, дубли состояний, неизвестные состояния,
   повторная установка другого начального состояния, отсутствие начального состояния, пустое
-  событие.
+  событие; превышение лимита вложенных переходов — `TransitionLimitExceededException`.
 - Состояние — только имя строки; history/deep history, параллельные регионы и иерархические
   состояния не реализованы.
 - Персистентности/снимков состояния нет: сохраняйте `getState()` и контекст в своём хранилище.

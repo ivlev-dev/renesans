@@ -75,9 +75,13 @@ Payloads are serialized as JSON only (no PHP `unserialize`). `Worker` reserves j
 visibility timeout, retries with exponential backoff
 (`retryBackoff * multiplier^(attempts-1)` capped by `maxRetryBackoff`), moves exhausted jobs to the
 dead-letter queue, supports `requestStop()`, `maxJobs`, `maxTime`, `memoryLimitBytes`,
-`stopWhenEmpty`. Drivers: `InMemoryQueueDriver`, `RedisQueueDriver` (atomic Lua operations),
-`DatabaseQueueDriver` (SQLite/PostgreSQL/MySQL via `QueueSchema`). Queue tables for the database
-driver are created with `QueueSchema` (`toSql('sqlite'|'pgsql'|'mysql')` or as a migration).
+`stopWhenEmpty`. While a long-running job executes, `Worker` automatically renews the lease /
+visibility timeout via `QueueLeaseRenewalInterface::renew()` (implemented by InMemory/Redis/
+Database drivers with reservation-token checks) from a coroutine and stops it before
+`ack`/`release`/`fail`; renewal errors are logged without aborting the job. Drivers:
+`InMemoryQueueDriver`, `RedisQueueDriver` (atomic Lua operations), `DatabaseQueueDriver`
+(SQLite/PostgreSQL/MySQL via `QueueSchema`). Queue tables for the database driver are created
+with `QueueSchema` (`toSql('sqlite'|'pgsql'|'mysql')` or as a migration).
 
 ## Queue CLI
 
@@ -145,8 +149,13 @@ array or a `Closure`/callable returning an array (receives `Application`). Tasks
 programmatically via `$app->get(Scheduler::class)->add(...)`.
 
 `Scheduler` supports 5-field cron expressions (`CronExpression`), timezones/DST, `runDue()` with
-atomic `claimRun()` and `withoutOverlapping` locks. `RedisSchedulerStore` uses Lua to claim a minute
-and `SET NX EX` for locks. `Renesans\Bindings\Scheduler\SchedulerServiceProvider` registers the scheduler and commands
+atomic `claimRun()` and `withoutOverlapping` locks. Task execution is bounded by
+`taskTimeoutSeconds` (default `300.0` seconds in `SchedulerOptions` and
+`runDue(?int $now = null, ?float $taskTimeoutSeconds = 300.0)`; `null` explicitly disables the
+timeout): a hung `Future` task is interrupted, marked `TaskStatus::Failed`, releases its
+`withoutOverlapping` lock in `finally`, and daemon ticks keep running instead of freezing.
+`RedisSchedulerStore` uses Lua to claim a minute and `SET NX EX` for locks.
+`Renesans\Bindings\Scheduler\SchedulerServiceProvider` registers the scheduler and commands
 `schedule:run`, `schedule:list`, `schedule:work`.
 
 ```bash

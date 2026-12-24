@@ -76,7 +76,11 @@ hashes (`hget`, `hset`, `hmget`, `hgetall`, `hdel`), lists (`lpush`, `rpush`, `l
 - Handshake: `AUTH` (when credentials given), `HELLO 3` with fallback to RESP2 (warnings recorded in
   `handshakeWarnings`), `SELECT` for non-zero DB, `CLIENT SETNAME`.
 - Missing connection pool slot waits up to `acquireTimeout`, then `PoolTimeoutException`. Closed or
-  broken connections are removed from the pool on errors.
+  broken connections are removed from the pool on errors. The pool tracks issued-connection
+  ownership (a duplicate/foreign `release()` is ignored and never puts a socket into the idle list
+  twice). `subscribe()` uses a dedicated connection and does not apply `commandTimeout` to waiting
+  for messages: it waits until a message, `false` from the callback, connection close or coroutine
+  cancellation (no automatic reconnect).
 
 ## PSR-6/PSR-16 cache
 
@@ -109,10 +113,14 @@ $redisCache = new SimpleCache($redisStore);
 - `CacheItemPool` (PSR-6): `getItem/getItems/hasItem/clear/deleteItem/deleteItems/save/saveDeferred/
   commit`, plus `getOrSet($key, $factory, $ttl)` with in-process single-flight (concurrent coroutines
   wait for the first computation). PSR-6 keys allow only `A-Za-z0-9_.`.
-- `TagAwareCacheItemPool` decorator supports `saveWithTags()`, `invalidateTag()`, `invalidateTags()`
-  (tag index updates are read-modify-write; last writer wins).
+- `TagAwareCacheItemPool` decorator supports `saveWithTags()`, `invalidateTag()`, `invalidateTags()`;
+  tag-index operations are serialized through `LockingCacheItemPoolInterface::withLock`/
+  `LockingStoreInterface::withLock` (MemoryStore Mutex, FileStore `flock`, RedisStore distributed
+  `SET NX PX` lock released via Lua; third-party stores fall back to an in-process Mutex), avoiding
+  lost links and `invalidateTag`/save races.
 - Stores implement `StoreInterface` (`get`, `set`, `delete`, `clear`, `has`); optional
-  `BatchStoreInterface` adds `getMany/setMany/deleteMany`. `MemoryStore` is per process;
+  `BatchStoreInterface` adds `getMany/setMany/deleteMany` and `LockingStoreInterface` adds
+  `withLock($key, $callback)`. `MemoryStore` is per process;
   `FileStore` writes atomically (temp file + `rename`, files `0600`, new dirs `0700`); `RedisStore`
   stores `serialize()` values under prefixed SHA-256 keys and sets TTL via `SET ... PX`.
 - **Serialization safety:** values are serialized with PHP `serialize()`, but `unserialize()` is

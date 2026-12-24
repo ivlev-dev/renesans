@@ -330,6 +330,10 @@ $middleware = new RateLimitMiddleware(
 `ClientIpRateLimitKeyResolver` (живёт в `Renesans\RateLimit`; BC-алиас старого
 `Renesans\Security\ClientIpRateLimitKeyResolver` сохранён, с явным списком доверенных
 прокси/`ClientIpResolver`), `UserOrIpKeyResolver` и кастомные резолверы/обработчики `onExceeded`.
+`RateLimitServiceProvider` в production запрещает неявный `memory`-store (fail-closed):
+задайте общий `rate_limit.store` (`redis`/`database`/`service`) или явный opt-in
+`rate_limit.allow_implicit_memory => true` (счётчики в памяти процесса не ограничивают
+брутфорс между воркерами); явный `store => 'memory'` работает без флага.
 
 ## 2FA и passkeys в потоке входа
 
@@ -369,7 +373,10 @@ BC-алиас `Renesans\Auth\PasskeyLoginService`) проверяет challenge,
 `RedisTimeStepStore`, `RedisCredentialStore`, `RedisChallengeStore` или SQL-хранилища
 `renesans/auth-storage-two-factor`/`renesans/auth-storage-webauthn` (`DatabaseTwoFactorStore`,
 `DatabaseRecoveryCodeStore`, `DatabaseTimeStepStore`, `DatabaseCredentialStore`,
-`DatabaseChallengeStore`). Активный и pending TOTP-секреты шифруются at rest callbacks
+`DatabaseChallengeStore`). `TwoFactorManager::create()` без переданного `$timeStepStore`
+бросает `InsecureTimeStepStoreException` (in-memory replay-защита — только явный opt-in
+`TwoFactorOptions(allowInMemoryReplayProtection: true)` для тестов/одного процесса).
+Активный и pending TOTP-секреты шифруются at rest callbacks
 `encrypt`/`decrypt` с AAD `userId + field`; без callbacks хранилища fail-closed (`TwoFactorException`),
 старые base64-секреты не читаются (нужен re-enrollment). В `skeleton` callbacks построены на
 `Encrypter` из `APP_KEY` (≥32 символа; без ключа 2FA fail-closed). После успешного входа/2FA/passkeys ротируйте сессию и CSRF-токен

@@ -125,11 +125,16 @@ $server = new DavServer(
 
 ## Блокировки
 
-[`LockStoreInterface`](src/LockStoreInterface.php): `get(string $token): ?Lock`, `save(Lock $lock): void`, `delete(string $token): void`, `all(): list<Lock>`. [`Lock`](src/Lock.php) хранит токен `opaquelocktoken:...`, путь, область (`LockScope` exclusive/shared), глубину `0`/`-1` (infinity), owner XML, timeout и время истечения. [`LockManager`](src/LockManager.php) реализует атомарные проверку конфликтов, установку, обновление и освобождение блокировок. Для распределённых хранилищ можно реализовать [`AtomicLockStoreInterface`](src/AtomicLockStoreInterface.php) с транзакционным доступом; без него локальные запросы координируются файловой блокировкой.
+[`LockStoreInterface`](src/LockStoreInterface.php): `get(string $token): ?Lock`, `save(Lock $lock): void`, `delete(string $token): void`, `all(): list<Lock>`. [`Lock`](src/Lock.php) хранит токен `opaquelocktoken:...`, путь, область (`LockScope` exclusive/shared), глубину `0`/`-1` (infinity), owner XML, timeout и время истечения. [`LockManager`](src/LockManager.php) реализует атомарные проверку конфликтов, установку, обновление и освобождение блокировок через `AtomicLockStoreInterface::transaction()` (реализован `InMemoryLockStore`) для распределённых хранилищ; без него локальные запросы координируются файловой блокировкой (`Internal\FileMutex`, `flock`, по умолчанию в `sys_get_temp_dir()`).
 
 ## Поддерживаемые методы
 
 `OPTIONS`, `PROPFIND` (Depth `0`/`1`/`infinity`), `PROPPATCH`, `MKCOL`, `GET`/`HEAD` (ETag, Last-Modified, `If-None-Match`/`If-Modified-Since`), `PUT`, `DELETE`, `COPY`, `MOVE`, `LOCK`/`UNLOCK`.
+
+`COPY`/`MOVE` выполняются через staging-транзакцию (`Internal\TransferTransaction`): копия сначала
+пишется во временный путь рядом с назначением и проверяется, существующее назначение переносится
+в backup, затем staging заменяет назначение; при ошибке выполняется откат/восстановление, поэтому
+сбой не удаляет прежний destination и не теряет исходник.
 
 Поддерживаются заголовки `Depth`, `Overwrite`, `Destination`, `Lock-Token`, `Timeout`, `If` (untagged и tagged списки, `Not`, lock-токены, ETag). Ответы `207 Multi-Status` формируются для `PROPFIND` и `PROPPATCH`. `LOCK` на несуществующем пути создаёт пустой ресурс (lock-null), если включена опция `createLockNullResources`.
 

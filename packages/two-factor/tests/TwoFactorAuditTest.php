@@ -13,6 +13,7 @@ use Renesans\Auth\Audit\InMemoryAuditLog;
 use Renesans\Password\PasswordHasher;
 use Renesans\Password\PasswordHasherOptions;
 use Renesans\TwoFactor\InMemoryRecoveryCodeStore;
+use Renesans\TwoFactor\InMemoryTimeStepStore;
 use Renesans\TwoFactor\InMemoryTwoFactorStore;
 use Renesans\TwoFactor\RecoveryCodeManager;
 use Renesans\TwoFactor\TwoFactorManager;
@@ -38,7 +39,14 @@ final class TwoFactorAuditTest extends TestCase
         $log = new InMemoryAuditLog();
         $store = new InMemoryTwoFactorStore();
         $recoveryStore = new InMemoryRecoveryCodeStore(new RecoveryCodeManager($hasher, $options->recoveryOptions()));
-        $manager = TwoFactorManager::create($options, $store, $recoveryStore, $hasher, null, $log);
+        $manager = TwoFactorManager::create(
+            $options,
+            $store,
+            $recoveryStore,
+            $hasher,
+            new InMemoryTimeStepStore($options->clock),
+            $log,
+        );
 
         $enrollment = $manager->beginEnrollment('u-1', 'alice@example.com');
         self::assertFalse($manager->confirmEnrollment('u-1', '000000'));

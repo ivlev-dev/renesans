@@ -27,6 +27,7 @@ final readonly class TwoFactorOptions
         public int $maxAttempts = 5,
         public int $secretBytes = 20,
         ?Closure $clock = null,
+        public bool $allowInMemoryReplayProtection = false,
     ) {
         if (trim($this->issuer) === '') {
             throw new InvalidArgumentException('Issuer must not be empty.');

@@ -33,6 +33,7 @@ final class TwoFactorOptionsTest extends TestCase
         self::assertSame(5, $options->maxAttempts);
         self::assertSame(20, $options->secretBytes);
         self::assertNull($options->clock);
+        self::assertFalse($options->allowInMemoryReplayProtection);
         self::assertEquals(new RecoveryCodeOptions(10, 10, 2), $options->recoveryOptions());
         self::assertEqualsWithDelta(time(), $options->now(), 2);
     }
@@ -98,6 +99,7 @@ final class TwoFactorOptionsTest extends TestCase
             challengeTtl: 600,
             maxAttempts: 3,
             secretBytes: 32,
+            allowInMemoryReplayProtection: true,
         );
 
         self::assertSame('Acme', $options->issuer);
@@ -111,5 +113,6 @@ final class TwoFactorOptionsTest extends TestCase
         self::assertSame(600, $options->challengeTtl);
         self::assertSame(3, $options->maxAttempts);
         self::assertSame(32, $options->secretBytes);
+        self::assertTrue($options->allowInMemoryReplayProtection);
     }
 }

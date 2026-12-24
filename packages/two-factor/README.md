@@ -29,6 +29,7 @@ use Renesans\Auth\RememberMeOptions;
 use Renesans\Auth\SessionGuard;
 use Renesans\Password\PasswordHasher;
 use Renesans\TwoFactor\InMemoryRecoveryCodeStore;
+use Renesans\TwoFactor\InMemoryTimeStepStore;
 use Renesans\TwoFactor\InMemoryTwoFactorStore;
 use Renesans\TwoFactor\RecoveryCodeManager;
 use Renesans\TwoFactor\TwoFactorChallengeManager;
@@ -42,7 +43,8 @@ $options = new TwoFactorOptions(issuer: 'Renesans');
 $twoFactorStore = new InMemoryTwoFactorStore();
 $recoveryCodeManager = new RecoveryCodeManager($hasher, $options->recoveryOptions());
 $recoveryStore = new InMemoryRecoveryCodeStore($recoveryCodeManager);
-$twoFactor = TwoFactorManager::create($options, $twoFactorStore, $recoveryStore, $hasher);
+$timeStepStore = new InMemoryTimeStepStore($options->clock);
+$twoFactor = TwoFactorManager::create($options, $twoFactorStore, $recoveryStore, $hasher, $timeStepStore);
 
 $provider = new InMemoryUserProvider();
 $rememberMe = new RememberMeManager(
@@ -208,7 +210,7 @@ interface TimeStepStoreInterface
 }
 ```
 
-`InMemoryTimeStepStore` хранит последний использованный шаг (`lastUsed(string $key): ?int`) и записи с TTL; `reserve()` отклоняет шаг `<= lastUsed`, уже использованный шаг и `expiresAt <= now`, `cleanup()` удаляет истёкшие записи, сохраняя монотонный `lastUsed`, `clear()` очищает всё. Для распределённого приложения реализуйте интерфейс поверх Redis/БД.
+`InMemoryTimeStepStore` хранит последний использованный шаг (`lastUsed(string $key): ?int`) и записи с TTL; `reserve()` отклоняет шаг `<= lastUsed`, уже использованный шаг и `expiresAt <= now`, `cleanup()` удаляет истёкшие записи, сохраняя монотонный `lastUsed`, `clear()` очищает всё. Хранилище в памяти подходит только для тестов и одного процесса: в многопроцессной среде у каждого воркера будет собственная копия и replay-защита не будет общей. Для распределённого приложения используйте `RedisTimeStepStore`, `DatabaseTimeStepStore` из `renesans/auth-storage-two-factor` или другую общую реализацию поверх Redis/БД.
 
 `TotpService` — алиас-наследник `TotpManager`.
 
@@ -471,10 +473,11 @@ CookieMiddleware (при использовании cookies)
 | `maxAttempts` | `5` | максимум неудачных попыток challenge (> 0) |
 | `secretBytes` | `20` | размер генерируемого секрета (16..1024) |
 | `clock` | `null` | `?\Closure(): int` для тестируемого времени |
+| `allowInMemoryReplayProtection` | `false` | явно разрешить `TwoFactorManager::create()` создавать `InMemoryTimeStepStore`, если `$timeStepStore` не передан (только тесты/один процесс) |
 
 Методы: `now(): int`, `recoveryOptions(): RecoveryCodeOptions`. Неверные значения дают `InvalidArgumentException`. `clock` также можно передать в `Totp`, `TotpManager`, `InMemoryTimeStepStore`, `RedisTimeStepStore`, `RedisTwoFactorStore`, `SessionManager` — используйте один источник времени.
 
-`TwoFactorManager::create(TwoFactorOptions $options, TwoFactorStoreInterface $store, RecoveryCodeStoreInterface $recoveryStore, PasswordHasher $hasher, ?TimeStepStoreInterface $timeStepStore = null): self` собирает `Totp`, `TotpManager`, `RecoveryCodeManager` и `InMemoryTimeStepStore` (если store не передан). Полный конструктор: `new TwoFactorManager($options, $twoFactorStore, $recoveryStore, $totpManager, $recoveryCodeManager)`.
+`TwoFactorManager::create(TwoFactorOptions $options, TwoFactorStoreInterface $store, RecoveryCodeStoreInterface $recoveryStore, PasswordHasher $hasher, ?TimeStepStoreInterface $timeStepStore = null, AuditLogInterface|AuditTrail|null $audit = null): self` собирает `Totp`, `TotpManager` и `RecoveryCodeManager`. Без общего `$timeStepStore` фабрика fail-closed и бросает `InsecureTimeStepStoreException`: молчаливое создание per-process `InMemoryTimeStepStore` отключено. Для обратной совместимости в тестах или однопроцессном приложении прежнее поведение включается явно: `new TwoFactorOptions(..., allowInMemoryReplayProtection: true)`. Явно переданный `TimeStepStoreInterface` всегда имеет приоритет и работает при любом значении опции. Полный конструктор: `new TwoFactorManager($options, $twoFactorStore, $recoveryStore, $totpManager, $recoveryCodeManager)`.
 
 ## Исключения
 
@@ -484,7 +487,8 @@ CookieMiddleware (при использовании cookies)
 - `TwoFactorNotEnabledException` — попытка начать 2FA-вход/операцию для пользователя без включённой 2FA;
 - `ChallengeExpiredException` — истёк TTL challenge (challenge очищен);
 - `TooManyAttemptsException` — превышен лимит попыток (challenge очищен);
-- `RecoveryCodeException` — ошибки recovery-кодов и повреждённые данные `RedisRecoveryCodeStore`.
+- `RecoveryCodeException` — ошибки recovery-кодов и повреждённые данные `RedisRecoveryCodeStore`;
+- `InsecureTimeStepStoreException` — `TwoFactorManager::create()` вызван без общего `TimeStepStoreInterface` и без явного `allowInMemoryReplayProtection: true`.
 
 Ошибки аргументов (пустой userId, неверные digits/period/secret, некорректный base32, невалидные опции) бросают `InvalidArgumentException`. Неверные пользовательские коды в `verify()` возвращают `false`/`null`, а не исключения.
 
@@ -494,6 +498,7 @@ CookieMiddleware (при использовании cookies)
 
 Дополнительно покрыты:
 
+- fail-closed `TwoFactorManager::create()` без `TimeStepStoreInterface` и явный opt-in `allowInMemoryReplayProtection: true` для in-memory replay-защиты;
 - сквозной `attempt()` flow (`failed`, немедленный логин без 2FA с remember-cookie, pending challenge без аутентификации, verify TOTP/recovery-кода, лимит попыток, истёкший challenge, verify до `attempt`, повторный verify, работа через `SessionMiddleware`);
 - `RedisTwoFactorStore` unit-тестами на in-memory backend (шифрование at rest/AAD/неверный ключ/отсутствие callbacks/отсутствие plaintext, префиксы, атомарный `enable`, повреждённые данные); Redis-интеграционные тесты (`RedisTwoFactorFlowTest`, `RedisRecoveryCodeStoreTest`, `RedisTimeStepStoreTest`) требуют реальный Redis (`redis` из `docker-compose.yml`) и пропускаются, если он недоступен: полный login flow, одноразовость и атомарный consume recovery-кодов, TTL/expiry-индекс и конкурентный reserve шага.
 

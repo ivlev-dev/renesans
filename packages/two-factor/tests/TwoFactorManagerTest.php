@@ -13,11 +13,13 @@ use Renesans\TwoFactor\EnrollmentResult;
 use Renesans\TwoFactor\InMemoryRecoveryCodeStore;
 use Renesans\TwoFactor\InMemoryTimeStepStore;
 use Renesans\TwoFactor\InMemoryTwoFactorStore;
+use Renesans\TwoFactor\InsecureTimeStepStoreException;
 use Renesans\TwoFactor\RecoveryCodeManager;
 use Renesans\TwoFactor\Tests\Support\TwoFactorTestSupport;
 use Renesans\TwoFactor\Totp;
 use Renesans\TwoFactor\TotpAlgorithm;
 use Renesans\TwoFactor\TotpManager;
+use Renesans\TwoFactor\TwoFactorException;
 use Renesans\TwoFactor\TwoFactorManager;
 use Renesans\TwoFactor\TwoFactorOptions;
 
@@ -336,6 +338,57 @@ final class TwoFactorManagerTest extends TestCase
     }
 
     #[Test]
+    public function createFactoryFailsClosedWithoutTimeStepStore(): void
+    {
+        try {
+            TwoFactorManager::create($this->options, $this->store, $this->recoveryStore, $this->hasher);
+            self::fail('Expected InsecureTimeStepStoreException');
+        } catch (InsecureTimeStepStoreException $exception) {
+            self::assertInstanceOf(TwoFactorException::class, $exception);
+            self::assertStringContainsString('TimeStepStoreInterface', $exception->getMessage());
+            self::assertStringContainsString('allowInMemoryReplayProtection', $exception->getMessage());
+        }
+    }
+
+    #[Test]
+    public function createFactoryAllowsInMemoryReplayProtectionOnlyWhenExplicitlyEnabled(): void
+    {
+        $options = new TwoFactorOptions(
+            clock: $this->clock,
+            allowInMemoryReplayProtection: true,
+        );
+        $manager = TwoFactorManager::create($options, $this->store, $this->recoveryStore, $this->hasher);
+
+        self::assertInstanceOf(InMemoryTimeStepStore::class, $manager->totp()->timeStepStore());
+        $result = $manager->beginEnrollment('user-1', 'alice@example.com');
+        self::assertTrue($manager->confirmEnrollment('user-1', $manager->totp()->code($result->secret, $this->now)));
+
+        $this->now += 30;
+        $code = $manager->totp()->code($result->secret, $this->now);
+        self::assertTrue($manager->verify('user-1', $code));
+        self::assertFalse($manager->verify('user-1', $code));
+    }
+
+    #[Test]
+    public function explicitTimeStepStoreTakesPrecedenceOverInMemoryOptIn(): void
+    {
+        $timeSteps = new InMemoryTimeStepStore($this->clock);
+        $options = new TwoFactorOptions(
+            clock: $this->clock,
+            allowInMemoryReplayProtection: true,
+        );
+        $manager = TwoFactorManager::create(
+            $options,
+            $this->store,
+            $this->recoveryStore,
+            $this->hasher,
+            $timeSteps,
+        );
+
+        self::assertSame($timeSteps, $manager->totp()->timeStepStore());
+    }
+
+    #[Test]
     public function optionsWithCustomAlgorithmAndDigitsWork(): void
     {
         $options = new TwoFactorOptions(
@@ -345,7 +398,13 @@ final class TwoFactorManagerTest extends TestCase
             secretBytes: 32,
             clock: $this->clock,
         );
-        $manager = TwoFactorManager::create($options, $this->store, $this->recoveryStore, $this->hasher);
+        $manager = TwoFactorManager::create(
+            $options,
+            $this->store,
+            $this->recoveryStore,
+            $this->hasher,
+            new InMemoryTimeStepStore($this->clock),
+        );
         $result = $manager->beginEnrollment('user-1', 'alice@example.com');
 
         self::assertSame(32, strlen($result->secret));

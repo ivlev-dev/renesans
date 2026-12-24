@@ -41,9 +41,19 @@ final class TwoFactorManager
             $options->period,
             $options->clock,
         );
+        if ($timeStepStore === null) {
+            if (!$options->allowInMemoryReplayProtection) {
+                throw new InsecureTimeStepStoreException(
+                    'Refusing to fall back to per-process InMemoryTimeStepStore: TOTP replay protection would not be shared across workers. Pass a shared TimeStepStoreInterface to TwoFactorManager::create() or explicitly set allowInMemoryReplayProtection: true for tests or single-process usage.',
+                );
+            }
+
+            $timeStepStore = new InMemoryTimeStepStore($options->clock);
+        }
+
         $totpManager = new TotpManager(
             $totp,
-            $timeStepStore ?? new InMemoryTimeStepStore($options->clock),
+            $timeStepStore,
             $options->clock,
             $options->window,
         );

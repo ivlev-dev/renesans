@@ -71,6 +71,7 @@ $connection->close();
 - Транзакции: `BEGIN`, вложенные — `SAVEPOINT sp_<depth>` / `RELEASE` / `ROLLBACK TO`. `transaction($callback)` фиксирует при успехе, откатывает все вложенные уровни при исключении и передаёт в колбэк `$this`.
 - Маппинг ошибок: `UNIQUE constraint failed` → `UniqueConstraintViolationException`, `FOREIGN KEY constraint failed` → `ForeignKeyConstraintViolationException`, `database is locked`/`busy` → `DeadlockException`, остальные — `QueryException`. Таймаут запроса — `ConnectionException`.
 - `close()` идемпотентен, отправляет worker'у команду завершения, ждёт выхода (до 500 мс), при необходимости посылает `SIGTERM`; деструктор принудительно завершает worker. После закрытия операции дают `ConnectionException`.
+- Ошибка протокола, несовпадение `id` ответа, некорректный payload или транспортный сбой помечают соединение закрытым, завершают worker и очищают pipes; последующие операции дают `ConnectionException`, а `ConnectionPool` не возвращает такое соединение в пул.
 
 ## Интеграция
 

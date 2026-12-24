@@ -287,6 +287,7 @@ final class SqliteConnection implements ConnectionInterface
         $rows = $response['rows'] ?? [];
 
         if (!\is_array($rows)) {
+            $this->markBroken();
             throw new ConnectionException('Invalid rows payload from SQLite worker');
         }
 
@@ -331,18 +332,26 @@ final class SqliteConnection implements ConnectionInterface
      */
     private function sendRequest(array $payload): array
     {
-        $id = ++$this->nextRequestId;
-        $payload['id'] = $id;
-        $deadline = \hrtime(true) + (int) ($this->requestTimeout * 1_000_000_000.0);
-        $frame = Protocol::encode($payload);
-        $this->writeAll($frame, $deadline);
-        $response = $this->readMessage($deadline);
+        try {
+            $id = ++$this->nextRequestId;
+            $payload['id'] = $id;
+            $deadline = \hrtime(true) + (int) ($this->requestTimeout * 1_000_000_000.0);
+            $frame = Protocol::encode($payload);
+            $this->writeAll($frame, $deadline);
+            $response = $this->readMessage($deadline);
 
-        if ((int) ($response['id'] ?? -1) !== $id) {
-            throw new ConnectionException('SQLite worker response id mismatch');
+            if ((int) ($response['id'] ?? -1) !== $id) {
+                throw new ConnectionException('SQLite worker response id mismatch');
+            }
+
+            return $response;
+        } catch (ProtocolException $error) {
+            $this->markBroken();
+            throw new ConnectionException($error->getMessage(), 0, $error);
+        } catch (ConnectionException $error) {
+            $this->markBroken();
+            throw $error;
         }
-
-        return $response;
     }
 
     private function writeAll(string $data, int $deadline): void
@@ -382,11 +391,7 @@ final class SqliteConnection implements ConnectionInterface
                 throw new ConnectionException('SQLite worker output pipe is closed');
             }
 
-            try {
-                $parsed = Protocol::tryParse($this->readBuffer);
-            } catch (ProtocolException $error) {
-                throw new ConnectionException($error->getMessage(), 0, $error);
-            }
+            $parsed = Protocol::tryParse($this->readBuffer);
 
             if ($parsed !== null) {
                 $this->readBuffer = $parsed['remainder'];
@@ -536,6 +541,15 @@ final class SqliteConnection implements ConnectionInterface
 
             \usleep(1000);
         }
+    }
+
+    private function markBroken(): void
+    {
+        if ($this->closed) {
+            return;
+        }
+
+        $this->forceShutdown();
     }
 
     private function forceShutdown(): void

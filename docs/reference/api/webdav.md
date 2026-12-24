@@ -4,7 +4,32 @@
 
 [← API Reference](index.md)
 
-Namespace: `Renesans\WebDav`, `Renesans\WebDav\Exceptions`. Публичных типов: 33.
+Namespace: `Renesans\WebDav`, `Renesans\WebDav\Exceptions`. Публичных типов: 37.
+
+## `Renesans\WebDav\AtomicDavBackendInterface`
+
+**interface** · namespace `Renesans\WebDav`
+
+- Расширяет интерфейсы: `Renesans\WebDav\DavBackendInterface`
+
+**Methods**
+
+- `public function replace(string $source, string $destination): void`
+
+## `Renesans\WebDav\AtomicLockStoreAdapter`
+
+**final class** · namespace `Renesans\WebDav`
+
+- Реализует: `Renesans\WebDav\AtomicLockStoreInterface`, `Renesans\WebDav\LockStoreInterface`
+
+**Methods**
+
+- `public function __construct(Renesans\WebDav\LockStoreInterface $store, callable $transactionRunner)`
+- `public function all(): array`
+- `public function delete(string $token): void`
+- `public function get(string $token): ?Renesans\WebDav\Lock`
+- `public function save(Renesans\WebDav\Lock $lock): void`
+- `public function transaction(callable $operation): mixed`
 
 ## `Renesans\WebDav\AtomicLockStoreInterface`
 
@@ -220,6 +245,21 @@ Namespace: `Renesans\WebDav`, `Renesans\WebDav\Exceptions`. Публичных �
 
 - `public function __construct(string $message = 'Unsupported Media Type')`
 
+## `Renesans\WebDav\FileLockStore`
+
+**final class** · namespace `Renesans\WebDav`
+
+- Реализует: `Renesans\WebDav\AtomicLockStoreInterface`, `Renesans\WebDav\LockStoreInterface`
+
+**Methods**
+
+- `public function __construct(string $directory)`
+- `public function all(): array`
+- `public function delete(string $token): void`
+- `public function get(string $token): ?Renesans\WebDav\Lock`
+- `public function save(Renesans\WebDav\Lock $lock): void`
+- `public function transaction(callable $operation): mixed`
+
 ## `Renesans\WebDav\InMemoryLockStore`
 
 **final class** · namespace `Renesans\WebDav`
@@ -246,6 +286,25 @@ Namespace: `Renesans\WebDav`, `Renesans\WebDav\Exceptions`. Публичных �
 - `public function get(string $path): array`
 - `public function remove(string $path): void`
 - `public function set(string $path, array $properties): void`
+
+## `Renesans\WebDav\LocalDavBackend`
+
+**final class** · namespace `Renesans\WebDav`
+
+- Реализует: `Renesans\WebDav\AtomicDavBackendInterface`, `Renesans\WebDav\DavBackendInterface`
+
+**Methods**
+
+- `public function __construct(string $root, bool $createRoot = true)`
+- `public function copy(string $source, string $destination, bool $deep = true): void`
+- `public function createCollection(string $path): void`
+- `public function delete(string $path): void`
+- `public function list(string $path): array`
+- `public function move(string $source, string $destination): void`
+- `public function read(string $path): Psr\Http\Message\StreamInterface`
+- `public function replace(string $source, string $destination): void`
+- `public function stat(string $path): ?Renesans\WebDav\DavResource`
+- `public function write(string $path, Psr\Http\Message\StreamInterface $content): void`
 
 ## `Renesans\WebDav\Lock`
 

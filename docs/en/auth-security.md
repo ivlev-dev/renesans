@@ -139,9 +139,11 @@ are revoked, not physically deleted.
 - OIDC: relying party (discovery, code + PKCE/state/nonce, ID token JWKS validation, UserInfo,
   refresh, end session) and provider (`OidcProvider`, discovery, JWKS, UserInfo, ID token).
   Unknown-`kid` JWKS force-refresh is throttled by `refreshCooldownSeconds` (default 30 seconds,
-  atomic Redis Lua cooldown for multi-process) against kid-storms. `DatabaseTokenStore` encrypts
-  the token JSON (AEAD v2, AAD bound to `token_key`) when `encrypt`/`decrypt` callbacks are set;
-  legacy plaintext v1 records are still read and upgraded to v2 on the next `save()`.
+  atomic Redis Lua cooldown for multi-process) against kid-storms. `DatabaseTokenStore` requires
+  `encrypt`/`decrypt` callbacks and encrypts the token JSON (AEAD v2, AAD bound to `token_key`);
+  without them the constructor fails closed (`InvalidArgumentException`, plaintext only with
+  explicit `allowPlaintext: true`); legacy plaintext v1 records are still read and upgraded to v2
+  on the next `save()`.
   **HTTPS-only:** `issuer` and all endpoints must use `https://` (no userinfo/fragment);
   `http://` is allowed only for loopback hosts and only with explicit `allowInsecureHttp: true`
   (dev). Endpoint hosts must match the issuer host or be listed in `allowedEndpointHosts`

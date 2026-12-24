@@ -371,7 +371,7 @@ MIME-заголовки и логи `LogTransport`.
   `allowedEndpointHosts`, JWKS cooldown (`refreshCooldownSeconds=30` против kid-storm),
   non-redirecting/IP-pinning клиент с `AddressFilteringHttpClientInterface` + policy-aware
   discovery-кешем, `allowUnsafeRedirectingClient` — не для production;
-  `DatabaseTokenStore` — только с callbacks шифрования токенов at rest (v2); см.
+  `DatabaseTokenStore` — обязательные callbacks шифрования токенов at rest (v2, fail-closed); см.
   [OAuth2/OIDC](../guides/oauth2-oidc.md));
 - rate limiting на login/API через `RedisRateLimitStore` или `DatabaseRateLimitStore` (SQL-адаптер
   `renesans/auth-storage-rate-limit`); неявный `memory` store в production запрещён

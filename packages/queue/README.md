@@ -72,7 +72,9 @@ $registry = new HandlerRegistry();
 $registry->register('mail.send', new SendMailHandler(), 'Отправка письма');
 ```
 
-Также можно регистрировать замыкания и любые callable. `HandlerRegistry` хранит обработчики, метки (`register($name, $handler, $label)`, `label()`, `labels()`), умеет находить имя зарегистрированного callable (`nameFor()`). При `new HandlerRegistry(true)` разрешено автоматически создавать класс, реализующий `JobHandlerInterface`, если у него нет обязательных аргументов конструктора. При отсутствии обработчика бросается `JobHandlerNotFoundException`.
+Также можно регистрировать замыкания и любые callable. `HandlerRegistry` хранит обработчики, метки (`register($name, $handler, $label, $isolated = false)`, `label()`, `labels()`), умеет находить имя зарегистрированного callable (`nameFor()`). При `new HandlerRegistry(true)` разрешено автоматически создавать класс, реализующий `JobHandlerInterface`, если у него нет обязательных аргументов конструктора. При отсутствии обработчика бросается `JobHandlerNotFoundException`.
+
+Блокирующий обработчик (CPU-цикл, `usleep`, синхронный I/O), который не отдаёт управление event loop, можно пометить как изолируемый: зарегистрировать с `isolated: true` или реализовать маркерный интерфейс `IsolatedJobHandlerInterface` (расширяет `JobHandlerInterface`). Такой обработчик выполняется в отдельном процессе через `pcntl_fork`, а родительский воркер продолжает крутить event loop и продлевать lease (см. раздел ниже).
 
 `DefaultJobSerializer` реализует `JobSerializerInterface`: `encode(QueueMessage)`, `decode(string)`, `encodePayload(array)`, `decodePayload(string)`. Ошибки кодирования — `InvalidJobException`, ошибки чтения сообщения — `InvalidQueueMessageException`.
 
@@ -254,6 +256,35 @@ $worker->run('default');
 ```
 
 `$worker->run($queue, $maxJobs, $sleepSeconds)` — основной цикл; `$worker->work($queueFacade, $workerOptions, $queueName)` — запуск через фасад `Queue`. `WorkerOptions` поддерживает `stopWhenEmpty` (остановиться, когда очередной `reserve()` вернул `null`, причина `empty`). При необходимости graceful-остановки по сигналу вызывайте `requestStop()` из обработчика сигнала или хука — воркер завершит текущую задачу и выйдет.
+
+### Изоляция блокирующих обработчиков
+
+Обычный корутинный путь не меняется: обработчик выполняется в текущей корутине, а `LeaseRenewer` продлевает lease, пока обработчик уступает управление event loop. Если обработчик полностью блокирует процесс (например, долгий CPU-цикл или синхронный I/O), lease не продлевается внутри той же корутины. Для таких задач пометьте обработчик `IsolatedJobHandlerInterface` или зарегистрируйте его с `isolated: true`:
+
+```php
+$registry->register('report.build', new BuildReportHandler(), 'Построение отчёта', isolated: true);
+
+final class BuildReportHandler implements \Renesans\Queue\IsolatedJobHandlerInterface
+{
+    public function handle(array $payload, \Renesans\Queue\QueueMessage $message): mixed
+    {
+        return null;
+    }
+}
+```
+
+```php
+$worker = new Worker($driver, $registry, $options, $logger);
+$worker->run('default');
+```
+
+В изолированном режиме воркер запускает обработчик в дочернем процессе (`pcntl_fork`), сам остаётся в event loop, продолжает продлевать lease через `QueueLeaseRenewalInterface::renew` и после завершения ребёнка выполняет штатный `ack`/`release`/`fail`. Исключение обработчика передаётся в родителя с исходными классом и сообщением, поэтому retry/backoff/dead-letter и `JobResult` работают как обычно.
+
+Ограничения изолированного режима:
+
+- требуется расширение `pcntl`; при его отсутствии воркер один раз логирует warning и выполняет обработчик inline (lease во время блокировки не продлевается);
+- обработчик должен завершаться синхронно: возврат `Future` в изолированном режиме считается ошибкой;
+- изменения памяти/свойств объектов в дочернем процессе не видны родителю (copy-on-write после `pcntl_fork`), а общие открытые соединения/блокировки должны быть безопасны после fork; для блокирующего CPU-кода без общей мутабельной памяти это штатный сценарий.
 
 `FailedJob` — readonly модель записи dead-letter хранилища: `id`, `queue`, `jobClass`, `payload`, `attempts`, `maxAttempts`, `failedAt`, `exceptionClass`, `exceptionMessage`, `createdAt`; имеет `toArray()` / `fromArray()`.
 
@@ -478,7 +509,7 @@ TimeoutStopSec=30
 
 ## Тесты
 
-Тесты пакета включают unit-тесты InMemory, HandlerRegistry, Worker, QueueManager, QueueSchema, `QueueServiceProvider`/`QueueCommandTest` (CLI `queue:work`/`failed`/`retry`/`flush`, graceful shutdown по сигналу, failed-job retry), а также интеграционные тесты Redis и Database (SQLite, PostgreSQL, MySQL) на реальных сервисах `redis`, `postgres`, `mysql` из `docker-compose.yml`.
+Тесты пакета включают unit-тесты InMemory, HandlerRegistry, Worker, WorkerIsolation (блокирующий CPU-обработчик дольше visibility timeout, ошибки и Future в изолированном режиме, fallback без pcntl), QueueManager, QueueSchema, `QueueServiceProvider`/`QueueCommandTest` (CLI `queue:work`/`failed`/`retry`/`flush`, graceful shutdown по сигналу, failed-job retry), а также интеграционные тесты Redis и Database (SQLite, PostgreSQL, MySQL) на реальных сервисах `redis`, `postgres`, `mysql` из `docker-compose.yml`.
 
 ```bash
 docker compose exec -T php ./vendor/bin/phpunit --testsuite Queue

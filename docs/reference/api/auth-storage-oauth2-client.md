@@ -30,7 +30,7 @@ Namespace: `Renesans\AuthStorage\OAuth2\Client`. Публичных типов: 
 
 **Methods**
 
-- `public function __construct(Renesans\Database\ConnectionInterface $connection, string $tablePrefix = '', ?Closure $clock = null, ?callable $encrypt = null, ?callable $decrypt = null)`
+- `public function __construct(Renesans\Database\ConnectionInterface $connection, string $tablePrefix = '', ?Closure $clock = null, ?callable $encrypt = null, ?callable $decrypt = null, bool $allowPlaintext = false)`
 - `public function cleanup(?int $now = null): int`
 - `public function clear(string $key = 'default'): void`
 - `public function count(): int`

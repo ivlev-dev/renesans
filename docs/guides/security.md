@@ -214,8 +214,9 @@ docker compose exec -T php ./vendor/bin/phpstan analyse --memory-limit=1G packag
   `IntrospectionEndpoint` deny-by-default (только `introspectionClients` allowlist, иначе 403);
   ротация refresh-токенов атомарна через `RefreshTokenStoreInterface::consumeByHash()`;
   OIDC JWKS force-refresh при неизвестном `kid` ограничен cooldown `refreshCooldownSeconds=30`;
-  `DatabaseTokenStore` шифрует JSON токенов (v2, AAD по ключу) при заданных callbacks, legacy
-  открытый v1 читается и перезаписывается в v2 при следующем `save()`.
+  `DatabaseTokenStore` требует callbacks шифрования JSON токенов (v2, AAD по ключу; без них
+  конструктор бросает `InvalidArgumentException`, plaintext только явным `allowPlaintext: true`),
+  legacy открытый v1 читается и перезаписывается в v2 при следующем `save()`.
 - **HTTP/HTTP-2/клиент:** сервер отклоняет `Transfer-Encoding` в HTTP/1.0 и TE+CL, сверяет
   `Content-Length` с телом и удаляет его при переходе на chunked; HTTP/2 валидирует
   connection-specific заголовки, `te` (только `trailers`), `content-length` и pseudo-заголовки;

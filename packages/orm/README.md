@@ -145,7 +145,7 @@ Loop::reset();
   `->delete(): int` выполняют `UPDATE`/`DELETE` по текущим условиям и возвращают число затронутых
   строк. Bulk-операции обходят UnitOfWork, события, каскады и identity map — при необходимости
   вызывайте `EntityManager::clear()`/`detach()`.
-- События `EventManager`: `PRE_PERSIST`, `POST_PERSIST`, `PRE_UPDATE`, `POST_UPDATE`, `PRE_REMOVE`, `POST_REMOVE`, `POST_LOAD`, `PRE_FLUSH`, `POST_FLUSH`, `ON_CLEAR`; слушатель получает `($entity, $em)`. Регистрация: `addEventListener()`, `removeEventListener()`, `hasListeners()`, `clear()`.
+- События `EventManager`: `PRE_PERSIST`, `POST_PERSIST`, `PRE_UPDATE`, `POST_UPDATE`, `PRE_REMOVE`, `POST_REMOVE`, `POST_LOAD`, `PRE_FLUSH`, `POST_FLUSH`, `ON_CLEAR`; слушатель получает `($entity, $em)`. Регистрация: `addEventListener()`, `removeEventListener()`, `hasListeners()`, `clear()`. Для батч-гидрации `POST_LOAD` отправляется после завершения батча и заполнения eager-связей.
 
 ## QueryBuilder и Query
 
@@ -170,7 +170,7 @@ $users = (new QueryBuilder($em, User::class, 'e'))
 `getParameters()`, `getResult()`, `getOneOrNullResult()`, `getArrayResult()`,
 `getScalarResult()`, `getSingleScalarResult()`.
 
-Идентификаторы вида `alias.property` в выражениях заменяются на нужные колонки и экранируются; именованные `:param` и позиционные `?` параметры нормализуются в позиционные. `Query` дополнительно предоставляет `execute()` (псевдоним `getResult()`), `getSQL()`, `getParameters()`. Параметры-массивы и объекты не поддерживаются (кроме преобразования `DateTimeInterface` и `BackedEnum`). При выборке корневых сущностей с `JOIN` к to-many связи дубли строк устраняются (`SELECT DISTINCT alias.*` и дедупликация гидрации), а `count()`/`paginate()` считают уникальные корневые сущности.
+Идентификаторы вида `alias.property` в выражениях заменяются на нужные колонки и экранируются; именованные `:param` и позиционные `?` параметры нормализуются в позиционные. `Query` дополнительно предоставляет `execute()` (псевдоним `getResult()`), `getSQL()`, `getParameters()`. Параметры-массивы и объекты не поддерживаются (кроме преобразования `DateTimeInterface` и `BackedEnum`). При выборке корневых сущностей с `JOIN` к to-many связи дубли строк устраняются: подзапрос с `ROW_NUMBER()` выбирает уникальные идентификаторы корня с учётом сортировки по полям joined-таблиц, а внешний запрос догружает сущности в этом порядке; `count()`/`paginate()` считают и страничнируют уникальные корневые сущности.
 
 ## SchemaTool, команды и сервис-провайдер
 

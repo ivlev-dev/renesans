@@ -3,7 +3,7 @@
 > Сгенерировано `scripts/generate-api-reference.php`. Не редактируйте вручную.
 > Обновить: `php scripts/generate-api-reference.php` (или `make docs-api`).
 
-Публичный API пакетов `renesans/*` (Namespace `Renesans\...`). Внутренние типы (namespace `...\Internal` и PHPDoc `@internal`) исключены. Всего пакетов: **75**, публичных типов: **1496**.
+Публичный API пакетов `renesans/*` (Namespace `Renesans\...`). Внутренние типы (namespace `...\Internal` и PHPDoc `@internal`) исключены. Всего пакетов: **75**, публичных типов: **1503**.
 
 | Пакет | Публичных типов | Страница |
 |-------|----------------:|----------|
@@ -54,14 +54,14 @@
 | `renesans/mongodb` | 18 | [mongodb.md](mongodb.md) |
 | `renesans/network-policy` | 1 | [network-policy.md](network-policy.md) |
 | `renesans/oauth2-client` | 26 | [oauth2-client.md](oauth2-client.md) |
-| `renesans/oauth2-server` | 90 | [oauth2-server.md](oauth2-server.md) |
+| `renesans/oauth2-server` | 91 | [oauth2-server.md](oauth2-server.md) |
 | `renesans/observability` | 55 | [observability.md](observability.md) |
 | `renesans/oidc` | 50 | [oidc.md](oidc.md) |
 | `renesans/openapi` | 33 | [openapi.md](openapi.md) |
 | `renesans/orm` | 37 | [orm.md](orm.md) |
 | `renesans/password` | 9 | [password.md](password.md) |
 | `renesans/qdrant` | 3 | [qdrant.md](qdrant.md) |
-| `renesans/queue` | 36 | [queue.md](queue.md) |
+| `renesans/queue` | 38 | [queue.md](queue.md) |
 | `renesans/quic` | 129 | [quic.md](quic.md) |
 | `renesans/rate-limit` | 18 | [rate-limit.md](rate-limit.md) |
 | `renesans/redis` | 13 | [redis.md](redis.md) |
@@ -79,6 +79,6 @@
 | `renesans/two-factor` | 37 | [two-factor.md](two-factor.md) |
 | `renesans/validation` | 41 | [validation.md](validation.md) |
 | `renesans/webauthn` | 37 | [webauthn.md](webauthn.md) |
-| `renesans/webdav` | 33 | [webdav.md](webdav.md) |
+| `renesans/webdav` | 37 | [webdav.md](webdav.md) |
 | `renesans/webhooks` | 35 | [webhooks.md](webhooks.md) |
 | `renesans/websocket` | 25 | [websocket.md](websocket.md) |

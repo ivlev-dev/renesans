@@ -4,7 +4,7 @@
 
 [← API Reference](index.md)
 
-Namespace: `Renesans\Queue`, `Renesans\Queue\Exception`. Публичных типов: 36.
+Namespace: `Renesans\Queue`, `Renesans\Queue\Exception`. Публичных типов: 38.
 
 ## `Renesans\Queue\ClockInterface`
 
@@ -68,6 +68,19 @@ _Публичных членов, объявленных в этом типе, �
 - Реализует: `Stringable`, `Throwable`
 
 _Публичных членов, объявленных в этом типе, нет._
+
+## `Renesans\Queue\Exception\IsolatedHandlerException`
+
+**final class** · namespace `Renesans\Queue\Exception`
+
+- Наследует: `Renesans\Queue\Exception\QueueException`
+- Реализует: `Stringable`, `Throwable`
+
+**Methods**
+
+- `public function __construct(string $errorClass, string $errorMessage)`
+- `public function errorClass(): string`
+- `public function errorMessage(): string`
 
 ## `Renesans\Queue\Exception\JobHandlerNotFoundException`
 
@@ -149,11 +162,12 @@ Optional driver capability for retrying failed (dead-letter) jobs.
 
 - `public function __construct(bool $allowClassInstantiation = false)`
 - `public function has(string $jobClass): bool`
+- `public function isIsolated(string $jobClass): bool`
 - `public function label(string $jobClass): ?string`
 - `public function labels(): array`
 - `public function nameFor(Renesans\Queue\JobHandlerInterface|callable $handler): ?string`
 - `public function names(): array`
-- `public function register(string $jobClass, Renesans\Queue\JobHandlerInterface|callable $handler, ?string $label = null): Renesans\Queue\HandlerRegistry`
+- `public function register(string $jobClass, Renesans\Queue\JobHandlerInterface|callable $handler, ?string $label = null, bool $isolated = false): Renesans\Queue\HandlerRegistry`
 - `public function resolve(string $jobClass): Renesans\Queue\JobHandlerInterface|callable`
 
 ## `Renesans\Queue\HandlerResolverInterface`
@@ -187,6 +201,14 @@ _Публичных членов, объявленных в этом типе, �
 - `public function reserve(string $queue, int $now, int $visibilityTimeout): ?Renesans\Queue\ReservedJob`
 - `public function retryFailed(string $queue, ?string $id = null): int`
 - `public function size(string $queue): int`
+
+## `Renesans\Queue\IsolatedJobHandlerInterface`
+
+**interface** · namespace `Renesans\Queue`
+
+- Расширяет интерфейсы: `Renesans\Queue\JobHandlerInterface`
+
+_Публичных членов, объявленных в этом типе, нет._
 
 ## `Renesans\Queue\JobHandlerInterface`
 

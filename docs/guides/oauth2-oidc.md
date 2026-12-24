@@ -379,13 +379,13 @@ SQL-адаптеры разнесены по пакетам `renesans/auth-stora
 `renesans/auth-storage-oauth2-client`, `renesans/auth-storage-oidc` с BC-алиасами старых FQCN
 `Renesans\AuthStorage\Database*`. `DatabaseRefreshTokenStore` реализует атомарный
 `consumeByHash()` через compare-and-swap; `DatabaseTokenStore` (OAuth2 client) принимает
-опциональные callbacks `encrypt(string $plaintext, string $aad): string` и
+обязательные callbacks `encrypt(string $plaintext, string $aad): string` и
 `decrypt(string $ciphertext, string $aad): string` (например, `Encrypter::encrypt/decrypt` с
-ключом вне БД): при них весь JSON токена (`access_token`, `refresh_token`, `raw_response`)
-шифруется AEAD с AAD по `token_key` и хранится в формате
-`{"version":2,"ciphertext":"v1:<kid>:<nonce>:<ciphertext>:<tag>"}`. Без callbacks сохраняется
-legacy-открытый JSON (v1) для обратной совместимости — в production callbacks обязательны;
-`get()` читает оба формата, а следующий `save()` перезаписывает запись в v2 (перестановка
+ключом вне БД): без них конструктор бросает `InvalidArgumentException`, а plaintext допустим
+только при явном `allowPlaintext: true` для legacy/тестов. Весь JSON токена (`access_token`,
+`refresh_token`, `raw_response`) шифруется AEAD с AAD по `token_key` и хранится в формате
+`{"version":2,"ciphertext":"v1:<kid>:<nonce>:<ciphertext>:<tag>"}`. `get()` читает legacy-открытый
+JSON (v1) при настроенных callbacks, а следующий `save()` перезаписывает запись в v2 (перестановка
 строки, неверный ключ или отсутствие `decrypt` дают `OAuth2ClientException` fail-closed).
 
 См. также [`packages/oidc/README.md`](../../packages/oidc/README.md),

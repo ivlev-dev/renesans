@@ -156,7 +156,7 @@ Prometheus scraping and OTLP/HTTP export (`POST <endpoint>/v1/traces`) in stagin
   the default and `plain` is rejected unless `allowPlainPkce: true`**; rotate refresh tokens
   atomically via `RefreshTokenStoreInterface::consumeByHash()` with reuse detection; set an explicit
   `introspectionClients` allowlist (introspection is deny-by-default, otherwise `403`);
-  `DatabaseTokenStore` should use encryption callbacks (v2); use Redis/SQL stores in production
+  `DatabaseTokenStore` requires encryption callbacks (v2, fail-closed without them); use Redis/SQL stores in production
   (`auth-storage-*` adapters). OIDC requires
   HTTPS for issuer/endpoints, `allowedEndpointHosts` for non-issuer hosts, and a non-redirecting/
   IP-pinning HTTP client (no `allowUnsafeRedirectingClient` in production) implementing both

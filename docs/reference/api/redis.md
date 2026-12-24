@@ -112,7 +112,7 @@ _Публичных членов, объявленных в этом типе, �
 - `public function setex(string $key, int $ttlSeconds, mixed $value): bool`
 - `public function smembers(string $key): array`
 - `public function srem(string $key, mixed ...$members): int`
-- `public function subscribe(array $channels, callable $callback): void`
+- `public function subscribe(array $channels, callable $callback, array $patterns = []): void`
 - `public function ttl(string $key): int`
 - `public function zadd(string $key, array $membersScores): int`
 - `public function zrange(string $key, int $start, int $stop, bool $withScores = false): array`
@@ -132,7 +132,7 @@ _Публичных членов, объявленных в этом типе, �
 - `public function isSubscribed(): bool`
 - `public function multi(callable $callback): array`
 - `public function pipeline(array $commands): array`
-- `public function subscribe(array $channels, callable $callback): void`
+- `public function subscribe(array $channels, callable $callback, array $patterns = []): void`
 
 ## `Renesans\Redis\RedisOptions`
 
@@ -140,6 +140,9 @@ _Публичных членов, объявленных в этом типе, �
 
 **Cases / Constants**
 
+- `public const float DEFAULT_SUBSCRIBE_RECONNECT_INITIAL_DELAY = 0.1`
+- `public const float DEFAULT_SUBSCRIBE_RECONNECT_MAX_DELAY = 2.0`
+- `public const float DEFAULT_SUBSCRIBE_RECONNECT_TIMEOUT = 30.0`
 - `public const int DEFAULT_MAX_RESPONSE_BYTES = 67108864`
 
 **Properties**
@@ -156,6 +159,9 @@ _Публичных членов, объявленных в этом типе, �
 - `public readonly bool $tlsVerifyPeerName`
 - `public readonly float $commandTimeout`
 - `public readonly float $connectTimeout`
+- `public readonly float $subscribeReconnectInitialDelay`
+- `public readonly float $subscribeReconnectMaxDelay`
+- `public readonly float $subscribeReconnectTimeout`
 - `public readonly int $database`
 - `public readonly int $maxResponseBytes`
 - `public readonly int $port`
@@ -165,7 +171,7 @@ _Публичных членов, объявленных в этом типе, �
 
 **Methods**
 
-- `public function __construct(string $host = '127.0.0.1', int $port = 6379, ?string $password = null, ?string $username = null, int $database = 0, float $connectTimeout = 5.0, float $commandTimeout = 30.0, string $clientName = 'renesans-redis', int $maxResponseBytes = self::DEFAULT_MAX_RESPONSE_BYTES, ?bool $tls = null, ?string $tlsCaFile = null, ?string $tlsCert = null, ?string $tlsKey = null, ?string $tlsPassphrase = null, ?string $tlsPeerName = null, bool $tlsVerifyPeer = true, bool $tlsVerifyPeerName = true, string $tlsMinVersion = '1.2', ?string $auth = null)`
+- `public function __construct(string $host = '127.0.0.1', int $port = 6379, ?string $password = null, ?string $username = null, int $database = 0, float $connectTimeout = 5.0, float $commandTimeout = 30.0, string $clientName = 'renesans-redis', int $maxResponseBytes = self::DEFAULT_MAX_RESPONSE_BYTES, ?bool $tls = null, ?string $tlsCaFile = null, ?string $tlsCert = null, ?string $tlsKey = null, ?string $tlsPassphrase = null, ?string $tlsPeerName = null, bool $tlsVerifyPeer = true, bool $tlsVerifyPeerName = true, string $tlsMinVersion = '1.2', ?string $auth = null, float $subscribeReconnectTimeout = self::DEFAULT_SUBSCRIBE_RECONNECT_TIMEOUT, float $subscribeReconnectInitialDelay = self::DEFAULT_SUBSCRIBE_RECONNECT_INITIAL_DELAY, float $subscribeReconnectMaxDelay = self::DEFAULT_SUBSCRIBE_RECONNECT_MAX_DELAY)`
 - `public function __debugInfo(): array`
 - `public static function fromArray(array $config): Renesans\Redis\RedisOptions`
 - `public static function fromDsn(string $dsn, array $overrides = []): Renesans\Redis\RedisOptions`

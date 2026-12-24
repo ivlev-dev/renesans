@@ -140,8 +140,8 @@ sequenceDiagram
 - `auth-storage-oauth2-server` (`Renesans\AuthStorage\OAuth2\Server`): clients, codes,
   access/refresh;
 - `auth-storage-oauth2-client` (`Renesans\AuthStorage\OAuth2\Client`): state, tokens
-  (`DatabaseTokenStore` шифрует JSON токенов AEAD v2 при заданных callbacks, legacy v1 читает и
-  перезаписывает в v2 при следующем `save()`);
+  (`DatabaseTokenStore` требует callbacks и шифрует JSON токенов AEAD v2, fail-closed без них;
+  legacy v1 читает и перезаписывает в v2 при следующем `save()`);
 - `auth-storage-oidc` (`Renesans\AuthStorage\Oidc`): state, discovery cache, JWKS cache;
 - `auth-storage-webauthn` (`Renesans\AuthStorage\WebAuthn`): challenges, credentials;
 - `auth-storage-two-factor` (`Renesans\AuthStorage\TwoFactor`): secrets (шифрование at rest

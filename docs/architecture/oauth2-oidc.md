@@ -244,7 +244,7 @@ ES256/384/512 и EdDSA.
 | Authorization codes | `InMemoryAuthorizationCodeStore` | `RedisAuthorizationCodeStore` | `DatabaseAuthorizationCodeStore` (`auth-storage-oauth2-server`) |
 | Access tokens | `InMemoryAccessTokenStore` | `RedisAccessTokenStore` | `DatabaseAccessTokenStore` (`auth-storage-oauth2-server`) |
 | Refresh tokens | `InMemoryRefreshTokenStore` | `RedisRefreshTokenStore` | `DatabaseRefreshTokenStore` (`auth-storage-oauth2-server`) |
-| OAuth2 client state/token | `InMemory*Store` | `Redis*Store` | `DatabaseAuthorizationStateStore`, `DatabaseTokenStore` (`auth-storage-oauth2-client`; токены шифруются AEAD v2 при callbacks, legacy v1 читается и перезаписывается в v2) |
+| OAuth2 client state/token | `InMemory*Store` | `Redis*Store` | `DatabaseAuthorizationStateStore`, `DatabaseTokenStore` (`auth-storage-oauth2-client`; токены шифруются AEAD v2, callbacks обязательны/fail-closed, legacy v1 читается и перезаписывается в v2) |
 | OIDC state/discovery/JWKS | `InMemory*` | `Redis*Cache`, `RedisOidcAuthorizationStateStore` | `DatabaseOidcAuthorizationStateStore`, `DatabaseDiscoveryCache`, `DatabaseJwksCache` (`auth-storage-oidc`) |
 | Device codes / PAR / DPoP replay | `InMemoryDeviceCodeStore`, `InMemoryPushedAuthorizationRequestStore`, `InMemoryDpopReplayStore` | `RedisDeviceCodeStore`, `RedisPushedAuthorizationRequestStore`, `RedisDpopReplayStore` | — |
 

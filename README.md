@@ -696,8 +696,8 @@ $value = $pool->getOrSet('expensive:key', fn () => compute(), ttl: 30); // singl
   introspection deny-by-default (только `introspectionClients` allowlist, иначе `403`), DPoP,
   PAR/JAR/JARM; OIDC provider с discovery/JWKS/UserInfo/ID Token (JWKS force-refresh при
   неизвестном `kid` ограничен cooldown `refreshCooldownSeconds=30`); OIDC
-  `InMemoryUserInfoProvider` фильтрует claims по scope; `DatabaseTokenStore` шифрует токены
-  AEAD v2 при callbacks (legacy v1 читается и перезаписывается в v2). OIDC требует HTTPS для
+  `InMemoryUserInfoProvider` фильтрует claims по scope; `DatabaseTokenStore` требует callbacks
+  и шифрует токены AEAD v2 (fail-closed без них; legacy v1 читается и перезаписывается в v2). OIDC требует HTTPS для
   issuer и всех endpoint-ов (`http://` только loopback при явном `allowInsecureHttp: true`), хосты
   endpoint-ов — хост issuer или `allowedEndpointHosts`; SQL-реализации — в
   `auth-storage-oauth2-server`, `auth-storage-oauth2-client`, `auth-storage-oidc` (старые

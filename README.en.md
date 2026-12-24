@@ -70,8 +70,9 @@ Russian documentation: [README.md](README.md) · [docs/index.md](docs/index.md).
   `allowUnsafeRedirectingClient` is set, policy-aware discovery cache
   `PolicyAwareDiscoveryCacheInterface`/`getForPolicy()` revalidated against current options with
   poisoned entries deleted, and re-wrapping the transport never widens its policy; JWKS
-  force-refresh throttled by `refreshCooldownSeconds=30`; `DatabaseTokenStore` encrypts token JSON
-  AEAD v2 when callbacks are set, legacy v1 read/upgraded on save),
+  force-refresh throttled by `refreshCooldownSeconds=30`; `DatabaseTokenStore` requires callbacks
+  and encrypts token JSON AEAD v2 (fail-closed without them; plaintext only with explicit
+  `allowPlaintext: true`), legacy v1 read/upgraded on save),
   WebAuthn/passkeys (`renesans/auth-passkeys`,
   `Renesans\Auth\Passkeys\*`),
   TOTP/HOTP 2FA (secrets
@@ -208,8 +209,8 @@ See [docs/en/testing.md](docs/en/testing.md) and CI workflow `.github/workflows/
 - **OAuth2 PKCE:** public clients must use PKCE; only `S256` is allowed by default, `plain`
   requires explicit `allowPlainPkce: true`; refresh rotation is atomic via
   `RefreshTokenStoreInterface::consumeByHash()`; introspection is deny-by-default (explicit
-  `introspectionClients` allowlist, otherwise `403`); `DatabaseTokenStore` encrypts token JSON
-  (AEAD v2) when callbacks are set.
+  `introspectionClients` allowlist, otherwise `403`); `DatabaseTokenStore` requires encryption
+  callbacks (AEAD v2, fail-closed; plaintext only with explicit `allowPlaintext: true`).
 - **Fail-closed stores:** the rate-limit provider forbids an implicit `memory` store in production
   (`rate_limit.allow_implicit_memory: true` is an explicit opt-in, or configure a shared store);
   `TwoFactorManager::create()` without an explicit `TimeStepStoreInterface` throws

@@ -182,7 +182,7 @@ Handler можно передать и через фасад: `$server->authoriz
 ## Grants и PKCE
 
 - `authorization_code`: обязательный `redirect_uri` (exact string match), привязка кода к клиенту, одноразовость через `consume()`, проверка срока по `authorizationCodeTtl`, проверка PKCE (`S256`/`plain`, verifier 43–128 символов `[A-Za-z0-9\-._~]`, constant-time сравнение; `code_challenge_method` обязателен при наличии `code_challenge`, `plain` по умолчанию запрещён и разрешается только явной опцией `allowPlainPkce: true`). Для public-клиентов PKCE обязателен и на authorization, и на token endpoint. Неудачная проверка verifier не сжигает код.
-- `refresh_token`: ротация по умолчанию (`enableRefreshRotation: true`) — старый токен атомарно потребляется (`consumeByHash`) и отзывается, новый получает `parentTokenHash` и тот же `familyId`. Повторное или конкурентное использование отозванного токена отклоняется и отзывает всё семейство (refresh и access). Scope можно сужать, расширять относительно исходного grant или scope клиента нельзя (`invalid_scope`). При `enableRefreshRotation: false` старый refresh остаётся валидным.
+- `refresh_token`: ротация по умолчанию (`enableRefreshRotation: true`) — старый токен атомарно потребляется (`consumeByHash`) и отзывается, новый получает `parentTokenHash` и тот же `familyId`. Повторное или конкурентное использование отозванного токена отклоняется и отзывает всё семейство (refresh и access). `revokeFamily()` сохраняет tombstone семейства: потомки отозванного семейства не могут быть сохранены (`save()` бросает `Store\FamilyRevokedException`) и отклоняются с `invalid_grant`; если отзыв произошёл до сохранения потомков, победитель гонки получает ошибку и отзывает уже созданные токены. Scope можно сужать, расширять относительно исходного grant или scope клиента нельзя (`invalid_scope`). При `enableRefreshRotation: false` старый refresh остаётся валидным.
 - `client_credentials`: только confidential-клиенты; scopes ограничены scopes клиента; refresh-токен не выдаётся.
 - Неподдерживаемый grant — `unsupported_grant_type`; grant не разрешён клиенту — `unauthorized_client`.
 
@@ -208,8 +208,8 @@ Raw-коды и raw-токены наружу отдаются только од
 
 - `Renesans\OAuth2\Server\Store\Redis\RedisClientStore` — `ClientStoreInterface` (`save`, `addClient`, `find`, `remove`, `count`), хранит `Client` целиком: `clientId`, `name`, `secretHash`, `redirectUris`, `allowedGrantTypes`, `scopes`, `confidential`, `tokenEndpointAuthMethod`.
 - `Renesans\OAuth2\Server\Store\Redis\RedisAuthorizationCodeStore` — `AuthorizationCodeStoreInterface` (`save`, `find`, `consume`, `delete`, `purge`, `count`). Код хранится по `codeHash` с PKCE/nonce/authTime/used; `consume()` атомарно (Lua) помечает код использованным и возвращает его только один раз.
-- `Renesans\OAuth2\Server\Store\Redis\RedisAccessTokenStore` — `AccessTokenStoreInterface` (`save`, `findByHash`, `findByToken`, `revokeByHash`, `revokeByToken`, `revokeFamily`, `deleteByHash`, `purge`, `count`). Хранит поля модели и индекс `familyId` в Redis set для атомарного `revokeFamily()`.
-- `Renesans\OAuth2\Server\Store\Redis\RedisRefreshTokenStore` — `RefreshTokenStoreInterface` (`save`, `findByHash`, `findByToken`, `consumeByHash`, `revokeByHash`, `revokeByToken`, `revokeFamily`, `deleteByHash`, `purge`, `count`). Поддерживает `familyId`, `parentTokenHash`, ротацию; `consumeByHash()` атомарно (Lua) отзывает токен и возвращает его только один раз, `revokeFamily()` атомарно отзывает семейство при reuse detection.
+- `Renesans\OAuth2\Server\Store\Redis\RedisAccessTokenStore` — `AccessTokenStoreInterface` (`save`, `findByHash`, `findByToken`, `revokeByHash`, `revokeByToken`, `revokeFamily`, `deleteByHash`, `purge`, `count`). Хранит поля модели и индекс `familyId` в Redis set для атомарного `revokeFamily()`; tombstone семейства `access_family_revoked:<familyId>` проверяется в Lua-скрипте `save()`.
+- `Renesans\OAuth2\Server\Store\Redis\RedisRefreshTokenStore` — `RefreshTokenStoreInterface` (`save`, `findByHash`, `findByToken`, `consumeByHash`, `revokeByHash`, `revokeByToken`, `revokeFamily`, `deleteByHash`, `purge`, `count`). Поддерживает `familyId`, `parentTokenHash`, ротацию; `consumeByHash()` атомарно (Lua) отзывает токен и возвращает его только один раз, `revokeFamily()` атомарно отзывает семейство и сохраняет tombstone `refresh_family_revoked:<familyId>`, `save()` отказывает в сохранении потомков отозванного семейства.
 
 Настройка и пример:
 
@@ -250,7 +250,7 @@ $clients->save(\Renesans\OAuth2\Server\Model\Client::confidential(
 ));
 ```
 
-Все операции с Redis должны выполняться внутри корутины (как и остальные хранилища `renesans/redis`). Префикс ключей по умолчанию — `renesans:oauth2:`; его можно задать в конструкторе каждому хранилищу, ключи разных префиксов не пересекаются. Ключи клиентов: `client:<clientId>`, кодов: `code:<codeHash>`, access-токенов: `access:<tokenHash>` и `access_family:<familyId>`, refresh-токенов: `refresh:<tokenHash>` и `refresh_family:<familyId>`.
+Все операции с Redis должны выполняться внутри корутины (как и остальные хранилища `renesans/redis`). Префикс ключей по умолчанию — `renesans:oauth2:`; его можно задать в конструкторе каждому хранилищу, ключи разных префиксов не пересекаются. Ключи клиентов: `client:<clientId>`, кодов: `code:<codeHash>`, access-токенов: `access:<tokenHash>`, `access_family:<familyId>` и tombstone `access_family_revoked:<familyId>`, refresh-токенов: `refresh:<tokenHash>`, `refresh_family:<familyId>` и tombstone `refresh_family_revoked:<familyId>`.
 
 TTL и оговорки:
 

@@ -190,14 +190,21 @@ if ($refresh !== null && $refresh->isRevoked()) {
 ### OAuth2 client и OIDC
 
 - `DatabaseAuthorizationStateStore` — `AuthorizationStateStoreInterface` + `count(?int $now = null)`. Конструктор: `(ConnectionInterface $connection, string $tablePrefix = '', ?Closure $clock = null, int $ttl = 600)`. `save` ограничивает срок `min(expiresAt, createdAt + ttl)` и не сохраняет истёкшее состояние; `consume($state, $now = null)` атомарно удаляет запись условным `DELETE ... WHERE state_hash = ? AND payload = ?` и возвращает состояние один раз (повторный вызов — `null`); `cleanup($now = null)` удаляет истёкшие и повреждённые записи.
-- `DatabaseTokenStore` — `TokenStoreInterface` + `has(string $key = 'default')`, `cleanup(?int $now = null)`, `count()`. `save`/`get`/`clear` работают по произвольному ключу (по умолчанию `default`); токен с `refresh_token` сохраняется без срока жизни (`expires_at = NULL`) и переживает истечение access token, как в `RedisTokenStore`; токен без refresh с истёкшим `expiresAt` не сохраняется и удаляется при чтении. Повреждённый JSON удаляется и читается как `null`.
+- `DatabaseTokenStore` — `TokenStoreInterface` + `has(string $key = 'default')`, `cleanup(?int $now = null)`, `count()`. Требует callbacks `encrypt`/`decrypt` (иначе конструктор бросает `InvalidArgumentException`, fail-closed); plaintext допускается только при явном `allowPlaintext: true` для legacy/тестов. `save`/`get`/`clear` работают по произвольному ключу (по умолчанию `default`); токен с `refresh_token` сохраняется без срока жизни (`expires_at = NULL`) и переживает истечение access token, как в `RedisTokenStore`; токен без refresh с истёкшим `expiresAt` не сохраняется и удаляется при чтении. Повреждённый JSON удаляется и читается как `null`.
 - `DatabaseOidcAuthorizationStateStore` — `OidcAuthorizationStateStoreInterface` + `count(?int $now = null)`. Атомарный одноразовый `consume` по `state_hash` с условным удалением по payload; `cleanup` удаляет истёкшие и повреждённые состояния; поддерживает `maxAge`.
 - `DatabaseDiscoveryCache` — `DiscoveryCacheInterface` + `clear()`, `cleanup(?int $now = null)`, `count(?int $now = null)`. Конструктор: `(ConnectionInterface $connection, string $tablePrefix = '', ?Closure $clock = null, int $ttlSeconds = 3600)`. Ключ — SHA-256 нормализованного issuer (без завершающего `/`), payload восстанавливается через `ProviderMetadata::fromArray`; истёкшие/повреждённые записи удаляются при чтении и `cleanup`.
 - `DatabaseJwksCache` — `JwksCacheInterface` + `cleanup(?int $now = null)`, `count(?int $now = null)`. Конструктор аналогичен discovery cache. Ключи сериализуются через `JwkExporter::exportKeys` (`JwkSet`/`KeySet`), восстанавливаются через `JwkSet::fromArray(...)->toKeySet()`; `delete`/`clear` очищают кеш, `JwksFetcher` с `forceRefresh` и сменой `kid` работает через стандартный интерфейс.
 
 ```php
 $stateStore = new DatabaseAuthorizationStateStore($connection, 'app_', null, 600);
-$tokenStore = new DatabaseTokenStore($connection, 'app_');
+$encrypter = Encrypter::fromSecret($appKey, 'default');
+$tokenStore = new DatabaseTokenStore(
+    $connection,
+    'app_',
+    null,
+    static fn (string $plaintext, string $aad): string => $encrypter->encrypt($plaintext, $aad),
+    static fn (string $ciphertext, string $aad): string => $encrypter->decrypt($ciphertext, $aad),
+);
 $oidcStates = new DatabaseOidcAuthorizationStateStore($connection, 'app_');
 $discoveryCache = new DatabaseDiscoveryCache($connection, 'app_', null, 3600);
 $jwksCache = new DatabaseJwksCache($connection, 'app_', null, 3600);

@@ -101,6 +101,10 @@ $router->any('/dav/{path:.*}', $server);
 | `copy(string $source, string $destination, bool $deep = true): void` | Скопировать файл/коллекцию; `$deep = false` — только сама коллекция без детей. |
 | `move(string $source, string $destination): void` | Переместить файл/коллекцию (родитель назначения существует). |
 
+[`AtomicDavBackendInterface`](src/AtomicDavBackendInterface.php) — опциональное расширение `DavBackendInterface` с методом `replace(string $source, string $destination): void`: атомарно заменить существующее назначение (файл или коллекцию) источником. При ошибке назначение остаётся прежним. Для файлового бэкенда используйте `rename()` в пределах одной ФС, а для случаев, где POSIX не умеет атомарно заменять непустую коллекцию, — внутренний fallback через временный backup с восстановлением при сбое.
+
+В пакете есть готовый [`LocalDavBackend`](src/LocalDavBackend.php) поверх локальной директории (защита от symlink/path traversal, атомарная запись файлов и `replace()` через `rename`). Для S3/распределённых хранилищ реализуйте `AtomicDavBackendInterface` средствами бэкенда либо используйте fallback-транзакцию.
+
 [`DavResource`](src/DavResource.php): `path`, `type` ([`ResourceType`](src/ResourceType.php) `File`/`Collection`), `contentLength`, `contentType`, `etag`, `lastModified` (`DateTimeImmutable`), `displayName`. ETag можно отдавать как с кавычками, так и без — сервер нормализует.
 
 Ошибки бэкенда: бросайте наследников [`DavException`](src/DavException.php) — `NotFoundException` (404), `ConflictException` (409), `AccessDeniedException` (403), `PreconditionFailedException` (412), `UnsupportedMediaTypeException` (415), `MethodNotAllowedException` (405), `LockedException` (423), `InsufficientStorageException` (507), `BadRequestException` (400) или базовый `DavException` с нужным статусом. Прочие исключения превращаются в `500`.
@@ -125,16 +129,70 @@ $server = new DavServer(
 
 ## Блокировки
 
-[`LockStoreInterface`](src/LockStoreInterface.php): `get(string $token): ?Lock`, `save(Lock $lock): void`, `delete(string $token): void`, `all(): list<Lock>`. [`Lock`](src/Lock.php) хранит токен `opaquelocktoken:...`, путь, область (`LockScope` exclusive/shared), глубину `0`/`-1` (infinity), owner XML, timeout и время истечения. [`LockManager`](src/LockManager.php) реализует атомарные проверку конфликтов, установку, обновление и освобождение блокировок через `AtomicLockStoreInterface::transaction()` (реализован `InMemoryLockStore`) для распределённых хранилищ; без него локальные запросы координируются файловой блокировкой (`Internal\FileMutex`, `flock`, по умолчанию в `sys_get_temp_dir()`).
+[`LockStoreInterface`](src/LockStoreInterface.php): `get(string $token): ?Lock`, `save(Lock $lock): void`, `delete(string $token): void`, `all(): list<Lock>`. [`Lock`](src/Lock.php) хранит токен `opaquelocktoken:...`, путь, область (`LockScope` exclusive/shared), глубину `0`/`-1` (infinity), owner XML, timeout и время истечения. [`LockManager`](src/LockManager.php) выполняет проверку конфликтов, установку, обновление, освобождение и очистку истёкших блокировок атомарно. Для истинной межузловой атомарности хранилище реализует [`AtomicLockStoreInterface`](src/AtomicLockStoreInterface.php): `transaction(callable $operation)` должен обеспечить взаимное исключение для всех узлов, разделяющих хранилище, на время read-modify-write операции. Вложенные вызовы `LockManager` не создают повторную транзакцию.
+
+Готовые реализации и адаптеры:
+
+- [`InMemoryLockStore`](src/InMemoryLockStore.php) — один процесс, транзакция без взаимного исключения (подходит для одиночного воркера).
+- [`FileLockStore`](src/FileLockStore.php) — директория с lock-файлами (JSON, атомарная запись `temp + rename`, `flock` на `.transaction.lock`); координирует несколько процессов и хостов на общей ФС, где поддерживается `flock`.
+- [`AtomicLockStoreAdapter`](src/AtomicLockStoreAdapter.php) — обёртка над любым legacy `LockStoreInterface` с внешним transaction runner (Redis, SQL, распределённый mutex), не добавляя обязательных зависимостей.
+
+Пример распределённой координации через опциональный `renesans/redis` (`RedisClient` уже поддерживает `command()`):
+
+```php
+<?php
+
+declare(strict_types=1);
+
+use Renesans\Redis\RedisClient;
+use Renesans\WebDav\AtomicLockStoreAdapter;
+
+$redis = new RedisClient($redisOptions);
+$adapter = new AtomicLockStoreAdapter(
+    $legacyLockStore,
+    static function (callable $operation) use ($redis): mixed {
+        $key = 'webdav:locks:transaction';
+        $owner = \bin2hex(\random_bytes(16));
+        $deadline = \microtime(true) + 5.0;
+
+        while ($redis->command('SET', $key, $owner, 'NX', 'PX', 10000) !== 'OK') {
+            if (\microtime(true) >= $deadline) {
+                throw new \RuntimeException('Unable to acquire lock store transaction');
+            }
+
+            \usleep(5000);
+        }
+
+        try {
+            return $operation();
+        } finally {
+            $redis->command(
+                'EVAL',
+                'if redis.call("GET", KEYS[1]) == ARGV[1] then return redis.call("DEL", KEYS[1]) end return 0',
+                1,
+                $key,
+                $owner,
+            );
+        }
+    },
+);
+```
+
+Для SQL-хранилища transaction runner должен открывать транзакцию/брать строковую или advisory-блокировку и коммитить/откатывать её вместе с `$operation()`. Без `AtomicLockStoreInterface` `LockManager` координирует только локальные запросы через файловый mutex (`Internal\FileMutex`, `flock`, по умолчанию в `sys_get_temp_dir()`) — этого недостаточно для нескольких хостов.
 
 ## Поддерживаемые методы
 
 `OPTIONS`, `PROPFIND` (Depth `0`/`1`/`infinity`), `PROPPATCH`, `MKCOL`, `GET`/`HEAD` (ETag, Last-Modified, `If-None-Match`/`If-Modified-Since`), `PUT`, `DELETE`, `COPY`, `MOVE`, `LOCK`/`UNLOCK`.
 
 `COPY`/`MOVE` выполняются через staging-транзакцию (`Internal\TransferTransaction`): копия сначала
-пишется во временный путь рядом с назначением и проверяется, существующее назначение переносится
-в backup, затем staging заменяет назначение; при ошибке выполняется откат/восстановление, поэтому
-сбой не удаляет прежний destination и не теряет исходник.
+пишется во временный путь рядом с назначением и проверяется. Если бэкенд реализует
+`AtomicDavBackendInterface`, staging атомарно заменяет назначение через `replace()` без окна, в
+котором destination отсутствует: `COPY` не делает backup-перенос, а `MOVE` сначала удаляет
+исходник (с восстановлением из staging при сбое) и лишь затем атомарно заменяет destination. Для
+бэкендов без интерфейса сохраняется fallback: перенос существующего назначения в backup, затем
+перенос staging и откат/восстановление при ошибке. Dead properties и блокировки destination
+очищаются после успешной замены, блокировки исходника при `MOVE` переносятся/удаляются после
+успешного удаления исходника.
 
 Поддерживаются заголовки `Depth`, `Overwrite`, `Destination`, `Lock-Token`, `Timeout`, `If` (untagged и tagged списки, `Not`, lock-токены, ETag). Ответы `207 Multi-Status` формируются для `PROPFIND` и `PROPPATCH`. `LOCK` на несуществующем пути создаёт пустой ресурс (lock-null), если включена опция `createLockNullResources`.
 
@@ -152,10 +210,11 @@ $server = new DavServer(
 
 ## Ограничения
 
-- Пакет не содержит файлового, S3 или иного бэкенда — только протокол и контракты.
+- Пакет не содержит S3 или иного облачного бэкенда: есть `LocalDavBackend` для локальной ФС, остальные хранилища реализуются через контракты.
+- `FileLockStore` и локальный `FileMutex` требуют работающего `flock`; для объектных/сетевых хранилищ без надёжного `flock` используйте `AtomicLockStoreAdapter` с Redis/SQL/распределённым mutex.
 - `GET`/`HEAD` для коллекций возвращает `405`.
 - Range-запросы и серверная аутентификация не входят в пакет: аутентификацию и авторизацию удобно делать PSR-15 middleware до `DavServer`.
-- Lock-токены и dead properties по умолчанию хранятся в памяти процесса; для нескольких воркеров/перезапусков реализуйте свои `LockStoreInterface` и `PropertyStoreInterface`.
+- Lock-токены и dead properties по умолчанию хранятся в памяти процесса; для нескольких воркеров/перезапусков используйте `FileLockStore` (или `AtomicLockStoreAdapter`) и своё `PropertyStoreInterface`.
 
 ## Тесты
 

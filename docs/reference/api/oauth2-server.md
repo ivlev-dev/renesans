@@ -4,7 +4,7 @@
 
 [← API Reference](index.md)
 
-Namespace: `Renesans\OAuth2\Server`, `Renesans\OAuth2\Server\Authorization`, `Renesans\OAuth2\Server\Device`, `Renesans\OAuth2\Server\Dpop`, `Renesans\OAuth2\Server\Endpoint`, `Renesans\OAuth2\Server\Exception`, `Renesans\OAuth2\Server\Middleware`, `Renesans\OAuth2\Server\Model`, `Renesans\OAuth2\Server\Security`, `Renesans\OAuth2\Server\Store`, `Renesans\OAuth2\Server\Store\Redis`, `Renesans\OAuth2\Server\Support`, `Renesans\OAuth2\Server\Token`. Публичных типов: 90.
+Namespace: `Renesans\OAuth2\Server`, `Renesans\OAuth2\Server\Authorization`, `Renesans\OAuth2\Server\Device`, `Renesans\OAuth2\Server\Dpop`, `Renesans\OAuth2\Server\Endpoint`, `Renesans\OAuth2\Server\Exception`, `Renesans\OAuth2\Server\Middleware`, `Renesans\OAuth2\Server\Model`, `Renesans\OAuth2\Server\Security`, `Renesans\OAuth2\Server\Store`, `Renesans\OAuth2\Server\Store\Redis`, `Renesans\OAuth2\Server\Support`, `Renesans\OAuth2\Server\Token`. Публичных типов: 91.
 
 ## `Renesans\OAuth2\Server\AccessTokenContext`
 
@@ -949,6 +949,15 @@ _Публичных членов, объявленных в этом типе, �
 - `public function purge(): void`
 - `public function save(Renesans\OAuth2\Server\Model\DeviceAuthorization $authorization): void`
 
+## `Renesans\OAuth2\Server\Store\FamilyRevokedException`
+
+**final class** · namespace `Renesans\OAuth2\Server\Store`
+
+- Наследует: `Renesans\OAuth2\Server\Store\StoreException`
+- Реализует: `Stringable`, `Throwable`
+
+_Публичных членов, объявленных в этом типе, нет._
+
 ## `Renesans\OAuth2\Server\Store\InMemoryAccessTokenStore`
 
 **final class** · namespace `Renesans\OAuth2\Server\Store`
@@ -1215,7 +1224,7 @@ _Публичных членов, объявленных в этом типе, �
 
 ## `Renesans\OAuth2\Server\Store\StoreException`
 
-**final class** · namespace `Renesans\OAuth2\Server\Store`
+**class** · namespace `Renesans\OAuth2\Server\Store`
 
 - Наследует: `RuntimeException`
 - Реализует: `Stringable`, `Throwable`

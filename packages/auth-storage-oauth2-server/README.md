@@ -16,8 +16,8 @@ Namespace `Renesans\AuthStorage\OAuth2\Server`:
 
 - `DatabaseClientStore` — `Renesans\OAuth2\Server\Store\ClientStoreInterface`
 - `DatabaseAuthorizationCodeStore` — `Renesans\OAuth2\Server\Store\AuthorizationCodeStoreInterface`
-- `DatabaseAccessTokenStore` — `Renesans\OAuth2\Server\Store\AccessTokenStoreInterface`
-- `DatabaseRefreshTokenStore` — `Renesans\OAuth2\Server\Store\RefreshTokenStoreInterface` (включая атомарный `consumeByHash` через compare-and-swap)
+- `DatabaseAccessTokenStore` — `Renesans\OAuth2\Server\Store\AccessTokenStoreInterface` (tombstone семейства хранится служебной строкой `access-family-guard:<sha256(familyId)>` в таблице access-токенов и проверяется транзакционно с блокировкой при `save`/`revokeFamily`; служебные строки исключаются из `count`)
+- `DatabaseRefreshTokenStore` — `Renesans\OAuth2\Server\Store\RefreshTokenStoreInterface` (включая атомарный `consumeByHash` через compare-and-swap и fail-closed tombstone семейства: служебная строка `refresh-family-guard:<sha256(familyId)>` в таблице refresh-токенов, транзакционная проверка при `save`/`revokeFamily`, `save` потомка отозванного семейства бросает `FamilyRevokedException`, служебные строки исключаются из `count`)
 
 ## Обратная совместимость
 

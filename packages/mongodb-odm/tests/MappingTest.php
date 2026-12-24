@@ -224,7 +224,7 @@ final class MappingTest extends TestCase
             'name' => 'Alice',
             'age' => ['$gt' => 18],
             'profile' => $profile,
-            'external' => 'kept',
+            'email' => 'alice@example.com',
             '$or' => [
                 ['name' => 'Bob'],
                 ['age' => ['$lt' => 40]],
@@ -236,7 +236,7 @@ final class MappingTest extends TestCase
             'name' => 'Alice',
             'age_years' => ['$gt' => 18],
             'profile' => 'profile-1',
-            'external' => 'kept',
+            'email' => 'alice@example.com',
             '$or' => [
                 ['name' => 'Bob'],
                 ['age_years' => ['$lt' => 40]],

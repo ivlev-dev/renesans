@@ -18,6 +18,28 @@ use Renesans\MongoDb\Odm\MetadataFactory;
 
 final class DocumentMapper
 {
+    private const LOGICAL_OPERATORS = ['$and', '$or', '$nor'];
+
+    private const CONDITION_OPERATORS = [
+        '$eq',
+        '$ne',
+        '$gt',
+        '$gte',
+        '$lt',
+        '$lte',
+        '$in',
+        '$nin',
+        '$exists',
+        '$size',
+        '$type',
+        '$regex',
+        '$options',
+    ];
+
+    private const SORT_META = ['textScore', 'indexKey'];
+
+    private const SORT_DIRECTIONS = ['asc', 'desc', 'ascending', 'descending', 'hashed'];
+
     /** @var array<string, ReflectionProperty> */
     private array $reflections = [];
 
@@ -333,52 +355,214 @@ final class DocumentMapper
     }
 
     /**
-     * @param array<string, mixed> $criteria
+     * @param array<array-key, mixed> $criteria
      * @return array<string, mixed>
      */
     public function mapCriteria(ClassMetadata $metadata, array $criteria): array
     {
+        return $this->mapCriteriaNode($metadata, $criteria);
+    }
+
+    /**
+     * @param array<array-key, mixed> $criteria
+     * @return array<string, mixed>
+     */
+    private function mapCriteriaNode(ClassMetadata $metadata, array $criteria): array
+    {
         $result = [];
 
         foreach ($criteria as $key => $value) {
-            if (str_starts_with($key, '$')) {
-                if (in_array($key, ['$and', '$or', '$nor'], true) && is_array($value)) {
-                    $branches = [];
-                    foreach ($value as $branch) {
-                        $branches[] = is_array($branch) ? $this->mapCriteria($metadata, $branch) : $branch;
-                    }
+            if (!is_string($key) || $key === '') {
+                throw new OdmException(
+                    'Criteria field name must be a non-empty string in document "' . $metadata->entityClass . '"',
+                );
+            }
 
-                    $result[$key] = $branches;
+            if (str_contains($key, '$')) {
+                if (in_array($key, self::LOGICAL_OPERATORS, true)) {
+                    $result[$key] = $this->mapLogicalBranches($metadata, $value, $key);
                     continue;
                 }
 
-                $result[$key] = $value;
-                continue;
+                if (str_starts_with($key, '$')) {
+                    throw new OdmException(
+                        'Criteria operator "' . $key . '" is not allowed in document "' . $metadata->entityClass
+                        . '"; only "$and", "$or" and "$nor" are supported',
+                    );
+                }
+
+                throw new OdmException(
+                    'Criteria field "' . $key . '" must not contain "$" in document "' . $metadata->entityClass . '"',
+                );
             }
 
-            if ($key === 'id' || $key === '_id' || $key === $metadata->idProperty) {
-                $result['_id'] = $this->mapIdCriteriaValue($metadata, $value);
-                continue;
-            }
+            $field = $this->resolveCriteriaField($metadata, $key);
 
-            if (isset($metadata->fieldMap[$key])) {
-                $result[$metadata->fieldMap[$key]] = $value;
+            if ($field === '_id') {
+                $result['_id'] = $this->mapIdCriteriaValue($metadata, $this->mapCriteriaValue($key, $value));
                 continue;
             }
 
             if (isset($metadata->referenceMap[$key])) {
-                $result[$metadata->referenceMap[$key]->name] = $this->mapReferenceCriteriaValue($value);
+                $result[$field] = $this->mapReferenceCriteriaValue($this->mapCriteriaValue($key, $value));
                 continue;
             }
 
-            $result[$key] = $value;
+            $result[$field] = $this->mapCriteriaValue($key, $value);
         }
 
         return $result;
     }
 
     /**
-     * @param array<string, mixed> $sort
+     * @return list<array<string, mixed>>
+     */
+    private function mapLogicalBranches(ClassMetadata $metadata, mixed $branches, string $operator): array
+    {
+        if (!is_array($branches) || $branches === []) {
+            throw new OdmException(
+                'Criteria operator "' . $operator . '" requires a non-empty list of documents in document "'
+                . $metadata->entityClass . '"',
+            );
+        }
+
+        $result = [];
+
+        foreach ($branches as $branch) {
+            if (!is_array($branch)) {
+                throw new OdmException(
+                    'Criteria operator "' . $operator . '" expects documents, got "' . get_debug_type($branch)
+                    . '" in document "' . $metadata->entityClass . '"',
+                );
+            }
+
+            $result[] = $this->mapCriteriaNode($metadata, $branch);
+        }
+
+        return $result;
+    }
+
+    private function resolveCriteriaField(ClassMetadata $metadata, string $key): string
+    {
+        $head = $key;
+        $tail = '';
+
+        if (str_contains($key, '.')) {
+            $segments = explode('.', $key);
+
+            foreach ($segments as $segment) {
+                if ($segment === '') {
+                    throw new OdmException(
+                        'Criteria field "' . $key . '" contains an empty path segment in document "'
+                        . $metadata->entityClass . '"',
+                    );
+                }
+            }
+
+            $head = $segments[0];
+            $tail = substr($key, strlen($head));
+        }
+
+        if ($head === 'id' || $head === '_id' || $head === $metadata->idProperty) {
+            return '_id' . $tail;
+        }
+
+        if (isset($metadata->fieldMap[$head])) {
+            return $metadata->fieldMap[$head] . $tail;
+        }
+
+        if (isset($metadata->referenceMap[$head])) {
+            return $metadata->referenceMap[$head]->name . $tail;
+        }
+
+        if ($this->isMappedFieldName($metadata, $head)) {
+            return $key;
+        }
+
+        throw new OdmException(
+            'Criteria field "' . $key . '" is not mapped in document "' . $metadata->entityClass . '"',
+        );
+    }
+
+    private function isMappedFieldName(ClassMetadata $metadata, string $name): bool
+    {
+        if ($name === '_id' || in_array($name, $metadata->fieldMap, true)) {
+            return true;
+        }
+
+        foreach ($metadata->referenceMap as $reference) {
+            if ($reference->name === $name) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private function mapCriteriaValue(string $field, mixed $value): mixed
+    {
+        if (!is_array($value)) {
+            return $value;
+        }
+
+        $operators = [];
+
+        foreach ($value as $key => $_) {
+            if (is_string($key) && str_starts_with($key, '$')) {
+                $operators[] = $key;
+            }
+        }
+
+        if ($operators === []) {
+            $this->assertNoOperatorKeys($field, $value);
+
+            return $value;
+        }
+
+        if (count($operators) !== count($value)) {
+            throw new OdmException(
+                'Criteria value for field "' . $field . '" mixes operators with literal keys',
+            );
+        }
+
+        foreach ($operators as $operator) {
+            if (!in_array($operator, self::CONDITION_OPERATORS, true)) {
+                throw new OdmException(
+                    'Condition operator "' . $operator . '" for field "' . $field . '" is not allowed; supported: '
+                    . implode(', ', self::CONDITION_OPERATORS),
+                );
+            }
+        }
+
+        foreach ($value as $operand) {
+            if (is_array($operand)) {
+                $this->assertNoOperatorKeys($field, $operand);
+            }
+        }
+
+        return $value;
+    }
+
+    /**
+     * @param array<array-key, mixed> $value
+     */
+    private function assertNoOperatorKeys(string $field, array $value): void
+    {
+        foreach ($value as $key => $item) {
+            if (is_string($key) && str_starts_with($key, '$')) {
+                throw new OdmException(
+                    'Criteria operator "' . $key . '" is not allowed inside the value of field "' . $field . '"',
+                );
+            }
+
+            if (is_array($item)) {
+                $this->assertNoOperatorKeys($field, $item);
+            }
+        }
+    }
+
+    /**
+     * @param array<array-key, mixed> $sort
      * @return array<string, mixed>
      */
     public function mapSort(ClassMetadata $metadata, array $sort): array
@@ -386,25 +570,66 @@ final class DocumentMapper
         $result = [];
 
         foreach ($sort as $key => $direction) {
-            if ($key === 'id' || $key === '_id' || $key === $metadata->idProperty) {
-                $result['_id'] = $direction;
-                continue;
+            if (!is_string($key) || $key === '') {
+                throw new OdmException(
+                    'Sort field name must be a non-empty string in document "' . $metadata->entityClass . '"',
+                );
             }
 
-            if (isset($metadata->fieldMap[$key])) {
-                $result[$metadata->fieldMap[$key]] = $direction;
-                continue;
+            if (str_contains($key, '$')) {
+                throw new OdmException(
+                    'Sort field "' . $key . '" must not contain "$" in document "' . $metadata->entityClass . '"',
+                );
             }
 
-            if (isset($metadata->referenceMap[$key])) {
-                $result[$metadata->referenceMap[$key]->name] = $direction;
-                continue;
-            }
-
-            $result[$key] = $direction;
+            $result[$this->resolveCriteriaField($metadata, $key)] = $this->resolveSortDirection(
+                $metadata,
+                $key,
+                $direction,
+            );
         }
 
         return $result;
+    }
+
+    private function resolveSortDirection(ClassMetadata $metadata, string $field, mixed $direction): mixed
+    {
+        if ($direction === 1 || $direction === -1) {
+            return $direction;
+        }
+
+        if (is_string($direction)) {
+            $normalized = strtolower($direction);
+
+            if (in_array($normalized, self::SORT_DIRECTIONS, true)) {
+                return $normalized;
+            }
+        }
+
+        if (is_array($direction)) {
+            foreach (array_keys($direction) as $name) {
+                if (is_string($name) && str_starts_with($name, '$') && $name !== '$meta') {
+                    throw new OdmException(
+                        'Sort operator "' . $name . '" for field "' . $field . '" in document "'
+                        . $metadata->entityClass . '" is not allowed; only "$meta" is supported',
+                    );
+                }
+            }
+
+            if (
+                count($direction) === 1
+                && isset($direction['$meta'])
+                && is_string($direction['$meta'])
+                && in_array($direction['$meta'], self::SORT_META, true)
+            ) {
+                return ['$meta' => $direction['$meta']];
+            }
+        }
+
+        throw new OdmException(
+            'Sort direction for field "' . $field . '" in document "' . $metadata->entityClass
+            . '" must be 1, -1, "asc", "desc" or {"$meta": "textScore"}',
+        );
     }
 
     private function propertyReflection(ClassMetadata $metadata, string $property): ReflectionProperty

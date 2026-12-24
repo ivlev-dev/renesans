@@ -6,6 +6,7 @@ namespace Renesans\MongoDb\Odm\Tests;
 
 use PHPUnit\Framework\Attributes\Test;
 use Renesans\MongoDb\Bson\ObjectId;
+use Renesans\MongoDb\Odm\Exception\OdmException;
 use Renesans\MongoDb\Odm\Tests\Fixtures\ObjectIdUser;
 use Renesans\MongoDb\Odm\Tests\Fixtures\User;
 
@@ -161,6 +162,79 @@ final class DocumentManagerIntegrationTest extends MongoIntegrationTestCase
             self::assertInstanceOf(User::class, $reloaded);
             self::assertNotSame($second, $reloaded);
             self::assertSame('Second', $reloaded->name);
+        });
+    }
+
+    #[Test]
+    public function itRejectsUnsafeCriteriaAndSortThroughManager(): void
+    {
+        $cases = [
+            '$where' => ['$where' => 'sleep(5000)'],
+            '$expr' => ['$expr' => ['$gt' => [1, 2]]],
+            '$function' => ['$function' => ['body' => 'return 1']],
+        ];
+
+        foreach ($cases as $operator => $criteria) {
+            try {
+                $this->manager->findBy(User::class, $criteria);
+                self::fail('Criteria with "' . $operator . '" was accepted');
+            } catch (OdmException $exception) {
+                self::assertStringContainsString($operator, $exception->getMessage());
+            }
+        }
+
+        try {
+            $this->manager->findOneBy(User::class, ['email' => ['$ne' => null, 'role' => 'admin']]);
+            self::fail('Criteria mixing operators with literals was accepted');
+        } catch (OdmException $exception) {
+            self::assertStringContainsString('mixes operators', $exception->getMessage());
+        }
+
+        try {
+            $this->manager->count(User::class, ['passwordHash' => 'secret']);
+            self::fail('Criteria on an unmapped field was accepted');
+        } catch (OdmException $exception) {
+            self::assertStringContainsString('is not mapped', $exception->getMessage());
+        }
+
+        try {
+            $this->manager->findBy(User::class, [], sort: ['name' => ['$where' => 'sleep(5000)']]);
+            self::fail('Sort with an operator document was accepted');
+        } catch (OdmException $exception) {
+            self::assertStringContainsString('Sort operator "$where"', $exception->getMessage());
+        }
+    }
+
+    #[Test]
+    public function itQueriesWithWhitelistedOperatorsThroughManager(): void
+    {
+        $this->runInLoop(function (): void {
+            $user = new User();
+            $user->name = 'Alice';
+            $user->age = 30;
+            $this->manager->persist($user);
+            $this->manager->flush();
+            $id = $user->id;
+            $this->manager->clear();
+
+            $found = $this->manager->findBy(
+                User::class,
+                [
+                    'name' => ['$regex' => '^A', '$options' => 'i'],
+                    'age' => ['$gte' => 18, '$lt' => 65],
+                    'email' => ['$exists' => true],
+                ],
+                sort: ['age' => -1],
+            );
+            self::assertCount(1, $found);
+            self::assertInstanceOf(User::class, $found[0]);
+            self::assertSame($id, $found[0]->id);
+
+            self::assertSame(1, $this->manager->count(User::class, ['$or' => [['name' => 'Alice'], ['age' => 99]]]));
+            self::assertSame(
+                0,
+                $this->manager->count(User::class, ['age' => ['$gte' => 18], 'name' => ['$ne' => 'Alice']]),
+            );
         });
     }
 

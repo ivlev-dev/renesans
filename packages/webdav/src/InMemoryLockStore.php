@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace Renesans\WebDav;
 
-final class InMemoryLockStore implements LockStoreInterface
+final class InMemoryLockStore implements AtomicLockStoreInterface
 {
     /** @var array<string, Lock> */
     private array $locks = [];
@@ -32,5 +32,15 @@ final class InMemoryLockStore implements LockStoreInterface
     public function all(): array
     {
         return $this->locks === [] ? [] : \array_values($this->locks);
+    }
+
+    /**
+     * @template T
+     * @param callable(): T $operation
+     * @return T
+     */
+    public function transaction(callable $operation): mixed
+    {
+        return $operation();
     }
 }

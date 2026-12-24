@@ -9,7 +9,6 @@ use Renesans\Http\Message\Response;
 use Renesans\Http\Message\Stream;
 use Renesans\WebDav\Exceptions\BadRequestException;
 use Renesans\WebDav\Exceptions\ConflictException;
-use Renesans\WebDav\Exceptions\LockedException;
 use Renesans\WebDav\Exceptions\NotFoundException;
 use Renesans\WebDav\Exceptions\PreconditionFailedException;
 use Renesans\WebDav\Internal\DavXml;
@@ -105,12 +104,7 @@ final class LockHandler
         $depth = $resource->isCollection() ? $depthHeader : Lock::DEPTH_ZERO;
 
         $locks = $context->locks();
-
-        if ($locks->findConflicts($path, $lockInfo->scope, $depth) !== []) {
-            throw new LockedException('Resource is already locked', 'no-conflicting-lock');
-        }
-
-        $lock = $context->lockManager->createUnchecked(
+        $lock = $context->lockManager->create(
             $path,
             $lockInfo->scope,
             $depth,

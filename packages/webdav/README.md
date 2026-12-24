@@ -125,7 +125,7 @@ $server = new DavServer(
 
 ## Блокировки
 
-[`LockStoreInterface`](src/LockStoreInterface.php): `get(string $token): ?Lock`, `save(Lock $lock): void`, `delete(string $token): void`, `all(): list<Lock>`. [`Lock`](src/Lock.php) хранит токен `opaquelocktoken:...`, путь, область (`LockScope` exclusive/shared), глубину `0`/`-1` (infinity), owner XML, timeout и время истечения. [`LockManager`](src/LockManager.php) реализует проверку конфликтов, обновление и освобождение блокировок.
+[`LockStoreInterface`](src/LockStoreInterface.php): `get(string $token): ?Lock`, `save(Lock $lock): void`, `delete(string $token): void`, `all(): list<Lock>`. [`Lock`](src/Lock.php) хранит токен `opaquelocktoken:...`, путь, область (`LockScope` exclusive/shared), глубину `0`/`-1` (infinity), owner XML, timeout и время истечения. [`LockManager`](src/LockManager.php) реализует атомарные проверку конфликтов, установку, обновление и освобождение блокировок. Для распределённых хранилищ можно реализовать [`AtomicLockStoreInterface`](src/AtomicLockStoreInterface.php) с транзакционным доступом; без него локальные запросы координируются файловой блокировкой.
 
 ## Поддерживаемые методы
 

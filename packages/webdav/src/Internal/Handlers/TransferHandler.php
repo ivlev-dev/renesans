@@ -14,6 +14,7 @@ use Renesans\WebDav\Exceptions\NotFoundException;
 use Renesans\WebDav\Exceptions\PreconditionFailedException;
 use Renesans\WebDav\Internal\HttpSupport;
 use Renesans\WebDav\Internal\RequestContext;
+use Renesans\WebDav\Internal\TransferTransaction;
 use Renesans\WebDav\Lock;
 use Renesans\WebDav\PathNormalizer;
 
@@ -59,18 +60,22 @@ final class TransferHandler
 
         $context->assertWriteLock([$destination, $destinationParentPath], $existing !== null);
 
-        if ($existing !== null) {
-            $destinationTree = $existing->isCollection() ? $context->tree()->collectAll($destination, $existing) : [$existing];
-            $context->backend->delete($destination);
-            $context->removePropertiesAndLocks($destinationTree, $destination);
-        }
-
+        $destinationTree = $existing !== null
+            ? ($existing->isCollection() ? $context->tree()->collectAll($destination, $existing) : [$existing])
+            : [];
         $sourceTree = $source->isCollection() && $depth === Lock::DEPTH_INFINITY
             ? $context->tree()->collectAll($path, $source)
             : [$source];
+        $transaction = new TransferTransaction($context->backend);
+        $staging = $transaction->stageCopy($path, $destination, $depth === Lock::DEPTH_INFINITY);
+        $backup = $transaction->commitReplacement($staging, $destination, $existing !== null);
 
-        $context->backend->copy($path, $destination, $depth === Lock::DEPTH_INFINITY);
+        if ($existing !== null) {
+            $context->removePropertiesAndLocks($destinationTree, $destination);
+        }
+
         $this->copyProperties($context, $sourceTree, $path, $destination);
+        $transaction->discardBackup($backup);
 
         return new Response($existing === null ? 201 : 204, ['Content-Length' => '0']);
     }
@@ -128,14 +133,18 @@ final class TransferHandler
 
         $context->assertWriteLock($lockPaths, true);
 
+        $destinationTree = $existing !== null
+            ? ($existing->isCollection() ? $context->tree()->collectAll($destination, $existing) : [$existing])
+            : [];
+        $sourceTree = $source->isCollection() ? $context->tree()->collectAll($path, $source) : [$source];
+        $transaction = new TransferTransaction($context->backend);
+        $staging = $transaction->stageCopy($path, $destination, true);
+        $backup = $transaction->commitReplacement($staging, $destination, $existing !== null);
+        $transaction->removeMovedSource($path, $destination, $backup, $sourceTree);
+
         if ($existing !== null) {
-            $destinationTree = $existing->isCollection() ? $context->tree()->collectAll($destination, $existing) : [$existing];
-            $context->backend->delete($destination);
             $context->removePropertiesAndLocks($destinationTree, $destination);
         }
-
-        $sourceTree = $source->isCollection() ? $context->tree()->collectAll($path, $source) : [$source];
-        $context->backend->move($path, $destination);
 
         foreach ($sourceTree as $item) {
             if ($item->path === $path) {
@@ -155,6 +164,8 @@ final class TransferHandler
             $context->lockManager->deleteUnderPath($path);
             $locks->removeUnderPath($path);
         }
+
+        $transaction->discardBackup($backup);
 
         return new Response($existing === null ? 201 : 204, ['Content-Length' => '0']);
     }

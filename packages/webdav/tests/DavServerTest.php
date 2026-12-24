@@ -12,12 +12,15 @@ use Psr\Http\Message\ServerRequestInterface;
 use Renesans\Http\Message\ServerRequest;
 use Renesans\Http\Message\Uri;
 use Renesans\WebDav\DavBackendInterface;
+use Renesans\WebDav\DavResource;
 use Renesans\WebDav\DavServer;
 use Renesans\WebDav\DavServerOptions;
 use Renesans\WebDav\Exceptions\ConflictException;
 use Renesans\WebDav\InMemoryLockStore;
 use Renesans\WebDav\InMemoryPropertyStore;
+use Renesans\WebDav\Tests\Support\FaultyDavBackend;
 use Renesans\WebDav\Tests\Support\InMemoryDavBackend;
+use RuntimeException;
 
 final class DavServerTest extends TestCase
 {
@@ -266,6 +269,74 @@ final class DavServerTest extends TestCase
         $this->assertSame(403, $inside->getStatusCode());
     }
 
+    public function testCopyFailureKeepsDestinationAndSource(): void
+    {
+        $inner = new InMemoryDavBackend();
+        $inner->seedFile('/source.txt', 'new');
+        $inner->seedFile('/dest.txt', 'old');
+        $backend = new FaultyDavBackend($inner);
+        $backend->beforeCopy = static function (string $source, string $destination): void {
+            throw new RuntimeException('copy failed');
+        };
+        $server = new DavServer($backend);
+
+        $response = $server->handle($this->request('COPY', '/source.txt', ['Destination' => '/dest.txt']));
+
+        $this->assertSame(500, $response->getStatusCode());
+        $this->assertSame('new', (string) $inner->read('/source.txt'));
+        $this->assertSame('old', (string) $inner->read('/dest.txt'));
+        $this->assertSame(['/dest.txt', '/source.txt'], $this->rootPaths($inner));
+    }
+
+    public function testMoveFailureKeepsDestinationAndSource(): void
+    {
+        $inner = new InMemoryDavBackend();
+        $inner->seedFile('/source.txt', 'new');
+        $inner->seedFile('/dest.txt', 'old');
+        $backend = new FaultyDavBackend($inner);
+        $failed = false;
+        $backend->beforeMove = static function (string $source, string $destination) use (&$failed): void {
+            if ($destination === '/dest.txt' && !$failed) {
+                $failed = true;
+                throw new RuntimeException('move failed');
+            }
+        };
+        $server = new DavServer($backend);
+
+        $response = $server->handle($this->request('MOVE', '/source.txt', ['Destination' => '/dest.txt']));
+
+        $this->assertSame(500, $response->getStatusCode());
+        $this->assertSame('new', (string) $inner->read('/source.txt'));
+        $this->assertSame('old', (string) $inner->read('/dest.txt'));
+        $this->assertSame(['/dest.txt', '/source.txt'], $this->rootPaths($inner));
+    }
+
+    public function testMovePartialSourceDeleteFailureRestoresSourceAndDestination(): void
+    {
+        $inner = new InMemoryDavBackend();
+        $inner->seedFile('/dir/a.txt', 'a');
+        $inner->seedFile('/dir/b.txt', 'b');
+        $inner->seedFile('/dest/a.txt', 'old');
+        $backend = new FaultyDavBackend($inner);
+        $failed = false;
+        $backend->beforeDelete = static function (string $path, string $unused) use (&$failed, $inner): void {
+            if ($path === '/dir' && !$failed) {
+                $failed = true;
+                $inner->delete('/dir/b.txt');
+                throw new RuntimeException('delete failed');
+            }
+        };
+        $server = new DavServer($backend);
+
+        $response = $server->handle($this->request('MOVE', '/dir', ['Destination' => '/dest']));
+
+        $this->assertSame(500, $response->getStatusCode());
+        $this->assertSame('a', (string) $inner->read('/dir/a.txt'));
+        $this->assertSame('b', (string) $inner->read('/dir/b.txt'));
+        $this->assertSame('old', (string) $inner->read('/dest/a.txt'));
+        $this->assertSame(['/dest', '/dir'], $this->rootPaths($inner));
+    }
+
     public function testMoveFileAndCollectionWithProperties(): void
     {
         $this->backend->seedFile('/dir/a.txt', 'a');
@@ -480,6 +551,23 @@ final class DavServerTest extends TestCase
         string $body = '',
     ): ResponseInterface {
         return $this->server->handle($this->request($method, $uri, $headers, $body));
+    }
+
+    /**
+     * @param array<string, string> $headers
+     */
+    /**
+     * @return list<string>
+     */
+    private function rootPaths(InMemoryDavBackend $backend): array
+    {
+        $paths = \array_map(
+            static fn (DavResource $resource): string => $resource->path,
+            $backend->list('/'),
+        );
+        \sort($paths);
+
+        return $paths;
     }
 
     /**

@@ -6,14 +6,19 @@ namespace Renesans\WebDav;
 
 use InvalidArgumentException;
 use Renesans\WebDav\Exceptions\LockedException;
+use Renesans\WebDav\Internal\FileMutex;
 
 final class LockManager
 {
+    private readonly FileMutex $mutex;
+
     public function __construct(
         private readonly LockStoreInterface $store,
         private readonly int $defaultTimeout = 3600,
         private readonly int $maxTimeout = 86400,
+        ?FileMutex $mutex = null,
     ) {
+        $this->mutex = $mutex ?? FileMutex::default();
     }
 
     /**
@@ -125,11 +130,16 @@ final class LockManager
         self::assertDepth($depth);
         $path = PathNormalizer::normalize($path);
 
-        if ($this->findConflicts($path, $scope, $depth) !== []) {
-            throw new LockedException('Resource is locked');
-        }
+        return $this->atomically(function () use ($path, $scope, $depth, $ownerXml, $timeout, $now): Lock {
+            if ($this->findConflicts($path, $scope, $depth) !== []) {
+                throw new LockedException('Resource is locked', 'no-conflicting-lock');
+            }
 
-        return $this->createUnchecked($path, $scope, $depth, $ownerXml, $timeout, $now);
+            $lock = $this->buildLock($path, $scope, $depth, $ownerXml, $timeout, $now);
+            $this->store->save($lock);
+
+            return $lock;
+        });
     }
 
     public function createUnchecked(
@@ -142,21 +152,7 @@ final class LockManager
     ): Lock {
         self::assertDepth($depth);
         $path = PathNormalizer::normalize($path);
-        $timeout = $this->clampTimeout($timeout ?? $this->defaultTimeout);
-        $now ??= \time();
-        $token = 'opaquelocktoken:' . self::uuidV4();
-
-        $lock = new Lock(
-            $token,
-            $path,
-            $scope,
-            $depth,
-            $ownerXml,
-            $timeout,
-            $now + $timeout,
-            $now,
-        );
-
+        $lock = $this->buildLock($path, $scope, $depth, $ownerXml, $timeout, $now);
         $this->store->save($lock);
 
         return $lock;
@@ -164,36 +160,40 @@ final class LockManager
 
     public function refresh(string $token, ?int $timeout = null, ?int $now = null): ?Lock
     {
-        $lock = $this->store->get($token);
+        return $this->atomically(function () use ($token, $timeout, $now): ?Lock {
+            $lock = $this->store->get($token);
 
-        if ($lock === null) {
-            return null;
-        }
+            if ($lock === null) {
+                return null;
+            }
 
-        $now ??= \time();
+            $now ??= \time();
 
-        if ($lock->isExpired($now)) {
-            $this->store->delete($token);
+            if ($lock->isExpired($now)) {
+                $this->store->delete($token);
 
-            return null;
-        }
+                return null;
+            }
 
-        $timeout = $this->clampTimeout($timeout ?? $this->defaultTimeout);
-        $updated = $lock->withTimeout($timeout, $now);
-        $this->store->save($updated);
+            $timeout = $this->clampTimeout($timeout ?? $this->defaultTimeout);
+            $updated = $lock->withTimeout($timeout, $now);
+            $this->store->save($updated);
 
-        return $updated;
+            return $updated;
+        });
     }
 
     public function release(string $token): bool
     {
-        if ($this->store->get($token) === null) {
-            return false;
-        }
+        return $this->atomically(function () use ($token): bool {
+            if ($this->store->get($token) === null) {
+                return false;
+            }
 
-        $this->store->delete($token);
+            $this->store->delete($token);
 
-        return true;
+            return true;
+        });
     }
 
     public function deleteUnderPath(string $path): void
@@ -204,11 +204,13 @@ final class LockManager
 
         $path = PathNormalizer::normalize($path);
 
-        foreach ($this->store->all() as $lock) {
-            if ($lock->path === $path || PathNormalizer::isDescendant($lock->path, $path)) {
-                $this->store->delete($lock->token);
+        $this->atomically(function () use ($path): void {
+            foreach ($this->store->all() as $lock) {
+                if ($lock->path === $path || PathNormalizer::isDescendant($lock->path, $path)) {
+                    $this->store->delete($lock->token);
+                }
             }
-        }
+        });
     }
 
     public function tokenValidForPath(string $token, string $path): bool
@@ -217,6 +219,46 @@ final class LockManager
         $lock = $this->get($token);
 
         return $lock !== null && $lock->covers($path);
+    }
+
+    private function buildLock(
+        string $path,
+        LockScope $scope,
+        int $depth,
+        string $ownerXml,
+        ?int $timeout,
+        ?int $now,
+    ): Lock {
+        $timeout = $this->clampTimeout($timeout ?? $this->defaultTimeout);
+        $now ??= \time();
+        $token = 'opaquelocktoken:' . self::uuidV4();
+
+        return new Lock(
+            $token,
+            $path,
+            $scope,
+            $depth,
+            $ownerXml,
+            $timeout,
+            $now + $timeout,
+            $now,
+        );
+    }
+
+    /**
+     * @template T
+     * @param callable(): T $operation
+     * @return T
+     */
+    private function atomically(callable $operation): mixed
+    {
+        return $this->mutex->run(function () use ($operation): mixed {
+            if ($this->store instanceof AtomicLockStoreInterface) {
+                return $this->store->transaction($operation);
+            }
+
+            return $operation();
+        });
     }
 
     private static function assertDepth(int $depth): void

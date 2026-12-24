@@ -12,8 +12,11 @@ use Renesans\EventLoop\Loop;
 use Renesans\EventLoop\StreamWatcher;
 use Renesans\EventLoop\Timer;
 use Renesans\Server\Exception\ServerAlreadyRunningException;
-use Renesans\Server\Internal\TlsHandshake;
 use Renesans\Server\Exception\ServerException;
+use Renesans\Server\Internal\AcceptFailureClassifier;
+use Renesans\Server\Internal\AcceptFailureKind;
+use Renesans\Server\Internal\AcceptFailurePolicy;
+use Renesans\Server\Internal\TlsHandshake;
 
 use function Renesans\Coroutine\await;
 use function Renesans\Coroutine\timeout;
@@ -51,6 +54,13 @@ final class TcpServer
 
     private ?Timer $forceCloseTimer = null;
 
+    private readonly AcceptFailurePolicy $acceptFailurePolicy;
+
+    private ?Timer $acceptBackoffTimer = null;
+
+    /** @var (\Closure(\Throwable): void)|null */
+    private ?\Closure $acceptErrorHandler = null;
+
     private string $boundAddress = '';
 
     private string $host = '';
@@ -63,6 +73,32 @@ final class TcpServer
         $this->options = $options ?? new ServerOptions();
         $this->tls = $this->options->tls;
         $this->loop = $loop ?? Loop::get();
+        $this->acceptFailurePolicy = new AcceptFailurePolicy();
+    }
+
+    /**
+     * @param (callable(\Throwable): void)|null $handler
+     */
+    public function setAcceptErrorHandler(?callable $handler): self
+    {
+        $this->acceptErrorHandler = $handler === null ? null : \Closure::fromCallable($handler);
+
+        return $this;
+    }
+
+    public function getAcceptFailureCount(): int
+    {
+        return $this->acceptFailurePolicy->totalFailures();
+    }
+
+    public function getConsecutiveAcceptFailures(): int
+    {
+        return $this->acceptFailurePolicy->consecutiveFailures();
+    }
+
+    public function getAcceptBackoffCount(): int
+    {
+        return $this->acceptFailurePolicy->backoffCount();
     }
 
     /**
@@ -133,6 +169,9 @@ final class TcpServer
         $this->boundAddress = $bound;
         [$this->host, $this->port] = self::parseBoundAddress($bound);
         $this->running = true;
+        $this->acceptBackoffTimer?->cancel();
+        $this->acceptBackoffTimer = null;
+        $this->acceptFailurePolicy->recordSuccess();
         $this->acceptWatcher = $this->loop->onReadable($server, $this->accept(...));
     }
 
@@ -181,6 +220,9 @@ final class TcpServer
                 $watcher->cancel();
             }
 
+            $this->acceptBackoffTimer?->cancel();
+            $this->acceptBackoffTimer = null;
+            $this->acceptFailurePolicy->recordSuccess();
             $server = $this->server;
             $this->server = null;
 
@@ -302,6 +344,8 @@ final class TcpServer
 
         $this->forceCloseTimer?->cancel();
         $this->forceCloseTimer = null;
+        $this->acceptBackoffTimer?->cancel();
+        $this->acceptBackoffTimer = null;
 
         $this->abortAllHandshakes();
 
@@ -320,12 +364,17 @@ final class TcpServer
 
         while (true) {
             $peerName = '';
+            \error_clear_last();
             // Stream I/O may fail or the peer may close concurrently; warnings suppressed, result handled explicitly.
             $stream = @\stream_socket_accept($server, 0, $peerName);
 
             if ($stream === false) {
+                $this->handleAcceptFailure($watcher);
+
                 return;
             }
+
+            $this->acceptFailurePolicy->recordSuccess();
 
             if (\count($this->connections) + \count($this->pendingHandshakes) >= $this->options->maxConnections) {
                 \fclose($stream);
@@ -359,6 +408,69 @@ final class TcpServer
             $this->connections[$id] = $connection;
             $this->spawnConnectionHandler($connection, $id);
         }
+    }
+
+    private function handleAcceptFailure(StreamWatcher $watcher): void
+    {
+        $lastError = \error_get_last();
+        $message = $lastError !== null ? $lastError['message'] : null;
+        $kind = AcceptFailureClassifier::classify($message);
+
+        if ($kind === AcceptFailureKind::WouldBlock) {
+            return;
+        }
+
+        if ($this->acceptBackoffTimer !== null) {
+            $watcher->cancel();
+
+            if ($this->acceptWatcher === $watcher) {
+                $this->acceptWatcher = null;
+            }
+
+            return;
+        }
+
+        $delay = $this->acceptFailurePolicy->recordFailure();
+        $this->reportAcceptFailure($kind, $message, $delay);
+
+        if (!$this->running) {
+            return;
+        }
+
+        $watcher->cancel();
+
+        if ($this->acceptWatcher === $watcher) {
+            $this->acceptWatcher = null;
+        }
+
+        $this->acceptBackoffTimer = $this->loop->delay($delay, function (): void {
+            $this->acceptBackoffTimer = null;
+
+            if (!$this->running || !\is_resource($this->server)) {
+                return;
+            }
+
+            $this->acceptWatcher = $this->loop->onReadable($this->server, $this->accept(...));
+        });
+    }
+
+    private function reportAcceptFailure(AcceptFailureKind $kind, ?string $message, float $delay): void
+    {
+        $error = new ServerException(\sprintf(
+            'Accept failed (%s): %s; retrying in %.3fs',
+            $kind->name,
+            $message ?? 'unknown error',
+            $delay,
+        ));
+        $handler = $this->acceptErrorHandler;
+
+        if ($handler !== null) {
+            $handler($error);
+
+            return;
+        }
+
+        \error_log($error->getMessage());
     }
 
     private function beginTlsHandshake(int $id, mixed $stream, string $peerName, string $localName): void

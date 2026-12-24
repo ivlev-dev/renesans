@@ -38,7 +38,7 @@ final class Connection
 
     private string $watcherMode = '';
 
-    private bool $readPaused = false;
+    private ?LimitExceededException $readFailure = null;
 
     private ?Coroutine $readWaiter = null;
 
@@ -158,9 +158,7 @@ final class Connection
 
         $limit = $maxLength === 0 ? $this->readChunkSize : $maxLength;
 
-        if ($this->closed) {
-            $this->throwIfClosed();
-        }
+        $this->throwIfClosedForRead();
 
         if ($this->readBuffer !== '') {
             return $this->takeFromBuffer($limit);
@@ -170,15 +168,18 @@ final class Connection
             return '';
         }
 
-        $seconds = $timeout ?? $this->effectiveReadTimeout();
-        $deadline = $seconds === 0.0 ? null : $this->computeDeadline($seconds, 0.0);
+        $deadline = $this->resolveDeadline($timeout, $this->effectiveReadTimeout());
 
         while ($this->readBuffer === '' && !$this->readEof) {
+            $this->throwIfClosedForRead();
+
             if ($this->skipNextSocketRead) {
                 $this->skipNextSocketRead = false;
             } else {
                 $this->tryReadSocket();
             }
+
+            $this->throwIfClosedForRead();
 
             if ($this->readBuffer !== '' || $this->readEof) {
                 break;
@@ -200,7 +201,7 @@ final class Connection
             throw new \InvalidArgumentException('Length must not be negative');
         }
 
-        $this->throwIfClosed();
+        $this->throwIfClosedForRead();
 
         if ($length === 0) {
             return '';
@@ -209,7 +210,9 @@ final class Connection
         $deadline = $this->resolveDeadline($timeout, $this->effectiveReadTimeout());
 
         while (\strlen($this->readBuffer) < $length) {
+            $this->throwIfClosedForRead();
             $this->loadData();
+            $this->throwIfClosedForRead();
 
             if (\strlen($this->readBuffer) >= $length) {
                 break;
@@ -224,7 +227,6 @@ final class Connection
 
         $result = \substr($this->readBuffer, 0, $length);
         $this->readBuffer = \substr($this->readBuffer, $length);
-        $this->resumeReadWatcherIfNeeded();
 
         return $result;
     }
@@ -235,11 +237,12 @@ final class Connection
             throw new \InvalidArgumentException('Max length must be at least 1');
         }
 
-        $this->throwIfClosed();
+        $this->throwIfClosedForRead();
         $deadline = $this->resolveDeadline($timeout, $this->effectiveReadTimeout());
         $searchFrom = 0;
 
         while (true) {
+            $this->throwIfClosedForRead();
             $position = \strpos($this->readBuffer, "\n", $searchFrom);
 
             if ($position !== false) {
@@ -251,7 +254,6 @@ final class Connection
 
                 $line = \substr($this->readBuffer, 0, $lineLength);
                 $this->readBuffer = \substr($this->readBuffer, $lineLength);
-                $this->resumeReadWatcherIfNeeded();
 
                 return $line;
             }
@@ -269,13 +271,13 @@ final class Connection
 
                 $line = $this->readBuffer;
                 $this->readBuffer = '';
-                $this->resumeReadWatcherIfNeeded();
 
                 return $line;
             }
 
             $searchFrom = $bufferLength;
             $this->loadData();
+            $this->throwIfClosedForRead();
 
             if (\strlen($this->readBuffer) > $bufferLength || $this->readEof) {
                 continue;
@@ -396,6 +398,7 @@ final class Connection
         }
 
         $this->closed = true;
+        $this->readBuffer = '';
         $stream = $this->stream;
         $this->stream = null;
         $readWaiter = $this->readWaiter;
@@ -418,7 +421,7 @@ final class Connection
         }
 
         if ($readWaiter !== null) {
-            $readWaiter->resumeWithError(new ConnectionClosedException('Connection is closed'));
+            $readWaiter->resumeWithError($this->readFailure ?? new ConnectionClosedException('Connection is closed'));
         }
 
         if ($writeWaiter !== null) {
@@ -446,10 +449,6 @@ final class Connection
             $this->readBuffer = \substr($this->readBuffer, $limit);
         }
 
-        if ($this->readPaused) {
-            $this->resumeReadWatcherIfNeeded();
-        }
-
         return $data;
     }
 
@@ -461,8 +460,8 @@ final class Connection
 
         $this->tryReadSocket();
 
-        if (!$this->readEof && \strlen($this->readBuffer) >= $this->readBufferLimit) {
-            $this->pauseReadWatcher();
+        if ($this->closed) {
+            return;
         }
 
         $this->resumeReadWaiter();
@@ -528,6 +527,10 @@ final class Connection
         if ($chunk !== '') {
             $this->readBuffer .= $chunk;
 
+            if (\strlen($this->readBuffer) > $this->readBufferLimit) {
+                $this->failRead(new LimitExceededException('Read buffer limit exceeded'));
+            }
+
             return;
         }
 
@@ -539,7 +542,7 @@ final class Connection
 
     private function waitForData(?int $deadline, string $timeoutMessage): void
     {
-        $this->throwIfClosed();
+        $this->throwIfClosedForRead();
 
         if ($this->readEof) {
             return;
@@ -659,7 +662,7 @@ final class Connection
 
     private function refreshWatcher(): void
     {
-        $needsRead = !$this->closed && !$this->readEof && !$this->readPaused && $this->stream !== null;
+        $needsRead = !$this->closed && !$this->readEof && $this->stream !== null;
         $needsWrite = !$this->closed && $this->writeWaiter !== null && $this->stream !== null;
         $mode = ($needsRead ? 'r' : '') . ($needsWrite ? 'w' : '');
 
@@ -698,30 +701,6 @@ final class Connection
         if ($watcher !== null && $watcher->isActive()) {
             $watcher->cancel();
         }
-    }
-
-    private function pauseReadWatcher(): void
-    {
-        if ($this->readPaused) {
-            return;
-        }
-
-        $this->readPaused = true;
-        $this->refreshWatcher();
-    }
-
-    private function resumeReadWatcherIfNeeded(): void
-    {
-        if (!$this->readPaused) {
-            return;
-        }
-
-        if (\strlen($this->readBuffer) >= $this->readBufferLimit) {
-            return;
-        }
-
-        $this->readPaused = false;
-        $this->refreshWatcher();
     }
 
     private function awaitWritable(?int $deadline, string $timeoutMessage): void
@@ -839,6 +818,25 @@ final class Connection
         }
 
         return \hrtime(true) + (int) ($seconds * 1_000_000_000);
+    }
+
+    private function failRead(LimitExceededException $error): void
+    {
+        if ($this->closed) {
+            return;
+        }
+
+        $this->readFailure = $error;
+        $this->close();
+    }
+
+    private function throwIfClosedForRead(): void
+    {
+        if ($this->readFailure !== null) {
+            throw $this->readFailure;
+        }
+
+        $this->throwIfClosed();
     }
 
     private function throwIfClosed(?\Throwable $previous = null): void

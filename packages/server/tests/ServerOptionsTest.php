@@ -60,6 +60,47 @@ final class ServerOptionsTest extends TestCase
     }
 
     #[Test]
+    public function zeroReadTimeoutWithoutFiniteFallbackIsRejectedByDefault(): void
+    {
+        try {
+            new ServerOptions(readTimeout: 0.0, writeTimeout: 1.0, idleTimeout: 0.0);
+            $this->fail('Expected InvalidArgumentException');
+        } catch (\InvalidArgumentException $error) {
+            $this->assertStringContainsString('Read timeout', $error->getMessage());
+        }
+    }
+
+    #[Test]
+    public function zeroWriteTimeoutWithoutFiniteFallbackIsRejectedByDefault(): void
+    {
+        try {
+            new ServerOptions(readTimeout: 1.0, writeTimeout: 0.0, idleTimeout: 0.0);
+            $this->fail('Expected InvalidArgumentException');
+        } catch (\InvalidArgumentException $error) {
+            $this->assertStringContainsString('Write timeout', $error->getMessage());
+        }
+    }
+
+    #[Test]
+    public function infiniteTimeoutsRequireExplicitOptIn(): void
+    {
+        $options = new ServerOptions(readTimeout: 0.0, writeTimeout: 0.0, idleTimeout: 0.0, allowInfiniteTimeouts: true);
+
+        $this->assertSame(0.0, $options->readTimeout);
+        $this->assertSame(0.0, $options->writeTimeout);
+        $this->assertTrue($options->allowInfiniteTimeouts);
+    }
+
+    #[Test]
+    public function zeroReadTimeoutFallsBackToIdleTimeout(): void
+    {
+        $options = new ServerOptions(readTimeout: 0.0, idleTimeout: 0.05);
+
+        $this->assertSame(0.0, $options->readTimeout);
+        $this->assertSame(0.05, $options->idleTimeout);
+    }
+
+    #[Test]
     public function negativeBacklogIsRejected(): void
     {
         $this->expectException(\InvalidArgumentException::class);

@@ -6,12 +6,14 @@ namespace Renesans\Server\Tests;
 
 use PHPUnit\Framework\Attributes\Test;
 use Renesans\Coroutine\Deferred;
+use Renesans\Server\Connection;
 use Renesans\Server\Exception\LimitExceededException;
 use Renesans\Server\Exception\TimeoutException;
 use Renesans\Server\ServerOptions;
 
 use function Renesans\Coroutine\async;
 use function Renesans\Coroutine\await;
+use function Renesans\Coroutine\awaitWritable;
 use function Renesans\Coroutine\delay;
 
 require_once __DIR__ . '/ServerTestCase.php';
@@ -466,5 +468,127 @@ final class ConnectionReadTest extends ServerTestCase
 
         $this->assertSame("ab\n|cdef", $this->awaitFuture($driver));
         $this->assertTrue($this->loop->isIdle());
+    }
+    #[Test]
+    public function readBufferOverflowClosesConnectionWithLimitExceeded(): void
+    {
+        [$serverStream, $clientStream] = $this->createConnectionPair();
+        $connection = new Connection(1, $serverStream, 'local', 'local', new ServerOptions(), $this->loop);
+
+        try {
+            $driver = async(function () use ($connection, $clientStream): array {
+                $payload = \str_repeat('x', 1_048_577);
+                $writer = async(function () use ($clientStream, $payload): void {
+                    $offset = 0;
+                    $length = \strlen($payload);
+
+                    while ($offset < $length) {
+                        $written = @\fwrite($clientStream, \substr($payload, $offset, 65536));
+
+                        if ($written === false) {
+                            return;
+                        }
+
+                        if ($written === 0) {
+                            if (\feof($clientStream)) {
+                                return;
+                            }
+
+                            awaitWritable($clientStream);
+                            continue;
+                        }
+
+                        $offset += $written;
+                    }
+                });
+                $error = null;
+
+                try {
+                    $connection->readExactly(1_048_577, 1.0);
+                } catch (\Throwable $exception) {
+                    $error = $exception;
+                }
+
+                await($writer);
+
+                return [$error, $connection->isClosed(), $connection->getStream()];
+            });
+
+            [$error, $closed, $stream] = $this->awaitFuture($driver);
+
+            $this->assertInstanceOf(LimitExceededException::class, $error);
+            $this->assertTrue($closed);
+            $this->assertNull($stream);
+            $this->assertTrue($this->loop->isIdle());
+        } finally {
+            $connection->close();
+
+            if (\is_resource($clientStream)) {
+                \fclose($clientStream);
+            }
+        }
+    }
+
+    #[Test]
+    public function bufferAtLimitStillDetectsEof(): void
+    {
+        [$serverStream, $clientStream] = $this->createConnectionPair();
+        $connection = new Connection(2, $serverStream, 'local', 'local', new ServerOptions(readChunkSize: 262144), $this->loop);
+        $payload = \str_repeat('a', 1_048_576);
+
+        try {
+            $driver = async(function () use ($connection, $clientStream, $payload): array {
+                $this->clientWriteAll($clientStream, $payload);
+                \stream_socket_shutdown($clientStream, \STREAM_SHUT_WR);
+                $this->waitFor(static fn (): bool => $connection->isReadEof());
+                $received = '';
+
+                while (($chunk = $connection->read(65536)) !== '') {
+                    $received .= $chunk;
+                }
+
+                return [
+                    \strlen($received),
+                    \hash('sha256', $received),
+                    $connection->isReadEof(),
+                    $connection->isClosed(),
+                ];
+            });
+
+            [$length, $hash, $eof, $closed] = $this->awaitFuture($driver, 2.0);
+
+            $this->assertSame(1_048_576, $length);
+            $this->assertSame(\hash('sha256', $payload), $hash);
+            $this->assertTrue($eof);
+            $this->assertFalse($closed);
+            $this->assertTrue($this->loop->isIdle());
+        } finally {
+            $connection->close();
+
+            if (\is_resource($clientStream)) {
+                \fclose($clientStream);
+            }
+        }
+    }
+
+    /**
+     * @return array{resource, resource}
+     */
+    private function createConnectionPair(): array
+    {
+        $listener = \stream_socket_server('tcp://127.0.0.1:0');
+        $this->assertIsResource($listener);
+        $name = \stream_socket_get_name($listener, false);
+        $client = \stream_socket_client('tcp://' . $name);
+        $this->assertIsResource($client);
+        $accepted = \stream_socket_accept($listener, 1.0);
+        $this->assertIsResource($accepted);
+        \fclose($listener);
+        \stream_set_blocking($accepted, false);
+        \stream_set_blocking($client, false);
+        $this->constrainSocketBuffers($accepted);
+        $this->constrainSocketBuffers($client);
+
+        return [$accepted, $client];
     }
 }

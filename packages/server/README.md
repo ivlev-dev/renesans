@@ -89,6 +89,7 @@ new TcpServer(string $address = '127.0.0.1:0', ?ServerOptions $options = null, ?
 - Адрес: `host:port` или `tcp://host:port`, включая IPv6 `[::1]:0`; порт `0` — эфемерный. Схемы кроме `tcp` и адреса без порта отклоняются `InvalidArgumentException`.
 - `onConnection(callable(Connection): void $handler): self` — можно зарегистрировать несколько обработчиков; они вызываются последовательно, пока соединение не закрыто.
 - `reloadTlsCertificates(?TlsOptions $tls = null): void` / `reload()` — перечитывает сертификат/ключ/passphrase и обновляет SSL-контекст listen-сокета без рестарта; существующие соединения не рвутся, новые handshake используют новый сертификат. `getTlsOptions(): ?TlsOptions`, `getLoop(): EventLoop`.
+- `setAcceptErrorHandler(callable(\Throwable): void)` — обработчик ошибок accept (по умолчанию пишется в `error_log`); `getAcceptFailureCount()`, `getConsecutiveAcceptFailures()`, `getAcceptBackoffCount()` — метрики ошибок accept. `EAGAIN`/`EWOULDBLOCK` считаются нормальным завершением accept-цикла без логирования и backoff; `EMFILE`/`ENFILE` и прочие ошибки включают экспоненциальный backoff watcher'а без spin-цикла.
 - `start(): void` — биндит сокет (non-blocking, `SO_REUSEADDR`, `TCP_NODELAY`, опционально `SO_REUSEPORT`), запускает accept-watcher; повторный вызов бросает `ServerAlreadyRunningException`, ошибка bind — `ServerException`. При заданном `ServerOptions::$tls` проверяет читаемость сертификата и ключа (`ServerException`), а для каждого принятого соединения выполняет неблокирующий TLS handshake; handler вызывается только после успешного завершения handshake.
 - `serve(): void` — `start()` при необходимости и запуск `EventLoop::run()`.
 - `stop(?float $timeout = null): void` — прекращает приём новых соединений и ждёт завершения активных handler'ов. Вне корутины: без таймаута или `timeout === 0.0` соединения закрываются сразу, при заданном таймауте принудительное закрытие планируется таймером. В корутине: `null` — ждать завершения, `0.0` — закрыть сразу, число — ждать с таймаутом и затем закрыть принудительно.
@@ -97,7 +98,7 @@ new TcpServer(string $address = '127.0.0.1:0', ?ServerOptions $options = null, ?
 
 ### ServerOptions
 
-[`ServerOptions`](src/ServerOptions.php): `backlog` (`511`), `maxConnections` (`10000`), `readTimeout` (`0.0`), `writeTimeout` (`0.0`), `readChunkSize` (`65536`), `reusePort` (`false`), `tls` (`null`), `idleTimeout` (`0.0`). `idleTimeout` используется как fallback для read/write-таймаутов, если `readTimeout`/`writeTimeout` равны `0.0`. Таймауты — секунды (`float`): `0.0` означает отсутствие таймаута, отрицательные/неконечные значения отклоняются. При достижении `maxConnections` новые соединения принимаются и сразу закрываются; соединения с незавершённым TLS handshake также учитываются в лимите. `tls` — экземпляр [`TlsOptions`](src/TlsOptions.php) для работы поверх TLS, `null` — plain TCP.
+[`ServerOptions`](src/ServerOptions.php): `backlog` (`511`), `maxConnections` (`10000`), `readTimeout` (`15.0`), `writeTimeout` (`30.0`), `readChunkSize` (`65536`), `reusePort` (`false`), `tls` (`null`), `idleTimeout` (`60.0`), `allowInfiniteTimeouts` (`false`). `idleTimeout` используется как fallback для read/write-таймаутов, если `readTimeout`/`writeTimeout` равны `0.0`. Таймауты — секунды (`float`): `0.0` означает отсутствие таймаута, отрицательные/неконечные значения отклоняются. Если и `readTimeout`/`writeTimeout`, и `idleTimeout` равны `0.0`, конструктор требует явный `allowInfiniteTimeouts: true`, иначе бросает `InvalidArgumentException`. При достижении `maxConnections` новые соединения принимаются и сразу закрываются; соединения с незавершённым TLS handshake также учитываются в лимите. `tls` — экземпляр [`TlsOptions`](src/TlsOptions.php) для работы поверх TLS, `null` — plain TCP.
 
 ### TlsOptions
 
@@ -183,7 +184,7 @@ $server->start();
 
 - Все методы чтения/записи должны вызываться внутри корутины; чтение без данных приостанавливает текущую корутину до появления данных/таймаута/закрытия.
 - Поддерживается только один одновременный читатель на соединение: параллельный `read*` бросает `LogicException`.
-- Входящие данные буферизуются; при превышении внутреннего лимита буфера (`max(1 048 576, readChunkSize * 4)`) чтение из сокета приостанавливается до вычитывания буфера.
+- Входящие данные буферизуются; превышение внутреннего лимита буфера (`max(1 048 576, readChunkSize * 4)`) закрывает соединение с `LimitExceededException` для ожидающего/следующего чтения, не оставляя watcher, сокет и буфер в зависшем состоянии.
 - Если handler бросает исключение, оно перебрасывается в event loop через `queue()`, а соединение всё равно закрывается и удаляется из учёта.
 - TLS завершается на `TcpServer` через OpenSSL (`stream_socket_enable_crypto`, неблокирующе): handshake не блокирует event loop, а для каждого соединения вызывается один watcher; поддержан один сертификат на сервер (без SNI-выбора сертификатов), ALPN выбирается OpenSSL из `TlsOptions::$alpnProtocols`. Требуется расширение `openssl`.
 - Потокобезопасность отсутствует — сервер однопроцессный, расчёт на один event loop.

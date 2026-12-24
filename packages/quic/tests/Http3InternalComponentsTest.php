@@ -306,7 +306,7 @@ final class Http3InternalComponentsTest extends TestCase
     {
         $ignored = [];
         $controller = new Http3QpackController(
-            QuicConnection::client(),
+            QuicConnection::client(insecure: true),
             0,
             static function (int $streamId) use (&$ignored): void {
                 $ignored[] = $streamId;
@@ -329,7 +329,7 @@ final class Http3InternalComponentsTest extends TestCase
         self::assertSame([], $ignored);
 
         $fresh = new Http3QpackController(
-            QuicConnection::client(),
+            QuicConnection::client(insecure: true),
             0,
             static function (int $streamId) use (&$ignored): void {
                 $ignored[] = $streamId;

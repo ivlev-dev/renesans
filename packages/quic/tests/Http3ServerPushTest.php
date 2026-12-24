@@ -20,7 +20,7 @@ final class Http3ServerPushTest extends TestCase
     public function serverPushPromiseAndPushStreamReachClientOverQuic(): void
     {
         [$privateKey, $certificatePem] = self::generateCertificate();
-        $clientQuic = QuicConnection::client();
+        $clientQuic = QuicConnection::client(insecure: true);
         $serverQuic = QuicConnection::server($certificatePem, $privateKey);
         $server = new Http3Connection($serverQuic, true);
         $client = new Http3Connection($clientQuic, false);
@@ -100,7 +100,7 @@ final class Http3ServerPushTest extends TestCase
     public function clientAndServerEnforcePushPreconditions(): void
     {
         [$privateKey, $certificatePem] = self::generateCertificate();
-        $clientQuic = QuicConnection::client();
+        $clientQuic = QuicConnection::client(insecure: true);
         $serverQuic = QuicConnection::server($certificatePem, $privateKey);
         $server = new Http3Connection($serverQuic, true);
         $client = new Http3Connection($clientQuic, false);
@@ -148,7 +148,7 @@ final class Http3ServerPushTest extends TestCase
     public function cancelPushSendsCancelPushFrameAndAbortsServerPush(): void
     {
         [$privateKey, $certificatePem] = self::generateCertificate();
-        $clientQuic = QuicConnection::client();
+        $clientQuic = QuicConnection::client(insecure: true);
         $serverQuic = QuicConnection::server($certificatePem, $privateKey);
         $server = new Http3Connection($serverQuic, true);
         $client = new Http3Connection($clientQuic, false);

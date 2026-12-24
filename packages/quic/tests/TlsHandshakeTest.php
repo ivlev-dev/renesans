@@ -40,7 +40,7 @@ final class TlsHandshakeTest extends TestCase
             'h3',
             $serverParameters,
         );
-        $client = new Tls13Client('h3', $clientParameters);
+        $client = new Tls13Client('h3', $clientParameters, insecure: true);
 
         $clientHello = $client->start();
         self::assertSame(EncryptionLevel::INITIAL, $clientHello->level);
@@ -106,7 +106,7 @@ final class TlsHandshakeTest extends TestCase
     {
         [$privateKey, $certificatePem] = self::generateCertificate('prime256v1', null, 'sha256');
         $server = new Tls13Server($privateKey, $certificatePem);
-        $client = new Tls13Client();
+        $client = new Tls13Client(insecure: true);
 
         $clientHello = $client->start()->encode();
         $serverOutputs = [];
@@ -155,7 +155,7 @@ final class TlsHandshakeTest extends TestCase
 
         // Tampered CertificateVerify.
         $server = new Tls13Server($privateKey, $certificatePem);
-        $client = new Tls13Client();
+        $client = new Tls13Client(insecure: true);
         $serverOutputs = $server->receive($client->start()->encode());
         $client->receive($serverOutputs[0]->encode());
         $messages = $serverOutputs[1]->messages;
@@ -178,7 +178,7 @@ final class TlsHandshakeTest extends TestCase
 
         // Tampered server Finished.
         $server = new Tls13Server($privateKey, $certificatePem);
-        $client = new Tls13Client();
+        $client = new Tls13Client(insecure: true);
         $serverOutputs = $server->receive($client->start()->encode());
         $client->receive($serverOutputs[0]->encode());
         $messages = $serverOutputs[1]->messages;
@@ -201,7 +201,7 @@ final class TlsHandshakeTest extends TestCase
 
         // Tampered client Finished.
         $server = new Tls13Server($privateKey, $certificatePem);
-        $client = new Tls13Client();
+        $client = new Tls13Client(insecure: true);
         $serverOutputs = $server->receive($client->start()->encode());
         $client->receive($serverOutputs[0]->encode());
         $clientOutputs = $client->receive($serverOutputs[1]->encode());

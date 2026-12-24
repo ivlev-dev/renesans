@@ -22,7 +22,7 @@ final class ZeroRttAccountingTest extends TestCase
         $store = new ServerTicketStore();
         $ticket = $this->establishResumptionTicket($store, $privateKey, $certificatePem, 4096);
 
-        $client = QuicConnection::client(resumptionTicket: $ticket);
+        $client = QuicConnection::client(resumptionTicket: $ticket, insecure: true);
         $server = QuicConnection::server($certificatePem, $privateKey, ticketStore: $store);
         $received = [];
         $server->onStreamData(static function (int $streamId, string $data, bool $fin) use (&$received): void {
@@ -86,7 +86,7 @@ final class ZeroRttAccountingTest extends TestCase
         $store = new ServerTicketStore();
         $ticket = $this->establishResumptionTicket($store, $privateKey, $certificatePem, 8192);
 
-        $client = QuicConnection::client(resumptionTicket: $ticket);
+        $client = QuicConnection::client(resumptionTicket: $ticket, insecure: true);
         $server = QuicConnection::server($certificatePem, $privateKey, ticketStore: $store);
         $initial = $client->start();
         $streamId = $client->openBidirectionalStream();
@@ -137,7 +137,7 @@ final class ZeroRttAccountingTest extends TestCase
         $store = new ServerTicketStore();
         $ticket = $this->establishResumptionTicket($store, $privateKey, $certificatePem, 4096);
 
-        $client = QuicConnection::client(resumptionTicket: $ticket);
+        $client = QuicConnection::client(resumptionTicket: $ticket, insecure: true);
         $server = QuicConnection::server($certificatePem, $privateKey, ticketStore: $store);
         $initial = $client->start();
         $streamId = $client->openBidirectionalStream();
@@ -171,7 +171,7 @@ final class ZeroRttAccountingTest extends TestCase
         string $certificatePem,
         int $maxEarlyData,
     ): ClientResumptionTicket {
-        $client = QuicConnection::client();
+        $client = QuicConnection::client(insecure: true);
         $server = QuicConnection::server($certificatePem, $privateKey, ticketStore: $store);
         $this->exchange($client, $server, $client->start());
         self::assertTrue($client->isConnected());

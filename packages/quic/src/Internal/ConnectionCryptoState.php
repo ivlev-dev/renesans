@@ -92,6 +92,7 @@ final class ConnectionCryptoState
         ?string $clientCertificatePem,
         int $clientSignatureScheme,
         ?ClientResumptionTicket $resumptionTicket,
+        bool $insecure = false,
     ): void {
         $this->alpn = $alpn;
         $this->resumptionTicket = $resumptionTicket;
@@ -105,6 +106,7 @@ final class ConnectionCryptoState
             $clientCertificatePem,
             $clientSignatureScheme,
             $resumptionTicket,
+            $insecure,
         );
     }
 

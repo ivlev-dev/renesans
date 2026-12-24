@@ -196,7 +196,7 @@ final class Http3AdvancedTest extends TestCase
     public function http3NegotiatesDynamicQpackAndRetriesBlockedHeaders(): void
     {
         [$privateKey, $certificatePem] = self::generateCertificate();
-        $clientQuic = QuicConnection::client();
+        $clientQuic = QuicConnection::client(insecure: true);
         $serverQuic = QuicConnection::server($certificatePem, $privateKey);
         $settings = [
             Http3Setting::ENABLE_CONNECT_PROTOCOL => 1,
@@ -258,7 +258,7 @@ final class Http3AdvancedTest extends TestCase
     public function goAwayGracefullyStopsNewRequestsAndNotifiesPeer(): void
     {
         [$privateKey, $certificatePem] = self::generateCertificate();
-        $clientQuic = QuicConnection::client();
+        $clientQuic = QuicConnection::client(insecure: true);
         $serverQuic = QuicConnection::server($certificatePem, $privateKey);
         $server = new Http3Connection($serverQuic, true);
         $client = new Http3Connection($clientQuic, false);
@@ -305,7 +305,7 @@ final class Http3AdvancedTest extends TestCase
     public function cancelsRequestAndResponseStreamsAndHandlesStopSending(): void
     {
         [$privateKey, $certificatePem] = self::generateCertificate();
-        $clientQuic = QuicConnection::client();
+        $clientQuic = QuicConnection::client(insecure: true);
         $serverQuic = QuicConnection::server($certificatePem, $privateKey);
         $server = new Http3Connection($serverQuic, true);
         $client = new Http3Connection($clientQuic, false);

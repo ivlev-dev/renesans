@@ -347,6 +347,50 @@ final class CertificateValidationTest extends TestCase
     }
 
     #[Test]
+    public function requiresExplicitInsecureOptInToSkipCertificateValidation(): void
+    {
+        try {
+            QuicConnection::client();
+            self::fail('Client without validator, server name or insecure flag must fail');
+        } catch (\InvalidArgumentException $exception) {
+            self::assertStringContainsString('Server name is required', $exception->getMessage());
+        }
+
+        [$caKey, $caPem] = self::generateSelfSignedCa();
+        [, $leafPem] = self::generateLeaf($caPem, $caKey, ['DNS:localhost']);
+        $validator = CertificateValidator::fromPem($caPem);
+
+        try {
+            QuicConnection::client(
+                null,
+                'h3',
+                $validator,
+                'localhost',
+                insecure: true,
+            );
+            self::fail('Insecure flag must not be combined with a certificate validator');
+        } catch (\InvalidArgumentException $exception) {
+            self::assertSame('Insecure mode cannot be combined with a certificate validator', $exception->getMessage());
+        }
+
+        [$privateKey, $certificatePem] = self::generateLeaf($caPem, $caKey, ['DNS:localhost']);
+        $insecureClient = QuicConnection::client(insecure: true);
+        $server = QuicConnection::server($certificatePem, $privateKey);
+        $this->pump($insecureClient, $server, $insecureClient->start());
+        self::assertTrue($insecureClient->isConnected());
+        self::assertTrue($server->isConnected());
+
+        try {
+            $secureClient = QuicConnection::client(serverName: 'localhost');
+            $secureServer = QuicConnection::server($certificatePem, $privateKey);
+            $this->pump($secureClient, $secureServer, $secureClient->start());
+            self::fail('Self-signed server certificate must not be accepted by default');
+        } catch (QuicException) {
+            $this->addToAssertionCount(1);
+        }
+    }
+
+    #[Test]
     public function encodesParsesSniAndValidatesHostnameInput(): void
     {
         $extension = Tls13Extensions::serverName('example.test');

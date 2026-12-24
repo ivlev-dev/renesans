@@ -115,24 +115,112 @@ final class PacketCodec
     }
 
     /**
+     * @return list<string>
+     */
+    public static function splitDatagram(string $datagram, int $shortDestinationIdLength = 0): array
+    {
+        if ($shortDestinationIdLength < 0 || $shortDestinationIdLength > ConnectionId::MAX_LENGTH) {
+            throw new InvalidArgumentException('Short header destination connection ID length must be between 0 and 20');
+        }
+
+        $length = \strlen($datagram);
+
+        if ($length === 0) {
+            return [];
+        }
+
+        $packets = [];
+        $offset = 0;
+
+        while ($offset < $length) {
+            $firstByte = \ord($datagram[$offset]);
+
+            if (($firstByte & 0x80) === 0) {
+                if ($offset + 1 + $shortDestinationIdLength > $length) {
+                    throw new QuicException('Truncated QUIC short header');
+                }
+
+                $packets[] = \substr($datagram, $offset);
+                break;
+            }
+
+            $packetEnd = self::longPacketEndOffset($datagram, $offset);
+            $packets[] = \substr($datagram, $offset, $packetEnd - $offset);
+            $offset = $packetEnd;
+        }
+
+        return $packets;
+    }
+
+    /**
      * @return list<Packet>
      */
     public static function decodeDatagram(string $datagram, int $shortDestinationIdLength = 0): array
     {
         $packets = [];
-        $offset = 0;
-        $length = \strlen($datagram);
 
-        while ($offset < $length) {
-            $before = $offset;
-            $packets[] = self::decode($datagram, $offset, $shortDestinationIdLength);
+        foreach (self::splitDatagram($datagram, $shortDestinationIdLength) as $packetBytes) {
+            $offset = 0;
+            $packet = self::decode($packetBytes, $offset, $shortDestinationIdLength);
 
-            if ($offset <= $before) {
-                throw new QuicException('QUIC packet decoder did not advance');
+            if ($offset !== \strlen($packetBytes)) {
+                throw new QuicException('QUIC packet decoder did not consume full packet');
             }
+
+            $packets[] = $packet;
         }
 
         return $packets;
+    }
+
+    private static function longPacketEndOffset(string $datagram, int $offset): int
+    {
+        $length = \strlen($datagram);
+
+        if ($offset + 5 > $length) {
+            throw new QuicException('Truncated QUIC long header');
+        }
+
+        $version = self::readUint32($datagram, $offset + 1);
+
+        if ($version === 0) {
+            return $length;
+        }
+
+        if ($version !== self::VERSION_1 && $version !== self::VERSION_2) {
+            return $length;
+        }
+
+        $position = $offset + 5;
+        self::readConnectionId($datagram, $position);
+        self::readConnectionId($datagram, $position);
+        $type = LongPacketType::fromHeaderByte(\ord($datagram[$offset]));
+
+        if ($type === LongPacketType::Retry) {
+            return $length;
+        }
+
+        if ($type === LongPacketType::Initial) {
+            $tokenLength = VarInt::decode($datagram, $position);
+
+            if ($position + $tokenLength > $length) {
+                throw new QuicException('Truncated QUIC Initial token');
+            }
+
+            $position += $tokenLength;
+        }
+
+        $lengthField = VarInt::decode($datagram, $position);
+
+        if ($lengthField < 1) {
+            throw new QuicException('QUIC packet length smaller than packet number');
+        }
+
+        if ($lengthField > $length - $position) {
+            throw new QuicException('Truncated QUIC packet payload');
+        }
+
+        return $position + $lengthField;
     }
 
     public static function longHeaderBytes(

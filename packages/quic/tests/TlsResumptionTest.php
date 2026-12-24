@@ -29,7 +29,7 @@ final class TlsResumptionTest extends TestCase
         $clientParameters = TransportParameters::defaults(new ConnectionId('client'))->encode();
 
         $server = new Tls13Server($privateKey, $certificatePem, CertificateVerify::ECDSA_SECP256R1_SHA256, 'h3', $serverParameters, null, $store);
-        $client = new Tls13Client('h3', $clientParameters);
+        $client = new Tls13Client('h3', $clientParameters, insecure: true);
         $this->handshake($client, $server);
         self::assertTrue($client->isComplete());
         self::assertTrue($server->isComplete());
@@ -47,7 +47,7 @@ final class TlsResumptionTest extends TestCase
         self::assertSame(4096, $resumption->maxEarlyDataSize);
 
         $resumedServer = new Tls13Server($privateKey, $certificatePem, CertificateVerify::ECDSA_SECP256R1_SHA256, 'h3', $serverParameters, null, $store);
-        $resumedClient = new Tls13Client('h3', $clientParameters, resumptionTicket: $resumption);
+        $resumedClient = new Tls13Client('h3', $clientParameters, resumptionTicket: $resumption, insecure: true);
         $serverOutputs = $this->exchangeWithServerOutputs($resumedClient, $resumedServer);
 
         self::assertTrue($resumedClient->isComplete());
@@ -67,7 +67,7 @@ final class TlsResumptionTest extends TestCase
         $clientParameters = TransportParameters::defaults(new ConnectionId('client'))->encode();
 
         $server = new Tls13Server($privateKey, $certificatePem, CertificateVerify::ECDSA_SECP256R1_SHA256, 'h3', $serverParameters, null, $store);
-        $client = new Tls13Client('h3', $clientParameters);
+        $client = new Tls13Client('h3', $clientParameters, insecure: true);
         $this->handshake($client, $server);
         $issued = $server->issueNewSessionTicket();
         $client->receive($issued->encode());
@@ -76,7 +76,7 @@ final class TlsResumptionTest extends TestCase
 
         $badTicket = new ClientResumptionTicket($issued->ticket, \str_repeat("\xAA", 32));
         $badServer = new Tls13Server($privateKey, $certificatePem, CertificateVerify::ECDSA_SECP256R1_SHA256, 'h3', $serverParameters, null, $store);
-        $badClient = new Tls13Client('h3', $clientParameters, resumptionTicket: $badTicket);
+        $badClient = new Tls13Client('h3', $clientParameters, resumptionTicket: $badTicket, insecure: true);
 
         try {
             $this->handshake($badClient, $badServer);
@@ -87,7 +87,7 @@ final class TlsResumptionTest extends TestCase
 
         $unknownTicket = new ClientResumptionTicket('unknown-ticket', \str_repeat("\xBB", 32));
         $fallbackServer = new Tls13Server($privateKey, $certificatePem, CertificateVerify::ECDSA_SECP256R1_SHA256, 'h3', $serverParameters, null, $store);
-        $fallbackClient = new Tls13Client('h3', $clientParameters, resumptionTicket: $unknownTicket);
+        $fallbackClient = new Tls13Client('h3', $clientParameters, resumptionTicket: $unknownTicket, insecure: true);
         $outputs = $this->exchangeWithServerOutputs($fallbackClient, $fallbackServer);
         self::assertTrue($fallbackClient->isComplete());
         self::assertTrue($fallbackServer->isComplete());

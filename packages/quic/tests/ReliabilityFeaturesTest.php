@@ -41,7 +41,7 @@ final class ReliabilityFeaturesTest extends TestCase
     public function rotatesConnectionIdsAndRetiresOldId(): void
     {
         [$privateKey, $certificatePem] = self::generateCertificate();
-        $client = QuicConnection::client();
+        $client = QuicConnection::client(insecure: true);
         $server = QuicConnection::server($certificatePem, $privateKey);
         $this->exchange($client, $server, $client->start());
 
@@ -73,7 +73,7 @@ final class ReliabilityFeaturesTest extends TestCase
     public function pathChallengeResponseValidatesMigrationPath(): void
     {
         [$privateKey, $certificatePem] = self::generateCertificate();
-        $client = QuicConnection::client();
+        $client = QuicConnection::client(insecure: true);
         $server = QuicConnection::server($certificatePem, $privateKey);
         $this->exchange($client, $server, $client->start());
 
@@ -109,7 +109,7 @@ final class ReliabilityFeaturesTest extends TestCase
     public function congestionAccountingTracksInFlightAndAcks(): void
     {
         [$privateKey, $certificatePem] = self::generateCertificate();
-        $client = QuicConnection::client();
+        $client = QuicConnection::client(insecure: true);
         $server = QuicConnection::server($certificatePem, $privateKey);
         $this->exchange($client, $server, $client->start());
 

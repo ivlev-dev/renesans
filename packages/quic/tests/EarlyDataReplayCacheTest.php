@@ -147,7 +147,7 @@ final class EarlyDataReplayCacheTest extends TestCase
             null,
             $replicaA,
         );
-        $client = new Tls13Client('h3', $clientParameters);
+        $client = new Tls13Client('h3', $clientParameters, insecure: true);
         $this->tlsHandshake($client, $server);
         $client->receive($server->issueNewSessionTicket(3600, 0, 4096)->encode());
         $ticket = $client->resumptionTicket();
@@ -165,7 +165,7 @@ final class EarlyDataReplayCacheTest extends TestCase
             null,
             $replicaA,
         );
-        $acceptedClient = new Tls13Client('h3', $clientParameters, resumptionTicket: $ticket);
+        $acceptedClient = new Tls13Client('h3', $clientParameters, resumptionTicket: $ticket, insecure: true);
         $acceptedOutputs = $acceptedServer->receive($acceptedClient->start()->encode());
         self::assertTrue($acceptedServer->isEarlyDataAccepted());
         self::assertNotNull($acceptedServer->earlyKeys());
@@ -183,7 +183,7 @@ final class EarlyDataReplayCacheTest extends TestCase
             null,
             $replicaB,
         );
-        $replayClient = new Tls13Client('h3', $clientParameters, resumptionTicket: $ticket);
+        $replayClient = new Tls13Client('h3', $clientParameters, resumptionTicket: $ticket, insecure: true);
         $replayOutputs = $replayServer->receive($replayClient->start()->encode());
         self::assertFalse($replayServer->isEarlyDataAccepted());
         self::assertNull($replayServer->earlyKeys());

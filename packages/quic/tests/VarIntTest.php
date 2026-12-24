@@ -92,6 +92,9 @@ final class VarIntTest extends TestCase
         self::assertSame(0x100, PacketNumber::decode("\x00", 0xFE));
         self::assertSame(0x101, PacketNumber::decode("\x01", 0xFF));
         self::assertSame(0x102, PacketNumber::decode("\x02", 0x100));
+        self::assertSame(0x1_0000_0001, PacketNumber::decode("\x00\x00\x00\x01", 0xFFFF_FFFF));
+        self::assertSame("\x00\x00\x00\x01", PacketNumber::encodeWithLength(0x1_0000_0001, 4));
+        self::assertSame(1, PacketNumber::fieldLength(0x1_0000_0001, 0xFFFF_FFFF));
     }
 
     #[Test]

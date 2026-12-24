@@ -259,6 +259,7 @@ final class ConnectionStreamState
 
     public function handleResetStream(int $streamId, int $errorCode): void
     {
+        $this->assertPeerStreamWithinLimit($streamId);
         $this->resetStreams[$streamId] = $errorCode;
         $this->resetReliableSizes[$streamId] = null;
         $this->receiveStreams[$streamId]['fin'] = true;
@@ -270,6 +271,7 @@ final class ConnectionStreamState
 
     public function handleResetStreamAt(int $streamId, int $errorCode, int $reliableSize): void
     {
+        $this->assertPeerStreamWithinLimit($streamId);
         $this->resetStreams[$streamId] = $errorCode;
         $this->resetReliableSizes[$streamId] = $reliableSize;
         $this->receiveStreams[$streamId]['fin'] = true;
@@ -335,6 +337,8 @@ final class ConnectionStreamState
 
     public function handleStreamFrame(StreamFrame $frame): void
     {
+        $this->assertPeerStreamWithinLimit($frame->streamId);
+
         if (isset($this->resetStreams[$frame->streamId])) {
             return;
         }
@@ -457,6 +461,35 @@ final class ConnectionStreamState
         $this->peerStreamMaxData[$streamId] = $limit;
 
         return $limit;
+    }
+
+    private function assertPeerStreamWithinLimit(int $streamId): void
+    {
+        $parameters = $this->localParameters;
+
+        if ($parameters === null) {
+            throw new QuicException('Local transport parameters are not available');
+        }
+
+        $localInitiated = ($streamId & 0x01) === ($this->isClient ? 0 : 1);
+
+        if ($localInitiated) {
+            return;
+        }
+
+        $streamIndex = \intdiv($streamId, 4);
+
+        if (($streamId & 0x02) !== 0) {
+            if ($streamIndex >= $parameters->initialMaxStreamsUni) {
+                throw new QuicException('Peer unidirectional stream limit exceeded');
+            }
+
+            return;
+        }
+
+        if ($streamIndex >= $parameters->initialMaxStreamsBidi) {
+            throw new QuicException('Peer bidirectional stream limit exceeded');
+        }
     }
 
     private function initialReceiveStreamLimit(int $streamId): int

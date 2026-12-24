@@ -21,7 +21,7 @@ final class QuicConnectionTest extends TestCase
     public function completesHandshakeAndExchangesStreamDataOverDatagrams(): void
     {
         [$privateKey, $certificatePem] = self::generateCertificate();
-        $client = QuicConnection::client();
+        $client = QuicConnection::client(insecure: true);
         $server = QuicConnection::server($certificatePem, $privateKey);
         $events = [];
         $client->onConnected(static function () use (&$events): void {
@@ -99,7 +99,7 @@ final class QuicConnectionTest extends TestCase
     public function reassemblesOutOfOrderAndDuplicateStreamDatagrams(): void
     {
         [$privateKey, $certificatePem] = self::generateCertificate();
-        $client = QuicConnection::client();
+        $client = QuicConnection::client(insecure: true);
         $server = QuicConnection::server($certificatePem, $privateKey);
         $this->exchange($client, $server);
 
@@ -126,7 +126,7 @@ final class QuicConnectionTest extends TestCase
     public function exchangesQuicDatagramFrames(): void
     {
         [$privateKey, $certificatePem] = self::generateCertificate();
-        $client = QuicConnection::client();
+        $client = QuicConnection::client(insecure: true);
         $server = QuicConnection::server($certificatePem, $privateKey);
         $this->exchange($client, $server);
 
@@ -158,7 +158,7 @@ final class QuicConnectionTest extends TestCase
     public function performsRetryAndContinuesHandshakeWithToken(): void
     {
         [$privateKey, $certificatePem] = self::generateCertificate();
-        $client = QuicConnection::client();
+        $client = QuicConnection::client(insecure: true);
         $server = QuicConnection::server($certificatePem, $privateKey, requireRetry: true);
         $initial = $client->start();
         self::assertCount(1, $initial);
@@ -208,7 +208,7 @@ final class QuicConnectionTest extends TestCase
     public function rejectsTamperedRetryPacket(): void
     {
         [$privateKey, $certificatePem] = self::generateCertificate();
-        $client = QuicConnection::client();
+        $client = QuicConnection::client(insecure: true);
         $server = QuicConnection::server($certificatePem, $privateKey, requireRetry: true);
         $initial = $client->start();
         $retryWire = $server->receiveDatagram($initial[0])[0];
@@ -244,7 +244,7 @@ final class QuicConnectionTest extends TestCase
     public function rejectsTamperedInitialDatagram(): void
     {
         [$privateKey, $certificatePem] = self::generateCertificate();
-        $client = QuicConnection::client();
+        $client = QuicConnection::client(insecure: true);
         $server = QuicConnection::server($certificatePem, $privateKey);
         $datagrams = $client->start();
         self::assertCount(1, $datagrams);
@@ -256,6 +256,40 @@ final class QuicConnectionTest extends TestCase
 
         $this->expectException(QuicException::class);
         $server->receiveDatagram($tampered);
+    }
+
+    #[Test]
+    public function receiveDatagramProcessesCoalescedInitialAndHandshakePackets(): void
+    {
+        [$privateKey, $certificatePem] = self::generateCertificate();
+        $client = QuicConnection::client(insecure: true);
+        $server = QuicConnection::server($certificatePem, $privateKey);
+
+        $toServer = $client->start();
+        $toClient = [];
+
+        foreach ($toServer as $datagram) {
+            $toClient = [...$toClient, ...$server->receiveDatagram($datagram)];
+        }
+
+        self::assertGreaterThanOrEqual(2, \count($toClient));
+
+        foreach ($toClient as $datagram) {
+            self::assertNotSame(0, \ord($datagram[0]) & 0x80);
+        }
+
+        $coalesced = \implode('', $toClient);
+        $split = PacketCodec::splitDatagram($coalesced, $client->localConnectionId()->length());
+        self::assertCount(\count($toClient), $split);
+
+        $clientOutgoing = $client->receiveDatagram($coalesced);
+        self::assertTrue($client->isConnected());
+
+        foreach ($clientOutgoing as $datagram) {
+            $server->receiveDatagram($datagram);
+        }
+
+        self::assertTrue($server->isConnected());
     }
 
     private function exchange(QuicConnection $client, QuicConnection $server): void

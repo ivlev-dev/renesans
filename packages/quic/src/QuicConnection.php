@@ -193,6 +193,7 @@ final class QuicConnection
         ?string $clientCertificatePem = null,
         int $clientSignatureScheme = CertificateVerify::ECDSA_SECP256R1_SHA256,
         ?ClientResumptionTicket $resumptionTicket = null,
+        bool $insecure = false,
     ): self {
         if ($alpn === '') {
             throw new \InvalidArgumentException('ALPN must not be empty');
@@ -221,6 +222,7 @@ final class QuicConnection
             $clientCertificatePem,
             $clientSignatureScheme,
             $resumptionTicket,
+            $insecure,
         );
 
         return $connection;
@@ -338,6 +340,26 @@ final class QuicConnection
         }
 
         $this->bytesReceived += \strlen($datagram);
+        $outgoing = [];
+
+        foreach (PacketCodec::splitDatagram($datagram, $this->localConnectionId()->length()) as $packetBytes) {
+            foreach ($this->receiveSinglePacket($packetBytes, $now) as $outgoingDatagram) {
+                $outgoing[] = $outgoingDatagram;
+            }
+        }
+
+        return $outgoing;
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function receiveSinglePacket(string $datagram, ?float $now = null): array
+    {
+        if ($this->closed || $datagram === '') {
+            return [];
+        }
+
         $first = \ord($datagram[0]);
         $isLong = ($first & 0x80) !== 0;
 
@@ -416,11 +438,13 @@ final class QuicConnection
                 throw new QuicException('Unsupported QUIC long packet type');
             }
 
+            $largestReceived = $this->ackState->largestReceived(self::packetNumberSpace($level));
             $packet = PacketCipher::openRaw(
                 $datagram,
                 $keys,
                 0,
                 $this->peerConnectionId === null,
+                $largestReceived,
             );
 
             if ($level === self::LEVEL_HANDSHAKE && $this->role === self::ROLE_SERVER) {
@@ -440,8 +464,17 @@ final class QuicConnection
                 throw new QuicException('QUIC 1-RTT keys are not available');
             }
 
+            $level = self::LEVEL_APPLICATION;
+            $largestReceived = $this->ackState->largestReceived(self::packetNumberSpace($level));
+
             try {
-                $packet = PacketCipher::openRaw($datagram, $keys, $this->localConnectionId()->length());
+                $packet = PacketCipher::openRaw(
+                    $datagram,
+                    $keys,
+                    $this->localConnectionId()->length(),
+                    false,
+                    $largestReceived,
+                );
             } catch (QuicException $exception) {
                 if ($this->handleStatelessReset($datagram)) {
                     return $this->flush();
@@ -449,7 +482,6 @@ final class QuicConnection
 
                 throw $exception;
             }
-            $level = self::LEVEL_APPLICATION;
         }
 
         $numberSpace = self::packetNumberSpace($level);
@@ -1206,6 +1238,8 @@ final class QuicConnection
 
             return;
         }
+
+        $this->initializeReceiveLimits();
 
         if ($this->streamState->applyControlFrame($frame)) {
             return;

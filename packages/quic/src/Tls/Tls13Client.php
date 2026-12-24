@@ -65,19 +65,36 @@ final class Tls13Client
 
     private ?string $earlySecret = null;
 
+    private readonly ?CertificateValidator $certificateValidator;
+
     public function __construct(
         private readonly ?string $alpn = 'h3',
         private readonly string $quicTransportParameters = '',
-        private readonly ?CertificateValidator $certificateValidator = null,
+        ?CertificateValidator $certificateValidator = null,
         private readonly ?string $serverName = null,
         private readonly OpenSSLAsymmetricKey|string|null $clientPrivateKey = null,
         ?string $clientCertificatePem = null,
         private readonly int $clientSignatureScheme = CertificateVerify::ECDSA_SECP256R1_SHA256,
         private readonly ?ClientResumptionTicket $resumptionTicket = null,
+        bool $insecure = false,
     ) {
         if ($this->alpn === '') {
             throw new InvalidArgumentException('ALPN protocol must not be empty');
         }
+
+        if ($insecure && $certificateValidator !== null) {
+            throw new InvalidArgumentException('Insecure mode cannot be combined with a certificate validator');
+        }
+
+        if ($certificateValidator === null && !$insecure) {
+            if ($this->serverName === null || \trim($this->serverName) === '') {
+                throw new InvalidArgumentException('Server name is required when certificate validation is enabled');
+            }
+
+            $certificateValidator = CertificateValidator::fromSystemStore();
+        }
+
+        $this->certificateValidator = $certificateValidator;
 
         if ($this->certificateValidator !== null && ($this->serverName === null || \trim($this->serverName) === '')) {
             throw new InvalidArgumentException('Server name is required when certificate validation is enabled');

@@ -38,7 +38,7 @@ final class QuicServerHardeningTest extends TestCase
     public function serverStartsUnvalidatedAndCompletesHandshakeWithoutRetryWithinThreeTimesLimit(): void
     {
         [$privateKey, $certificatePem] = self::generateCertificate();
-        $client = QuicConnection::client();
+        $client = QuicConnection::client(insecure: true);
         $server = QuicConnection::server($certificatePem, $privateKey, requireRetry: false);
         self::assertFalse($server->isAddressValidated());
 
@@ -84,7 +84,7 @@ final class QuicServerHardeningTest extends TestCase
     public function serverNeverSendsMoreThanThreeTimesReceivedBeforeAddressValidation(): void
     {
         [$privateKey, $certificatePem] = self::generateCertificate(largeExtension: true);
-        $client = QuicConnection::client();
+        $client = QuicConnection::client(insecure: true);
         $server = QuicConnection::server($certificatePem, $privateKey, requireRetry: false);
         $initial = $client->start();
         self::assertNotEmpty($initial);
@@ -151,7 +151,7 @@ final class QuicServerHardeningTest extends TestCase
         $client = new QuicClient();
 
         try {
-            $connection = $client->connect($server->getAddress());
+            $connection = $client->connect($server->getAddress(), insecure: true);
             $this->waitFor(static function () use ($connection, &$serverConnected): bool {
                 return $connection->isConnected() && $connection->isHandshakeConfirmed() && $serverConnected;
             }, 2.0);
@@ -178,13 +178,13 @@ final class QuicServerHardeningTest extends TestCase
         $server->start();
         $serverAddress = $server->getAddress();
         $firstClient = new QuicClient();
-        $clientB = QuicConnection::client();
+        $clientB = QuicConnection::client(insecure: true);
         $initialB = $clientB->start();
         $socketB = new UdpSocket('127.0.0.1:0');
         $socketB->start();
 
         try {
-            $first = $firstClient->connect($serverAddress);
+            $first = $firstClient->connect($serverAddress, insecure: true);
             $this->waitFor(static function () use ($first): bool {
                 return $first->isConnected() && $first->isHandshakeConfirmed();
             }, 2.0);
@@ -221,13 +221,13 @@ final class QuicServerHardeningTest extends TestCase
         $secondClient = new QuicClient();
 
         try {
-            $first = $client->connect($server->getAddress());
+            $first = $client->connect($server->getAddress(), insecure: true);
             $this->waitFor(static function () use ($first): bool {
                 return $first->isConnected() && $first->isHandshakeConfirmed();
             }, 2.0);
             self::assertCount(1, $server->connections());
 
-            $second = $secondClient->connect($server->getAddress());
+            $second = $secondClient->connect($server->getAddress(), insecure: true);
             $deadline = \hrtime(true) + 150_000_000;
 
             while (\hrtime(true) < $deadline && !$second->isConnected()) {
@@ -261,8 +261,8 @@ final class QuicServerHardeningTest extends TestCase
         );
         $server->start();
         $serverAddress = $server->getAddress();
-        $clientA = QuicConnection::client();
-        $clientB = QuicConnection::client();
+        $clientA = QuicConnection::client(insecure: true);
+        $clientB = QuicConnection::client(insecure: true);
         $initialA = $clientA->start();
         $initialB = $clientB->start();
         $socketA = new UdpSocket('127.0.0.1:0');

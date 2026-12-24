@@ -51,7 +51,7 @@ final class MigrationUdpIntegrationTest extends TestCase
         $server->start();
         $serverAddress = $server->getAddress();
 
-        $client = QuicConnection::client();
+        $client = QuicConnection::client(insecure: true);
         $clientStreams = [];
         $client->onStreamData(static function (int $streamId, string $data, bool $fin) use (&$clientStreams): void {
             $clientStreams[] = [$streamId, $data, $fin];

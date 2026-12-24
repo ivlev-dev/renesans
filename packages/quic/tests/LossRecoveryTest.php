@@ -15,7 +15,7 @@ final class LossRecoveryTest extends TestCase
     public function retransmitsLostStreamPacketOnPtoAndStopsAfterAck(): void
     {
         [$privateKey, $certificatePem] = self::generateCertificate();
-        $client = QuicConnection::client();
+        $client = QuicConnection::client(insecure: true);
         $server = QuicConnection::server($certificatePem, $privateKey);
         $this->exchange($client, $server, $client->start());
 

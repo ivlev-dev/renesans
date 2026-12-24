@@ -52,7 +52,7 @@ final class QuicUdpIntegrationTest extends TestCase
         $client = new QuicClient();
 
         try {
-            $connection = $client->connect($server->getAddress());
+            $connection = $client->connect($server->getAddress(), insecure: true);
             $clientConnected = false;
             $clientReceived = [];
             $connection->onConnected(static function () use (&$clientConnected): void {
@@ -104,7 +104,7 @@ final class QuicUdpIntegrationTest extends TestCase
         $client = new QuicClient();
 
         try {
-            $connection = $client->connect($server->getAddress());
+            $connection = $client->connect($server->getAddress(), insecure: true);
             $streamData = [];
             $connection->onStreamData(static function (int $streamId, string $data, bool $fin) use (&$streamData): void {
                 $streamData[] = [$streamId, $data, $fin];

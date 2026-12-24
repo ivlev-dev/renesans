@@ -56,7 +56,7 @@ final class Http3PriorityTest extends TestCase
     public function storesStreamPrioritiesAndOrdersQueuedWrites(): void
     {
         [$privateKey, $certificatePem] = self::generateCertificate();
-        $clientQuic = QuicConnection::client();
+        $clientQuic = QuicConnection::client(insecure: true);
         $serverQuic = QuicConnection::server($certificatePem, $privateKey);
         $server = new Http3Connection($serverQuic, true);
         $client = new Http3Connection($clientQuic, false);
@@ -141,7 +141,7 @@ final class Http3PriorityTest extends TestCase
     public function propagatesPriorityToQuicAndSchedulesBlockedHttp3WritesByPriority(): void
     {
         [$privateKey, $certificatePem] = self::generateCertificate();
-        $clientQuic = QuicConnection::client();
+        $clientQuic = QuicConnection::client(insecure: true);
         $serverQuic = QuicConnection::server($certificatePem, $privateKey);
         $server = new Http3Connection($serverQuic, true);
         $client = new Http3Connection($clientQuic, false);

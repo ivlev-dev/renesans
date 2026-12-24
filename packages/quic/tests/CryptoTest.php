@@ -334,7 +334,8 @@ final class CryptoTest extends TestCase
         self::assertIsString($iv);
         $large = 0x1_0000_0001;
         self::assertSame($iv ^ ("\0\0\0\0\0\0\0\0" . \pack('N', 0x12345678)), PacketCipher::nonce($iv, 0x12345678));
-        self::assertSame($iv ^ ("\0\0\0\0" . \substr(\pack('J', $large), 4, 8)), PacketCipher::nonce($iv, $large));
+        self::assertSame($iv ^ ("\0\0\0\0" . \pack('J', $large)), PacketCipher::nonce($iv, $large));
+        self::assertSame(12, \strlen(PacketCipher::nonce($iv, $large)));
 
         foreach ([-1, PacketNumber::MAX + 1] as $outOfRange) {
             try {
@@ -384,6 +385,35 @@ final class CryptoTest extends TestCase
             PacketCipher::protectRaw($header, $rawPayload, 1, 4, false, $keys),
             $actual,
         );
+    }
+
+    #[Test]
+    public function encryptsAndOpensPacketsWithPacketNumbersAbove32Bits(): void
+    {
+        $dcid = ConnectionId::fromHex('8394c8f03e515708');
+        $scid = ConnectionId::fromHex('aabb');
+        $keys = InitialSecrets::derive($dcid)->serverKeys();
+        $payload = FrameCodec::encode(new PingFrame()) . \str_repeat('q', 32);
+        $largestReceived = 0xFFFF_FFFF;
+        $packetNumber = 0x1_0000_0005;
+        $packet = new HandshakePacket(
+            PacketCodec::VERSION_1,
+            $dcid,
+            $scid,
+            $packetNumber,
+            $payload,
+            4,
+        );
+
+        $protected = PacketCipher::protect($packet, $keys);
+        $opened = PacketCipher::open($protected, $keys, 0, $largestReceived);
+        self::assertInstanceOf(HandshakePacket::class, $opened);
+        self::assertSame($packetNumber, $opened->packetNumber);
+        self::assertSame($payload, $opened->payload);
+
+        $raw = PacketCipher::openRaw($protected, $keys, 0, false, $largestReceived);
+        self::assertSame($packetNumber, $raw['packetNumber']);
+        self::assertSame($payload, $raw['payload']);
     }
 
     private function assertQuicException(callable $callback, string $expectedMessage, string $context): void

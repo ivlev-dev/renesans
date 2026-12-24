@@ -53,7 +53,7 @@ final class RetryStatelessResetTest extends TestCase
         $clock = static function () use (&$now): int {
             return $now;
         };
-        $client = QuicConnection::client();
+        $client = QuicConnection::client(insecure: true);
         $server = QuicConnection::server(
             $certificatePem,
             $privateKey,
@@ -90,7 +90,7 @@ final class RetryStatelessResetTest extends TestCase
             retryPeerAddress: '127.0.0.1:5000',
             clock: $clock,
         );
-        $clientA = QuicConnection::client();
+        $clientA = QuicConnection::client(insecure: true);
         $initialA = $clientA->start();
         $retryA = $serverA->receiveDatagram($initialA[0]);
         self::assertCount(1, $retryA);
@@ -155,7 +155,7 @@ final class RetryStatelessResetTest extends TestCase
             clock: $clock,
             localConnectionId: $localConnectionId,
         );
-        $clientB = QuicConnection::client();
+        $clientB = QuicConnection::client(insecure: true);
         $initialB = $clientB->start();
         $retryB = $serverOther->receiveDatagram($initialB[0]);
         self::assertCount(1, $retryB);
@@ -170,7 +170,7 @@ final class RetryStatelessResetTest extends TestCase
     {
         [$privateKey, $certificatePem] = self::generateCertificate();
         $resetSecret = \str_repeat("\x77", 32);
-        $client = QuicConnection::client();
+        $client = QuicConnection::client(insecure: true);
         $server = QuicConnection::server(
             $certificatePem,
             $privateKey,
@@ -199,7 +199,7 @@ final class RetryStatelessResetTest extends TestCase
     public function invalidStatelessResetTokenDoesNotCloseConnection(): void
     {
         [$privateKey, $certificatePem] = self::generateCertificate();
-        $client = QuicConnection::client();
+        $client = QuicConnection::client(insecure: true);
         $server = QuicConnection::server(
             $certificatePem,
             $privateKey,

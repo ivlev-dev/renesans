@@ -89,6 +89,38 @@ final class PacketCodecTest extends TestCase
     }
 
     #[Test]
+    public function splitDatagramReturnsIndividualCoalescedPacketBytes(): void
+    {
+        $dcid = new ConnectionId("\x01\x02\x03\x04");
+        $scid = new ConnectionId("\x05\x06");
+        $initialWire = PacketCodec::encode(new InitialPacket(
+            PacketCodec::VERSION_1,
+            $dcid,
+            $scid,
+            payload: 'crypto-0',
+        ));
+        $handshakeWire = PacketCodec::encode(new HandshakePacket(
+            PacketCodec::VERSION_1,
+            $dcid,
+            $scid,
+            packetNumber: 0x1234,
+            payload: 'crypto-1',
+            packetNumberLength: 2,
+        ));
+        $shortWire = PacketCodec::encode(new ShortPacket(
+            $dcid,
+            packetNumber: 7,
+            payload: 'app-data',
+            packetNumberLength: 1,
+        ));
+
+        $split = PacketCodec::splitDatagram($initialWire . $handshakeWire . $shortWire, $dcid->length());
+
+        self::assertSame([$initialWire, $handshakeWire, $shortWire], $split);
+        self::assertSame([], PacketCodec::splitDatagram(''));
+    }
+
+    #[Test]
     public function retryAndVersionNegotiationRoundTrip(): void
     {
         $dcid = ConnectionId::fromHex('00112233');

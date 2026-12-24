@@ -15,7 +15,7 @@ final class QuicPrioritySchedulerTest extends TestCase
     #[Test]
     public function validatesAndStoresStreamPriorities(): void
     {
-        $client = QuicConnection::client();
+        $client = QuicConnection::client(insecure: true);
 
         self::assertSame(['urgency' => 3, 'incremental' => false], $client->streamPriority(0));
         $client->setStreamPriority(12, 0, true);
@@ -49,7 +49,7 @@ final class QuicPrioritySchedulerTest extends TestCase
     public function schedulesQueuedStreamsByUrgencyAndIncrementalWhenCongestionWindowIsFull(): void
     {
         [$privateKey, $certificatePem] = self::generateCertificate();
-        $client = QuicConnection::client();
+        $client = QuicConnection::client(insecure: true);
         $server = QuicConnection::server($certificatePem, $privateKey);
         $this->connect($client, $server);
 
@@ -118,7 +118,7 @@ final class QuicPrioritySchedulerTest extends TestCase
     public function reordersQueuedStreamsWhenPriorityChangesBeforeFlush(): void
     {
         [$privateKey, $certificatePem] = self::generateCertificate();
-        $client = QuicConnection::client();
+        $client = QuicConnection::client(insecure: true);
         $server = QuicConnection::server($certificatePem, $privateKey);
         $this->connect($client, $server);
 
@@ -157,7 +157,7 @@ final class QuicPrioritySchedulerTest extends TestCase
     public function interleavesIncrementalStreamsAndKeepsNonIncrementalFirst(): void
     {
         [$privateKey, $certificatePem] = self::generateCertificate();
-        $client = QuicConnection::client();
+        $client = QuicConnection::client(insecure: true);
         $server = QuicConnection::server($certificatePem, $privateKey);
         $this->connect($client, $server);
 
@@ -188,7 +188,7 @@ final class QuicPrioritySchedulerTest extends TestCase
     public function preservesFifoAndStreamOffsetOrderForEqualPriorities(): void
     {
         [$privateKey, $certificatePem] = self::generateCertificate();
-        $client = QuicConnection::client();
+        $client = QuicConnection::client(insecure: true);
         $server = QuicConnection::server($certificatePem, $privateKey);
         $this->connect($client, $server);
 
@@ -270,7 +270,7 @@ final class QuicPrioritySchedulerTest extends TestCase
     public function sendsQueuedControlFramesBeforeStreamData(): void
     {
         [$privateKey, $certificatePem] = self::generateCertificate();
-        $client = QuicConnection::client();
+        $client = QuicConnection::client(insecure: true);
         $server = QuicConnection::server($certificatePem, $privateKey);
         $this->connect($client, $server);
 
@@ -326,7 +326,7 @@ final class QuicPrioritySchedulerTest extends TestCase
     public function retransmitsLostStreamFrameThroughPriorityQueue(): void
     {
         [$privateKey, $certificatePem] = self::generateCertificate();
-        $client = QuicConnection::client();
+        $client = QuicConnection::client(insecure: true);
         $server = QuicConnection::server($certificatePem, $privateKey);
         $this->connect($client, $server);
 

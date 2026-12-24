@@ -44,6 +44,7 @@ final class QuicClient
         ?string $clientCertificatePem = null,
         int $clientSignatureScheme = CertificateVerify::ECDSA_SECP256R1_SHA256,
         ?ClientResumptionTicket $resumptionTicket = null,
+        bool $insecure = false,
     ): QuicConnection {
         if ($this->connection !== null) {
             throw new QuicException('QUIC client is already connected');
@@ -63,6 +64,7 @@ final class QuicClient
             $clientCertificatePem,
             $clientSignatureScheme,
             $resumptionTicket,
+            $insecure,
         );
         $this->connection = $connection;
         $this->socket->start();

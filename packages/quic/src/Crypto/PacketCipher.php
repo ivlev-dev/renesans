@@ -105,6 +105,7 @@ final class PacketCipher
         PacketKeys $keys,
         int $shortDestinationIdLength = 0,
         bool $needSourceConnectionId = false,
+        int $largestReceived = -1,
     ): array {
         $length = \strlen($protectedPacket);
 
@@ -152,6 +153,7 @@ final class PacketCipher
             $isLong,
             $packetNumberOffset,
             $packetEnd,
+            $largestReceived,
             $unprotectedFirst,
             $packetNumber,
         );
@@ -163,8 +165,12 @@ final class PacketCipher
         ];
     }
 
-    public static function open(string $protectedPacket, PacketKeys $keys, int $shortDestinationIdLength = 0): Packet
-    {
+    public static function open(
+        string $protectedPacket,
+        PacketKeys $keys,
+        int $shortDestinationIdLength = 0,
+        int $largestReceived = -1,
+    ): Packet {
         $length = \strlen($protectedPacket);
 
         if ($length < 1) {
@@ -212,6 +218,7 @@ final class PacketCipher
             $isLong,
             $packetNumberOffset,
             $packetEnd,
+            $largestReceived,
             $unprotectedFirst,
             $packetNumber,
         );
@@ -247,7 +254,7 @@ final class PacketCipher
             return $iv ^ ("\0\0\0\0\0\0\0\0" . \pack('N', $packetNumber));
         }
 
-        return $iv ^ ("\0\0\0\0" . \substr(\pack('J', $packetNumber), 4, 8));
+        return $iv ^ ("\0\0\0\0" . \pack('J', $packetNumber));
     }
 
     private static function applyHeaderProtection(
@@ -395,6 +402,7 @@ final class PacketCipher
         bool $isLong,
         int $packetNumberOffset,
         int $packetEnd,
+        int $largestReceived,
         int &$unprotectedFirst,
         int &$packetNumber,
     ): string {
@@ -414,6 +422,7 @@ final class PacketCipher
             $packetNumberOffset,
             $mask,
             $packetNumberLength,
+            $largestReceived,
             $packetNumber,
         );
         $header = \chr($first)
@@ -448,39 +457,18 @@ final class PacketCipher
         int $packetNumberOffset,
         string $mask,
         int $packetNumberLength,
+        int $largestReceived,
         int &$packetNumber,
     ): string {
-        if ($packetNumberLength === 4) {
-            $b0 = \ord($protectedPacket[$packetNumberOffset]) ^ \ord($mask[1]);
-            $b1 = \ord($protectedPacket[$packetNumberOffset + 1]) ^ \ord($mask[2]);
-            $b2 = \ord($protectedPacket[$packetNumberOffset + 2]) ^ \ord($mask[3]);
-            $b3 = \ord($protectedPacket[$packetNumberOffset + 3]) ^ \ord($mask[4]);
-            $packetNumber = ($b0 << 24) | ($b1 << 16) | ($b2 << 8) | $b3;
+        $bytes = '';
 
-            return \chr($b0) . \chr($b1) . \chr($b2) . \chr($b3);
+        for ($index = 0; $index < $packetNumberLength; $index++) {
+            $bytes .= \chr(\ord($protectedPacket[$packetNumberOffset + $index]) ^ \ord($mask[1 + $index]));
         }
 
-        if ($packetNumberLength === 1) {
-            $b0 = \ord($protectedPacket[$packetNumberOffset]) ^ \ord($mask[1]);
-            $packetNumber = $b0;
+        $packetNumber = PacketNumber::decode($bytes, $largestReceived);
 
-            return \chr($b0);
-        }
-
-        if ($packetNumberLength === 2) {
-            $b0 = \ord($protectedPacket[$packetNumberOffset]) ^ \ord($mask[1]);
-            $b1 = \ord($protectedPacket[$packetNumberOffset + 1]) ^ \ord($mask[2]);
-            $packetNumber = ($b0 << 8) | $b1;
-
-            return \chr($b0) . \chr($b1);
-        }
-
-        $b0 = \ord($protectedPacket[$packetNumberOffset]) ^ \ord($mask[1]);
-        $b1 = \ord($protectedPacket[$packetNumberOffset + 1]) ^ \ord($mask[2]);
-        $b2 = \ord($protectedPacket[$packetNumberOffset + 2]) ^ \ord($mask[3]);
-        $packetNumber = ($b0 << 16) | ($b1 << 8) | $b2;
-
-        return \chr($b0) . \chr($b1) . \chr($b2);
+        return $bytes;
     }
 
     private static function createLongPacket(

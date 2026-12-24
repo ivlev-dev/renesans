@@ -33,7 +33,7 @@ final class ZeroRttTest extends TestCase
         $store = new ServerTicketStore();
         $ticket = $this->establishResumptionTicket($store, $privateKey, $certificatePem, 4096);
 
-        $client = QuicConnection::client(resumptionTicket: $ticket);
+        $client = QuicConnection::client(resumptionTicket: $ticket, insecure: true);
         $server = QuicConnection::server($certificatePem, $privateKey, ticketStore: $store);
 
         $streams = [];
@@ -118,14 +118,14 @@ final class ZeroRttTest extends TestCase
         $ticket = $this->establishResumptionTicket($store, $privateKey, $certificatePem, 4096);
 
         // First 0-RTT resumption consumes the ticket's early-data allowance.
-        $firstClient = QuicConnection::client(resumptionTicket: $ticket);
+        $firstClient = QuicConnection::client(resumptionTicket: $ticket, insecure: true);
         $firstServer = QuicConnection::server($certificatePem, $privateKey, ticketStore: $store);
         $this->exchange($firstClient, $firstServer, $firstClient->start());
         self::assertTrue($firstClient->isConnected());
         self::assertTrue($firstServer->isConnected());
         self::assertTrue($firstClient->isEarlyDataAccepted());
 
-        $client = QuicConnection::client(resumptionTicket: $ticket);
+        $client = QuicConnection::client(resumptionTicket: $ticket, insecure: true);
         $server = QuicConnection::server($certificatePem, $privateKey, ticketStore: $store);
         $streams = [];
         $datagrams = [];
@@ -190,7 +190,7 @@ final class ZeroRttTest extends TestCase
             null,
             $store,
         );
-        $client = new Tls13Client('h3', $clientParameters);
+        $client = new Tls13Client('h3', $clientParameters, insecure: true);
         $this->tlsHandshake($client, $server);
         self::assertTrue($client->isComplete());
         self::assertTrue($server->isComplete());
@@ -210,7 +210,7 @@ final class ZeroRttTest extends TestCase
             null,
             $store,
         );
-        $resumedClient = new Tls13Client('h3', $clientParameters, resumptionTicket: $ticket);
+        $resumedClient = new Tls13Client('h3', $clientParameters, resumptionTicket: $ticket, insecure: true);
         $clientOutput = $resumedClient->start();
         self::assertNotNull($resumedClient->earlyKeys());
 
@@ -250,7 +250,7 @@ final class ZeroRttTest extends TestCase
             null,
             $store,
         );
-        $replayClient = new Tls13Client('h3', $clientParameters, resumptionTicket: $ticket);
+        $replayClient = new Tls13Client('h3', $clientParameters, resumptionTicket: $ticket, insecure: true);
         $replayStart = $replayClient->start();
 
         $replayOutputs = $replayServer->receive($replayStart->encode());
@@ -295,7 +295,7 @@ final class ZeroRttTest extends TestCase
             null,
             $store,
         );
-        $client = new Tls13Client('h3', $clientParameters);
+        $client = new Tls13Client('h3', $clientParameters, insecure: true);
         $this->tlsHandshake($client, $server);
         $client->receive($server->issueNewSessionTicket(3600, 0, 4096)->encode());
         $ticket = $client->resumptionTicket();
@@ -311,7 +311,7 @@ final class ZeroRttTest extends TestCase
             null,
             $store,
         );
-        $badClient = new Tls13Client('h3', $clientParameters, resumptionTicket: $badTicket);
+        $badClient = new Tls13Client('h3', $clientParameters, resumptionTicket: $badTicket, insecure: true);
         $start = $badClient->start();
 
         $this->expectException(QuicException::class);
@@ -325,7 +325,7 @@ final class ZeroRttTest extends TestCase
         $store = new ServerTicketStore();
         $ticket = $this->establishResumptionTicket($store, $privateKey, $certificatePem, 4);
 
-        $client = QuicConnection::client(resumptionTicket: $ticket);
+        $client = QuicConnection::client(resumptionTicket: $ticket, insecure: true);
         $server = QuicConnection::server($certificatePem, $privateKey, ticketStore: $store);
         $initial = $client->start();
         $streamId = $client->openBidirectionalStream();
@@ -359,7 +359,7 @@ final class ZeroRttTest extends TestCase
 
         $noEarlyStore = new ServerTicketStore();
         $noEarlyTicket = $this->establishResumptionTicket($noEarlyStore, $privateKey, $certificatePem, 0);
-        $noEarlyClient = QuicConnection::client(resumptionTicket: $noEarlyTicket);
+        $noEarlyClient = QuicConnection::client(resumptionTicket: $noEarlyTicket, insecure: true);
         $noEarlyServer = QuicConnection::server($certificatePem, $privateKey, ticketStore: $noEarlyStore);
         $initial = $noEarlyClient->start();
 
@@ -388,7 +388,7 @@ final class ZeroRttTest extends TestCase
         string $certificatePem,
         int $maxEarlyData,
     ): ClientResumptionTicket {
-        $client = QuicConnection::client();
+        $client = QuicConnection::client(insecure: true);
         $server = QuicConnection::server($certificatePem, $privateKey, ticketStore: $store);
         $this->exchange($client, $server, $client->start());
         self::assertTrue($client->isConnected());

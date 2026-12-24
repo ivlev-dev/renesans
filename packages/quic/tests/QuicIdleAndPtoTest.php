@@ -21,7 +21,7 @@ final class QuicIdleAndPtoTest extends TestCase
         $serverParameters = TransportParameters::defaults();
         $serverParameters->maxIdleTimeout = 1000;
 
-        $client = QuicConnection::client($clientParameters);
+        $client = QuicConnection::client($clientParameters, insecure: true);
         $server = QuicConnection::server($certificatePem, $privateKey, $serverParameters, requireRetry: false);
         $this->exchange($client, $server, $client->start());
 
@@ -42,7 +42,7 @@ final class QuicIdleAndPtoTest extends TestCase
     public function repeatedPtoTimeoutsTerminateConnectionWithNoViablePath(): void
     {
         [$privateKey, $certificatePem] = self::generateCertificate();
-        $client = QuicConnection::client();
+        $client = QuicConnection::client(insecure: true);
         $server = QuicConnection::server($certificatePem, $privateKey, requireRetry: false);
         $this->exchange($client, $server, $client->start());
 

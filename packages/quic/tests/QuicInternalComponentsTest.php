@@ -405,6 +405,7 @@ final class QuicInternalComponentsTest extends TestCase
         $flowReceiver->initializeReceiveLimits(new TransportParameters(
             initialMaxData: 30,
             initialMaxStreamDataBidiRemote: 50,
+            initialMaxStreamsBidi: 1,
         ));
 
         try {
@@ -419,6 +420,65 @@ final class QuicInternalComponentsTest extends TestCase
             self::fail('Expected stream receive flow-control error');
         } catch (QuicException $exception) {
             self::assertSame('Stream receive flow control limit exceeded', $exception->getMessage());
+        }
+    }
+
+    #[Test]
+    public function streamStateEnforcesPeerInitiatedStreamLimits(): void
+    {
+        $parameters = new TransportParameters(
+            initialMaxData: 1_000_000,
+            initialMaxStreamDataBidiLocal: 10_000,
+            initialMaxStreamDataBidiRemote: 10_000,
+            initialMaxStreamDataUni: 10_000,
+            initialMaxStreamsBidi: 1,
+            initialMaxStreamsUni: 1,
+        );
+
+        $server = new ConnectionStreamState(false);
+        $server->initializeReceiveLimits($parameters);
+        $server->handleStreamFrame(new StreamFrame(0, 0, 'peer-bidi'));
+        $server->handleStreamFrame(new StreamFrame(1, 0, 'local-bidi-answer'));
+        $server->handleStreamFrame(new StreamFrame(2, 0, 'peer-uni'));
+
+        try {
+            $server->handleStreamFrame(new StreamFrame(4, 0, 'too-many-bidi'));
+            self::fail('Expected peer bidirectional stream limit error');
+        } catch (QuicException $exception) {
+            self::assertSame('Peer bidirectional stream limit exceeded', $exception->getMessage());
+        }
+
+        try {
+            $server->handleStreamFrame(new StreamFrame(6, 0, 'too-many-uni'));
+            self::fail('Expected peer unidirectional stream limit error');
+        } catch (QuicException $exception) {
+            self::assertSame('Peer unidirectional stream limit exceeded', $exception->getMessage());
+        }
+
+        try {
+            $server->handleResetStream(4, 1);
+            self::fail('Expected peer bidirectional reset stream limit error');
+        } catch (QuicException $exception) {
+            self::assertSame('Peer bidirectional stream limit exceeded', $exception->getMessage());
+        }
+
+        $client = new ConnectionStreamState(true);
+        $client->initializeReceiveLimits($parameters);
+        $client->handleStreamFrame(new StreamFrame(1, 0, 'server-bidi'));
+        $client->handleStreamFrame(new StreamFrame(3, 0, 'server-uni'));
+
+        try {
+            $client->handleStreamFrame(new StreamFrame(5, 0, 'too-many-server-bidi'));
+            self::fail('Expected peer bidirectional stream limit error for client');
+        } catch (QuicException $exception) {
+            self::assertSame('Peer bidirectional stream limit exceeded', $exception->getMessage());
+        }
+
+        try {
+            $client->handleStreamFrame(new StreamFrame(7, 0, 'too-many-server-uni'));
+            self::fail('Expected peer unidirectional stream limit error for client');
+        } catch (QuicException $exception) {
+            self::assertSame('Peer unidirectional stream limit exceeded', $exception->getMessage());
         }
     }
 

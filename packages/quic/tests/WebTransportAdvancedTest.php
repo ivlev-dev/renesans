@@ -43,7 +43,7 @@ final class WebTransportAdvancedTest extends TestCase
     public function appliesFlowControlCapsulesAndEnforcesLimits(): void
     {
         [$privateKey, $certificatePem] = self::generateCertificate();
-        $clientQuic = QuicConnection::client();
+        $clientQuic = QuicConnection::client(insecure: true);
         $serverQuic = QuicConnection::server($certificatePem, $privateKey);
         $serverSettings = [
             Http3Setting::ENABLE_CONNECT_PROTOCOL => 1,
@@ -99,7 +99,7 @@ final class WebTransportAdvancedTest extends TestCase
     public function buffersEarlyStreamsAndDatagramsBeforeSessionIsRegistered(): void
     {
         [$privateKey, $certificatePem] = self::generateCertificate();
-        $clientQuic = QuicConnection::client();
+        $clientQuic = QuicConnection::client(insecure: true);
         $serverQuic = QuicConnection::server($certificatePem, $privateKey);
         $server = new Http3Connection($serverQuic, true);
         $client = new Http3Connection($clientQuic, false);
@@ -145,7 +145,7 @@ final class WebTransportAdvancedTest extends TestCase
     public function resetStreamSendsResetStreamAtFrameAndReachesPeer(): void
     {
         [$privateKey, $certificatePem] = self::generateCertificate();
-        $clientQuic = QuicConnection::client();
+        $clientQuic = QuicConnection::client(insecure: true);
         $serverQuic = QuicConnection::server($certificatePem, $privateKey);
         $server = new Http3Connection($serverQuic, true);
         $client = new Http3Connection($clientQuic, false);
@@ -170,7 +170,7 @@ final class WebTransportAdvancedTest extends TestCase
     public function sendsBlockedCapsulesAndExposesIncomingBlockedState(): void
     {
         [$privateKey, $certificatePem] = self::generateCertificate();
-        $clientQuic = QuicConnection::client();
+        $clientQuic = QuicConnection::client(insecure: true);
         $serverQuic = QuicConnection::server($certificatePem, $privateKey);
         $serverSettings = [
             Http3Setting::ENABLE_CONNECT_PROTOCOL => 1,
@@ -249,7 +249,7 @@ final class WebTransportAdvancedTest extends TestCase
     public function distinguishesDrainAndCloseSessions(): void
     {
         [$privateKey, $certificatePem] = self::generateCertificate();
-        $clientQuic = QuicConnection::client();
+        $clientQuic = QuicConnection::client(insecure: true);
         $serverQuic = QuicConnection::server($certificatePem, $privateKey);
         $server = new Http3Connection($serverQuic, true);
         $client = new Http3Connection($clientQuic, false);
@@ -328,7 +328,7 @@ final class WebTransportAdvancedTest extends TestCase
     public function propagatesStreamResetsToWebTransportStreamCallbacks(): void
     {
         [$privateKey, $certificatePem] = self::generateCertificate();
-        $clientQuic = QuicConnection::client();
+        $clientQuic = QuicConnection::client(insecure: true);
         $serverQuic = QuicConnection::server($certificatePem, $privateKey);
         $server = new Http3Connection($serverQuic, true);
         $client = new Http3Connection($clientQuic, false);
@@ -387,7 +387,7 @@ final class WebTransportAdvancedTest extends TestCase
     public function keepsWebTransportSessionWorkingAcrossCidRotationAndPathValidation(): void
     {
         [$privateKey, $certificatePem] = self::generateCertificate();
-        $clientQuic = QuicConnection::client();
+        $clientQuic = QuicConnection::client(insecure: true);
         $serverQuic = QuicConnection::server($certificatePem, $privateKey);
         $server = new Http3Connection($serverQuic, true);
         $client = new Http3Connection($clientQuic, false);

@@ -15,24 +15,26 @@ use Renesans\Quic\VarInt;
  */
 final class ConnectionAckState
 {
-    /** @var array<int, array<int, true>> */
-    private array $receivedPacketNumbers;
+    private const int MAX_TRACKED_RANGES = 256;
+
+    /** @var array<int, list<array{start: int, end: int}>> */
+    private array $receivedRanges;
 
     /** @var array<int, int> */
-    private array $largestReceived;
+    private array $largestReceivedNumbers;
 
     /** @var array<int, string|null> */
     private array $ackPayloadCache = [];
 
     public function __construct()
     {
-        $this->receivedPacketNumbers = [
+        $this->receivedRanges = [
             0 => [],
             1 => [],
             2 => [],
             3 => [],
         ];
-        $this->largestReceived = [
+        $this->largestReceivedNumbers = [
             0 => -1,
             1 => -1,
             2 => -1,
@@ -45,29 +47,79 @@ final class ConnectionAckState
      */
     public function registerReceived(int $level, int $numberSpace, int $packetNumber): bool
     {
-        if (isset($this->receivedPacketNumbers[$numberSpace][$packetNumber])) {
+        if ($packetNumber < 0) {
             return false;
         }
 
-        $this->receivedPacketNumbers[$numberSpace][$packetNumber] = true;
-        unset($this->ackPayloadCache[$level]);
+        $ranges = &$this->receivedRanges[$numberSpace];
+        $count = \count($ranges);
+        $low = 0;
+        $high = $count;
 
-        if ($packetNumber > $this->largestReceived[$numberSpace]) {
-            $this->largestReceived[$numberSpace] = $packetNumber;
+        while ($low < $high) {
+            $middle = \intdiv($low + $high, 2);
+
+            if ($ranges[$middle]['end'] < $packetNumber) {
+                $low = $middle + 1;
+            } else {
+                $high = $middle;
+            }
+        }
+
+        $index = $low;
+
+        if ($index < $count && $ranges[$index]['start'] <= $packetNumber) {
+            return false;
+        }
+
+        $mergeLeft = $index > 0 && $ranges[$index - 1]['end'] + 1 === $packetNumber;
+        $mergeRight = $index < $count && $ranges[$index]['start'] === $packetNumber + 1;
+
+        if ($mergeLeft && $mergeRight) {
+            $ranges[$index - 1]['end'] = $ranges[$index]['end'];
+            \array_splice($ranges, $index, 1);
+        } elseif ($mergeLeft) {
+            $ranges[$index - 1]['end'] = $packetNumber;
+        } elseif ($mergeRight) {
+            $ranges[$index]['start'] = $packetNumber;
+        } else {
+            \array_splice($ranges, $index, 0, [['start' => $packetNumber, 'end' => $packetNumber]]);
+        }
+
+        $rangeCount = \count($ranges);
+
+        if ($rangeCount > self::MAX_TRACKED_RANGES) {
+            \array_splice($ranges, 0, $rangeCount - self::MAX_TRACKED_RANGES);
+        }
+
+        unset($this->ackPayloadCache[$level], $this->ackPayloadCache[$numberSpace]);
+
+        if ($packetNumber > $this->largestReceivedNumbers[$numberSpace]) {
+            $this->largestReceivedNumbers[$numberSpace] = $packetNumber;
         }
 
         return true;
     }
 
+    public function largestReceived(int $numberSpace): int
+    {
+        return $this->largestReceivedNumbers[$numberSpace] ?? -1;
+    }
+
+    public function trackedRangeCount(int $level): int
+    {
+        return \count($this->receivedRanges[$level] ?? []);
+    }
+
     public function hasPackets(int $level): bool
     {
-        return $this->receivedPacketNumbers[$level] !== [];
+        return ($this->receivedRanges[$level] ?? []) !== [];
     }
 
     public function reset(int $level): void
     {
-        $this->receivedPacketNumbers[$level] = [];
-        $this->largestReceived[$level] = -1;
+        $this->receivedRanges[$level] = [];
+        $this->largestReceivedNumbers[$level] = -1;
         unset($this->ackPayloadCache[$level]);
     }
 
@@ -77,13 +129,15 @@ final class ConnectionAckState
             return $this->ackPayloadCache[$level];
         }
 
-        $largest = $this->largestReceived[$level];
+        $largest = $this->largestReceivedNumbers[$level];
 
         if ($largest < 0) {
             return $this->ackPayloadCache[$level] = null;
         }
 
-        if (\count($this->receivedPacketNumbers[$level]) === $largest + 1) {
+        $ranges = $this->receivedRanges[$level];
+
+        if (\count($ranges) === 1 && $ranges[0]['start'] === 0 && $ranges[0]['end'] === $largest) {
             return $this->ackPayloadCache[$level] = "\x02"
                 . VarInt::encode($largest) . "\x00\x00" . VarInt::encode($largest);
         }
@@ -95,57 +149,28 @@ final class ConnectionAckState
 
     private function buildFrame(int $level): ?AckFrame
     {
-        if ($this->largestReceived[$level] < 0) {
+        $ranges = $this->receivedRanges[$level];
+        $count = \count($ranges);
+
+        if ($count === 0 || $this->largestReceivedNumbers[$level] < 0) {
             return null;
         }
 
-        $packetNumbers = \array_keys($this->receivedPacketNumbers[$level]);
-        \rsort($packetNumbers, \SORT_NUMERIC);
-        $count = \count($packetNumbers);
-        $start = $packetNumbers[0];
-        $end = $start;
-        $firstLargest = $start;
-        $firstRange = 0;
-        $ranges = [];
-        $hasFirstGroup = false;
-        $previousSmallest = 0;
+        $last = $ranges[$count - 1];
+        $firstLargest = $last['end'];
+        $firstRange = $last['end'] - $last['start'];
+        $previousSmallest = $last['start'];
+        $ackRanges = [];
 
-        for ($index = 1; $index < $count; $index++) {
-            $packetNumber = $packetNumbers[$index];
-
-            if ($packetNumber === $end - 1) {
-                $end = $packetNumber;
-
-                continue;
-            }
-
-            if (!$hasFirstGroup) {
-                $firstLargest = $start;
-                $firstRange = $start - $end;
-                $previousSmallest = $end;
-                $hasFirstGroup = true;
-            } else {
-                $ranges[] = [
-                    'gap' => $previousSmallest - $start - 2,
-                    'length' => $start - $end,
-                ];
-                $previousSmallest = $end;
-            }
-
-            $start = $packetNumber;
-            $end = $packetNumber;
-        }
-
-        if (!$hasFirstGroup) {
-            $firstLargest = $start;
-            $firstRange = $start - $end;
-        } else {
-            $ranges[] = [
-                'gap' => $previousSmallest - $start - 2,
-                'length' => $start - $end,
+        for ($index = $count - 2; $index >= 0; $index--) {
+            $range = $ranges[$index];
+            $ackRanges[] = [
+                'gap' => $previousSmallest - $range['end'] - 2,
+                'length' => $range['end'] - $range['start'],
             ];
+            $previousSmallest = $range['start'];
         }
 
-        return new AckFrame($firstLargest, 0, $firstRange, $ranges);
+        return new AckFrame($firstLargest, 0, $firstRange, $ackRanges);
     }
 }

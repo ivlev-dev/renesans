@@ -63,7 +63,7 @@ final class WebTransportUdpIntegrationTest extends TestCase
         $client = new QuicClient();
 
         try {
-            $connection = $client->connect($quicServer->getAddress());
+            $connection = $client->connect($quicServer->getAddress(), insecure: true);
             $clientHttp3 = new Http3Connection($connection, false);
 
             $this->waitFor(static function () use ($clientHttp3, &$serverHttp3): bool {

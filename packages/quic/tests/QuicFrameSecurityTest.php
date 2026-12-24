@@ -131,7 +131,7 @@ final class QuicFrameSecurityTest extends TestCase
     public function handshakeStreamFrameIsRejectedBeforeApplicationCallbacks(): void
     {
         [$privateKey, $certificatePem] = self::generateCertificate();
-        $client = QuicConnection::client();
+        $client = QuicConnection::client(insecure: true);
         $server = QuicConnection::server($certificatePem, $privateKey);
         $streams = [];
         $server->onStreamData(static function (int $id, string $data, bool $fin) use (&$streams): void {
@@ -191,7 +191,7 @@ final class QuicFrameSecurityTest extends TestCase
             [$privateKey, $certificatePem] = self::generateCertificate();
             $store = new ServerTicketStore();
             $ticket = $this->establishResumptionTicket($store, $privateKey, $certificatePem, 4096);
-            $client = QuicConnection::client(resumptionTicket: $ticket);
+            $client = QuicConnection::client(resumptionTicket: $ticket, insecure: true);
             $server = QuicConnection::server($certificatePem, $privateKey, ticketStore: $store);
             $streams = [];
             $server->onStreamData(static function (int $id, string $data, bool $fin) use (&$streams): void {
@@ -234,7 +234,7 @@ final class QuicFrameSecurityTest extends TestCase
     public function applicationStreamBeforeHandshakeCompletionIsBufferedUntilAuthenticated(): void
     {
         [$privateKey, $certificatePem] = self::generateCertificate();
-        $client = QuicConnection::client();
+        $client = QuicConnection::client(insecure: true);
         $server = QuicConnection::server($certificatePem, $privateKey);
         $streams = [];
         $server->onStreamData(static function (int $id, string $data, bool $fin) use (&$streams): void {
@@ -338,7 +338,7 @@ final class QuicFrameSecurityTest extends TestCase
     public function http3RequestArrivingPreReadyIsProcessedOnlyAfterSettings(): void
     {
         [$privateKey, $certificatePem] = self::generateCertificate();
-        $client = QuicConnection::client();
+        $client = QuicConnection::client(insecure: true);
         $server = QuicConnection::server($certificatePem, $privateKey);
         $this->exchange($client, $server, $client->start());
         self::assertTrue($server->isConnected());
@@ -378,7 +378,7 @@ final class QuicFrameSecurityTest extends TestCase
         $store = new ServerTicketStore();
         $ticket = $this->establishResumptionTicket($store, $privateKey, $certificatePem, 4096);
 
-        $client = QuicConnection::client(resumptionTicket: $ticket);
+        $client = QuicConnection::client(resumptionTicket: $ticket, insecure: true);
         $server = QuicConnection::server($certificatePem, $privateKey, ticketStore: $store);
         $http3 = new Http3Connection($server, true);
         $seen = [];
@@ -478,7 +478,7 @@ final class QuicFrameSecurityTest extends TestCase
         string $certificatePem,
         int $maxEarlyData,
     ): ClientResumptionTicket {
-        $client = QuicConnection::client();
+        $client = QuicConnection::client(insecure: true);
         $server = QuicConnection::server($certificatePem, $privateKey, ticketStore: $store);
         $this->exchange($client, $server, $client->start());
         self::assertTrue($client->isConnected());

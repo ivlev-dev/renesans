@@ -27,7 +27,7 @@ final class FlowControlTest extends TestCase
             initialMaxStreamsUni: 1,
             initialSourceConnectionId: new ConnectionId('server-init'),
         );
-        $client = QuicConnection::client();
+        $client = QuicConnection::client(insecure: true);
         $server = QuicConnection::server($certificatePem, $privateKey, $serverParameters);
         $this->exchange($client, $server, $client->start());
 
@@ -75,7 +75,7 @@ final class FlowControlTest extends TestCase
     public function resetsAndStopSendingFramesAreApplied(): void
     {
         [$privateKey, $certificatePem] = self::generateCertificate();
-        $client = QuicConnection::client();
+        $client = QuicConnection::client(insecure: true);
         $server = QuicConnection::server($certificatePem, $privateKey);
         $this->exchange($client, $server, $client->start());
 

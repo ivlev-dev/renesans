@@ -10,11 +10,15 @@ use Renesans\Coroutine\Future;
 use Renesans\EventLoop\EventLoop;
 use Renesans\EventLoop\Loop;
 use Renesans\StateMachine\Exception\AsyncActionOutsideCoroutineException;
+use Renesans\StateMachine\Exception\InvalidGraphException;
+use Renesans\StateMachine\Exception\TransitionLimitExceededException;
 
 use function Renesans\Coroutine\await;
 
 final class StateMachine
 {
+    public const DEFAULT_MAX_TRANSITIONS = 100;
+
     private readonly StateGraph $graph;
 
     private readonly EventLoop $loop;
@@ -39,21 +43,31 @@ final class StateMachine
     /** @var array<string, list<\Closure>> */
     private array $exitActions = [];
 
-    /** @var array<int, array{event: string, payload: mixed, deferred: ?Deferred<Transition|null>}> */
+    /** @var array<int, array{event: string, payload: mixed, deferred: ?Deferred<Transition|null>, nested: bool}> */
     private array $queue = [];
 
     private int $nextQueueId = 0;
+
+    private readonly int $maxTransitions;
+
+    private int $nestedTransitions = 0;
 
     public function __construct(
         StateGraph $graph,
         mixed $context = null,
         ?EventLoop $loop = null,
         ?callable $unhandledHandler = null,
+        int $maxTransitions = self::DEFAULT_MAX_TRANSITIONS,
     ) {
+        if ($maxTransitions < 1) {
+            throw new InvalidGraphException('Maximum transitions per run must be a positive integer');
+        }
+
         $this->graph = $graph;
         $this->context = $context;
         $this->loop = $loop ?? Coroutine::getCurrent()?->getLoop() ?? Loop::get();
         $this->unhandledHandler = $unhandledHandler === null ? null : \Closure::fromCallable($unhandledHandler);
+        $this->maxTransitions = $maxTransitions;
         $this->state = $graph->getInitialState();
 
         foreach ($graph->getStates() as $name => $definition) {
@@ -100,6 +114,11 @@ final class StateMachine
     public function getLoop(): EventLoop
     {
         return $this->loop;
+    }
+
+    public function getMaxTransitions(): int
+    {
+        return $this->maxTransitions;
     }
 
     public function getLastTransition(): ?Transition
@@ -156,12 +175,12 @@ final class StateMachine
             $currentId = Coroutine::getCurrentId();
 
             if ($currentId === null || $currentId === $this->processingCoroutineId) {
-                $this->enqueue($event, $payload, null);
+                $this->enqueue($event, $payload, null, true);
                 return null;
             }
 
             $deferred = new Deferred($this->loop);
-            $this->enqueue($event, $payload, $deferred);
+            $this->enqueue($event, $payload, $deferred, false);
 
             return await($deferred->getFuture());
         }
@@ -211,6 +230,7 @@ final class StateMachine
     {
         $this->processing = true;
         $this->processingCoroutineId = Coroutine::getCurrentId();
+        $this->nestedTransitions = 0;
     }
 
     private function leaveProcessing(): void
@@ -222,12 +242,13 @@ final class StateMachine
     /**
      * @param ?Deferred<Transition|null> $deferred
      */
-    private function enqueue(string $event, mixed $payload, ?Deferred $deferred): void
+    private function enqueue(string $event, mixed $payload, ?Deferred $deferred, bool $nested): void
     {
         $this->queue[$this->nextQueueId++] = [
             'event' => $event,
             'payload' => $payload,
             'deferred' => $deferred,
+            'nested' => $nested,
         ];
     }
 
@@ -237,6 +258,16 @@ final class StateMachine
             $key = \array_key_first($this->queue);
             $item = $this->queue[$key];
             unset($this->queue[$key]);
+
+            if ($item['nested'] && ++$this->nestedTransitions > $this->maxTransitions) {
+                throw new TransitionLimitExceededException(\sprintf(
+                    'Nested transition limit of %d exceeded while draining event \'%s\' in state \'%s\'. '
+                    . 'A guard, action or onUnhandled handler fires the same machine recursively',
+                    $this->maxTransitions,
+                    $item['event'],
+                    $this->state,
+                ));
+            }
 
             try {
                 $result = $this->performEvent($item['event'], $item['payload']);

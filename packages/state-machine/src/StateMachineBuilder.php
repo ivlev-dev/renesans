@@ -21,6 +21,8 @@ final class StateMachineBuilder
 
     private ?\Closure $unhandledHandler = null;
 
+    private ?int $maxTransitions = null;
+
     public function __construct(?string $initial = null)
     {
         if ($initial !== null) {
@@ -120,6 +122,17 @@ final class StateMachineBuilder
         return $this;
     }
 
+    public function maxTransitions(int $maxTransitions): self
+    {
+        if ($maxTransitions < 1) {
+            throw new InvalidGraphException('Maximum transitions per run must be a positive integer');
+        }
+
+        $this->maxTransitions = $maxTransitions;
+
+        return $this;
+    }
+
     public function build(mixed $context = null, ?EventLoop $loop = null): StateMachine
     {
         if ($this->initialState === null) {
@@ -159,7 +172,13 @@ final class StateMachineBuilder
         $graph = new StateGraph($definitions, $transitions, $this->initialState);
         $resolvedLoop = $loop ?? Coroutine::getCurrent()?->getLoop() ?? Loop::get();
 
-        return new StateMachine($graph, $context, $resolvedLoop, $this->unhandledHandler);
+        return new StateMachine(
+            $graph,
+            $context,
+            $resolvedLoop,
+            $this->unhandledHandler,
+            $this->maxTransitions ?? StateMachine::DEFAULT_MAX_TRANSITIONS,
+        );
     }
 
     private function requireState(string $name): void

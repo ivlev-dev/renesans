@@ -23,6 +23,14 @@ final class TimerQueue
     /** @var array<int, array<int, mixed>> */
     private array $args = [];
 
+    /** @var list<int> */
+    private array $readyOrder = [];
+
+    private int $readyHead = 0;
+
+    /** @var array<int, array{expire: int, periodic: bool, interval: int}> */
+    private array $readyMeta = [];
+
     private int $nextId = 0;
 
     public function __construct()
@@ -61,11 +69,14 @@ final class TimerQueue
 
     public function cancel(int $id): bool
     {
-        if (!isset($this->callbacks[$id])) {
+        $active = isset($this->callbacks[$id]);
+        $pending = isset($this->readyMeta[$id]);
+
+        if (!$active && !$pending) {
             return false;
         }
 
-        unset($this->callbacks[$id], $this->args[$id], $this->periods[$id]);
+        unset($this->callbacks[$id], $this->args[$id], $this->periods[$id], $this->readyMeta[$id]);
 
         if ($this->bucketEntries > \count($this->callbacks) * 2 + 64) {
             $this->compactHeap();
@@ -91,7 +102,18 @@ final class TimerQueue
 
     public function nextExpiration(): ?int
     {
-        return $this->peekTopExpire();
+        $ready = $this->nextReadyExpiration();
+        $scheduled = $this->peekTopExpire();
+
+        if ($ready === null) {
+            return $scheduled;
+        }
+
+        if ($scheduled === null) {
+            return $ready;
+        }
+
+        return \min($ready, $scheduled);
     }
 
     /**
@@ -99,24 +121,11 @@ final class TimerQueue
      */
     public function drainDue(int $now): array
     {
-        $meta = [];
-        [$callbacks, $argsList] = $this->collectDue($now, $meta);
+        $this->collectDue($now);
         $ready = [];
-        $items = $meta ?? [];
-        $count = \count($callbacks);
 
-        for ($i = 0; $i < $count; $i++) {
-            $item = $items[$i];
-            $periodic = $item[2];
-            $ready[] = new TimerEntry(
-                $item[0],
-                $item[1],
-                $periodic,
-                $item[3],
-                $callbacks[$i],
-                $argsList[$i],
-                $periodic,
-            );
+        while (($entry = $this->takeNextDue()) !== null) {
+            $ready[] = $entry;
         }
 
         return $ready;
@@ -127,9 +136,166 @@ final class TimerQueue
      */
     public function drainDueBatches(int $now): array
     {
-        $meta = null;
+        $this->collectDue($now);
+        $callbacks = [];
+        $argsList = [];
 
-        return $this->collectDue($now, $meta);
+        while (($entry = $this->takeNextDue()) !== null) {
+            $callbacks[] = $entry->callback;
+            $argsList[] = $entry->args;
+        }
+
+        return [$callbacks, $argsList];
+    }
+
+    public function collectDue(int $now): void
+    {
+        if ($this->readyHead > 0) {
+            if ($this->readyHead >= \count($this->readyOrder)) {
+                $this->readyOrder = [];
+                $this->readyHead = 0;
+            } else {
+                $this->readyOrder = \array_slice($this->readyOrder, $this->readyHead);
+                $this->readyHead = 0;
+            }
+        }
+
+        $heap = $this->heap;
+
+        while (true) {
+            $expire = $this->peekTopExpire();
+
+            if ($expire === null || $expire > $now) {
+                break;
+            }
+
+            $heap->extract();
+            $bucket = $this->buckets[$expire] ?? null;
+            unset($this->buckets[$expire]);
+
+            if ($bucket === null) {
+                continue;
+            }
+
+            if (\is_int($bucket)) {
+                $this->bucketEntries--;
+
+                if (isset($this->callbacks[$bucket])) {
+                    $this->enqueueReady($bucket, $expire, $now);
+                }
+
+                continue;
+            }
+
+            $this->bucketEntries -= \count($bucket);
+            $ids = [];
+
+            foreach ($bucket as $id => $_) {
+                if (isset($this->callbacks[$id])) {
+                    $ids[] = $id;
+                }
+            }
+
+            if (\count($ids) > 1) {
+                \sort($ids, \SORT_NUMERIC);
+            }
+
+            foreach ($ids as $id) {
+                $this->enqueueReady($id, $expire, $now);
+            }
+        }
+
+        if ($this->bucketEntries > \count($this->callbacks) * 2 + 64) {
+            $this->compactHeap();
+        }
+    }
+
+    public function takeNextDue(): ?TimerEntry
+    {
+        $count = \count($this->readyOrder);
+
+        while ($this->readyHead < $count) {
+            $id = $this->readyOrder[$this->readyHead++];
+            $meta = $this->readyMeta[$id] ?? null;
+
+            if ($meta === null) {
+                continue;
+            }
+
+            unset($this->readyMeta[$id]);
+
+            if (!isset($this->callbacks[$id])) {
+                continue;
+            }
+
+            $callback = $this->callbacks[$id];
+            $arguments = $this->args[$id] ?? [];
+
+            if (!$meta['periodic']) {
+                unset($this->callbacks[$id], $this->args[$id], $this->periods[$id]);
+            }
+
+            return new TimerEntry(
+                $id,
+                $meta['expire'],
+                $meta['periodic'],
+                $meta['interval'],
+                $callback,
+                $arguments,
+                $meta['periodic'],
+            );
+        }
+
+        $this->readyOrder = [];
+        $this->readyHead = 0;
+
+        if ($this->bucketEntries > \count($this->callbacks) * 2 + 64) {
+            $this->compactHeap();
+        }
+
+        return null;
+    }
+
+    private function enqueueReady(int $id, int $expire, int $now): void
+    {
+        $period = $this->periods[$id] ?? 0;
+        $periodic = $period > 0;
+
+        if ($periodic) {
+            $next = $expire + $period;
+            $floor = $now + $period;
+
+            if ($next < $floor) {
+                $next = $floor;
+            }
+
+            $this->addToBucket($next, $id);
+        }
+
+        $this->readyOrder[] = $id;
+        $this->readyMeta[$id] = [
+            'expire' => $expire,
+            'periodic' => $periodic,
+            'interval' => $period,
+        ];
+    }
+
+    private function nextReadyExpiration(): ?int
+    {
+        $count = \count($this->readyOrder);
+
+        for ($i = $this->readyHead; $i < $count; $i++) {
+            $id = $this->readyOrder[$i];
+            $meta = $this->readyMeta[$id] ?? null;
+
+            if ($meta === null || !isset($this->callbacks[$id])) {
+                continue;
+            }
+
+            return $meta['expire'];
+        }
+
+        return null;
     }
 
     private function addToBucket(int $expire, int $id): void
@@ -203,125 +369,6 @@ final class TimerQueue
         }
 
         return null;
-    }
-
-    /**
-     * @param array<int, array{0: int, 1: int, 2: bool, 3: int}>|null $meta
-     * @return array{0: list<\Closure>, 1: list<array<int, mixed>>}
-     */
-    private function collectDue(int $now, ?array &$meta): array
-    {
-        $heap = $this->heap;
-        $callbacks = &$this->callbacks;
-        $periods = &$this->periods;
-        $args = &$this->args;
-        $readyCallbacks = [];
-        $readyArgs = [];
-
-        while (true) {
-            $expire = $this->peekTopExpire();
-
-            if ($expire === null || $expire > $now) {
-                break;
-            }
-
-            $heap->extract();
-            $bucket = $this->buckets[$expire] ?? null;
-            unset($this->buckets[$expire]);
-
-            if ($bucket === null) {
-                continue;
-            }
-
-            if (\is_int($bucket)) {
-                $this->bucketEntries--;
-
-                if (!isset($callbacks[$bucket])) {
-                    continue;
-                }
-
-                $id = $bucket;
-                $period = $periods[$id] ?? 0;
-                $callback = $callbacks[$id];
-                $arguments = $args[$id] ?? [];
-
-                if ($period > 0) {
-                    $next = $expire + $period;
-                    $floor = $now + $period;
-
-                    if ($next < $floor) {
-                        $next = $floor;
-                    }
-
-                    $this->addToBucket($next, $id);
-
-                    if ($meta !== null) {
-                        $meta[] = [$id, $next, true, $period];
-                    }
-                } else {
-                    unset($callbacks[$id], $args[$id], $periods[$id]);
-
-                    if ($meta !== null) {
-                        $meta[] = [$id, $expire, false, 0];
-                    }
-                }
-
-                $readyCallbacks[] = $callback;
-                $readyArgs[] = $arguments;
-
-                continue;
-            }
-
-            $this->bucketEntries -= \count($bucket);
-            $ids = [];
-
-            foreach ($bucket as $id => $_) {
-                if (isset($callbacks[$id])) {
-                    $ids[] = $id;
-                }
-            }
-
-            if (\count($ids) > 1) {
-                \sort($ids, \SORT_NUMERIC);
-            }
-
-            foreach ($ids as $id) {
-                $period = $periods[$id] ?? 0;
-                $periodic = $period > 0;
-                $callback = $callbacks[$id];
-                $arguments = $args[$id] ?? [];
-
-                if ($periodic) {
-                    $next = $expire + $period;
-                    $floor = $now + $period;
-
-                    if ($next < $floor) {
-                        $next = $floor;
-                    }
-
-                    $this->addToBucket($next, $id);
-
-                    if ($meta !== null) {
-                        $meta[] = [$id, $next, true, $period];
-                    }
-                } else {
-                    unset($callbacks[$id], $args[$id], $periods[$id]);
-
-                    if ($meta !== null) {
-                        $meta[] = [$id, $expire, false, 0];
-                    }
-                }
-
-                $readyCallbacks[] = $callback;
-                $readyArgs[] = $arguments;
-            }
-        }
-
-        if ($this->bucketEntries > \count($callbacks) * 2 + 64) {
-            $this->compactHeap();
-        }
-
-        return [$readyCallbacks, $readyArgs];
     }
 
     private function compactHeap(): void

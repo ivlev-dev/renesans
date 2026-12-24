@@ -7,6 +7,7 @@ namespace Renesans\EventLoop\Tests;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 use Renesans\EventLoop\EventLoop;
+use Renesans\EventLoop\Timer;
 use Time\Duration;
 
 final class TimersTest extends TestCase
@@ -155,6 +156,120 @@ final class TimersTest extends TestCase
         $loop->run();
 
         $this->assertSame([[7, 'x']], $received);
+    }
+
+    #[Test]
+    public function cancelFromEarlierDueCallbackPreventsOneShotTimer(): void
+    {
+        $now = 0;
+        $loop = new EventLoop(
+            clock: static function () use (&$now): int {
+                return $now;
+            },
+        );
+        $order = [];
+        $state = new class () {
+            public ?Timer $victim = null;
+        };
+
+        $loop->delay(Duration::fromNanoseconds(1), static function () use (&$order, $state): void {
+            $order[] = 'first';
+            $state->victim?->cancel();
+        });
+        $state->victim = $loop->delay(Duration::fromNanoseconds(1), static function () use (&$order): void {
+            $order[] = 'victim';
+        });
+        $loop->delay(Duration::fromNanoseconds(1), static function () use (&$order): void {
+            $order[] = 'last';
+        });
+
+        $now = 10;
+        $this->assertTrue($loop->runOnce());
+        $this->assertSame(['first', 'last'], $order);
+        $this->assertFalse($state->victim->isActive());
+        $this->assertTrue($loop->isIdle());
+    }
+
+    #[Test]
+    public function cancelFromEarlierDueCallbackPreventsRepeatTimer(): void
+    {
+        $now = 0;
+        $loop = new EventLoop(
+            clock: static function () use (&$now): int {
+                return $now;
+            },
+        );
+        $order = [];
+        $state = new class () {
+            public ?Timer $repeat = null;
+        };
+
+        $loop->delay(Duration::fromNanoseconds(1), static function () use (&$order, $state): void {
+            $order[] = 'cancel';
+            $state->repeat?->cancel();
+        });
+        $state->repeat = $loop->repeat(Duration::fromNanoseconds(1), static function () use (&$order): void {
+            $order[] = 'repeat';
+        });
+
+        $now = 10;
+        $this->assertTrue($loop->runOnce());
+        $this->assertSame(['cancel'], $order);
+        $this->assertFalse($state->repeat->isActive());
+        $this->assertTrue($loop->isIdle());
+    }
+
+    #[Test]
+    public function repeatDueCallbackCancelsLaterDueOneShotTimer(): void
+    {
+        $now = 0;
+        $loop = new EventLoop(
+            clock: static function () use (&$now): int {
+                return $now;
+            },
+        );
+        $order = [];
+        $state = new class () {
+            public ?Timer $once = null;
+        };
+        $repeat = $loop->repeat(Duration::fromNanoseconds(1), static function () use (&$order, $state): void {
+            $order[] = 'repeat';
+            $state->once?->cancel();
+        });
+        $state->once = $loop->delay(Duration::fromNanoseconds(1), static function () use (&$order): void {
+            $order[] = 'once';
+        });
+
+        $now = 10;
+        $this->assertTrue($loop->runOnce());
+        $this->assertSame(['repeat'], $order);
+        $this->assertFalse($state->once->isActive());
+        $this->assertTrue($repeat->isActive());
+
+        $repeat->cancel();
+        $this->assertTrue($loop->isIdle());
+    }
+
+    #[Test]
+    public function delayRespectsInjectedClock(): void
+    {
+        $now = 0;
+        $loop = new EventLoop(
+            clock: static function () use (&$now): int {
+                return $now;
+            },
+        );
+        $called = false;
+        $timer = $loop->delay(Duration::fromNanoseconds(10), static function () use (&$called): void {
+            $called = true;
+        });
+
+        $this->assertFalse($loop->runOnce(Duration::fromNanoseconds(0)));
+        $this->assertTrue($timer->isActive());
+        $now = 10;
+        $this->assertTrue($loop->runOnce());
+        $this->assertTrue($called);
+        $this->assertTrue($loop->isIdle());
     }
 
     #[Test]

@@ -8,6 +8,7 @@ use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 use Renesans\EventLoop\Internal\CallbackQueue;
 use Renesans\EventLoop\Internal\DurationUtil;
+use Renesans\EventLoop\Internal\PollFailurePolicy;
 use Renesans\EventLoop\Internal\TimerQueue;
 use Time\Duration;
 
@@ -236,6 +237,42 @@ final class InternalsTest extends TestCase
 
         $queue->cancel($tieA);
         $this->assertSame(5000, $queue->nextExpiration());
+    }
+
+    #[Test]
+    public function pollFailurePolicyGrowsExponentiallyAndCaps(): void
+    {
+        $policy = new PollFailurePolicy();
+        $delays = [];
+
+        for ($i = 0; $i < 10; $i++) {
+            $delays[] = $policy->recordFailure();
+        }
+
+        $this->assertSame([
+            1_000_000,
+            2_000_000,
+            4_000_000,
+            8_000_000,
+            16_000_000,
+            32_000_000,
+            64_000_000,
+            100_000_000,
+            100_000_000,
+            100_000_000,
+        ], $delays);
+        $this->assertSame(10, $policy->totalFailures());
+        $this->assertSame(10, $policy->consecutiveFailures());
+
+        $policy->recordSuccess();
+        $this->assertSame(0, $policy->consecutiveFailures());
+        $this->assertSame(1_000_000, $policy->recordFailure());
+        $this->assertSame(11, $policy->totalFailures());
+        $this->assertSame(1, $policy->consecutiveFailures());
+
+        $policy->recordBackoffSleep();
+        $policy->recordBackoffSleep();
+        $this->assertSame(2, $policy->backoffSleeps());
     }
 
     #[Test]

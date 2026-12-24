@@ -12,7 +12,10 @@ use Io\Poll\Watcher;
 use Renesans\EventLoop\Exception\EventLoopException;
 use Renesans\EventLoop\Exception\LoopAlreadyRunningException;
 use Renesans\EventLoop\Internal\CallbackQueue;
+use Renesans\EventLoop\Internal\ContextPollWaiter;
 use Renesans\EventLoop\Internal\DurationUtil;
+use Renesans\EventLoop\Internal\PollFailurePolicy;
+use Renesans\EventLoop\Internal\PollWaiter;
 use Renesans\EventLoop\Internal\SignalState;
 use Renesans\EventLoop\Internal\StreamState;
 use Renesans\EventLoop\Internal\TimerQueue;
@@ -28,6 +31,16 @@ final class EventLoop
     private const MAX_SIGNAL = 64;
 
     private Context $context;
+
+    private PollWaiter $pollWaiter;
+
+    private PollFailurePolicy $pollFailurePolicy;
+
+    /** @var (\Closure(): int) */
+    private \Closure $clock;
+
+    /** @var (\Closure(int): void) */
+    private \Closure $sleeper;
 
     private CallbackQueue $microtasks;
 
@@ -64,9 +77,32 @@ final class EventLoop
 
     private bool $stopRequested = false;
 
-    public function __construct(Backend $backend = Backend::Auto)
-    {
+    /**
+     * @param (callable(): int)|null $clock
+     * @param (callable(int): void)|null $sleeper
+     */
+    public function __construct(
+        Backend $backend = Backend::Auto,
+        ?callable $clock = null,
+        ?callable $sleeper = null,
+        ?PollWaiter $pollWaiter = null,
+    ) {
         $this->context = new Context($backend);
+        $this->pollWaiter = $pollWaiter ?? new ContextPollWaiter();
+        $this->pollFailurePolicy = new PollFailurePolicy();
+        $this->clock = $clock === null
+            ? static fn (): int => \hrtime(true)
+            : \Closure::fromCallable($clock);
+        $this->sleeper = $sleeper === null
+            ? static function (int $nanoseconds): void {
+                if ($nanoseconds <= 0) {
+                    return;
+                }
+
+                $microseconds = \intdiv($nanoseconds + 999, 1000);
+                \usleep($microseconds);
+            }
+        : \Closure::fromCallable($sleeper);
         $this->microtasks = new CallbackQueue();
         $this->deferred = new CallbackQueue();
         $this->timers = new TimerQueue();
@@ -108,6 +144,21 @@ final class EventLoop
     public function getBackend(): Backend
     {
         return $this->context->getBackend();
+    }
+
+    public function getPollFailureCount(): int
+    {
+        return $this->pollFailurePolicy->totalFailures();
+    }
+
+    public function getConsecutivePollFailures(): int
+    {
+        return $this->pollFailurePolicy->consecutiveFailures();
+    }
+
+    public function getPollBackoffCount(): int
+    {
+        return $this->pollFailurePolicy->backoffSleeps();
     }
 
     /**
@@ -180,7 +231,7 @@ final class EventLoop
             throw new \InvalidArgumentException('Invalid delay');
         }
 
-        $id = $this->timers->schedule(\hrtime(true), $delayNs, $callback, $args === [] ? [] : \array_values($args), 0);
+        $id = $this->timers->schedule($this->now(), $delayNs, $callback, $args === [] ? [] : \array_values($args), 0);
 
         return new Timer($this->timers, $id);
     }
@@ -217,7 +268,7 @@ final class EventLoop
             throw new \InvalidArgumentException('Repeat interval must be positive');
         }
 
-        $id = $this->timers->schedule(\hrtime(true), $intervalNs, $callback, $args === [] ? [] : \array_values($args), $intervalNs);
+        $id = $this->timers->schedule($this->now(), $intervalNs, $callback, $args === [] ? [] : \array_values($args), $intervalNs);
 
         return new Timer($this->timers, $id);
     }
@@ -445,7 +496,7 @@ final class EventLoop
             }
         }
 
-        $now = $hasTimers ? \hrtime(true) : 0;
+        $now = $hasTimers ? $this->now() : 0;
         $nextTimer = $hasTimers ? $this->timers->nextExpiration() : null;
         $readyImmediate = $microtasksRemaining
             || $this->deferred->size > 0
@@ -556,13 +607,12 @@ final class EventLoop
      */
     private function runDueTimers(): array
     {
-        $now = \hrtime(true);
-        [$timerCallbacks, $timerArgs] = $this->timers->drainDueBatches($now);
+        $now = $this->now();
+        $this->timers->collectDue($now);
         $didWork = false;
-        $timerCount = \count($timerCallbacks);
 
-        for ($i = 0; $i < $timerCount; $i++) {
-            $this->invokeTimerArgs($timerCallbacks[$i], $timerArgs[$i]);
+        while (($entry = $this->timers->takeNextDue()) !== null) {
+            $this->invokeTimerArgs($entry->callback, $entry->args);
             $didWork = true;
 
             if ($this->stopRequested) {
@@ -605,11 +655,14 @@ final class EventLoop
         $didWork = false;
 
         try {
-            $events = $this->context->wait(
+            $events = $this->pollWaiter->wait(
+                $this->context,
                 $waitNs === null ? null : DurationUtil::fromNanoseconds($waitNs),
                 self::MAX_EVENTS,
             );
-        } catch (FailedPollWaitException) {
+            $this->pollFailurePolicy->recordSuccess();
+        } catch (FailedPollWaitException $error) {
+            $this->handlePollFailure($error, $waitNs);
             $events = [];
         }
 
@@ -871,6 +924,33 @@ final class EventLoop
         }
 
         throw $error;
+    }
+
+    private function handlePollFailure(FailedPollWaitException $error, ?int $waitNs): void
+    {
+        $delayNs = $this->pollFailurePolicy->recordFailure();
+
+        if ($this->errorHandler !== null) {
+            ($this->errorHandler)($error);
+        }
+
+        if ($this->stopRequested) {
+            return;
+        }
+
+        $sleepNs = $waitNs !== null && $waitNs > 0 ? \min($delayNs, $waitNs) : $delayNs;
+
+        if ($sleepNs <= 0) {
+            return;
+        }
+
+        $this->pollFailurePolicy->recordBackoffSleep();
+        ($this->sleeper)($sleepNs);
+    }
+
+    private function now(): int
+    {
+        return ($this->clock)();
     }
 
     /**

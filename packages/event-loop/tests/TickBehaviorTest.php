@@ -192,6 +192,29 @@ final class TickBehaviorTest extends TestCase
     }
 
     #[Test]
+    public function stopInsideDueTimerBatchKeepsRemainingTimerForNextRun(): void
+    {
+        $loop = new EventLoop();
+        $order = [];
+
+        $loop->delay(0, static function () use (&$order, $loop): void {
+            $order[] = 'stop';
+            $loop->stop();
+        });
+        $loop->delay(0, static function () use (&$order): void {
+            $order[] = 'after';
+        });
+
+        $this->assertTrue($loop->runOnce());
+        $this->assertSame(['stop'], $order);
+        $this->assertFalse($loop->isIdle());
+
+        $this->assertTrue($loop->runOnce());
+        $this->assertSame(['stop', 'after'], $order);
+        $this->assertTrue($loop->isIdle());
+    }
+
+    #[Test]
     public function stopInsideStreamCallbackSkipsDeferredUntilNextTick(): void
     {
         [$client, $server] = $this->createPair();

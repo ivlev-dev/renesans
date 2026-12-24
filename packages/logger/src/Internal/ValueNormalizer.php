@@ -16,7 +16,7 @@ final class ValueNormalizer
     private const MAX_DEPTH = 64;
 
     /**
-     * @param array<int, true> $seen
+     * @param array<int, object> $seen
      */
     public static function normalize(mixed $value, array &$seen, int $depth = 0): mixed
     {
@@ -54,29 +54,27 @@ final class ValueNormalizer
                 return '[recursion]';
             }
 
-            $seen[$id] = true;
+            if ($value instanceof JsonSerializable) {
+                $seen[$id] = $value;
 
-            try {
-                if ($value instanceof JsonSerializable) {
-                    return self::normalize($value->jsonSerialize(), $seen, $depth + 1);
-                }
-
-                if ($value instanceof DateTimeInterface) {
-                    return $value->format(DateTimeInterface::ATOM);
-                }
-
-                if ($value instanceof Stringable) {
-                    try {
-                        return (string) $value;
-                    } catch (Throwable) {
-                        return '[object ' . $value::class . ']';
-                    }
-                }
-
-                return self::normalize(get_object_vars($value), $seen, $depth + 1);
-            } finally {
-                unset($seen[$id]);
+                return self::normalize($value->jsonSerialize(), $seen, $depth + 1);
             }
+
+            if ($value instanceof DateTimeInterface) {
+                return $value->format(DateTimeInterface::ATOM);
+            }
+
+            if ($value instanceof Stringable) {
+                try {
+                    return (string) $value;
+                } catch (Throwable) {
+                    return '[object ' . $value::class . ']';
+                }
+            }
+
+            $seen[$id] = $value;
+
+            return self::normalize(get_object_vars($value), $seen, $depth + 1);
         }
 
         if (is_resource($value)) {

@@ -7,6 +7,11 @@ namespace Renesans\Logger\Tests;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 use Renesans\Logger\Internal\ValueNormalizer;
+use Renesans\Logger\Tests\Fixtures\CountedDagNode;
+use Renesans\Logger\Tests\Fixtures\DagNode;
+use Renesans\Logger\Tests\Fixtures\JsonValue;
+use Renesans\Logger\Tests\Fixtures\RecursiveValue;
+use Renesans\Logger\Tests\Fixtures\StringableValue;
 
 final class ValueNormalizerTest extends TestCase
 {
@@ -88,5 +93,109 @@ final class ValueNormalizerTest extends TestCase
         self::assertFalse(ValueNormalizer::isSensitiveKey('monkey'));
         self::assertFalse(ValueNormalizer::isSensitiveKey('bypass'));
         self::assertFalse(ValueNormalizer::isSensitiveKey('key_id'));
+    }
+
+    #[Test]
+    public function sharedSubgraphIsExpandedOnceInsteadOfOncePerBranch(): void
+    {
+        $leaf = new DagNode();
+        $leaf->name = 'leaf';
+
+        $node = $leaf;
+
+        for ($level = 0; $level < 20; $level++) {
+            $parent = new DagNode();
+            $parent->first = $node;
+            $parent->second = $node;
+            $parent->name = 'level-' . $level;
+            $node = $parent;
+        }
+
+        $startedAt = microtime(true);
+        $encoded = ValueNormalizer::encode(['root' => $node]);
+        $elapsed = microtime(true) - $startedAt;
+
+        self::assertLessThan(1.0, $elapsed);
+        self::assertSame(20, substr_count($encoded, '"[recursion]"'));
+        self::assertSame(1, substr_count($encoded, '"leaf"'));
+
+        $decoded = json_decode($encoded, true, 512, JSON_THROW_ON_ERROR);
+        $cursor = $decoded['root'];
+
+        for ($level = 19; $level >= 0; $level--) {
+            self::assertSame('level-' . $level, $cursor['name']);
+            self::assertSame('[recursion]', $cursor['second']);
+            $cursor = $cursor['first'];
+        }
+
+        self::assertSame('leaf', $cursor['name']);
+    }
+
+    #[Test]
+    public function sharedJsonSerializableNodeIsSerializedOnce(): void
+    {
+        CountedDagNode::$expansions = 0;
+
+        $leaf = new CountedDagNode();
+        $leaf->name = 'leaf';
+
+        $node = $leaf;
+
+        for ($level = 0; $level < 12; $level++) {
+            $parent = new CountedDagNode();
+            $parent->child = $node;
+            $parent->name = 'level-' . $level;
+            $node = $parent;
+        }
+
+        $encoded = ValueNormalizer::encode($node);
+
+        self::assertSame(13, CountedDagNode::$expansions);
+        self::assertSame(12, substr_count($encoded, '"[recursion]"'));
+        self::assertSame(1, substr_count($encoded, '"leaf"'));
+    }
+
+    #[Test]
+    public function cyclesKeepReturningTheRecursionMarker(): void
+    {
+        $recursive = new RecursiveValue();
+        $recursive->self = $recursive;
+
+        self::assertSame('{"self":"[recursion]","name":"root"}', ValueNormalizer::encode($recursive));
+
+        $first = new \stdClass();
+        $second = new \stdClass();
+        $first->other = $second;
+        $second->other = $first;
+
+        self::assertSame('{"a":{"other":{"other":"[recursion]"}}}', ValueNormalizer::encode(['a' => $first]));
+    }
+
+    #[Test]
+    public function sharedFirstLevelNodeIsExpandedOnceAndStaysStableAcrossCalls(): void
+    {
+        $dto = new JsonValue(['id' => '1', 'name' => 'user']);
+
+        $encoded = ValueNormalizer::encode(['a' => $dto, 'b' => $dto]);
+
+        self::assertSame('{"a":{"id":"1","name":"user"},"b":"[recursion]"}', $encoded);
+        self::assertSame($encoded, ValueNormalizer::encode(['a' => $dto, 'b' => $dto]));
+        self::assertSame('{"id":"1","name":"user"}', ValueNormalizer::encode($dto));
+    }
+
+    #[Test]
+    public function scalarLikeObjectsAreStillExpandedOnEveryEncounter(): void
+    {
+        $date = new \DateTimeImmutable('2026-01-01T00:00:00+00:00');
+        $stringable = new StringableValue('dup');
+
+        self::assertSame(
+            '{"a":"2026-01-01T00:00:00+00:00","b":"2026-01-01T00:00:00+00:00"}',
+            ValueNormalizer::encode(['a' => $date, 'b' => $date]),
+        );
+        self::assertSame(
+            '{"a":"dup","b":"dup"}',
+            ValueNormalizer::encode(['a' => $stringable, 'b' => $stringable]),
+        );
     }
 }

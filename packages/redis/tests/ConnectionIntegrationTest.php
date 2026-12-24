@@ -245,6 +245,47 @@ final class ConnectionIntegrationTest extends RedisTestCase
     }
 
     #[Test]
+    public function subscribeSurvivesIdleLongerThanCommandTimeout(): void
+    {
+        $subscriberOptions = $this->redisOptions(['command_timeout' => 0.3]);
+        $publisherOptions = $this->redisOptions();
+        $channel = $this->key('channel:idle');
+        $received = [];
+
+        $subscriber = async(function () use ($subscriberOptions, $channel, &$received): void {
+            $connection = $this->trackConnection(RedisConnection::connect($subscriberOptions, $this->loop));
+            $connection->subscribe([$channel], static function (string $receivedChannel, string $message) use (&$received): bool {
+                $received[] = [$receivedChannel, $message];
+
+                return false;
+            });
+            self::assertFalse($connection->isClosed());
+        });
+
+        $publisher = async(function () use ($publisherOptions, $channel): void {
+            delay(0.8);
+            $connection = $this->trackConnection(RedisConnection::connect($publisherOptions, $this->loop));
+            $deadline = hrtime(true) + 3_000_000_000;
+
+            while (true) {
+                if (hrtime(true) >= $deadline) {
+                    throw new \RuntimeException('Failed to publish to subscriber in time');
+                }
+
+                if ($connection->command('PUBLISH', $channel, 'after-idle') >= 1) {
+                    return;
+                }
+
+                delay(0.01);
+            }
+        });
+
+        $this->awaitFuture(Future::all([$subscriber, $publisher]), 5.0);
+
+        self::assertSame([[$channel, 'after-idle']], $received);
+    }
+
+    #[Test]
     public function commandTimeoutThrowsTimeoutExceptionAndClosesConnection(): void
     {
         $options = $this->redisOptions(['command_timeout' => 0.3]);

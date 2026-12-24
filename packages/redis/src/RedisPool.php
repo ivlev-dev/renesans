@@ -21,15 +21,22 @@ final class RedisPool
     /** @var \SplDoublyLinkedList<array{connection: RedisConnection, lastUsed: float}> */
     private \SplDoublyLinkedList $idle;
 
-    /** @var array<int, true> */
+    /** @var array<int, RedisConnection> */
     private array $live = [];
+
+    /** @var array<int, true> */
+    private array $issued = [];
+
+    /** @var array<int, true> */
+    private array $idleIds = [];
 
     /** @var array<int, array{coroutine: Coroutine, timer: Timer}> */
     private array $waiters = [];
 
-    private int $created = 0;
+    /** @var array<int, RedisConnection> */
+    private array $handoffs = [];
 
-    private int $active = 0;
+    private int $created = 0;
 
     private int $nextWaiterId = 0;
 
@@ -52,14 +59,14 @@ final class RedisPool
         $connection = $this->takeIdle();
 
         if ($connection !== null) {
-            $this->active++;
+            $this->issued[spl_object_id($connection)] = true;
 
             return $connection;
         }
 
         if ($this->created < $this->poolOptions->maxConnections) {
             $connection = $this->createConnection();
-            $this->active++;
+            $this->issued[spl_object_id($connection)] = true;
 
             return $connection;
         }
@@ -68,7 +75,6 @@ final class RedisPool
 
         if ($this->closed) {
             $this->closeConnection($connection);
-            $this->active = max(0, $this->active - 1);
 
             throw new ConnectionException('Redis connection pool is closed');
         }
@@ -81,16 +87,20 @@ final class RedisPool
         $this->requireCoroutine();
         $id = spl_object_id($connection);
 
-        if (!isset($this->live[$id])) {
-            if (!$connection->isClosed()) {
-                $connection->close();
-            }
-
+        if (!isset($this->live[$id]) || $this->live[$id] !== $connection) {
             return;
         }
 
-        $this->active = max(0, $this->active - 1);
+        if (!isset($this->issued[$id])) {
+            return;
+        }
 
+        unset($this->issued[$id]);
+        $this->returnConnection($connection);
+    }
+
+    private function returnConnection(RedisConnection $connection): void
+    {
         if ($this->closed || $connection->isClosed() || $connection->isSubscribed()) {
             $this->closeConnection($connection);
 
@@ -102,7 +112,7 @@ final class RedisPool
             $waiter = $this->waiters[$waiterId];
             unset($this->waiters[$waiterId]);
             $waiter['timer']->cancel();
-            $this->active++;
+            $this->handoffs[$waiterId] = $connection;
             $waiter['coroutine']->resume($connection);
 
             return;
@@ -114,11 +124,18 @@ final class RedisPool
             return;
         }
 
+        $id = spl_object_id($connection);
+
+        if (isset($this->idleIds[$id])) {
+            return;
+        }
+
         if ($this->idle->count() >= $this->poolOptions->maxIdle) {
             $evicted = $this->idle->shift();
             $this->closeConnection($evicted['connection']);
         }
 
+        $this->idleIds[$id] = true;
         $this->idle->push([
             'connection' => $connection,
             'lastUsed' => self::now(),
@@ -155,7 +172,7 @@ final class RedisPool
         return [
             'created' => $this->created,
             'idle' => $this->idle->count(),
-            'active' => $this->active,
+            'active' => count($this->issued) + count($this->handoffs),
             'waiting' => count($this->waiters),
             'closed' => $this->closed,
         ];
@@ -170,6 +187,7 @@ final class RedisPool
         $this->closed = true;
         $idle = $this->idle;
         $this->idle = new \SplDoublyLinkedList();
+        $this->idleIds = [];
 
         foreach ($idle as $entry) {
             $this->closeConnection($entry['connection']);
@@ -206,6 +224,13 @@ final class RedisPool
         while (!$this->idle->isEmpty()) {
             $entry = $this->idle->pop();
             $connection = $entry['connection'];
+            $id = spl_object_id($connection);
+            unset($this->idleIds[$id]);
+
+            if (!isset($this->live[$id]) || $this->live[$id] !== $connection) {
+                $this->closeConnection($connection);
+                continue;
+            }
 
             if ($connection->isClosed() || $connection->isSubscribed()) {
                 $this->closeConnection($connection);
@@ -235,7 +260,7 @@ final class RedisPool
             throw new ConnectionException('Failed to connect to Redis: ' . $error->getMessage(), 0, $error);
         }
 
-        $this->live[spl_object_id($connection)] = true;
+        $this->live[spl_object_id($connection)] = $connection;
         $this->created++;
 
         return $connection;
@@ -276,6 +301,15 @@ final class RedisPool
 
         try {
             $connection = Coroutine::suspend($onCancel);
+        } catch (\Throwable $error) {
+            $handed = $this->handoffs[$id] ?? null;
+            unset($this->handoffs[$id]);
+
+            if ($handed instanceof RedisConnection) {
+                $this->returnConnection($handed);
+            }
+
+            throw $error;
         } finally {
             $waiter = $this->waiters[$id] ?? null;
 
@@ -285,9 +319,13 @@ final class RedisPool
             }
         }
 
+        unset($this->handoffs[$id]);
+
         if (!$connection instanceof RedisConnection) {
             throw new ConnectionException('Invalid Redis connection received from pool');
         }
+
+        $this->issued[spl_object_id($connection)] = true;
 
         return $connection;
     }
@@ -295,8 +333,15 @@ final class RedisPool
     private function closeConnection(RedisConnection $connection): void
     {
         $id = spl_object_id($connection);
+        unset($this->issued[$id], $this->idleIds[$id]);
 
-        if (isset($this->live[$id])) {
+        foreach ($this->handoffs as $waiterId => $handed) {
+            if ($handed === $connection) {
+                unset($this->handoffs[$waiterId]);
+            }
+        }
+
+        if (isset($this->live[$id]) && $this->live[$id] === $connection) {
             unset($this->live[$id]);
             $this->created = max(0, $this->created - 1);
         }

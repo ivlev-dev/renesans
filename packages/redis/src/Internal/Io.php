@@ -16,12 +16,16 @@ final class Io
     /**
      * @param resource $stream
      */
-    public static function await(bool $readable, mixed $stream, int $deadline, string $message): void
+    public static function await(bool $readable, mixed $stream, ?int $deadline, string $message): void
     {
-        $remaining = ($deadline - hrtime(true)) / 1_000_000_000;
+        $remaining = null;
 
-        if ($remaining <= 0.0) {
-            throw new TimeoutException($message);
+        if ($deadline !== null) {
+            $remaining = ($deadline - hrtime(true)) / 1_000_000_000;
+
+            if ($remaining <= 0.0) {
+                throw new TimeoutException($message);
+            }
         }
 
         $coroutine = Coroutine::requireCurrent();
@@ -32,15 +36,17 @@ final class Io
             public ?StreamWatcher $watcher = null;
         };
 
-        $state->timer = $loop->delay($remaining, static function () use ($state, $coroutine, $message): void {
-            if (!$state->active) {
-                return;
-            }
+        if ($remaining !== null) {
+            $state->timer = $loop->delay($remaining, static function () use ($state, $coroutine, $message): void {
+                if (!$state->active) {
+                    return;
+                }
 
-            $state->active = false;
-            $state->watcher?->cancel();
-            $coroutine->resumeWithError(new TimeoutException($message));
-        });
+                $state->active = false;
+                $state->watcher?->cancel();
+                $coroutine->resumeWithError(new TimeoutException($message));
+            });
+        }
 
         $callback = static function () use ($state, $coroutine): void {
             if (!$state->active) {

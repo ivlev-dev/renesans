@@ -297,8 +297,7 @@ final class RedisConnection
             $args[] = $channel;
         }
 
-        $deadline = self::deadlineAfter($this->options->commandTimeout);
-        $this->writeAll(RespEncoder::encodeCommand('SUBSCRIBE', $args), $deadline);
+        $this->writeAll(RespEncoder::encodeCommand('SUBSCRIBE', $args), null);
         $this->subscribed = true;
 
         while (true) {
@@ -306,13 +305,8 @@ final class RedisConnection
                 return;
             }
 
-            $deadline = self::deadlineAfter($this->options->commandTimeout);
-
             try {
-                $frame = $this->readFrame($deadline);
-            } catch (TimeoutException $error) {
-                $this->close();
-                throw $error;
+                $frame = $this->readFrame(null);
             } catch (ConnectionException) {
                 return;
             }
@@ -470,7 +464,7 @@ final class RedisConnection
         }
     }
 
-    private function readFrame(int $deadline): mixed
+    private function readFrame(?int $deadline): mixed
     {
         while (true) {
             if ($this->isClosed()) {
@@ -489,7 +483,7 @@ final class RedisConnection
         }
     }
 
-    private function fill(int $deadline): void
+    private function fill(?int $deadline): void
     {
         while (true) {
             if ($this->closed) {
@@ -537,7 +531,7 @@ final class RedisConnection
         }
     }
 
-    private function writeAll(string $data, int $deadline): void
+    private function writeAll(string $data, ?int $deadline): void
     {
         $total = strlen($data);
 

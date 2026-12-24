@@ -341,4 +341,132 @@ final class PoolIntegrationTest extends RedisTestCase
         self::assertSame(0, $pool->stats()['created']);
         self::assertSame(0, $pool->stats()['active']);
     }
+
+    #[Test]
+    public function doubleReleaseDoesNotDuplicateIdleEntriesOrDecrementActive(): void
+    {
+        $pool = $this->createPool(new RedisPoolOptions(maxConnections: 2));
+
+        $connections = $this->runInCoroutine(function () use ($pool): array {
+            $first = $pool->acquire();
+            $second = $pool->acquire();
+            $pool->release($first);
+            $pool->release($first);
+
+            return [$first, $second];
+        });
+
+        self::assertSame(
+            ['created' => 2, 'idle' => 1, 'active' => 1, 'waiting' => 0, 'closed' => false],
+            $pool->stats(),
+        );
+
+        $this->runInCoroutine(function () use ($pool, $connections): void {
+            $pool->release($connections[1]);
+        });
+
+        self::assertSame(
+            ['created' => 2, 'idle' => 2, 'active' => 0, 'waiting' => 0, 'closed' => false],
+            $pool->stats(),
+        );
+
+        $acquired = $this->runInCoroutine(fn (): RedisConnection => $pool->acquire());
+        self::assertTrue($acquired === $connections[0] || $acquired === $connections[1]);
+        $this->runInCoroutine(function () use ($pool, $acquired): void {
+            $pool->release($acquired);
+        });
+        self::assertSame(2, $pool->stats()['idle']);
+    }
+
+    #[Test]
+    public function doubleReleaseWhileWaiterIsWaitingHandsOffConnectionOnce(): void
+    {
+        $pool = $this->createPool(new RedisPoolOptions(maxConnections: 1));
+        $held = $this->runInCoroutine(fn (): RedisConnection => $pool->acquire());
+        $waiter = async(fn (): RedisConnection => $pool->acquire());
+        $this->pumpUntil(static fn (): bool => $pool->stats()['waiting'] === 1);
+
+        $this->runInCoroutine(function () use ($pool, $held): void {
+            $pool->release($held);
+            $pool->release($held);
+        });
+
+        $acquired = $this->awaitFuture($waiter, 2.0);
+        self::assertSame($held, $acquired);
+        self::assertSame(
+            ['created' => 1, 'idle' => 0, 'active' => 1, 'waiting' => 0, 'closed' => false],
+            $pool->stats(),
+        );
+
+        $this->runInCoroutine(function () use ($pool, $acquired): void {
+            self::assertSame('PONG', $acquired->command('PING'));
+            $pool->release($acquired);
+        });
+
+        self::assertSame(
+            ['created' => 1, 'idle' => 1, 'active' => 0, 'waiting' => 0, 'closed' => false],
+            $pool->stats(),
+        );
+    }
+
+    #[Test]
+    public function parallelAcquireReturnsDistinctConnectionsAfterDoubleRelease(): void
+    {
+        $pool = $this->createPool(new RedisPoolOptions(maxConnections: 2));
+        $this->runInCoroutine(function () use ($pool): void {
+            $connection = $pool->acquire();
+            $pool->release($connection);
+            $pool->release($connection);
+        });
+
+        $firstFuture = async(fn (): RedisConnection => $pool->acquire());
+        $secondFuture = async(fn (): RedisConnection => $pool->acquire());
+        $first = $this->awaitFuture($firstFuture, 2.0);
+        $second = $this->awaitFuture($secondFuture, 2.0);
+
+        self::assertNotSame($first, $second);
+        self::assertSame(
+            ['created' => 2, 'idle' => 0, 'active' => 2, 'waiting' => 0, 'closed' => false],
+            $pool->stats(),
+        );
+
+        $this->runInCoroutine(function () use ($pool, $first, $second): void {
+            $pool->release($first);
+            $pool->release($second);
+        });
+
+        self::assertSame(
+            ['created' => 2, 'idle' => 2, 'active' => 0, 'waiting' => 0, 'closed' => false],
+            $pool->stats(),
+        );
+    }
+
+    #[Test]
+    public function releaseIgnoresForeignAndUnownedConnections(): void
+    {
+        $owner = $this->createPool(new RedisPoolOptions(maxConnections: 1));
+        $foreign = $this->createPool(new RedisPoolOptions(maxConnections: 1));
+        $connection = $this->runInCoroutine(fn (): RedisConnection => $owner->acquire());
+
+        $this->runInCoroutine(function () use ($foreign, $connection): void {
+            $foreign->release($connection);
+        });
+
+        self::assertFalse($connection->isClosed());
+        self::assertSame(
+            ['created' => 0, 'idle' => 0, 'active' => 0, 'waiting' => 0, 'closed' => false],
+            $foreign->stats(),
+        );
+        self::assertSame('PONG', $this->runInCoroutine(fn (): mixed => $connection->command('PING')));
+
+        $this->runInCoroutine(function () use ($owner, $connection): void {
+            $owner->release($connection);
+            $owner->release($connection);
+        });
+
+        self::assertSame(
+            ['created' => 1, 'idle' => 1, 'active' => 0, 'waiting' => 0, 'closed' => false],
+            $owner->stats(),
+        );
+    }
 }

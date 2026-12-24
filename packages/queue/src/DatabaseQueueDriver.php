@@ -12,7 +12,7 @@ use Renesans\Queue\Exception\QueueDriverException;
 
 use function Renesans\Coroutine\delay;
 
-final class DatabaseQueueDriver implements QueueDriverInterface, FailedJobRetryInterface
+final class DatabaseQueueDriver implements QueueDriverInterface, FailedJobRetryInterface, QueueLeaseRenewalInterface
 {
     private const int MAX_RESERVE_ATTEMPTS = 10;
 
@@ -43,6 +43,8 @@ final class DatabaseQueueDriver implements QueueDriverInterface, FailedJobRetryI
     private readonly string $deleteSql;
 
     private readonly string $deleteTokenSql;
+
+    private readonly string $renewSql;
 
     private readonly string $releaseSql;
 
@@ -171,6 +173,10 @@ final class DatabaseQueueDriver implements QueueDriverInterface, FailedJobRetryI
         $this->deleteSql = 'DELETE FROM ' . $this->jobsTable . ' WHERE ' . $id . ' = ?';
 
         $this->deleteTokenSql = 'DELETE FROM ' . $this->jobsTable
+            . ' WHERE ' . $id . ' = ? AND ' . $reservationToken . ' = ?';
+
+        $this->renewSql = 'UPDATE ' . $this->jobsTable . ' SET '
+            . $reservedUntil . ' = ?'
             . ' WHERE ' . $id . ' = ? AND ' . $reservationToken . ' = ?';
 
         $this->releaseSql = 'UPDATE ' . $this->jobsTable . ' SET '
@@ -357,6 +363,37 @@ final class DatabaseQueueDriver implements QueueDriverInterface, FailedJobRetryI
         if ($affected === 0) {
             $this->assertMissingOrThrow($message->id, sprintf('Reservation token mismatch for job "%s"', $message->id));
         }
+    }
+
+    public function renew(QueueMessage $message, int $now, int $visibilityTimeout): int
+    {
+        if ($visibilityTimeout < 1) {
+            throw new InvalidArgumentException('Visibility timeout must be at least 1 second');
+        }
+
+        $token = $this->requireToken($message);
+        $until = $now + $visibilityTimeout;
+
+        try {
+            $affected = $this->connection->execute($this->renewSql, [$until, $message->id, $token])->affectedRows();
+
+            if ($affected === 1) {
+                return $until;
+            }
+
+            $row = $this->connection->query($this->selectByTokenSql, [$token])->first();
+        } catch (\Throwable $error) {
+            throw new QueueDriverException('Unable to renew database queue job: ' . $error->getMessage(), 0, $error);
+        }
+
+        if ($row === null || $this->nullableString($row['id'] ?? null, 'id') !== $message->id) {
+            throw new QueueDriverException(sprintf(
+                'Unable to renew job "%s": reservation is missing or token mismatch',
+                $message->id,
+            ));
+        }
+
+        return $until;
     }
 
     public function release(QueueMessage $message, int $delaySeconds, int $now): void

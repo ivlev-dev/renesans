@@ -127,6 +127,8 @@ $queue->dispatch(new GenerateReport(42), 'reports');
 
 Встроенные драйверы также реализуют `FailedJobRetryInterface::retryFailed(string $queue, ?string $id = null): int`: переносят одну failed-задачу по id или все failed-задачи очереди обратно в исходную очередь с `attempts = 0` и сохранённым `maxAttempts`. Метод доступен через `Queue::retryFailed()` / `QueueManager::retryFailed()` и CLI `queue:retry`; сторонние драйверы могут реализовать интерфейс опционально.
 
+Опциональная возможность `QueueLeaseRenewalInterface::renew(QueueMessage $message, int $now, int $visibilityTimeout): int` продлевает `reservedUntil` активной задачи с проверкой reservation token; её реализуют InMemory/Redis/Database драйверы. Воркер автоматически вызывает продление в корутине, пока выполняется долгая задача, и останавливает его перед `ack`/`release`/`fail`. Сторонние драйверы и декораторы могут реализовать интерфейс или пробросить его к внутреннему драйверу.
+
 ### InMemoryQueueDriver
 
 Для тестов и разработки. Поддерживает injectable `ClockInterface`, задержку `availableAt`, visibility timeout (зарезервированная задача скрыта до истечения срока и затем возвращается с увеличенным `attempts`), FIFO, dead-letter хранилище. Подходит для одного процесса.
@@ -223,6 +225,7 @@ final class QueueTablesMigration extends AbstractMigration
 
 - если `attempts < maxAttempts` — задача освобождается через задержку `retryBackoffFor(attempts)` (экспоненциальный backoff: `retryBackoff * multiplier^(attempts-1)` с ограничением `maxRetryBackoff`), статус `released`;
 - иначе задача переносится в failed/dead-letter хранилище с классом и сообщением исключения (без дампа секретов), статус `dead_letter`;
+- на время выполнения долгой задачи воркер продлевает lease/visibility timeout через `QueueLeaseRenewalInterface`, чтобы задачу не перехватил другой воркер; ошибки продления логируются и не прерывают обработку;
 - ошибки `ack`/`release`/`fail` логируются; задача при этом не теряется и будет возвращена по visibility timeout;
 - пустые опросы ждут через корутиновый `delay` (вне корутины — `usleep`), без busy-wait;
 - поддерживаются `stop()` / `requestStop()`, `maxJobs`, `maxTime`, `memoryLimitBytes`; причина остановки доступна в `getStopReason()` (`stopped`, `max_jobs`, `max_time`, `memory_limit`), счётчик обработанных задач — `getProcessedCount()`.

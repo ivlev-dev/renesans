@@ -10,7 +10,7 @@ use Renesans\Queue\Exception\QueueDriverException;
 use Renesans\Redis\Exception\CommandException;
 use Renesans\Redis\RedisClient;
 
-final class RedisQueueDriver implements QueueDriverInterface, FailedJobRetryInterface
+final class RedisQueueDriver implements QueueDriverInterface, FailedJobRetryInterface, QueueLeaseRenewalInterface
 {
     private const string PUSH_SCRIPT = <<<'LUA'
 local jobKey = KEYS[1]
@@ -140,6 +140,33 @@ if delay > 0 then
   call('ZADD', delayedKey, availableAt, id)
 else
   call('RPUSH', readyKey, id)
+end
+return 1
+LUA;
+
+    private const string RENEW_SCRIPT = <<<'LUA'
+local jobKey = KEYS[1]
+local reservedKey = KEYS[2]
+local token = ARGV[1]
+local id = ARGV[2]
+local reservedUntil = tonumber(ARGV[3])
+local ttl = tonumber(ARGV[4])
+local raw = redis.call('GET', jobKey)
+if not raw then
+  return -1
+end
+local data = cjson.decode(raw)
+local current = data['reservationToken']
+if not current or current == cjson.null or current ~= token then
+  return -1
+end
+local score = redis.call('ZSCORE', reservedKey, id)
+if not score then
+  return -1
+end
+redis.call('ZADD', reservedKey, reservedUntil, id)
+if ttl > 0 then
+  redis.call('EXPIRE', jobKey, ttl)
 end
 return 1
 LUA;
@@ -340,6 +367,31 @@ LUA;
         if ($result !== 1) {
             throw new QueueDriverException(sprintf('Reservation token mismatch for job "%s"', $message->id));
         }
+    }
+
+    public function renew(QueueMessage $message, int $now, int $visibilityTimeout): int
+    {
+        if ($visibilityTimeout < 1) {
+            throw new InvalidArgumentException('Visibility timeout must be at least 1 second');
+        }
+
+        $token = $this->requireToken($message);
+        $until = $now + $visibilityTimeout;
+        $keys = $this->keysFor($message->queue);
+        $result = (int) $this->evalScript(
+            self::RENEW_SCRIPT,
+            [$this->jobPrefix . $message->id, $keys[2]],
+            [$token, $message->id, $until, $this->ttl()],
+        );
+
+        if ($result !== 1) {
+            throw new QueueDriverException(sprintf(
+                'Unable to renew job "%s": reservation is missing or token mismatch',
+                $message->id,
+            ));
+        }
+
+        return $until;
     }
 
     public function release(QueueMessage $message, int $delaySeconds, int $now): void

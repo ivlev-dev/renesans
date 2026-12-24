@@ -81,6 +81,41 @@ final class InMemoryQueueDriverTest extends QueueTestCase
     }
 
     #[Test]
+    public function renewsLeaseAndRejectsStaleReservationTokens(): void
+    {
+        $driver = new InMemoryQueueDriver(new QueueOptions(), new FakeClock());
+        $driver->push($this->message('renewable', availableAt: 1000));
+        $first = $driver->reserve('default', 1000, 5);
+
+        self::assertNotNull($first);
+        self::assertNull($driver->reserve('default', 1004, 5));
+        self::assertSame(1009, $driver->renew($first->message, 1004, 5));
+        self::assertNull($driver->reserve('default', 1008, 5));
+
+        $second = $driver->reserve('default', 1009, 5);
+
+        self::assertNotNull($second);
+        self::assertSame(2, $second->attempts);
+
+        try {
+            $driver->renew($first->message, 1009, 5);
+            self::fail('Expected QueueDriverException');
+        } catch (QueueDriverException) {
+            self::addToAssertionCount(1);
+        }
+
+        try {
+            $driver->renew($second->message, 1009, 0);
+            self::fail('Expected InvalidArgumentException');
+        } catch (\InvalidArgumentException) {
+            self::addToAssertionCount(1);
+        }
+
+        $driver->ack($second->message);
+        self::assertSame(0, $driver->size('default'));
+    }
+
+    #[Test]
     public function releasesWithDelayAndIncrementsAttemptsOnReserveAgain(): void
     {
         $driver = new InMemoryQueueDriver(new QueueOptions(), new FakeClock());

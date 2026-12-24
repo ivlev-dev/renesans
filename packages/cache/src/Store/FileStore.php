@@ -6,8 +6,11 @@ namespace Renesans\Cache\Store;
 
 use Renesans\Cache\Exception\CacheException;
 use Renesans\Cache\Internal\ValueSerializer;
+use Renesans\Coroutine\Coroutine;
 
-final class FileStore implements BatchStoreInterface
+use function Renesans\Coroutine\delay;
+
+final class FileStore implements BatchStoreInterface, LockingStoreInterface
 {
     private const DIRECTORY_MODE = 0700;
 
@@ -234,6 +237,40 @@ final class FileStore implements BatchStoreInterface
     public function has(string $key): bool
     {
         return $this->get($key) !== null;
+    }
+
+    public function withLock(string $key, callable $callback): mixed
+    {
+        $this->ensureDirectory(false);
+        $path = $this->lockPath($key);
+        $handle = @fopen($path, 'c');
+
+        if ($handle === false) {
+            throw new CacheException(sprintf('Unable to open cache lock file: %s', $path));
+        }
+
+        @chmod($path, self::FILE_MODE);
+
+        try {
+            if (Coroutine::getCurrent() !== null) {
+                while (!@flock($handle, \LOCK_EX | \LOCK_NB)) {
+                    delay(0.005);
+                }
+            } elseif (!@flock($handle, \LOCK_EX)) {
+                throw new CacheException(sprintf('Unable to lock cache file: %s', $path));
+            }
+
+            return $callback();
+        } finally {
+            @flock($handle, \LOCK_UN);
+            @fclose($handle);
+        }
+    }
+
+    private function lockPath(string $key): string
+    {
+        return $this->directory . \DIRECTORY_SEPARATOR . '.'
+            . $this->namespaceHash . '_lock_' . hash('sha256', $key) . '.lock';
     }
 
     private function path(string $key): string

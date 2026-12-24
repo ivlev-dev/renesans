@@ -7,11 +7,27 @@ namespace Renesans\Cache\Store;
 use Renesans\Cache\Exception\CacheException;
 use Renesans\Cache\Exception\RedisStoreException;
 use Renesans\Cache\Internal\ValueSerializer;
+use Renesans\Coroutine\Coroutine;
 use Renesans\Redis\RedisClient;
 
-final class RedisStore implements BatchStoreInterface
+use function Renesans\Coroutine\delay;
+
+final class RedisStore implements BatchStoreInterface, LockingStoreInterface
 {
     private const SCAN_COUNT = 200;
+
+    private const LOCK_TTL_MS = 30_000;
+
+    private const LOCK_WAIT_TIMEOUT_SECONDS = 30.0;
+
+    private const LOCK_RETRY_SECONDS = 0.005;
+
+    private const RELEASE_LOCK_SCRIPT = <<<'LUA'
+if redis.call('GET', KEYS[1]) == ARGV[1] then
+  return redis.call('DEL', KEYS[1])
+end
+return 0
+LUA;
 
     private const MAX_SCAN_ITERATIONS = 1000000;
 
@@ -294,6 +310,37 @@ final class RedisStore implements BatchStoreInterface
         return is_int($result) ? $result > 0 : (is_numeric($result) && (int) $result > 0);
     }
 
+    public function withLock(string $key, callable $callback): mixed
+    {
+        $lockKey = $this->lockKey($key);
+        $token = bin2hex(random_bytes(16));
+        $deadline = microtime(true) + self::LOCK_WAIT_TIMEOUT_SECONDS;
+
+        while (true) {
+            $result = $this->executeCommand('SET', $lockKey, $token, 'NX', 'PX', self::LOCK_TTL_MS);
+
+            if ($result === 'OK' || $result === true) {
+                break;
+            }
+
+            if (microtime(true) >= $deadline) {
+                throw new RedisStoreException('Unable to acquire Redis cache lock');
+            }
+
+            if (Coroutine::getCurrent() !== null) {
+                delay(self::LOCK_RETRY_SECONDS);
+            } else {
+                usleep((int) (self::LOCK_RETRY_SECONDS * 1_000_000));
+            }
+        }
+
+        try {
+            return $callback();
+        } finally {
+            $this->executeCommand('EVAL', self::RELEASE_LOCK_SCRIPT, 1, $lockKey, $token);
+        }
+    }
+
     private function decodeEntry(string $raw): ?CacheEntry
     {
         $decoded = $this->serializer->decode($raw);
@@ -372,6 +419,11 @@ final class RedisStore implements BatchStoreInterface
         }
 
         return $this->redisKeys[$key] = $redisKey;
+    }
+
+    private function lockKey(string $key): string
+    {
+        return 'renesans:cache-lock:' . hash('sha256', $this->prefix) . ':' . hash('sha256', $key);
     }
 
     private function globPattern(): string

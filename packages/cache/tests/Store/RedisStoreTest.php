@@ -15,11 +15,15 @@ use Renesans\Cache\Store\RedisStore;
 use Renesans\Cache\Tests\Fixtures\CacheStatus;
 use Renesans\Cache\Tests\Fixtures\InjectionProbe;
 use Renesans\Cache\Tests\TestCase;
+use Renesans\Cache\CacheItemPool;
+use Renesans\Cache\TagAwareCacheItemPool;
+use Renesans\Coroutine\Future;
 use Renesans\EventLoop\Loop;
 use Renesans\Redis\RedisClient;
 use Renesans\Redis\RedisOptions;
 use Renesans\Testing\ServiceAvailability;
 
+use function Renesans\Coroutine\async;
 use function Renesans\Coroutine\delay;
 
 final class RedisStoreTest extends TestCase
@@ -266,6 +270,47 @@ final class RedisStoreTest extends TestCase
                 self::assertNotSame('', $error->getMessage());
             }
         });
+    }
+
+    #[Test]
+    public function itSynchronizesLockedSectionsAndTagAwareOperations(): void
+    {
+        $client = $this->client();
+        $store = new RedisStore($client, $this->prefix());
+        $pool = new TagAwareCacheItemPool(new CacheItemPool($store));
+        $counter = 0;
+
+        $this->runCoroutine(static function () use ($store, $pool, &$counter): void {
+            $futures = [];
+
+            for ($index = 0; $index < 4; $index++) {
+                $futures[] = async(static function () use ($store, &$counter): void {
+                    $store->withLock('counter', static function () use (&$counter): void {
+                        $current = $counter;
+                        delay(0.01);
+                        $counter = $current + 1;
+                    });
+                });
+            }
+
+            Future::all($futures)->await();
+
+            $first = $pool->getItem('first');
+            $first->set('one');
+            $second = $pool->getItem('second');
+            $second->set('two');
+
+            Future::all([
+                async(static fn (): bool => $pool->saveWithTags($first, ['shared'])),
+                async(static fn (): bool => $pool->saveWithTags($second, ['shared'])),
+            ])->await();
+
+            self::assertTrue($pool->invalidateTag('shared'));
+            self::assertFalse($pool->hasItem('first'));
+            self::assertFalse($pool->hasItem('second'));
+        });
+
+        self::assertSame(4, $counter);
     }
 
     #[Test]

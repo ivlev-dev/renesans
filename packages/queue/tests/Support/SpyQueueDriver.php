@@ -4,12 +4,14 @@ declare(strict_types=1);
 
 namespace Renesans\Queue\Tests\Support;
 
+use Renesans\Queue\Exception\QueueDriverException;
 use Renesans\Queue\FailedJob;
 use Renesans\Queue\QueueDriverInterface;
+use Renesans\Queue\QueueLeaseRenewalInterface;
 use Renesans\Queue\QueueMessage;
 use Renesans\Queue\ReservedJob;
 
-final class SpyQueueDriver implements QueueDriverInterface
+final class SpyQueueDriver implements QueueDriverInterface, QueueLeaseRenewalInterface
 {
     public int $reserveCalls = 0;
 
@@ -19,11 +21,15 @@ final class SpyQueueDriver implements QueueDriverInterface
 
     public int $failCalls = 0;
 
+    public int $renewCalls = 0;
+
     public ?\Throwable $ackError = null;
 
     public ?\Throwable $releaseError = null;
 
     public ?\Throwable $failError = null;
+
+    public ?\Throwable $renewError = null;
 
     public function __construct(
         private readonly QueueDriverInterface $inner,
@@ -51,6 +57,21 @@ final class SpyQueueDriver implements QueueDriverInterface
         }
 
         $this->inner->ack($message);
+    }
+
+    public function renew(QueueMessage $message, int $now, int $visibilityTimeout): int
+    {
+        $this->renewCalls++;
+
+        if ($this->renewError !== null) {
+            throw $this->renewError;
+        }
+
+        if (!$this->inner instanceof QueueLeaseRenewalInterface) {
+            throw new QueueDriverException('Wrapped queue driver does not support lease renewal');
+        }
+
+        return $this->inner->renew($message, $now, $visibilityTimeout);
     }
 
     public function release(QueueMessage $message, int $delaySeconds, int $now): void

@@ -7,7 +7,7 @@ namespace Renesans\Queue;
 use InvalidArgumentException;
 use Renesans\Queue\Exception\QueueDriverException;
 
-final class InMemoryQueueDriver implements QueueDriverInterface, FailedJobRetryInterface
+final class InMemoryQueueDriver implements QueueDriverInterface, FailedJobRetryInterface, QueueLeaseRenewalInterface
 {
     private readonly QueueOptions $options;
 
@@ -88,6 +88,19 @@ final class InMemoryQueueDriver implements QueueDriverInterface, FailedJobRetryI
         }
 
         return null;
+    }
+
+    public function renew(QueueMessage $message, int $now, int $visibilityTimeout): int
+    {
+        if ($visibilityTimeout < 1) {
+            throw new InvalidArgumentException('Visibility timeout must be at least 1 second');
+        }
+
+        $this->requireReservation($message);
+        $until = $now + $visibilityTimeout;
+        $this->queues[$message->queue][$message->id][1] = $until;
+
+        return $until;
     }
 
     public function ack(QueueMessage $message): void

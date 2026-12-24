@@ -8,6 +8,7 @@ use Psr\Log\LoggerInterface;
 use Renesans\Coroutine\Coroutine;
 use Renesans\Coroutine\Future;
 use Renesans\Queue\Exception\QueueException;
+use Renesans\Queue\Internal\LeaseRenewer;
 
 use function Renesans\Coroutine\delay;
 
@@ -138,7 +139,7 @@ class Worker
                 continue;
             }
 
-            $this->process($reserved);
+            $this->process($reserved, $visibilityTimeout);
             $handledCount++;
             $this->handledCount = $handledCount;
         }
@@ -188,11 +189,13 @@ class Worker
         return $this->workerOptions;
     }
 
-    private function process(ReservedJob $reserved): void
+    private function process(ReservedJob $reserved, int $visibilityTimeout): void
     {
         $message = $reserved->message;
         $startedAt = hrtime(true);
         $attempts = $reserved->attempts;
+        $leaseRenewer = $this->startLeaseRenewal($reserved, $visibilityTimeout);
+        $error = null;
 
         try {
             $handler = $this->resolver->resolve($message->jobClass);
@@ -206,7 +209,13 @@ class Worker
             if ($result instanceof Future) {
                 $result->await();
             }
-        } catch (\Throwable $error) {
+        } catch (\Throwable $caught) {
+            $error = $caught;
+        } finally {
+            $leaseRenewer?->stop();
+        }
+
+        if ($error !== null) {
             $this->handleFailure($reserved, $error, $startedAt);
 
             return;
@@ -256,6 +265,31 @@ class Worker
         }
 
         $this->notifyProcessed($jobResult);
+    }
+
+    private function startLeaseRenewal(ReservedJob $reserved, int $visibilityTimeout): ?LeaseRenewer
+    {
+        if (!$this->driver instanceof QueueLeaseRenewalInterface) {
+            return null;
+        }
+
+        $renewer = new LeaseRenewer(
+            $this->driver,
+            $reserved->message,
+            $this->clock,
+            $visibilityTimeout,
+            function (\Throwable $error) use ($reserved): void {
+                if ($this->logger !== null) {
+                    $this->logError('Queue job lease renewal failed', $reserved->message, [
+                        'error_class' => $error::class,
+                        'error' => $error->getMessage(),
+                    ]);
+                }
+            },
+        );
+        $renewer->start();
+
+        return $renewer;
     }
 
     private function handleFailure(ReservedJob $reserved, \Throwable $error, int $startedAt): void

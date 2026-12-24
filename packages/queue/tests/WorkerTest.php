@@ -441,6 +441,55 @@ final class WorkerTest extends QueueTestCase
     }
 
     #[Test]
+    public function renewsLeaseForLongRunningJobWithoutDuplicatingOrFailing(): void
+    {
+        $clock = new FakeClock(1000);
+        $options = new QueueOptions(visibilityTimeout: 2);
+        $driver = new InMemoryQueueDriver($options, $clock);
+        $registry = new HandlerRegistry();
+        $duplicateReserved = false;
+        $registry->register('long.job', static function () use ($driver, $clock, &$duplicateReserved): void {
+            delay(0.6);
+            $clock->advance(1);
+            delay(0.6);
+            $clock->advance(1);
+            delay(0.6);
+            $clock->advance(1);
+            delay(0.6);
+            $duplicateReserved = $driver->reserve('default', $clock->now(), 2) !== null;
+        });
+        $queue = new Queue($driver, $registry, $options, null, $clock);
+        $queue->push('long.job');
+        $processed = [];
+        $failed = [];
+        $worker = new Worker(
+            $driver,
+            $registry,
+            $options,
+            new NullLogger(),
+            $clock,
+            null,
+            static function (JobResult $result) use (&$processed): void {
+                $processed[] = $result;
+            },
+            static function (JobResult $result) use (&$failed): void {
+                $failed[] = $result;
+            },
+        );
+
+        $handled = $this->runCoroutine(static fn (): int => $worker->run('default', 1));
+
+        self::assertSame(1, $handled);
+        self::assertFalse($duplicateReserved);
+        self::assertSame(3, $clock->now() - 1000);
+        self::assertSame(0, $driver->size('default'));
+        self::assertSame([], $driver->failedJobs('default'));
+        self::assertCount(1, $processed);
+        self::assertSame(JobStatus::Done, $processed[0]->status);
+        self::assertSame([], $failed);
+    }
+
+    #[Test]
     public function queueWorkHelperRunsWorkerWithOptions(): void
     {
         $clock = new FakeClock(1000);

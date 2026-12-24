@@ -16,6 +16,10 @@ use Renesans\Cache\Store\FileStore;
 use Renesans\Cache\Tests\Fixtures\CacheStatus;
 use Renesans\Cache\Tests\Fixtures\InjectionProbe;
 use Renesans\Cache\Tests\TestCase;
+use Renesans\Coroutine\Future;
+
+use function Renesans\Coroutine\async;
+use function Renesans\Coroutine\delay;
 
 final class FileStoreTest extends TestCase
 {
@@ -187,6 +191,32 @@ final class FileStoreTest extends TestCase
 
         self::assertNull($store->get('invalid'));
         self::assertFileDoesNotExist($files[0]);
+    }
+
+    #[Test]
+    public function itSynchronizesLockedSectionsAcrossCoroutines(): void
+    {
+        $directory = $this->makeTempDirectory();
+        $store = new FileStore($directory);
+        $counter = 0;
+
+        $this->runCoroutine(static function () use ($store, &$counter): void {
+            $futures = [];
+
+            for ($index = 0; $index < 4; $index++) {
+                $futures[] = async(static function () use ($store, &$counter): void {
+                    $store->withLock('counter', static function () use (&$counter): void {
+                        $current = $counter;
+                        delay(0.01);
+                        $counter = $current + 1;
+                    });
+                });
+            }
+
+            Future::all($futures)->await();
+        });
+
+        self::assertSame(4, $counter);
     }
 
     #[Test]

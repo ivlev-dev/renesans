@@ -7,19 +7,8 @@ namespace Renesans\Cache;
 use Psr\Cache\CacheItemInterface;
 use Psr\Cache\CacheItemPoolInterface;
 use Renesans\Cache\Exception\InvalidArgumentException;
+use Renesans\Cache\Internal\Synchronizer;
 
-/**
- * PSR-6 decorator adding group invalidation by tags.
- *
- * Tags are stored in auxiliary PSR-6 items next to the wrapped pool:
- *  - tag index: tag hash -> list of cache keys;
- *  - item index: key hash -> list of tags, used to clean stale links.
- *
- * Limitations: index updates are read-modify-write operations, so callers
- * must either update the same item/tag from one process or accept that
- * concurrent tag updates are last-writer-wins. Invalidated keys are deleted
- * through the wrapped pool.
- */
 final class TagAwareCacheItemPool implements CacheItemPoolInterface
 {
     private readonly string $indexPrefix;
@@ -55,44 +44,50 @@ final class TagAwareCacheItemPool implements CacheItemPoolInterface
 
     public function clear(): bool
     {
-        return $this->pool->clear();
+        return $this->synchronize(fn (): bool => $this->pool->clear());
     }
 
     public function deleteItem(mixed $key): bool
     {
-        $removed = $this->pool->deleteItem($key);
+        return $this->synchronize(function () use ($key): bool {
+            $removed = $this->pool->deleteItem($key);
 
-        if ($this->isValidKey($key)) {
-            $this->removeItemFromTags($key);
-        }
+            if ($this->isValidKey($key)) {
+                $this->removeItemFromTags($key);
+            }
 
-        return $removed;
+            return $removed;
+        });
     }
 
     public function deleteItems(array $keys): bool
     {
-        $removed = $this->pool->deleteItems($keys);
+        return $this->synchronize(function () use ($keys): bool {
+            $removed = $this->pool->deleteItems($keys);
 
-        foreach ($keys as $key) {
-            if ($this->isValidKey($key)) {
-                $this->removeItemFromTags($key);
+            foreach ($keys as $key) {
+                if ($this->isValidKey($key)) {
+                    $this->removeItemFromTags($key);
+                }
             }
-        }
 
-        return $removed;
+            return $removed;
+        });
     }
 
     public function save(mixed $item): bool
     {
-        $cacheItem = $this->requireItem($item);
-        $key = $this->keyString($cacheItem->getKey());
-        $saved = $this->pool->save($cacheItem);
+        return $this->synchronize(function () use ($item): bool {
+            $cacheItem = $this->requireItem($item);
+            $key = $this->keyString($cacheItem->getKey());
+            $saved = $this->pool->save($cacheItem);
 
-        if ($saved) {
-            $this->removeItemFromTags($key);
-        }
+            if ($saved) {
+                $this->removeItemFromTags($key);
+            }
 
-        return $saved;
+            return $saved;
+        });
     }
 
     public function saveDeferred(mixed $item): bool
@@ -120,39 +115,41 @@ final class TagAwareCacheItemPool implements CacheItemPoolInterface
             throw new InvalidArgumentException(sprintf('Cache key "%s" contains reserved characters', $key));
         }
 
-        if (!$this->pool->save($item)) {
-            return false;
-        }
-
-        $oldTags = $this->loadList($this->itemTagsKey($key));
-        $success = true;
-
-        foreach ($oldTags as $tag) {
-            if (!in_array($tag, $normalizedTags, true)) {
-                $success = $this->updateTagIndex($tag, $key, false) && $success;
+        return $this->synchronize(function () use ($item, $key, $normalizedTags): bool {
+            if (!$this->pool->save($item)) {
+                return false;
             }
-        }
 
-        foreach ($normalizedTags as $tag) {
-            if (!in_array($tag, $oldTags, true)) {
-                $success = $this->updateTagIndex($tag, $key, true) && $success;
+            $oldTags = $this->loadList($this->itemTagsKey($key));
+            $success = true;
+
+            foreach ($oldTags as $tag) {
+                if (!in_array($tag, $normalizedTags, true)) {
+                    $success = $this->updateTagIndex($tag, $key, false) && $success;
+                }
             }
-        }
 
-        $itemTagsKey = $this->itemTagsKey($key);
-
-        if ($normalizedTags === []) {
-            $this->pool->deleteItem($itemTagsKey);
-        } else {
-            $indexItem = $this->pool->getItem($itemTagsKey);
-            $indexItem->set($normalizedTags);
-
-            if (!$this->pool->save($indexItem)) {
-                $success = false;
+            foreach ($normalizedTags as $tag) {
+                if (!in_array($tag, $oldTags, true)) {
+                    $success = $this->updateTagIndex($tag, $key, true) && $success;
+                }
             }
-        }
 
-        return $success;
+            $itemTagsKey = $this->itemTagsKey($key);
+
+            if ($normalizedTags === []) {
+                $this->pool->deleteItem($itemTagsKey);
+            } else {
+                $indexItem = $this->pool->getItem($itemTagsKey);
+                $indexItem->set($normalizedTags);
+
+                if (!$this->pool->save($indexItem)) {
+                    $success = false;
+                }
+            }
+
+            return $success;
+        });
     }
 
     public function invalidateTag(string $tag): bool
@@ -167,22 +164,44 @@ final class TagAwareCacheItemPool implements CacheItemPoolInterface
     {
         $normalizedTags = $this->normalizeTags($tags);
 
-        foreach ($normalizedTags as $tag) {
-            $tagIndexKey = $this->tagIndexKey($tag);
-            $keys = $this->loadList($tagIndexKey);
-
-            if ($keys !== []) {
-                $this->pool->deleteItems($keys);
-
-                foreach ($keys as $key) {
-                    $this->removeItemFromTags($key);
-                }
-            }
-
-            $this->pool->deleteItem($tagIndexKey);
+        if ($normalizedTags === []) {
+            return true;
         }
 
-        return true;
+        return $this->synchronize(function () use ($normalizedTags): bool {
+            foreach ($normalizedTags as $tag) {
+                $tagIndexKey = $this->tagIndexKey($tag);
+                $keys = $this->loadList($tagIndexKey);
+
+                if ($keys !== []) {
+                    $this->pool->deleteItems($keys);
+
+                    foreach ($keys as $key) {
+                        $this->removeItemFromTags($key);
+                    }
+                }
+
+                $this->pool->deleteItem($tagIndexKey);
+            }
+
+            return true;
+        });
+    }
+
+    /**
+     * @template T
+     * @param callable(): T $callback
+     * @return T
+     */
+    private function synchronize(callable $callback): mixed
+    {
+        $lockKey = $this->indexPrefix . 'lock';
+
+        if ($this->pool instanceof LockingCacheItemPoolInterface) {
+            return $this->pool->withLock($lockKey, $callback);
+        }
+
+        return Synchronizer::synchronized($this->pool, $lockKey, $callback);
     }
 
     /**

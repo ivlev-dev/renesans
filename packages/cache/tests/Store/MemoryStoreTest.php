@@ -10,6 +10,10 @@ use PHPUnit\Framework\Attributes\Test;
 use Renesans\Cache\Store\CacheEntry;
 use Renesans\Cache\Store\MemoryStore;
 use Renesans\Cache\Tests\TestCase;
+use Renesans\Coroutine\Future;
+
+use function Renesans\Coroutine\async;
+use function Renesans\Coroutine\delay;
 
 final class MemoryStoreTest extends TestCase
 {
@@ -96,5 +100,30 @@ final class MemoryStoreTest extends TestCase
         self::assertInstanceOf(CacheEntry::class, $entry);
         self::assertSame('value', $entry->value);
         self::assertTrue($store->delete($key));
+    }
+
+    #[Test]
+    public function itSynchronizesLockedSectionsAcrossCoroutines(): void
+    {
+        $store = new MemoryStore();
+        $counter = 0;
+
+        $this->runCoroutine(static function () use ($store, &$counter): void {
+            $futures = [];
+
+            for ($index = 0; $index < 4; $index++) {
+                $futures[] = async(static function () use ($store, &$counter): void {
+                    $store->withLock('counter', static function () use (&$counter): void {
+                        $current = $counter;
+                        delay(0.01);
+                        $counter = $current + 1;
+                    });
+                });
+            }
+
+            Future::all($futures)->await();
+        });
+
+        self::assertSame(4, $counter);
     }
 }

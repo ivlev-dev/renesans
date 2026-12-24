@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace Renesans\Cache\Store;
 
-final class MemoryStore implements BatchStoreInterface
+use Renesans\Cache\Internal\Synchronizer;
+
+final class MemoryStore implements BatchStoreInterface, LockingStoreInterface
 {
     /** @var array<string, CacheEntry> */
     private array $entries = [];
@@ -118,5 +120,10 @@ final class MemoryStore implements BatchStoreInterface
     public function has(string $key): bool
     {
         return $this->get($key) !== null;
+    }
+
+    public function withLock(string $key, callable $callback): mixed
+    {
+        return Synchronizer::synchronized($this, $key, $callback);
     }
 }

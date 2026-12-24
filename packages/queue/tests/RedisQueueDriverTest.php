@@ -93,6 +93,49 @@ final class RedisQueueDriverTest extends RedisQueueTestCase
     }
 
     #[Test]
+    public function renewsLeaseAndRejectsStaleReservationTokens(): void
+    {
+        $driver = $this->createDriver();
+
+        $this->runCoroutine(function () use ($driver): void {
+            $driver->push(new \Renesans\Queue\QueueMessage(
+                id: 'renewable',
+                queue: 'default',
+                jobClass: 'test.job',
+                availableAt: 1000,
+                createdAt: 1000,
+            ));
+            $first = $driver->reserve('default', 1000, 5);
+
+            self::assertNotNull($first);
+            self::assertSame(1009, $driver->renew($first->message, 1004, 5));
+            self::assertNull($driver->reserve('default', 1008, 5));
+
+            $second = $driver->reserve('default', 1009, 5);
+
+            self::assertNotNull($second);
+            self::assertSame(2, $second->attempts);
+
+            try {
+                $driver->renew($first->message, 1009, 5);
+                self::fail('Expected QueueDriverException');
+            } catch (QueueDriverException) {
+                self::addToAssertionCount(1);
+            }
+
+            try {
+                $driver->renew($second->message, 1009, 0);
+                self::fail('Expected InvalidArgumentException');
+            } catch (\InvalidArgumentException) {
+                self::addToAssertionCount(1);
+            }
+
+            $driver->ack($second->message);
+            self::assertSame(0, $driver->size('default'));
+        });
+    }
+
+    #[Test]
     public function releasesWithDelayAndRetriesWithIncrementedAttempts(): void
     {
         $driver = $this->createDriver();

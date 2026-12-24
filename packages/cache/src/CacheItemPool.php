@@ -9,12 +9,14 @@ use Psr\Cache\CacheItemInterface;
 use Psr\Cache\CacheItemPoolInterface;
 use Renesans\Cache\Exception\InvalidArgumentException;
 use Renesans\Cache\Internal\StoreBatchOperations;
+use Renesans\Cache\Internal\Synchronizer;
 use Renesans\Cache\Store\CacheEntry;
+use Renesans\Cache\Store\LockingStoreInterface;
 use Renesans\Cache\Store\StoreInterface;
 use Renesans\Coroutine\Coroutine;
 use Renesans\Coroutine\Deferred;
 
-final class CacheItemPool implements CacheItemPoolInterface
+final class CacheItemPool implements CacheItemPoolInterface, LockingCacheItemPoolInterface
 {
     /** @var array<array-key, CacheItem> */
     private array $deferred = [];
@@ -257,6 +259,17 @@ final class CacheItemPool implements CacheItemPoolInterface
         } finally {
             unset($this->inFlight[$storeKey], $this->inFlightOwners[$storeKey]);
         }
+    }
+
+    public function withLock(string $key, callable $callback): mixed
+    {
+        $storeKey = $this->storeKey($key);
+
+        if ($this->store instanceof LockingStoreInterface) {
+            return $this->store->withLock($storeKey, $callback);
+        }
+
+        return Synchronizer::synchronized($this->store, $storeKey, $callback);
     }
 
     private function validateKey(mixed $key): string

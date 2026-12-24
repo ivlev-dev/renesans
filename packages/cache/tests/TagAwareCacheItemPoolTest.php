@@ -5,12 +5,18 @@ declare(strict_types=1);
 namespace Renesans\Cache\Tests;
 
 require_once __DIR__ . '/TestCase.php';
+require_once __DIR__ . '/Fixtures/YieldingCacheItemPool.php';
 
 use PHPUnit\Framework\Attributes\Test;
 use Renesans\Cache\CacheItemPool;
 use Renesans\Cache\Exception\InvalidArgumentException;
 use Renesans\Cache\Store\MemoryStore;
 use Renesans\Cache\TagAwareCacheItemPool;
+use Renesans\Cache\Tests\Fixtures\YieldingCacheItemPool;
+use Renesans\Coroutine\Future;
+
+use function Renesans\Coroutine\async;
+use function Renesans\Coroutine\delay;
 
 final class TagAwareCacheItemPoolTest extends TestCase
 {
@@ -149,5 +155,49 @@ final class TagAwareCacheItemPoolTest extends TestCase
 
         self::assertTrue($pool->clear());
         self::assertFalse($pool->hasItem('deferred'));
+    }
+
+    #[Test]
+    public function itKeepsConcurrentTagIndexUpdatesWithoutLosingKeys(): void
+    {
+        $pool = new TagAwareCacheItemPool(new YieldingCacheItemPool(0.01));
+        $first = $pool->getItem('first');
+        $first->set('one');
+        $second = $pool->getItem('second');
+        $second->set('two');
+
+        $this->runCoroutine(static function () use ($pool, $first, $second): void {
+            $futures = [
+                async(static fn (): bool => $pool->saveWithTags($first, ['shared'])),
+                async(static fn (): bool => $pool->saveWithTags($second, ['shared', 'extra'])),
+            ];
+
+            $results = Future::all($futures)->await();
+
+            self::assertSame([true, true], array_values($results));
+            self::assertTrue($pool->invalidateTag('shared'));
+            self::assertFalse($pool->hasItem('first'));
+            self::assertFalse($pool->hasItem('second'));
+            self::assertTrue($pool->invalidateTag('extra'));
+        });
+    }
+
+    #[Test]
+    public function itDoesNotLeaveLiveItemsWhenInvalidationRacesWithSave(): void
+    {
+        $pool = new TagAwareCacheItemPool(new YieldingCacheItemPool(0.02));
+        $item = $pool->getItem('racing');
+        $item->set('value');
+
+        $this->runCoroutine(static function () use ($pool, $item): void {
+            $save = async(static fn (): bool => $pool->saveWithTags($item, ['racing-tag']));
+            delay(0.005);
+            $invalidate = async(static fn (): bool => $pool->invalidateTag('racing-tag'));
+
+            Future::all([$save, $invalidate])->await();
+
+            self::assertFalse($pool->hasItem('racing'));
+            self::assertFalse($pool->getItem('racing')->isHit());
+        });
     }
 }

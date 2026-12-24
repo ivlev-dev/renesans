@@ -44,7 +44,7 @@ Loop::run();
 
 Пространство имён `Renesans\Coroutine` (файл [`src/functions.php`](src/functions.php)):
 
-- `async(callable $callback, mixed ...$args): Future` — создаёт корутину и возвращает её результат как `Future`; необработанная ошибка сохраняется в `Future` и бросается при ожидании.
+- `async(callable $callback, mixed ...$args): Future` — создаёт корутину и возвращает её результат как `Future`; необработанная ошибка сохраняется в `Future` и бросается при ожидании. Если отклонённый `Future` так и не был обработан (`await`/`catch`/`then`/`finally`) и покинут, ошибка перенаправляется в error handler event loop (или всплывает из `Loop::run()`), как у `go()`; отмена корутины не репортится.
 - `go(callable $callback, mixed ...$args): Coroutine` — запускает корутину без ожидания результата; необработанная ошибка перенаправляется в error handler event loop (или всплывает из `Loop::run()`).
 - `await(Future $future, ?CancellationToken $token = null): mixed` — дождаться результата (только внутри корутины).
 - `delay(Duration|int|float $seconds, ?CancellationToken $token = null): void` — приостановить корутину, не блокируя цикл; `0` уступает управление очереди.

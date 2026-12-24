@@ -22,6 +22,11 @@ final class Future
     ) {
     }
 
+    public function __destruct()
+    {
+        $this->deferred->notifyFutureAbandoned();
+    }
+
     public function isPending(): bool
     {
         return !$this->deferred->isSettled();
@@ -60,6 +65,10 @@ final class Future
     public function then(callable $onFulfilled, ?callable $onRejected = null): Future
     {
         $child = new Deferred($this->deferred->getLoop());
+
+        if ($this->deferred->reportsUnhandledErrors()) {
+            $child->enableUnhandledReporting();
+        }
 
         $this->deferred->whenSettled(static function (bool $fulfilled, mixed $payload) use (
             $onFulfilled,
@@ -109,6 +118,10 @@ final class Future
     public function finally(callable $onFinally): Future
     {
         $child = new Deferred($this->deferred->getLoop());
+
+        if ($this->deferred->reportsUnhandledErrors()) {
+            $child->enableUnhandledReporting();
+        }
 
         $this->deferred->whenSettled(static function (bool $fulfilled, mixed $payload) use (
             $onFinally,
@@ -171,6 +184,7 @@ final class Future
     {
         $items = self::collect($futures);
         $deferred = new Deferred(self::resolveLoop());
+        self::inheritUnhandledReporting($deferred, $items);
         $count = \count($items);
 
         if ($count === 0) {
@@ -222,6 +236,7 @@ final class Future
         }
 
         $deferred = new Deferred(self::resolveLoop());
+        self::inheritUnhandledReporting($deferred, $items);
 
         foreach ($items as $future) {
             $future->deferred->whenSettled(static function (bool $fulfilled, mixed $payload) use ($deferred): void {
@@ -253,6 +268,7 @@ final class Future
         }
 
         $deferred = new Deferred(self::resolveLoop());
+        self::inheritUnhandledReporting($deferred, $items);
         $errors = [];
         $remaining = \count($items);
 
@@ -297,6 +313,20 @@ final class Future
         }
 
         return $items;
+    }
+
+    /**
+     * @param Deferred<mixed> $deferred
+     * @param array<int|string, Future<mixed>> $items
+     */
+    private static function inheritUnhandledReporting(Deferred $deferred, array $items): void
+    {
+        foreach ($items as $future) {
+            if ($future->deferred->reportsUnhandledErrors()) {
+                $deferred->enableUnhandledReporting();
+                return;
+            }
+        }
     }
 
     private static function resolveLoop(): EventLoop

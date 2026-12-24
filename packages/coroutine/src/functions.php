@@ -18,7 +18,11 @@ use Time\Duration;
  */
 function async(callable $callback, mixed ...$args): Future
 {
-    return Coroutine::create($callback, ...$args)->getFuture();
+    $coroutine = Coroutine::create($callback, ...$args);
+    $future = $coroutine->getFuture();
+    $future->getDeferred()->enableUnhandledReporting();
+
+    return $future;
 }
 
 function go(callable $callback, mixed ...$args): Coroutine
@@ -173,6 +177,10 @@ function timeout(Future $future, Duration|int|float $seconds, ?string $message =
     TimeUtil::validate($seconds);
     $loop = Coroutine::getCurrent()?->getLoop() ?? $future->getLoop();
     $result = new Deferred($loop);
+
+    if ($future->getDeferred()->reportsUnhandledErrors()) {
+        $result->enableUnhandledReporting();
+    }
 
     $timer = $loop->delay($seconds, static function () use ($loop, $result, $message): void {
         $loop->queue(static function () use ($result, $message): void {

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Renesans\Coroutine;
 
+use Renesans\Coroutine\Exception\OperationCancelledException;
 use Renesans\EventLoop\EventLoop;
 use Renesans\EventLoop\Loop;
 
@@ -38,6 +39,14 @@ final class Deferred
     /** @var list<\Closure(bool, mixed): void> */
     private array $settleListeners = [];
 
+    private bool $handled = false;
+
+    private bool $reportUnhandled = false;
+
+    private bool $unhandledReported = false;
+
+    private bool $futureAbandoned = false;
+
     public function __construct(?EventLoop $loop = null)
     {
         $this->loop = $loop ?? (Coroutine::getCurrent()?->getLoop() ?? Loop::get());
@@ -56,6 +65,7 @@ final class Deferred
 
         $future = new Future($this);
         $this->future = \WeakReference::create($future);
+        $this->futureAbandoned = false;
 
         return $future;
     }
@@ -93,11 +103,37 @@ final class Deferred
         $this->state = self::STATE_REJECTED;
         $this->error = $error;
 
-        if ($this->settleListeners === [] && $this->waiters === [] && $this->handlers === []) {
-            return;
+        if ($this->settleListeners !== [] || $this->waiters !== [] || $this->handlers !== []) {
+            $this->settleInternal(false, $error);
         }
 
-        $this->settleInternal(false, $error);
+        $this->reportUnhandledIfAbandoned();
+    }
+
+    /**
+     * @internal
+     */
+    public function enableUnhandledReporting(): void
+    {
+        $this->reportUnhandled = true;
+        $this->reportUnhandledIfAbandoned();
+    }
+
+    /**
+     * @internal
+     */
+    public function reportsUnhandledErrors(): bool
+    {
+        return $this->reportUnhandled;
+    }
+
+    /**
+     * @internal
+     */
+    public function notifyFutureAbandoned(): void
+    {
+        $this->futureAbandoned = true;
+        $this->reportUnhandledIfAbandoned();
     }
 
     /**
@@ -146,6 +182,8 @@ final class Deferred
      */
     public function onSettleImmediate(\Closure $listener): void
     {
+        $this->handled = true;
+
         if ($this->state === self::STATE_PENDING) {
             $this->settleListeners[] = $listener;
             return;
@@ -161,6 +199,8 @@ final class Deferred
      */
     public function whenSettled(\Closure $handler): void
     {
+        $this->handled = true;
+
         if ($this->state === self::STATE_PENDING) {
             $this->handlers[] = $handler;
             return;
@@ -178,6 +218,8 @@ final class Deferred
      */
     public function await(?CancellationToken $token = null): mixed
     {
+        $this->handled = true;
+
         if ($this->state === self::STATE_FULFILLED) {
             return $this->result;
         }
@@ -238,6 +280,28 @@ final class Deferred
                 }
             }
         }
+    }
+
+    private function reportUnhandledIfAbandoned(): void
+    {
+        if (!$this->reportUnhandled || !$this->futureAbandoned || $this->handled || $this->unhandledReported) {
+            return;
+        }
+
+        if ($this->state !== self::STATE_REJECTED) {
+            return;
+        }
+
+        $this->unhandledReported = true;
+        $error = $this->error;
+
+        if ($error === null || $error instanceof OperationCancelledException) {
+            return;
+        }
+
+        $this->loop->queue(static function () use ($error): void {
+            throw $error;
+        });
     }
 
     private function settleInternal(bool $fulfilled, mixed $payload): void

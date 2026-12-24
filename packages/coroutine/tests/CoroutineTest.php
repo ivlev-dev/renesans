@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Renesans\Coroutine\Tests;
 
 use PHPUnit\Framework\Attributes\Test;
+use Renesans\Coroutine\CancellationSource;
 use Renesans\Coroutine\Coroutine;
 use Renesans\Coroutine\Deferred;
 use Renesans\Coroutine\Exception\OperationCancelledException;
@@ -85,6 +86,94 @@ final class CoroutineTest extends CoroutineTestCase
         } catch (\RuntimeException $error) {
             $this->assertSame('unhandled', $error->getMessage());
         }
+    }
+
+    #[Test]
+    public function abandonedAsyncRejectionIsForwardedToLoopErrorHandler(): void
+    {
+        $handled = [];
+        $this->loop->setErrorHandler(static function (\Throwable $error) use (&$handled): void {
+            $handled[] = $error->getMessage();
+        });
+
+        async(static function (): never {
+            delay(0);
+            throw new \RuntimeException('async boom');
+        });
+
+        $this->runLoop();
+
+        $this->assertSame(['async boom'], $handled);
+        $this->assertLoopIdle();
+    }
+
+    #[Test]
+    public function abandonedAsyncRejectionWithoutErrorHandlerPropagatesThroughLoop(): void
+    {
+        async(static function (): never {
+            throw new \RuntimeException('async unhandled');
+        });
+
+        try {
+            Loop::run();
+            $this->fail('Expected exception');
+        } catch (\RuntimeException $error) {
+            $this->assertSame('async unhandled', $error->getMessage());
+        }
+    }
+
+    #[Test]
+    public function awaitedOrCaughtAsyncRejectionIsNotReportedToLoop(): void
+    {
+        $handled = [];
+        $this->loop->setErrorHandler(static function (\Throwable $error) use (&$handled): void {
+            $handled[] = $error->getMessage();
+        });
+
+        $awaited = async(static function (): void {
+            throw new \RuntimeException('awaited boom');
+        });
+        $caught = async(static function (): never {
+            throw new \RuntimeException('caught boom');
+        })->catch(static fn (\Throwable $error): string => $error->getMessage());
+
+        $this->runLoop();
+
+        try {
+            await($awaited);
+        } catch (\RuntimeException $error) {
+            $this->assertSame('awaited boom', $error->getMessage());
+        }
+
+        $this->assertSame('caught boom', await($caught));
+        unset($awaited, $caught);
+        $this->runLoop();
+
+        $this->assertSame([], $handled);
+        $this->assertLoopIdle();
+    }
+
+    #[Test]
+    public function abandonedCancelledAsyncRejectionIsNotForwardedToLoop(): void
+    {
+        $handled = [];
+        $this->loop->setErrorHandler(static function (\Throwable $error) use (&$handled): void {
+            $handled[] = $error->getMessage();
+        });
+
+        $source = new CancellationSource();
+        async(static function () use ($source): void {
+            delay(5, $source->getToken());
+        });
+        async(static function () use ($source): void {
+            delay(0.001);
+            $source->cancel();
+        });
+
+        $this->runLoop(0.5);
+
+        $this->assertSame([], $handled);
+        $this->assertLoopIdle();
     }
 
     #[Test]

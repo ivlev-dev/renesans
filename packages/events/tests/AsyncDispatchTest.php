@@ -6,6 +6,7 @@ namespace Renesans\Events\Tests;
 
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
+use Renesans\Coroutine\Deferred;
 use Renesans\Coroutine\Future;
 use Renesans\EventLoop\EventLoop;
 use Renesans\EventLoop\Loop;
@@ -194,6 +195,71 @@ final class AsyncDispatchTest extends TestCase
 
         self::assertSame(['called', 'finished'], $calls);
         self::assertTrue($future->isSettled());
+    }
+
+    #[Test]
+    public function syncDispatchForwardsRejectedFutureFromListenerToLoopErrorHandler(): void
+    {
+        $dispatcher = new EventDispatcher();
+        $errors = [];
+        $this->loop->setErrorHandler(static function (\Throwable $error) use (&$errors): void {
+            $errors[] = $error->getMessage();
+        });
+
+        $dispatcher->listen('sync.fail', static function (): Future {
+            return async(static function (): never {
+                throw new \RuntimeException('listener failure');
+            });
+        });
+
+        $dispatcher->dispatch(new NamedEvent('sync.fail'));
+        $this->drainLoop();
+
+        self::assertSame(['listener failure'], $errors);
+    }
+
+    #[Test]
+    public function syncDispatchTracksManuallyRejectedFutureFromListener(): void
+    {
+        $dispatcher = new EventDispatcher();
+        $errors = [];
+        $deferred = new Deferred($this->loop);
+        $this->loop->setErrorHandler(static function (\Throwable $error) use (&$errors): void {
+            $errors[] = $error->getMessage();
+        });
+
+        $dispatcher->listen('sync.deferred', static fn (): Future => $deferred->getFuture());
+
+        $dispatcher->dispatch(new NamedEvent('sync.deferred'));
+        $deferred->reject(new \RuntimeException('deferred failure'));
+        $this->drainLoop();
+
+        self::assertSame(['deferred failure'], $errors);
+    }
+
+    #[Test]
+    public function abandonedDispatchAsyncRejectionIsForwardedToLoopErrorHandler(): void
+    {
+        $dispatcher = new EventDispatcher();
+        $errors = [];
+        $this->loop->setErrorHandler(static function (\Throwable $error) use (&$errors): void {
+            $errors[] = $error->getMessage();
+        });
+        $dispatcher->listen('ignored.fail', static function (): Future {
+            return async(static function (): never {
+                delay(0.005);
+                throw new \RuntimeException('dispatch failure');
+            });
+        });
+
+        $this->runInCoroutine(static function () use ($dispatcher): void {
+            $dispatcher->dispatchAsync(new NamedEvent('ignored.fail'));
+            delay(0.01);
+        });
+
+        $this->drainLoop();
+
+        self::assertSame(['dispatch failure'], $errors);
     }
 
     #[Test]

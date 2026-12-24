@@ -65,8 +65,8 @@ $dispatcher->dispatch(new OrderPaid(7));
 - `forget(string $event, callable|string|null $listener = null): void` — удаляет слушателя или всех слушателей события (включая wildcard-ключ, если передан он).
 - `getListeners(string $event): list<callable>` — возвращает разрешённых слушателей в порядке вызова.
 - `hasListeners(string $event): bool` — проверяет наличие слушателей с учётом wildcard.
-- `dispatch(object $event): object` — синхронно вызывает слушателей и возвращает тот же объект события (слушатели могут мутировать его).
-- `dispatchAsync(object $event): Future<object>` — запускает доставку в корутине и возвращает `Renesans\Coroutine\Future<object>`; если слушатель вернул `Future`, он дожидается его перед следующим слушателем.
+- `dispatch(object $event): object` — синхронно вызывает слушателей и возвращает тот же объект события (слушатели могут мутировать его). Если слушатель вернул `Future`, синхронный dispatch его не ожидает, но учитывает отклонение: необработанная ошибка перенаправляется в error handler event loop (или всплывает из `Loop::run()`).
+- `dispatchAsync(object $event): Future<object>` — запускает доставку в корутине и возвращает `Renesans\Coroutine\Future<object>`; если слушатель вернул `Future`, он дожидается его перед следующим слушателем. Необработанное отклонение итогового `Future` (если его никто не ожидал/не обработал) перенаправляется в error handler event loop.
 
 `EventDispatcher` также реализует `ListenerProviderInterface` (и PSR-14 `Psr\EventDispatcher\ListenerProviderInterface`):
 
@@ -206,8 +206,8 @@ $dispatcher->listen('user.created', 'app.listener.user_created');
 
 ### Синхронный и асинхронный диспатч
 
-- `dispatch()` синхронный: возврат `Future` из слушателя игнорируется, исключения и остановка распространения работают как обычно.
-- `dispatchAsync()` выполняет слушателей внутри корутины: если слушатель возвращает `Future`, диспетчер дожидается его (`await`) перед вызовом следующего; слушатель также может сам использовать `delay()`/`await()` внутри корутины. Отклонённый `Future` или исключение отклоняют итоговый `Future`, оставшиеся слушатели не вызываются.
+- `dispatch()` синхронный: возврат `Future` из слушателя не ожидается, но диспетчер учитывает его для репорта необработанного отклонения через error handler event loop; исключения и остановка распространения работают как обычно.
+- `dispatchAsync()` выполняет слушателей внутри корутины: если слушатель возвращает `Future`, диспетчер дожидается его (`await`) перед вызовом следующего; слушатель также может сам использовать `delay()`/`await()` внутри корутины. Отклонённый `Future` или исключение отклоняют итоговый `Future`, оставшиеся слушатели не вызываются; если итоговый `Future` оставлен без обработки, ошибка перенаправляется в error handler event loop.
 
 ```php
 use function Renesans\Coroutine\async;

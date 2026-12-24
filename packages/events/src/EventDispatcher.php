@@ -174,7 +174,11 @@ final class EventDispatcher implements EventDispatcherInterface, ListenerProvide
                 $this->prepare($registration);
             }
 
-            ($registration->callable)($event);
+            $result = ($registration->callable)($event);
+
+            if ($result instanceof Future) {
+                $result->getDeferred()->enableUnhandledReporting();
+            }
 
             if ($stoppable && $event->isPropagationStopped()) {
                 break;
@@ -203,6 +207,7 @@ final class EventDispatcher implements EventDispatcherInterface, ListenerProvide
 
         /** @var Deferred<object> $deferred */
         $deferred = new Deferred($current->getLoop());
+        $deferred->enableUnhandledReporting();
         $this->dispatchAsyncListeners($event, $deferred, true);
 
         return $deferred->getFuture();
@@ -259,7 +264,11 @@ final class EventDispatcher implements EventDispatcherInterface, ListenerProvide
                             try {
                                 $result->await();
                             } catch (\Throwable $error) {
-                                if (!$deferred->isSettled()) {
+                                if ($deferred->isSettled()) {
+                                    $deferred->getLoop()->queue(static function () use ($error): void {
+                                        throw $error;
+                                    });
+                                } else {
                                     $deferred->reject($error);
                                 }
 
@@ -303,7 +312,11 @@ final class EventDispatcher implements EventDispatcherInterface, ListenerProvide
                 $deferred->resolve($event);
             }
         } catch (\Throwable $error) {
-            if (!$deferred->isSettled()) {
+            if ($deferred->isSettled()) {
+                $deferred->getLoop()->queue(static function () use ($error): void {
+                    throw $error;
+                });
+            } else {
                 $deferred->reject($error);
             }
         }

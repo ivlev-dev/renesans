@@ -101,7 +101,11 @@ final class Query
                 }
 
                 $matched = true;
-                $converted[$property->propertyName] = TypeConverter::hydrateValue($row[$property->columnName], $property->type);
+                $converted[$property->propertyName] = TypeConverter::hydrateValue(
+                    $row[$property->columnName],
+                    $property->type,
+                    $property->enumClass,
+                );
             }
 
             if (!$matched) {

@@ -13,8 +13,10 @@ use Renesans\Orm\EntityManager;
 use Renesans\Orm\SchemaTool;
 use Renesans\Orm\Tests\Fixtures\Comment;
 use Renesans\Orm\Tests\Fixtures\DeleteNode;
+use Renesans\Orm\Tests\Fixtures\EagerArticle;
 use Renesans\Orm\Tests\Fixtures\EagerComment;
 use Renesans\Orm\Tests\Fixtures\EagerPost;
+use Renesans\Orm\Tests\Fixtures\FinalEntity;
 use Renesans\Orm\Tests\Fixtures\Post;
 use Renesans\Orm\Tests\Fixtures\Profile;
 use Renesans\Orm\Tests\Fixtures\RecordingConnection;
@@ -172,6 +174,74 @@ final class BatchingTest extends TestCase
             }
 
             self::assertCount(2, $connection->queried);
+        });
+    }
+
+    #[Test]
+    public function itBatchesEagerToOneAssociationsAcrossFindByRows(): void
+    {
+        $this->runCoroutine(function (): void {
+            $connection = new RecordingConnection($this->sqliteConnection());
+            $em = $this->createManager([User::class, Profile::class, FinalEntity::class, EagerArticle::class], $connection);
+            $users = [];
+            $reviewer = new FinalEntity('Reviewer');
+            $em->persist($reviewer);
+
+            for ($index = 1; $index <= 5; $index++) {
+                $user = new User('Author ' . $index, 20 + $index);
+                $em->persist($user);
+                $users[$index] = $user;
+            }
+
+            for ($index = 1; $index <= 20; $index++) {
+                $article = new EagerArticle('Article ' . $index);
+                $article->setAuthor($users[(($index - 1) % 5) + 1]);
+                $article->setReviewer($reviewer);
+                $em->persist($article);
+            }
+
+            $em->flush();
+            $em->clear();
+            $connection->reset();
+
+            $articles = $em->findBy(EagerArticle::class, [], ['id' => 'ASC']);
+            self::assertCount(20, $articles);
+            self::assertCount(3, $connection->queried);
+            $authorsByIndex = [];
+            $loadedReviewer = null;
+
+            foreach ($articles as $index => $article) {
+                self::assertInstanceOf(EagerArticle::class, $article);
+                $author = $article->getAuthor();
+                self::assertInstanceOf(User::class, $author);
+                $authorIndex = ($index % 5) + 1;
+                self::assertSame('Author ' . $authorIndex, $author->getName());
+
+                if (isset($authorsByIndex[$authorIndex])) {
+                    self::assertSame($authorsByIndex[$authorIndex], $author);
+                } else {
+                    $authorsByIndex[$authorIndex] = $author;
+                }
+
+                $reviewer = $article->getReviewer();
+                self::assertInstanceOf(FinalEntity::class, $reviewer);
+
+                if ($loadedReviewer !== null) {
+                    self::assertSame($loadedReviewer, $reviewer);
+                } else {
+                    $loadedReviewer = $reviewer;
+                }
+            }
+
+            self::assertCount(5, $authorsByIndex);
+            self::assertCount(3, $connection->queried);
+            $firstAuthor = $authorsByIndex[1] ?? null;
+            self::assertInstanceOf(User::class, $firstAuthor);
+            self::assertSame(
+                $firstAuthor,
+                $em->find(User::class, (int) $firstAuthor->getId()),
+            );
+            self::assertCount(3, $connection->queried);
         });
     }
 

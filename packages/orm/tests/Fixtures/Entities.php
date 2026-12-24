@@ -865,3 +865,112 @@ class Contact
         return $this->work;
     }
 }
+
+enum RecordStatus: string
+{
+    case Draft = 'draft';
+    case Published = 'published';
+}
+
+enum RecordPriority: int
+{
+    case Low = 1;
+    case High = 2;
+}
+
+#[Entity(table: 'enum_records')]
+class EnumRecord
+{
+    #[Column(type: 'int', primary: true, generated: true)]
+    /** @phpstan-ignore property.unusedType (ORM hydrates generated ids via reflection) */
+    private ?int $id = null;
+
+    #[Column(type: 'string', length: 20)]
+    private RecordStatus $status = RecordStatus::Draft;
+
+    #[Column(type: 'int')]
+    private RecordPriority $priority = RecordPriority::Low;
+
+    public function __construct(RecordStatus $status = RecordStatus::Draft, RecordPriority $priority = RecordPriority::Low)
+    {
+        $this->status = $status;
+        $this->priority = $priority;
+    }
+
+    public function getId(): ?int
+    {
+        return $this->id;
+    }
+
+    public function getStatus(): RecordStatus
+    {
+        return $this->status;
+    }
+
+    public function setStatus(RecordStatus $status): void
+    {
+        $this->status = $status;
+    }
+
+    public function getPriority(): RecordPriority
+    {
+        return $this->priority;
+    }
+
+    public function setPriority(RecordPriority $priority): void
+    {
+        $this->priority = $priority;
+    }
+}
+
+#[Entity(table: 'eager_articles')]
+class EagerArticle
+{
+    #[Column(type: 'int', primary: true, generated: true)]
+    /** @phpstan-ignore property.unusedType (ORM hydrates generated ids via reflection) */
+    private ?int $id = null;
+
+    #[Column(type: 'string', length: 100)]
+    private string $title = '';
+
+    #[ManyToOne(targetEntity: User::class, nullable: true, fetch: 'eager')]
+    private ?User $author = null;
+
+    #[ManyToOne(targetEntity: FinalEntity::class, nullable: true, fetch: 'eager')]
+    private ?FinalEntity $reviewer = null;
+
+    public function __construct(string $title = '')
+    {
+        $this->title = $title;
+    }
+
+    public function getId(): ?int
+    {
+        return $this->id;
+    }
+
+    public function getTitle(): string
+    {
+        return $this->title;
+    }
+
+    public function getAuthor(): ?User
+    {
+        return $this->author;
+    }
+
+    public function setAuthor(?User $author): void
+    {
+        $this->author = $author;
+    }
+
+    public function getReviewer(): ?FinalEntity
+    {
+        return $this->reviewer;
+    }
+
+    public function setReviewer(?FinalEntity $reviewer): void
+    {
+        $this->reviewer = $reviewer;
+    }
+}

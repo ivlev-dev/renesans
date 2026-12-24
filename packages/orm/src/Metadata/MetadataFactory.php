@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Renesans\Orm\Metadata;
 
+use BackedEnum;
 use ReflectionAttribute;
 use ReflectionClass;
 use ReflectionNamedType;
@@ -402,7 +403,31 @@ final class MetadataFactory
             isVersion: $versionAttribute !== null,
             unique: $column->unique,
             declaringClass: $propertyReflection->getDeclaringClass()->getName(),
+            enumClass: $this->resolveBackedEnumClass($propertyReflection),
         );
+    }
+
+    private function resolveBackedEnumClass(ReflectionProperty $property): ?string
+    {
+        $type = $property->getType();
+
+        if (!$type instanceof ReflectionNamedType || $type->isBuiltin()) {
+            return null;
+        }
+
+        $name = $type->getName();
+
+        if ($name === 'self' || $name === 'static') {
+            $name = $property->getDeclaringClass()->getName();
+        }
+
+        $name = ltrim($name, '\\');
+
+        if (!enum_exists($name) || !is_subclass_of($name, BackedEnum::class)) {
+            return null;
+        }
+
+        return $name;
     }
 
     /**
@@ -573,6 +598,7 @@ final class MetadataFactory
                 isVersion: false,
                 unique: $column->unique,
                 declaringClass: $nestedProperty->getDeclaringClass()->getName(),
+                enumClass: $this->resolveBackedEnumClass($nestedProperty),
             );
             $mappedFields++;
         }
@@ -675,6 +701,7 @@ final class MetadataFactory
                 isVersion: $isVersion,
                 unique: $column->unique,
                 declaringClass: $propertyReflection->getDeclaringClass()->getName(),
+                enumClass: $this->resolveBackedEnumClass($propertyReflection),
             );
 
             if ($column->primary) {

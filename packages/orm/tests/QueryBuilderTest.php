@@ -120,6 +120,82 @@ final class QueryBuilderTest extends TestCase
     }
 
     #[Test]
+    public function itDeduplicatesRootEntitiesCountsAndPaginatesToManyJoins(): void
+    {
+        $this->runCoroutine(function (): void {
+            $em = $this->createManager([User::class, Post::class, Tag::class, Profile::class]);
+            $this->seed($em);
+
+            $result = (new QueryBuilder($em, User::class, 'u'))
+                ->leftJoin('posts', 'p')
+                ->orderBy('u.id', 'ASC')
+                ->getResult();
+            self::assertSame(['Alice', 'Bob', 'Carol'], array_map(
+                static fn (User $user): string => $user->getName(),
+                $result,
+            ));
+
+            $explicit = (new QueryBuilder($em, User::class, 'u'))
+                ->select('u.*')
+                ->leftJoin('posts', 'p')
+                ->orderBy('u.id', 'ASC')
+                ->getResult();
+            self::assertSame(['Alice', 'Bob', 'Carol'], array_map(
+                static fn (User $user): string => $user->getName(),
+                $explicit,
+            ));
+
+            $arrayRows = (new QueryBuilder($em, User::class, 'u'))
+                ->leftJoin('posts', 'p')
+                ->orderBy('u.id', 'ASC')
+                ->getArrayResult();
+            self::assertCount(3, $arrayRows);
+
+            $firstPage = (new QueryBuilder($em, User::class, 'u'))
+                ->leftJoin('posts', 'p')
+                ->orderBy('u.id', 'ASC')
+                ->paginate(1, 2);
+            self::assertSame(3, $firstPage->getTotal());
+            self::assertCount(2, $firstPage->getItems());
+            self::assertSame(['Alice', 'Bob'], array_map(
+                static fn (User $user): string => $user->getName(),
+                $firstPage->getItems(),
+            ));
+
+            $secondPage = (new QueryBuilder($em, User::class, 'u'))
+                ->leftJoin('posts', 'p')
+                ->orderBy('u.id', 'ASC')
+                ->paginate(2, 2);
+            self::assertSame(3, $secondPage->getTotal());
+            self::assertCount(1, $secondPage->getItems());
+            self::assertSame(['Carol'], array_map(
+                static fn (User $user): string => $user->getName(),
+                $secondPage->getItems(),
+            ));
+
+            $posts = (new QueryBuilder($em, Post::class, 'p'))
+                ->leftJoin('tags', 't')
+                ->orderBy('p.id', 'ASC')
+                ->getResult();
+            self::assertSame(['P1', 'P2', 'P3'], array_map(
+                static fn (Post $post): string => $post->getTitle(),
+                $posts,
+            ));
+
+            $postPage = (new QueryBuilder($em, Post::class, 'p'))
+                ->leftJoin('tags', 't')
+                ->orderBy('p.id', 'ASC')
+                ->paginate(2, 2);
+            self::assertSame(3, $postPage->getTotal());
+            self::assertCount(1, $postPage->getItems());
+            self::assertSame(['P3'], array_map(
+                static fn (Post $post): string => $post->getTitle(),
+                $postPage->getItems(),
+            ));
+        });
+    }
+
+    #[Test]
     public function itSupportsResultModesAndAggregates(): void
     {
         $this->runCoroutine(function (): void {

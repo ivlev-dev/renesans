@@ -4,16 +4,34 @@ declare(strict_types=1);
 
 namespace Renesans\Orm\Internal;
 
+use BackedEnum;
 use DateTimeImmutable;
 use DateTimeInterface;
 use JsonException;
+use ReflectionEnum;
+use ReflectionNamedType;
 
 final class TypeConverter
 {
-    public static function hydrateValue(mixed $value, string $type): mixed
+    /** @var array<class-string<BackedEnum>, string> */
+    private static array $enumBackingTypes = [];
+
+    public static function hydrateValue(mixed $value, string $type, ?string $enumClass = null): mixed
     {
         if ($value === null) {
             return null;
+        }
+
+        if ($enumClass === null && enum_exists($type) && is_subclass_of($type, BackedEnum::class)) {
+            $enumClass = $type;
+        }
+
+        if ($enumClass !== null) {
+            return self::toBackedEnum($value, $enumClass);
+        }
+
+        if ($value instanceof BackedEnum) {
+            $value = $value->value;
         }
 
         return match ($type) {
@@ -34,6 +52,10 @@ final class TypeConverter
             return null;
         }
 
+        if ($value instanceof BackedEnum) {
+            $value = $value->value;
+        }
+
         return match ($type) {
             'int', 'bigint', 'smallint' => (int) $value,
             'bool' => self::toBool($value),
@@ -50,6 +72,36 @@ final class TypeConverter
     public static function isNumericType(string $type): bool
     {
         return in_array($type, ['int', 'bigint', 'smallint', 'float', 'decimal'], true);
+    }
+
+    private static function toBackedEnum(mixed $value, string $enumClass): mixed
+    {
+        if (!enum_exists($enumClass) || !is_subclass_of($enumClass, BackedEnum::class)) {
+            return $value;
+        }
+
+        if ($value instanceof $enumClass) {
+            return $value;
+        }
+
+        /** @var class-string<BackedEnum> $enumClass */
+        $backing = self::$enumBackingTypes[$enumClass] ??= self::enumBackingType($enumClass);
+
+        if ($backing === 'int') {
+            return $enumClass::from((int) $value);
+        }
+
+        return $enumClass::from((string) $value);
+    }
+
+    /**
+     * @param class-string<BackedEnum> $enumClass
+     */
+    private static function enumBackingType(string $enumClass): string
+    {
+        $type = (new ReflectionEnum($enumClass))->getBackingType();
+
+        return $type instanceof ReflectionNamedType ? $type->getName() : 'string';
     }
 
     private static function toBool(mixed $value): bool
@@ -135,6 +187,10 @@ final class TypeConverter
             $contents = stream_get_contents($value);
 
             return $contents === false ? '' : $contents;
+        }
+
+        if ($value instanceof BackedEnum) {
+            return (string) $value->value;
         }
 
         if ($value instanceof \Stringable) {

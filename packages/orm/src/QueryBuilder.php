@@ -529,6 +529,17 @@ final class QueryBuilder
         return $this;
     }
 
+    private function hasToManyJoin(): bool
+    {
+        foreach ($this->joins as $join) {
+            if ($join['association']->isToMany()) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     /**
      * @return array{0: string, 1: list<mixed>, 2: bool}
      */
@@ -564,6 +575,10 @@ final class QueryBuilder
             foreach ($this->addSelects as $add) {
                 $selectSql .= ', ' . $this->replaceIdentifiers($add, $this->aliases);
             }
+        }
+
+        if ($entitySelect && $this->hasToManyJoin()) {
+            $selectSql = 'DISTINCT ' . $selectSql;
         }
 
         $rootMetadata = $this->aliases[$alias];
@@ -622,6 +637,7 @@ final class QueryBuilder
      */
     private function addCriteriaClause(array $criteria, string $boolean): self
     {
+
         $compiled = (new CriteriaCompiler(
             $this->entityManager,
             $this->aliases[$this->rootAlias],

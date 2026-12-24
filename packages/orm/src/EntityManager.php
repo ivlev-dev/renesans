@@ -17,6 +17,7 @@ use Renesans\Orm\Exception\ProxyException;
 use Renesans\Orm\Internal\AssociationKey;
 use Renesans\Orm\Internal\CollectionLoader;
 use Renesans\Orm\Internal\CriteriaCompiler;
+use Renesans\Orm\Internal\EagerToOneLoader;
 use Renesans\Orm\Internal\Hydrator;
 use Renesans\Orm\Internal\InverseOneToOneLoader;
 use Renesans\Orm\Internal\NamingStrategy;
@@ -60,6 +61,8 @@ final class EntityManager
 
     private readonly CollectionLoader $collectionLoader;
 
+    private readonly EagerToOneLoader $eagerToOneLoader;
+
     private readonly InverseOneToOneLoader $inverseOneToOneLoader;
 
     private readonly ProxyLoader $proxyLoader;
@@ -83,6 +86,7 @@ final class EntityManager
         $this->hydrator = new Hydrator($this);
         $this->inverseOneToOneLoader = new InverseOneToOneLoader($this, $this->hydrator);
         $this->collectionLoader = new CollectionLoader($this, $this->hydrator);
+        $this->eagerToOneLoader = new EagerToOneLoader($this, $this->hydrator);
         $this->proxyLoader = new ProxyLoader($this, $this->hydrator);
     }
 
@@ -458,6 +462,7 @@ final class EntityManager
 
         $this->unitOfWork->clear();
         $this->collectionLoader->clear();
+        $this->eagerToOneLoader->clear();
         $this->inverseOneToOneLoader->clear();
         $this->proxyLoader->clear();
         $this->flushingDeferredEager = false;
@@ -472,31 +477,40 @@ final class EntityManager
             $this->events->dispatch(EventManager::PRE_FLUSH, $entity, $this);
         }
 
-        $uow->syncBackReferences();
-        $uow->computeChangeSets();
+        $snapshot = $uow->createStateSnapshot();
+        $committed = false;
 
-        if (!$uow->hasChanges()) {
-            foreach ($uow->getKnownEntities() as $entity) {
-                $this->events->dispatch(EventManager::POST_FLUSH, $entity, $this);
+        try {
+            $uow->syncBackReferences();
+            $uow->computeChangeSets();
+
+            if (!$uow->hasChanges()) {
+                $affected = $uow->getKnownEntities();
+            } else {
+                $commit = function (): void {
+                    $this->unitOfWork->commit(true);
+                };
+
+                if ($this->connection->inTransaction()) {
+                    $commit();
+                } else {
+                    $this->connection->transaction(static function () use ($commit): void {
+                        $commit();
+                    });
+                }
+
+                $affected = $uow->getLastAffectedEntities();
+                $committed = true;
             }
+        } catch (Throwable $error) {
+            $uow->restoreStateSnapshot($snapshot);
 
-            return;
+            throw $error;
         }
 
-        $commit = function (): void {
-            $this->unitOfWork->commit(true);
-        };
-
-        if ($this->connection->inTransaction()) {
-            $commit();
-        } else {
-            $this->connection->transaction(static function () use ($commit): void {
-                $commit();
-            });
+        if ($committed) {
+            $uow->onCommitSuccess();
         }
-
-        $affected = $uow->getLastAffectedEntities();
-        $uow->onCommitSuccess();
 
         foreach ($affected as $entity) {
             $this->events->dispatch(EventManager::POST_FLUSH, $entity, $this);
@@ -631,7 +645,7 @@ final class EntityManager
             }
 
             $propertyMetadata = $metadata->properties[$property];
-            $values[$property] = TypeConverter::hydrateValue($raw, $propertyMetadata->type);
+            $values[$property] = TypeConverter::hydrateValue($raw, $propertyMetadata->type, $propertyMetadata->enumClass);
 
             return $values;
         }
@@ -657,7 +671,8 @@ final class EntityManager
 
         foreach ($idProperties as $index => $property) {
             $raw = $allNamed ? $id[$property] : $list[$index];
-            $values[$property] = TypeConverter::hydrateValue($raw, $metadata->properties[$property]->type);
+            $propertyMetadata = $metadata->properties[$property];
+            $values[$property] = TypeConverter::hydrateValue($raw, $propertyMetadata->type, $propertyMetadata->enumClass);
         }
 
         return $values;
@@ -699,7 +714,10 @@ final class EntityManager
                     $raw = $proxyId;
                 }
 
-                $values[$property] = $raw === null ? null : TypeConverter::hydrateValue($raw, $metadata->properties[$property]->type);
+                $propertyMetadata = $metadata->properties[$property];
+                $values[$property] = $raw === null
+                    ? null
+                    : TypeConverter::hydrateValue($raw, $propertyMetadata->type, $propertyMetadata->enumClass);
 
                 return $values;
             }
@@ -707,7 +725,10 @@ final class EntityManager
             if (is_array($proxyId)) {
                 foreach ($metadata->idProperties as $index => $property) {
                     $raw = array_key_exists($property, $proxyId) ? $proxyId[$property] : ($proxyId[$index] ?? null);
-                    $values[$property] = $raw === null ? null : TypeConverter::hydrateValue($raw, $metadata->properties[$property]->type);
+                    $propertyMetadata = $metadata->properties[$property];
+                    $values[$property] = $raw === null
+                        ? null
+                        : TypeConverter::hydrateValue($raw, $propertyMetadata->type, $propertyMetadata->enumClass);
                 }
 
                 return $values;
@@ -755,13 +776,20 @@ final class EntityManager
                 }
 
                 $idProperty = $targetMetadata->idProperties[0];
-                $idValue = TypeConverter::hydrateValue($raw, $targetMetadata->properties[$idProperty]->type);
+                $idPropertyMetadata = $targetMetadata->properties[$idProperty];
+                $idValue = TypeConverter::hydrateValue(
+                    $raw,
+                    $idPropertyMetadata->type,
+                    $idPropertyMetadata->enumClass,
+                );
                 $target = null;
 
                 if ($association->targetEntity === $metadata->className && $idValue == ($this->getIdentifierValues($metadata, $entity)[$metadata->idProperties[0]] ?? null)) {
                     $target = $entity;
                 } elseif ($association->isEager() || $this->isFinalEntity($targetMetadata->className)) {
-                    $target = $this->find($targetMetadata->className, $idValue);
+                    $this->eagerToOneLoader->defer($targetMetadata, $entity, $association->propertyName, $idValue);
+
+                    continue;
                 } else {
                     $target = $this->getReference($targetMetadata->className, $idValue);
                 }
@@ -821,8 +849,15 @@ final class EntityManager
         try {
             while (
                 $this->collectionLoader->hasDeferredEagerGroups()
+                || $this->eagerToOneLoader->hasDeferredGroups()
                 || $this->inverseOneToOneLoader->hasDeferredGroups()
             ) {
+                foreach ($this->eagerToOneLoader->takeDeferredGroupKeys() as $groupKey) {
+                    if ($this->eagerToOneLoader->hasPendingGroup($groupKey)) {
+                        $this->eagerToOneLoader->flushGroup($groupKey);
+                    }
+                }
+
                 foreach ($this->collectionLoader->takeDeferredEagerGroupKeys() as $groupKey) {
                     if ($this->collectionLoader->hasPendingGroup($groupKey)) {
                         $this->collectionLoader->flushCollectionGroup($groupKey);

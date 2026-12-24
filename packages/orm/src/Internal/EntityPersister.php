@@ -123,12 +123,6 @@ final class EntityPersister
         $result = $connection->execute($sql, $params);
 
         if ($result->affectedRows() === 0 && $metadata->versionProperty !== null) {
-            if (isset($this->state->managed[$entity])) {
-                $this->state->managed[$entity]->snapshot = $record['newSnapshot'];
-            }
-
-            unset($this->state->scheduledUpdates[spl_object_id($entity)]);
-
             throw new OptimisticLockException(
                 "Optimistic lock failed for entity '{$metadata->className}'"
                 . ' with identifier ' . $this->formatValues($idValues),

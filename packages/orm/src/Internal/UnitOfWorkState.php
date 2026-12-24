@@ -67,6 +67,47 @@ final class UnitOfWorkState
         $this->m2mSnapshots = new WeakMap();
     }
 
+    public function createSnapshot(): UnitOfWorkSnapshot
+    {
+        $snapshot = new UnitOfWorkSnapshot();
+
+        foreach ($this->managed as $entity => $state) {
+            $snapshot->managed[$entity] = new EntityState($state->class, $state->snapshot);
+        }
+
+        foreach ($this->proxies as $entity => $value) {
+            $snapshot->proxies[$entity] = $value;
+        }
+
+        foreach ($this->m2mSnapshots as $entity => $snapshots) {
+            $snapshot->m2mSnapshots[$entity] = $snapshots;
+        }
+
+        $snapshot->identityMap = $this->identityMap;
+        $snapshot->identityMapSweepThreshold = $this->identityMapSweepThreshold;
+        $snapshot->scheduledInserts = $this->scheduledInserts;
+        $snapshot->scheduledDeletes = $this->scheduledDeletes;
+        $snapshot->scheduledUpdates = $this->scheduledUpdates;
+        $snapshot->newlyInserted = $this->newlyInserted;
+        $snapshot->lastAffected = $this->lastAffected;
+
+        return $snapshot;
+    }
+
+    public function restoreSnapshot(UnitOfWorkSnapshot $snapshot): void
+    {
+        $this->managed = $snapshot->managed;
+        $this->proxies = $snapshot->proxies;
+        $this->m2mSnapshots = $snapshot->m2mSnapshots;
+        $this->identityMap = $snapshot->identityMap;
+        $this->identityMapSweepThreshold = $snapshot->identityMapSweepThreshold;
+        $this->scheduledInserts = $snapshot->scheduledInserts;
+        $this->scheduledDeletes = $snapshot->scheduledDeletes;
+        $this->scheduledUpdates = $snapshot->scheduledUpdates;
+        $this->newlyInserted = $snapshot->newlyInserted;
+        $this->lastAffected = $snapshot->lastAffected;
+    }
+
     /**
      * @param array<string, mixed> $snapshot
      */

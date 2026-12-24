@@ -114,10 +114,6 @@ final class JoinSynchronizer
                 }
 
                 if ($insertObjects === [] && $removeObjects === [] && $removeValues === []) {
-                    if ($collection instanceof PersistentCollection) {
-                        $collection->clearPendingChanges();
-                    }
-
                     continue;
                 }
 
@@ -211,10 +207,6 @@ final class JoinSynchronizer
                     }
 
                     $insertRow($this->joinSnapshot->joinTargetValue($association, $element));
-                }
-
-                if ($collection instanceof PersistentCollection) {
-                    $collection->clearPendingChanges();
                 }
             }
         }

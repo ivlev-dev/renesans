@@ -42,9 +42,18 @@ final class Hydrator
     {
         return $this->withHydrationBatch(function () use ($metadata, $rows): array {
             $entities = [];
+            $seen = [];
 
             foreach ($rows as $row) {
-                $entities[] = $this->hydrateEntity($metadata, $row);
+                $entity = $this->hydrateEntity($metadata, $row);
+                $id = spl_object_id($entity);
+
+                if (isset($seen[$id])) {
+                    continue;
+                }
+
+                $seen[$id] = true;
+                $entities[] = $entity;
             }
 
             return $entities;
@@ -139,7 +148,7 @@ final class Hydrator
             }
 
             $raw = $row[$property->columnName];
-            $value = TypeConverter::hydrateValue($raw, $property->type);
+            $value = TypeConverter::hydrateValue($raw, $property->type, $property->enumClass);
             ReflectionHelper::write($entity, $property->propertyName, $value);
 
             if ($buildSnapshot) {
@@ -274,7 +283,7 @@ final class Hydrator
                     continue;
                 }
 
-                $value = TypeConverter::hydrateValue($raw, $property->type);
+                $value = TypeConverter::hydrateValue($raw, $property->type, $property->enumClass);
                 ReflectionHelper::write($rootEntity, $property->propertyName, $value);
 
                 if ($buildSnapshot) {
@@ -323,7 +332,7 @@ final class Hydrator
                 continue;
             }
 
-            $hydrated = TypeConverter::hydrateValue($raw, $property->type);
+            $hydrated = TypeConverter::hydrateValue($raw, $property->type, $property->enumClass);
             $snapshot[$property->propertyName] = TypeConverter::toDatabase($hydrated, $property->type);
         }
 
@@ -453,7 +462,12 @@ final class Hydrator
                 return [];
             }
 
-            $values[$property] = TypeConverter::hydrateValue($row[$column], $metadata->properties[$property]->type);
+            $propertyMetadata = $metadata->properties[$property];
+            $values[$property] = TypeConverter::hydrateValue(
+                $row[$column],
+                $propertyMetadata->type,
+                $propertyMetadata->enumClass,
+            );
         }
 
         return $values;
@@ -464,7 +478,9 @@ final class Hydrator
      */
     public function hydrateInto(object $entity, ClassMetadata $metadata, array $row): void
     {
-        $this->hydrateScalarProperties($entity, $metadata, $row, false, []);
-        $this->entityManager->hydrateAssociations($entity, $metadata, $row);
+        $this->withHydrationBatch(function () use ($entity, $metadata, $row): void {
+            $this->hydrateScalarProperties($entity, $metadata, $row, false, []);
+            $this->entityManager->hydrateAssociations($entity, $metadata, $row);
+        });
     }
 }

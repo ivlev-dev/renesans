@@ -12,12 +12,14 @@ use Renesans\Orm\Internal\ChangeSetComputer;
 use Renesans\Orm\Internal\EntityPersister;
 use Renesans\Orm\Internal\JoinSnapshot;
 use Renesans\Orm\Internal\JoinSynchronizer;
+use Renesans\Orm\Internal\UnitOfWorkSnapshot;
 use Renesans\Orm\Internal\UnitOfWorkState;
 use Renesans\Orm\Internal\ReflectionHelper;
 use Renesans\Orm\Internal\TypeConverter;
 use Renesans\Orm\Metadata\AssociationMetadata;
 use Renesans\Orm\Metadata\ClassMetadata;
 use SplMinHeap;
+use Throwable;
 use WeakReference;
 
 final class UnitOfWork
@@ -404,7 +406,79 @@ final class UnitOfWork
         $this->joinSynchronizer->onCommitSuccess();
     }
 
+    /**
+     * @internal
+     */
+    public function createStateSnapshot(): UnitOfWorkSnapshot
+    {
+        $snapshot = $this->state->createSnapshot();
+        $snapshot->syncMutated = $this->syncMutated;
+
+        foreach ($this->state->getKnownEntities() as $entity) {
+            $metadata = $this->metadataFor($entity);
+            $values = [];
+
+            if ($metadata->versionProperty !== null) {
+                $versionProperty = $metadata->properties[$metadata->versionProperty] ?? null;
+
+                if (
+                    $versionProperty !== null
+                    && ReflectionHelper::isInitialized($entity, $versionProperty->propertyName)
+                ) {
+                    $values[$versionProperty->propertyName] = ReflectionHelper::read(
+                        $entity,
+                        $versionProperty->propertyName,
+                    );
+                }
+            }
+
+            foreach ($metadata->properties as $property) {
+                if (!$property->generated || !$property->primary) {
+                    continue;
+                }
+
+                if (ReflectionHelper::isInitialized($entity, $property->propertyName)) {
+                    $values[$property->propertyName] = ReflectionHelper::read($entity, $property->propertyName);
+                }
+            }
+
+            if ($values !== []) {
+                $snapshot->entityProperties[$entity] = $values;
+            }
+        }
+
+        return $snapshot;
+    }
+
+    /**
+     * @internal
+     */
+    public function restoreStateSnapshot(UnitOfWorkSnapshot $snapshot): void
+    {
+        $this->state->restoreSnapshot($snapshot);
+        $this->syncMutated = $snapshot->syncMutated;
+
+        foreach ($snapshot->entityProperties as $entity => $values) {
+            foreach ($values as $property => $value) {
+                ReflectionHelper::write($entity, $property, $value);
+            }
+        }
+    }
+
     public function commit(bool $reuseComputedChanges = false): void
+    {
+        $snapshot = $this->createStateSnapshot();
+
+        try {
+            $this->commitInternal($reuseComputedChanges);
+        } catch (Throwable $error) {
+            $this->restoreStateSnapshot($snapshot);
+
+            throw $error;
+        }
+    }
+
+    private function commitInternal(bool $reuseComputedChanges): void
     {
         $this->state->lastAffected = [];
         $this->state->newlyInserted = [];

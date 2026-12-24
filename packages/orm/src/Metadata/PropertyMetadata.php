@@ -20,6 +20,12 @@ final class PropertyMetadata
         public readonly bool $isVersion = false,
         public readonly bool $unique = false,
         public readonly string $declaringClass = '',
+        public readonly ?string $enumClass = null,
     ) {
+    }
+
+    public function isEnum(): bool
+    {
+        return $this->enumClass !== null;
     }
 }

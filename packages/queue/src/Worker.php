@@ -7,7 +7,9 @@ namespace Renesans\Queue;
 use Psr\Log\LoggerInterface;
 use Renesans\Coroutine\Coroutine;
 use Renesans\Coroutine\Future;
+use Renesans\Queue\Exception\IsolatedHandlerException;
 use Renesans\Queue\Exception\QueueException;
+use Renesans\Queue\Internal\IsolatedHandlerExecutor;
 use Renesans\Queue\Internal\LeaseRenewer;
 
 use function Renesans\Coroutine\delay;
@@ -36,6 +38,10 @@ class Worker
 
     private int $handledCount = 0;
 
+    private bool $isolationUnavailableWarned = false;
+
+    private readonly IsolatedHandlerExecutor $isolation;
+
     public function __construct(
         private readonly QueueDriverInterface $driver,
         private readonly JobHandlerResolverInterface $resolver,
@@ -51,6 +57,7 @@ class Worker
         $this->workerOptions = $workerOptions ?? new WorkerOptions();
         $this->onJobProcessed = $onJobProcessed === null ? null : \Closure::fromCallable($onJobProcessed);
         $this->onJobFailed = $onJobFailed === null ? null : \Closure::fromCallable($onJobFailed);
+        $this->isolation = new IsolatedHandlerExecutor();
     }
 
     public function run(string $queue = 'default', int $maxJobs = 0, ?float $sleepSeconds = null): int
@@ -81,6 +88,7 @@ class Worker
         $this->stopRequested = false;
         $this->stopReason = null;
         $this->handledCount = 0;
+        $this->isolationUnavailableWarned = false;
 
         while (true) {
             if ($this->shouldStop()) {
@@ -199,12 +207,7 @@ class Worker
 
         try {
             $handler = $this->resolver->resolve($message->jobClass);
-
-            if ($handler instanceof JobHandlerInterface) {
-                $result = $handler->handle($message->payload, $message);
-            } else {
-                $result = $handler($message->payload, $message);
-            }
+            $result = $this->executeHandler($handler, $message);
 
             if ($result instanceof Future) {
                 $result->await();
@@ -292,11 +295,61 @@ class Worker
         return $renewer;
     }
 
+    private function executeHandler(JobHandlerInterface|callable $handler, QueueMessage $message): mixed
+    {
+        if ($this->requiresIsolation($handler, $message)) {
+            if (IsolatedHandlerExecutor::isAvailable()) {
+                $this->isolation->execute($handler, $message->payload, $message);
+
+                return null;
+            }
+
+            $this->warnIsolationUnavailable($message);
+        }
+
+        if ($handler instanceof JobHandlerInterface) {
+            return $handler->handle($message->payload, $message);
+        }
+
+        return $handler($message->payload, $message);
+    }
+
+    private function requiresIsolation(JobHandlerInterface|callable $handler, QueueMessage $message): bool
+    {
+        if ($handler instanceof IsolatedJobHandlerInterface) {
+            return true;
+        }
+
+        return $this->resolver instanceof HandlerRegistry && $this->resolver->isIsolated($message->jobClass);
+    }
+
+    private function warnIsolationUnavailable(QueueMessage $message): void
+    {
+        if ($this->isolationUnavailableWarned) {
+            return;
+        }
+
+        $this->isolationUnavailableWarned = true;
+        $warning = 'Queue handler isolation requires the pcntl extension; executing handler inline';
+
+        if ($this->logger !== null) {
+            $this->logWarning($warning, $message, [
+                'reason' => 'pcntl_unavailable',
+            ]);
+
+            return;
+        }
+
+        trigger_error($warning, E_USER_WARNING);
+    }
+
     private function handleFailure(ReservedJob $reserved, \Throwable $error, int $startedAt): void
     {
         $message = $reserved->message;
         $attempts = $reserved->attempts;
         $duration = (hrtime(true) - $startedAt) / 1_000_000_000;
+        $errorClass = $error instanceof IsolatedHandlerException ? $error->errorClass() : $error::class;
+        $errorMessage = $error instanceof IsolatedHandlerException ? $error->errorMessage() : $error->getMessage();
 
         if ($attempts < $message->maxAttempts) {
             $delaySeconds = $this->options->retryBackoffFor($attempts);
@@ -322,8 +375,8 @@ class Worker
                 status: $status,
                 attempts: $attempts,
                 duration: $duration,
-                errorClass: $error::class,
-                errorMessage: $error->getMessage(),
+                errorClass: $errorClass,
+                errorMessage: $errorMessage,
             );
 
             if ($this->logger !== null) {
@@ -331,8 +384,8 @@ class Worker
                     'attempts' => $attempts,
                     'max_attempts' => $message->maxAttempts,
                     'delay' => $delaySeconds,
-                    'error_class' => $error::class,
-                    'error' => $error->getMessage(),
+                    'error_class' => $errorClass,
+                    'error' => $errorMessage,
                 ]);
             }
 
@@ -344,7 +397,7 @@ class Worker
         $status = JobStatus::DeadLetter;
 
         try {
-            $this->driver->fail($message, $this->clock->now(), $error::class, $error->getMessage());
+            $this->driver->fail($message, $this->clock->now(), $errorClass, $errorMessage);
         } catch (\Throwable $failError) {
             $status = JobStatus::Failed;
 
@@ -363,16 +416,16 @@ class Worker
             status: $status,
             attempts: $attempts,
             duration: $duration,
-            errorClass: $error::class,
-            errorMessage: $error->getMessage(),
+            errorClass: $errorClass,
+            errorMessage: $errorMessage,
         );
 
         if ($this->logger !== null) {
             $this->logError('Queue job moved to dead-letter storage', $message, [
                 'attempts' => $attempts,
                 'max_attempts' => $message->maxAttempts,
-                'error_class' => $error::class,
-                'error' => $error->getMessage(),
+                'error_class' => $errorClass,
+                'error' => $errorMessage,
             ]);
         }
 

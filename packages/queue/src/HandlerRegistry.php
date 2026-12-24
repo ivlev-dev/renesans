@@ -49,13 +49,22 @@ class HandlerRegistry implements HandlerResolverInterface
      */
     private array $instantiable = [];
 
+    /**
+     * @var array<string, bool>
+     */
+    private array $isolated = [];
+
     public function __construct(
         private readonly bool $allowClassInstantiation = false,
     ) {
     }
 
-    public function register(string $jobClass, JobHandlerInterface|callable $handler, ?string $label = null): self
-    {
+    public function register(
+        string $jobClass,
+        JobHandlerInterface|callable $handler,
+        ?string $label = null,
+        bool $isolated = false,
+    ): self {
         if (trim($jobClass) === '') {
             throw new InvalidArgumentException('Handler job class must not be empty');
         }
@@ -115,8 +124,14 @@ class HandlerRegistry implements HandlerResolverInterface
         }
 
         $this->labels[$jobClass] = $label ?? $jobClass;
+        $this->isolated[$jobClass] = $isolated;
 
         return $this;
+    }
+
+    public function isIsolated(string $jobClass): bool
+    {
+        return $this->isolated[$jobClass] ?? false;
     }
 
     public function has(string $jobClass): bool

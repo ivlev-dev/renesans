@@ -7,7 +7,7 @@ namespace Renesans\WebDav\Tests\Support;
 use DateTimeImmutable;
 use Psr\Http\Message\StreamInterface;
 use Renesans\Http\Message\StreamFactory;
-use Renesans\WebDav\DavBackendInterface;
+use Renesans\WebDav\AtomicDavBackendInterface;
 use Renesans\WebDav\DavResource;
 use Renesans\WebDav\Exceptions\ConflictException;
 use Renesans\WebDav\Exceptions\NotFoundException;
@@ -15,7 +15,7 @@ use Renesans\WebDav\Exceptions\UnsupportedMediaTypeException;
 use Renesans\WebDav\PathNormalizer;
 use Renesans\WebDav\ResourceType;
 
-final class InMemoryDavBackend implements DavBackendInterface
+final class InMemoryDavBackend implements AtomicDavBackendInterface
 {
     /**
      * @var array<string, array{type: ResourceType, content: string, mtime: int}>
@@ -253,6 +253,52 @@ final class InMemoryDavBackend implements DavBackendInterface
             $relative = \substr($entryPath, \strlen($source));
             $this->entries[$destination . $relative] = $this->entries[$entryPath];
             unset($this->entries[$entryPath]);
+        }
+    }
+
+    public function replace(string $source, string $destination): void
+    {
+        $source = PathNormalizer::normalize($source);
+        $destination = PathNormalizer::normalize($destination);
+        $this->assertNotRoot($source);
+        $this->assertNotRoot($destination);
+
+        if ($source === $destination) {
+            throw new ConflictException('Source and destination are the same');
+        }
+
+        if (
+            PathNormalizer::isDescendant($destination, $source)
+            || PathNormalizer::isDescendant($source, $destination)
+        ) {
+            throw new ConflictException('Cannot replace a resource with its descendant');
+        }
+
+        $this->requireEntry($source);
+        $this->ensureParentExists($destination);
+        $sourceEntries = [];
+
+        foreach ($this->entries as $entryPath => $entry) {
+            if ($entryPath === $source || PathNormalizer::isDescendant($entryPath, $source)) {
+                $relative = \substr($entryPath, \strlen($source));
+                $sourceEntries[$destination . $relative] = $entry;
+            }
+        }
+
+        foreach (\array_keys($this->entries) as $entryPath) {
+            if ($entryPath === $destination || PathNormalizer::isDescendant($entryPath, $destination)) {
+                unset($this->entries[$entryPath]);
+            }
+        }
+
+        foreach (\array_keys($this->entries) as $entryPath) {
+            if ($entryPath === $source || PathNormalizer::isDescendant($entryPath, $source)) {
+                unset($this->entries[$entryPath]);
+            }
+        }
+
+        foreach ($sourceEntries as $entryPath => $entry) {
+            $this->entries[$entryPath] = $entry;
         }
     }
 

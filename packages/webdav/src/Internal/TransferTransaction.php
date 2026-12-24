@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Renesans\WebDav\Internal;
 
+use Renesans\WebDav\AtomicDavBackendInterface;
 use Renesans\WebDav\DavBackendInterface;
 use Renesans\WebDav\DavResource;
 use Renesans\WebDav\Exceptions\ConflictException;
@@ -16,6 +17,15 @@ final class TransferTransaction
     public function __construct(
         private readonly DavBackendInterface $backend,
     ) {
+    }
+
+    private function atomicBackend(): AtomicDavBackendInterface
+    {
+        if (!$this->backend instanceof AtomicDavBackendInterface) {
+            throw new RuntimeException('Backend does not support atomic replacement');
+        }
+
+        return $this->backend;
     }
 
     public function stageCopy(string $source, string $destination, bool $deep): string
@@ -41,6 +51,12 @@ final class TransferTransaction
         string $destination,
         bool $destinationExists,
     ): ?string {
+        if ($this->backend instanceof AtomicDavBackendInterface) {
+            $this->commitAtomicReplacement($staging, $destination);
+
+            return null;
+        }
+
         $backup = null;
 
         if ($destinationExists) {
@@ -77,7 +93,88 @@ final class TransferTransaction
     /**
      * @param list<DavResource> $sourceTree
      */
-    public function removeMovedSource(
+    public function commitMoveReplacement(
+        string $source,
+        string $staging,
+        string $destination,
+        bool $destinationExists,
+        array $sourceTree,
+    ): ?string {
+        if ($this->backend instanceof AtomicDavBackendInterface) {
+            $this->commitAtomicMoveReplacement($source, $staging, $destination, $sourceTree);
+
+            return null;
+        }
+
+        $backup = $this->commitReplacement($staging, $destination, $destinationExists);
+        $this->removeMovedSource($source, $destination, $backup, $sourceTree);
+
+        return $backup;
+    }
+
+    public function discardBackup(?string $backup): void
+    {
+        if ($backup === null) {
+            return;
+        }
+
+        $this->cleanup($backup);
+    }
+
+    private function commitAtomicReplacement(string $staging, string $destination): void
+    {
+        try {
+            $this->atomicBackend()->replace($staging, $destination);
+
+            if ($this->backend->stat($destination) === null) {
+                throw new RuntimeException('Destination commit verification failed');
+            }
+        } catch (Throwable $exception) {
+            $this->cleanup($staging);
+            throw $exception;
+        }
+    }
+
+    /**
+     * @param list<DavResource> $sourceTree
+     */
+    private function commitAtomicMoveReplacement(
+        string $source,
+        string $staging,
+        string $destination,
+        array $sourceTree,
+    ): void {
+        try {
+            $this->backend->delete($source);
+        } catch (Throwable $exception) {
+            if (!$this->restoreSourceFromStaging($source, $staging, $sourceTree)) {
+                throw $exception;
+            }
+
+            $this->cleanup($staging);
+            throw $exception;
+        }
+
+        try {
+            $this->atomicBackend()->replace($staging, $destination);
+
+            if ($this->backend->stat($destination) === null) {
+                throw new RuntimeException('Destination commit verification failed');
+            }
+        } catch (Throwable $exception) {
+            if (!$this->restoreSourceFromStaging($source, $staging, $sourceTree)) {
+                throw $exception;
+            }
+
+            $this->cleanup($staging);
+            throw $exception;
+        }
+    }
+
+    /**
+     * @param list<DavResource> $sourceTree
+     */
+    private function removeMovedSource(
         string $source,
         string $destination,
         ?string $backup,
@@ -89,15 +186,6 @@ final class TransferTransaction
             $this->rollbackMove($source, $destination, $backup, $sourceTree);
             throw $exception;
         }
-    }
-
-    public function discardBackup(?string $backup): void
-    {
-        if ($backup === null) {
-            return;
-        }
-
-        $this->cleanup($backup);
     }
 
     /**
@@ -114,6 +202,38 @@ final class TransferTransaction
         }
 
         $this->rollbackDestination($backup, $destination);
+    }
+
+    /**
+     * @param list<DavResource> $sourceTree
+     */
+    private function restoreSourceFromStaging(string $source, string $staging, array $sourceTree): bool
+    {
+        if ($this->sourceIntact($sourceTree)) {
+            return true;
+        }
+
+        try {
+            if ($this->backend->stat($source) !== null) {
+                $this->backend->delete($source);
+            }
+        } catch (Throwable) {
+            if ($this->backend->stat($source) !== null) {
+                return false;
+            }
+        }
+
+        if ($this->backend->stat($staging) === null) {
+            return $this->backend->stat($source) !== null;
+        }
+
+        try {
+            $this->backend->copy($staging, $source, true);
+        } catch (Throwable) {
+            return $this->backend->stat($source) !== null;
+        }
+
+        return $this->backend->stat($source) !== null;
     }
 
     /**

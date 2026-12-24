@@ -12,6 +12,8 @@ final class LockManager
 {
     private readonly FileMutex $mutex;
 
+    private int $depth = 0;
+
     public function __construct(
         private readonly LockStoreInterface $store,
         private readonly int $defaultTimeout = 3600,
@@ -30,37 +32,41 @@ final class LockManager
             return [];
         }
 
-        $now = \time();
-        $active = [];
+        return $this->atomically(function (): array {
+            $now = \time();
+            $active = [];
 
-        foreach ($this->store->all() as $lock) {
-            if ($lock->isExpired($now)) {
-                $this->store->delete($lock->token);
+            foreach ($this->store->all() as $lock) {
+                if ($lock->isExpired($now)) {
+                    $this->store->delete($lock->token);
 
-                continue;
+                    continue;
+                }
+
+                $active[] = $lock;
             }
 
-            $active[] = $lock;
-        }
-
-        return $active;
+            return $active;
+        });
     }
 
     public function get(string $token): ?Lock
     {
-        $lock = $this->store->get($token);
+        return $this->atomically(function () use ($token): ?Lock {
+            $lock = $this->store->get($token);
 
-        if ($lock === null) {
-            return null;
-        }
+            if ($lock === null) {
+                return null;
+            }
 
-        if ($lock->isExpired()) {
-            $this->store->delete($token);
+            if ($lock->isExpired()) {
+                $this->store->delete($token);
 
-            return null;
-        }
+                return null;
+            }
 
-        return $lock;
+            return $lock;
+        });
     }
 
     /**
@@ -252,12 +258,22 @@ final class LockManager
      */
     private function atomically(callable $operation): mixed
     {
-        return $this->mutex->run(function () use ($operation): mixed {
-            if ($this->store instanceof AtomicLockStoreInterface) {
-                return $this->store->transaction($operation);
-            }
-
+        if ($this->depth > 0) {
             return $operation();
+        }
+
+        return $this->mutex->run(function () use ($operation): mixed {
+            $this->depth++;
+
+            try {
+                if ($this->store instanceof AtomicLockStoreInterface) {
+                    return $this->store->transaction($operation);
+                }
+
+                return $operation();
+            } finally {
+                $this->depth--;
+            }
         });
     }
 

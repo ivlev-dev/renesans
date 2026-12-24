@@ -139,8 +139,13 @@ final class TransferHandler
         $sourceTree = $source->isCollection() ? $context->tree()->collectAll($path, $source) : [$source];
         $transaction = new TransferTransaction($context->backend);
         $staging = $transaction->stageCopy($path, $destination, true);
-        $backup = $transaction->commitReplacement($staging, $destination, $existing !== null);
-        $transaction->removeMovedSource($path, $destination, $backup, $sourceTree);
+        $backup = $transaction->commitMoveReplacement(
+            $path,
+            $staging,
+            $destination,
+            $existing !== null,
+            $sourceTree,
+        );
 
         if ($existing !== null) {
             $context->removePropertiesAndLocks($destinationTree, $destination);

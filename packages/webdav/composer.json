@@ -21,5 +21,8 @@
         "psr-4": {
             "Renesans\\WebDav\\Tests\\": "tests/"
         }
+    },
+    "suggest": {
+        "renesans/redis": "Опциональная распределённая координация блокировок через AtomicLockStoreAdapter и RedisClient; пакет не требуется"
     }
 }

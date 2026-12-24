@@ -6,6 +6,6 @@ namespace Renesans\OAuth2\Server\Store;
 
 use RuntimeException;
 
-final class StoreException extends RuntimeException
+class StoreException extends RuntimeException
 {
 }

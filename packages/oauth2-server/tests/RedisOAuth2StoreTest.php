@@ -12,6 +12,7 @@ use Renesans\OAuth2\Server\Model\Client;
 use Renesans\OAuth2\Server\Model\RefreshToken;
 use Renesans\OAuth2\Server\Model\ScopeSet;
 use Renesans\OAuth2\Server\Security\TokenGenerator;
+use Renesans\OAuth2\Server\Store\FamilyRevokedException;
 use Renesans\OAuth2\Server\Store\Redis\RedisAccessTokenStore;
 use Renesans\OAuth2\Server\Store\Redis\RedisAuthorizationCodeStore;
 use Renesans\OAuth2\Server\Store\Redis\RedisClientStore;
@@ -1108,5 +1109,154 @@ final class RedisOAuth2StoreTest extends RedisTestCase
         self::assertSame('First', $result[0]);
         self::assertSame('Second', $result[1]);
         self::assertNull($result[2]);
+    }
+
+    #[Test]
+    public function refreshTokenStoreRejectsDescendantsAfterFamilyRevoke(): void
+    {
+        $client = $this->createClient();
+        $now = 1000;
+        $store = new RedisRefreshTokenStore($client, $this->prefix(), static function () use (&$now): int {
+            return $now;
+        });
+        $oldHash = TokenGenerator::hash('redis-family-old');
+
+        $result = $this->runInCoroutine(function () use ($store, $oldHash): array {
+            $store->save(new RefreshToken(
+                tokenHash: $oldHash,
+                clientId: 'web-app',
+                userId: 'user-1',
+                scopes: new ScopeSet(),
+                expiresAt: 2000,
+                createdAt: 1000,
+                familyId: 'redis-family',
+            ));
+            $consumed = $store->consumeByHash($oldHash);
+            $successorHash = TokenGenerator::hash('redis-family-successor');
+            $store->save(new RefreshToken(
+                tokenHash: $successorHash,
+                clientId: 'web-app',
+                userId: 'user-1',
+                scopes: new ScopeSet(),
+                expiresAt: 2000,
+                createdAt: 1000,
+                familyId: 'redis-family',
+                parentTokenHash: $oldHash,
+            ));
+            $successorRevokedBefore = $store->findByHash($successorHash)?->isRevoked();
+            $store->revokeFamily('redis-family');
+            $blocked = false;
+            $descendantHash = TokenGenerator::hash('redis-family-descendant');
+
+            try {
+                $store->save(new RefreshToken(
+                    tokenHash: $descendantHash,
+                    clientId: 'web-app',
+                    userId: 'user-1',
+                    scopes: new ScopeSet(),
+                    expiresAt: 2000,
+                    createdAt: 1001,
+                    familyId: 'redis-family',
+                    parentTokenHash: $successorHash,
+                ));
+            } catch (FamilyRevokedException) {
+                $blocked = true;
+            }
+
+            $store->revokeFamily('redis-empty-family');
+            $emptyBlocked = false;
+
+            try {
+                $store->save(new RefreshToken(
+                    tokenHash: TokenGenerator::hash('redis-empty-descendant'),
+                    clientId: 'web-app',
+                    userId: null,
+                    scopes: new ScopeSet(),
+                    expiresAt: 2000,
+                    createdAt: 1001,
+                    familyId: 'redis-empty-family',
+                ));
+            } catch (FamilyRevokedException) {
+                $emptyBlocked = true;
+            }
+
+            $otherHash = TokenGenerator::hash('redis-active-family');
+            $store->save(new RefreshToken(
+                tokenHash: $otherHash,
+                clientId: 'web-app',
+                userId: 'user-1',
+                scopes: new ScopeSet(),
+                expiresAt: 2000,
+                createdAt: 1001,
+                familyId: 'redis-active-family',
+            ));
+
+            return [
+                'consumed' => $consumed !== null,
+                'successorRevokedBefore' => $successorRevokedBefore,
+                'blocked' => $blocked,
+                'descendant' => $store->findByHash($descendantHash),
+                'emptyBlocked' => $emptyBlocked,
+                'otherRevoked' => $store->findByHash($otherHash)?->isRevoked(),
+            ];
+        });
+
+        self::assertTrue($result['consumed']);
+        self::assertFalse($result['successorRevokedBefore']);
+        self::assertTrue($result['blocked']);
+        self::assertNull($result['descendant']);
+        self::assertTrue($result['emptyBlocked']);
+        self::assertFalse($result['otherRevoked']);
+    }
+
+    #[Test]
+    public function accessTokenStoreRejectsDescendantsAfterFamilyRevoke(): void
+    {
+        $client = $this->createClient();
+        $now = 1000;
+        $store = new RedisAccessTokenStore($client, $this->prefix(), static function () use (&$now): int {
+            return $now;
+        });
+
+        $result = $this->runInCoroutine(function () use ($store): array {
+            $store->revokeFamily('redis-access-family');
+            $blocked = false;
+            $descendantHash = TokenGenerator::hash('redis-access-descendant');
+
+            try {
+                $store->save(new AccessToken(
+                    tokenHash: $descendantHash,
+                    clientId: 'web-app',
+                    userId: 'user-1',
+                    scopes: new ScopeSet(),
+                    expiresAt: 2000,
+                    createdAt: 1000,
+                    familyId: 'redis-access-family',
+                ));
+            } catch (FamilyRevokedException) {
+                $blocked = true;
+            }
+
+            $other = new AccessToken(
+                tokenHash: TokenGenerator::hash('redis-access-other'),
+                clientId: 'web-app',
+                userId: 'user-1',
+                scopes: new ScopeSet(),
+                expiresAt: 2000,
+                createdAt: 1000,
+                familyId: 'redis-access-active',
+            );
+            $store->save($other);
+
+            return [
+                'blocked' => $blocked,
+                'descendant' => $store->findByHash($descendantHash),
+                'otherRevoked' => $store->findByHash($other->tokenHash)?->isRevoked(),
+            ];
+        });
+
+        self::assertTrue($result['blocked']);
+        self::assertNull($result['descendant']);
+        self::assertFalse($result['otherRevoked']);
     }
 }

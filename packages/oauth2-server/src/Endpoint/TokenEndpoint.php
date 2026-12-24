@@ -31,6 +31,7 @@ use Renesans\OAuth2\Server\Store\AccessTokenStoreInterface;
 use Renesans\OAuth2\Server\Store\AuthorizationCodeStoreInterface;
 use Renesans\OAuth2\Server\Store\ClientStoreInterface;
 use Renesans\OAuth2\Server\Store\DeviceCodeStoreInterface;
+use Renesans\OAuth2\Server\Store\FamilyRevokedException;
 use Renesans\OAuth2\Server\Store\RefreshTokenStoreInterface;
 use Renesans\OAuth2\Server\Support\FormParser;
 use Renesans\OAuth2\Server\Support\ResponseFactory;
@@ -261,22 +262,28 @@ final class TokenEndpoint implements RequestHandlerInterface
 
         $boundJkt = $dpopJkt ?? $token->dpopJkt;
 
-        $issuedRefresh = $this->tokens->issueRefreshToken(
-            $client->clientId,
-            $token->userId,
-            $scopes,
-            $token->familyId,
-            $token->tokenHash,
-            $boundJkt,
-        );
+        try {
+            $issuedRefresh = $this->tokens->issueRefreshToken(
+                $client->clientId,
+                $token->userId,
+                $scopes,
+                $token->familyId,
+                $token->tokenHash,
+                $boundJkt,
+            );
 
-        $issuedAccess = $this->tokens->issueAccessToken(
-            $client->clientId,
-            $token->userId,
-            $scopes,
-            $token->familyId,
-            $boundJkt,
-        );
+            $issuedAccess = $this->tokens->issueAccessToken(
+                $client->clientId,
+                $token->userId,
+                $scopes,
+                $token->familyId,
+                $boundJkt,
+            );
+        } catch (FamilyRevokedException) {
+            $this->tokens->revokeFamily($token->familyId);
+
+            throw new InvalidGrantException('Refresh token family has been revoked');
+        }
 
         $idToken = $this->tokens->issueIdTokenForRefresh($token, $issuedAccess->value, ['dpopJkt' => $boundJkt]);
 

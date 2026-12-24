@@ -14,6 +14,7 @@ use Renesans\OAuth2\Server\Model\RefreshToken;
 use Renesans\OAuth2\Server\Model\Scope;
 use Renesans\OAuth2\Server\Model\ScopeSet;
 use Renesans\OAuth2\Server\Security\TokenGenerator;
+use Renesans\OAuth2\Server\Store\FamilyRevokedException;
 use Renesans\OAuth2\Server\Store\InMemoryAccessTokenStore;
 use Renesans\OAuth2\Server\Store\InMemoryAuthorizationCodeStore;
 use Renesans\OAuth2\Server\Store\InMemoryClientStore;
@@ -400,5 +401,103 @@ final class ClientAndScopeTest extends TestCase
         $refreshStore->revokeFamily('refresh-family');
         self::assertFalse($refresh->isRevoked());
         self::assertSame(0, $refreshStore->count());
+    }
+
+    #[Test]
+    public function inMemoryRefreshStoreBlocksDescendantsAfterFamilyRevoke(): void
+    {
+        $clock = static fn (): int => 1000;
+        $store = new InMemoryRefreshTokenStore($clock);
+        $oldHash = TokenGenerator::hash('rotation-old');
+        $store->save(new RefreshToken(
+            tokenHash: $oldHash,
+            clientId: 'client',
+            userId: 'user-1',
+            scopes: new ScopeSet(),
+            expiresAt: 2000,
+            createdAt: 1000,
+            familyId: 'rotation-family',
+        ));
+        self::assertNotNull($store->consumeByHash($oldHash));
+
+        $successorHash = TokenGenerator::hash('rotation-successor');
+        $store->save(new RefreshToken(
+            tokenHash: $successorHash,
+            clientId: 'client',
+            userId: 'user-1',
+            scopes: new ScopeSet(),
+            expiresAt: 2000,
+            createdAt: 1000,
+            familyId: 'rotation-family',
+            parentTokenHash: $oldHash,
+        ));
+        self::assertFalse($store->findByHash($successorHash)?->isRevoked());
+
+        $store->revokeFamily('rotation-family');
+        $blocked = false;
+
+        try {
+            $store->save(new RefreshToken(
+                tokenHash: TokenGenerator::hash('rotation-descendant'),
+                clientId: 'client',
+                userId: 'user-1',
+                scopes: new ScopeSet(),
+                expiresAt: 2000,
+                createdAt: 1000,
+                familyId: 'rotation-family',
+                parentTokenHash: $successorHash,
+            ));
+        } catch (FamilyRevokedException) {
+            $blocked = true;
+        }
+
+        self::assertTrue($blocked);
+        self::assertNull($store->findByHash(TokenGenerator::hash('rotation-descendant')));
+
+        $store->revokeFamily('empty-family');
+        $emptyBlocked = false;
+
+        try {
+            $store->save(new RefreshToken(
+                tokenHash: TokenGenerator::hash('empty-descendant'),
+                clientId: 'client',
+                userId: null,
+                scopes: new ScopeSet(),
+                expiresAt: 2000,
+                createdAt: 1000,
+                familyId: 'empty-family',
+            ));
+        } catch (FamilyRevokedException) {
+            $emptyBlocked = true;
+        }
+
+        self::assertTrue($emptyBlocked);
+    }
+
+    #[Test]
+    public function inMemoryAccessStoreBlocksDescendantsAfterFamilyRevoke(): void
+    {
+        $clock = static fn (): int => 1000;
+        $store = new InMemoryAccessTokenStore($clock);
+        $store->revokeFamily('access-family');
+
+        $blocked = false;
+
+        try {
+            $store->save(new AccessToken(
+                tokenHash: TokenGenerator::hash('access-descendant'),
+                clientId: 'client',
+                userId: 'user-1',
+                scopes: new ScopeSet(),
+                expiresAt: 2000,
+                createdAt: 1000,
+                familyId: 'access-family',
+            ));
+        } catch (FamilyRevokedException) {
+            $blocked = true;
+        }
+
+        self::assertTrue($blocked);
+        self::assertNull($store->findByHash(TokenGenerator::hash('access-descendant')));
     }
 }

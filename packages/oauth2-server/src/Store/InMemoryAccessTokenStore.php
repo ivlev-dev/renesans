@@ -20,6 +20,11 @@ final class InMemoryAccessTokenStore implements AccessTokenStoreInterface
      */
     private array $familyIndex = [];
 
+    /**
+     * @var array<string, true>
+     */
+    private array $revokedFamilies = [];
+
     private ?int $minExpiresAt = null;
 
     public function __construct(
@@ -29,6 +34,10 @@ final class InMemoryAccessTokenStore implements AccessTokenStoreInterface
 
     public function save(AccessToken $token): void
     {
+        if ($token->familyId !== null && isset($this->revokedFamilies[$token->familyId])) {
+            throw new FamilyRevokedException('Access token family has been revoked');
+        }
+
         $this->purge();
 
         $existing = $this->tokens[$token->tokenHash] ?? null;
@@ -63,6 +72,10 @@ final class InMemoryAccessTokenStore implements AccessTokenStoreInterface
             return null;
         }
 
+        if ($token->familyId !== null && isset($this->revokedFamilies[$token->familyId])) {
+            $token->revoke();
+        }
+
         return $token;
     }
 
@@ -87,6 +100,11 @@ final class InMemoryAccessTokenStore implements AccessTokenStoreInterface
 
     public function revokeFamily(string $familyId): void
     {
+        if ($familyId === '') {
+            return;
+        }
+
+        $this->revokedFamilies[$familyId] = true;
         $hashes = $this->familyIndex[$familyId] ?? null;
 
         if ($hashes === null) {

@@ -20,6 +20,11 @@ final class InMemoryRefreshTokenStore implements RefreshTokenStoreInterface
      */
     private array $familyIndex = [];
 
+    /**
+     * @var array<string, true>
+     */
+    private array $revokedFamilies = [];
+
     private ?int $minExpiresAt = null;
 
     public function __construct(
@@ -29,6 +34,10 @@ final class InMemoryRefreshTokenStore implements RefreshTokenStoreInterface
 
     public function save(RefreshToken $token): void
     {
+        if (isset($this->revokedFamilies[$token->familyId])) {
+            throw new FamilyRevokedException('Refresh token family has been revoked');
+        }
+
         $this->purge();
 
         $existing = $this->tokens[$token->tokenHash] ?? null;
@@ -58,6 +67,10 @@ final class InMemoryRefreshTokenStore implements RefreshTokenStoreInterface
             $this->remove($tokenHash, $token);
 
             return null;
+        }
+
+        if (isset($this->revokedFamilies[$token->familyId])) {
+            $token->revoke();
         }
 
         return $token;
@@ -97,6 +110,11 @@ final class InMemoryRefreshTokenStore implements RefreshTokenStoreInterface
 
     public function revokeFamily(string $familyId): void
     {
+        if ($familyId === '') {
+            return;
+        }
+
+        $this->revokedFamilies[$familyId] = true;
         $hashes = $this->familyIndex[$familyId] ?? null;
 
         if ($hashes === null) {

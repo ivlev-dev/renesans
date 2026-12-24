@@ -13,6 +13,7 @@ final class DelayedRefreshTokenStore implements RefreshTokenStoreInterface
 {
     public function __construct(
         private readonly RefreshTokenStoreInterface $inner,
+        private readonly bool $delayAfterConsume = false,
     ) {
     }
 
@@ -40,7 +41,13 @@ final class DelayedRefreshTokenStore implements RefreshTokenStoreInterface
 
     public function consumeByHash(string $tokenHash): ?RefreshToken
     {
-        return $this->inner->consumeByHash($tokenHash);
+        $consumed = $this->inner->consumeByHash($tokenHash);
+
+        if ($consumed !== null && $this->delayAfterConsume) {
+            delay(0);
+        }
+
+        return $consumed;
     }
 
     public function revokeByHash(string $tokenHash): void

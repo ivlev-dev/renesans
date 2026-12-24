@@ -9,6 +9,7 @@ use InvalidArgumentException;
 use Renesans\OAuth2\Server\Model\RefreshToken;
 use Renesans\OAuth2\Server\Model\ScopeSet;
 use Renesans\OAuth2\Server\Security\TokenGenerator;
+use Renesans\OAuth2\Server\Store\FamilyRevokedException;
 use Renesans\OAuth2\Server\Store\RefreshTokenStoreInterface;
 use Renesans\OAuth2\Server\Store\StoreException;
 use Renesans\Redis\Exception\CommandException;
@@ -20,6 +21,9 @@ final class RedisRefreshTokenStore extends AbstractRedisStore implements Refresh
     private const int PURGE_BATCH = 200;
 
     private const string SAVE_SCRIPT = <<<'LUA'
+if redis.call('EXISTS', KEYS[2]) == 1 then
+    return 0
+end
 local oldFamily = redis.call('HGET', KEYS[1], 'familyId')
 if oldFamily and oldFamily ~= '' and oldFamily ~= ARGV[4] then
     local oldFamilyKey = ARGV[6] .. oldFamily
@@ -83,6 +87,7 @@ return 0
 LUA;
 
     private const string REVOKE_FAMILY_SCRIPT = <<<'LUA'
+redis.call('SET', KEYS[2], '1')
 local members = redis.call('SMEMBERS', KEYS[1])
 local count = 0
 for _, hash in ipairs(members) do
@@ -144,10 +149,11 @@ LUA;
         $payload = $this->encodePayload($token);
         $key = $this->key('refresh:' . $token->tokenHash);
         $familyKey = $this->key('refresh_family:' . $token->familyId);
-        $this->execute(
+        $revokedFamilyKey = $this->key('refresh_family_revoked:' . $token->familyId);
+        $result = $this->execute(
             fn (): mixed => $this->redis->eval(
                 self::SAVE_SCRIPT,
-                [$key],
+                [$key, $revokedFamilyKey],
                 [
                     $payload,
                     $token->isRevoked() ? '1' : '0',
@@ -161,6 +167,14 @@ LUA;
             ),
             'Failed to save OAuth2 refresh token in Redis',
         );
+
+        if ($result === 0) {
+            throw new FamilyRevokedException('Refresh token family has been revoked');
+        }
+
+        if ($result !== 1) {
+            throw new StoreException('Redis refresh token save returned an unexpected response');
+        }
     }
 
     public function findByHash(string $tokenHash): ?RefreshToken
@@ -266,10 +280,11 @@ LUA;
         }
 
         $familyKey = $this->key('refresh_family:' . $familyId);
+        $revokedFamilyKey = $this->key('refresh_family_revoked:' . $familyId);
         $this->execute(
             fn (): mixed => $this->redis->eval(
                 self::REVOKE_FAMILY_SCRIPT,
-                [$familyKey],
+                [$familyKey, $revokedFamilyKey],
                 [$this->key('refresh:'), $familyId],
             ),
             'Failed to revoke OAuth2 refresh token family in Redis',

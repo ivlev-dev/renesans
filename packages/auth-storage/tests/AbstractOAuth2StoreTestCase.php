@@ -17,6 +17,7 @@ use Renesans\OAuth2\Server\Model\Client;
 use Renesans\OAuth2\Server\Model\RefreshToken;
 use Renesans\OAuth2\Server\Model\ScopeSet;
 use Renesans\OAuth2\Server\Security\TokenGenerator;
+use Renesans\OAuth2\Server\Store\FamilyRevokedException;
 use Renesans\OAuth2\Server\Store\StoreException;
 
 use function Renesans\Coroutine\all;
@@ -391,6 +392,208 @@ abstract class AbstractOAuth2StoreTestCase extends AbstractDatabaseTestCase
             $store->revokeByToken('');
             $store->revokeFamily('');
             $store->deleteByHash('');
+        });
+    }
+
+    #[Test]
+    public function refreshTokenStoreBlocksDescendantsAfterFamilyRevoke(): void
+    {
+        $this->runCoroutine(function (): void {
+            $now = 1000;
+            $clock = static function () use (&$now): int {
+                return $now;
+            };
+            $store = new DatabaseRefreshTokenStore($this->connection, $this->tablePrefix, $clock);
+            $oldHash = TokenGenerator::hash('refresh-family-old');
+            $store->save(new RefreshToken(
+                tokenHash: $oldHash,
+                clientId: 'client-1',
+                userId: 'user-1',
+                scopes: new ScopeSet(['openid']),
+                expiresAt: 2000,
+                createdAt: 1000,
+                familyId: 'family-strict',
+            ));
+
+            self::assertNotNull($store->consumeByHash($oldHash));
+
+            $successorHash = TokenGenerator::hash('refresh-family-successor');
+            $store->save(new RefreshToken(
+                tokenHash: $successorHash,
+                clientId: 'client-1',
+                userId: 'user-1',
+                scopes: new ScopeSet(['openid']),
+                expiresAt: 2000,
+                createdAt: 1000,
+                familyId: 'family-strict',
+                parentTokenHash: $oldHash,
+            ));
+            $successor = $store->findByHash($successorHash);
+            self::assertNotNull($successor);
+            self::assertFalse($successor->isRevoked());
+
+            $store->revokeFamily('family-strict');
+
+            $blocked = false;
+            $descendantHash = TokenGenerator::hash('refresh-family-descendant');
+
+            try {
+                $store->save(new RefreshToken(
+                    tokenHash: $descendantHash,
+                    clientId: 'client-1',
+                    userId: 'user-1',
+                    scopes: new ScopeSet(['openid']),
+                    expiresAt: 2000,
+                    createdAt: 1001,
+                    familyId: 'family-strict',
+                    parentTokenHash: $successorHash,
+                ));
+            } catch (FamilyRevokedException) {
+                $blocked = true;
+            }
+
+            self::assertTrue($blocked);
+            self::assertNull($store->findByHash($descendantHash));
+
+            $store->revokeFamily('family-empty-revoked');
+            $emptyFamilyBlocked = false;
+
+            try {
+                $store->save(new RefreshToken(
+                    tokenHash: TokenGenerator::hash('refresh-empty-family'),
+                    clientId: 'client-1',
+                    userId: null,
+                    scopes: new ScopeSet(),
+                    expiresAt: 2000,
+                    createdAt: 1001,
+                    familyId: 'family-empty-revoked',
+                ));
+            } catch (FamilyRevokedException) {
+                $emptyFamilyBlocked = true;
+            }
+
+            self::assertTrue($emptyFamilyBlocked);
+
+            $otherHash = TokenGenerator::hash('refresh-other-family');
+            $store->save(new RefreshToken(
+                tokenHash: $otherHash,
+                clientId: 'client-1',
+                userId: 'user-1',
+                scopes: new ScopeSet(),
+                expiresAt: 2000,
+                createdAt: 1001,
+                familyId: 'family-active',
+            ));
+            $other = $store->findByHash($otherHash);
+            self::assertNotNull($other);
+            self::assertFalse($other->isRevoked());
+        });
+    }
+
+    #[Test]
+    public function refreshTokenRevokeFamilyBeforeConcurrentSaveIsFailClosed(): void
+    {
+        $this->runCoroutine(function (): void {
+            $clock = static fn (): int => 1000;
+            $store = new DatabaseRefreshTokenStore($this->connection, $this->tablePrefix, $clock);
+            $secondStore = new DatabaseRefreshTokenStore(
+                $this->connectAnother(static::DRIVER),
+                $this->tablePrefix,
+                $clock,
+            );
+            $oldHash = TokenGenerator::hash('refresh-race-old');
+            $store->save(new RefreshToken(
+                tokenHash: $oldHash,
+                clientId: 'client-1',
+                userId: 'user-1',
+                scopes: new ScopeSet(),
+                expiresAt: 2000,
+                createdAt: 1000,
+                familyId: 'family-race',
+            ));
+            $descendant = new RefreshToken(
+                tokenHash: TokenGenerator::hash('refresh-race-descendant'),
+                clientId: 'client-1',
+                userId: 'user-1',
+                scopes: new ScopeSet(),
+                expiresAt: 2000,
+                createdAt: 1000,
+                familyId: 'family-race',
+                parentTokenHash: $oldHash,
+            );
+            $futures = [
+                async(static function () use ($secondStore): void {
+                    $secondStore->revokeFamily('family-race');
+                }),
+                async(static function () use ($store, $descendant): bool {
+                    try {
+                        $store->save($descendant);
+
+                        return true;
+                    } catch (FamilyRevokedException) {
+                        return false;
+                    }
+                }),
+            ];
+
+            $results = all($futures)->await();
+            self::assertIsBool($results[1]);
+            $found = $store->findByHash($descendant->tokenHash);
+            self::assertTrue($found === null || $found->isRevoked());
+            $storedOld = $store->findByHash($oldHash);
+            self::assertNotNull($storedOld);
+            self::assertTrue($storedOld->isRevoked());
+        });
+    }
+
+    #[Test]
+    public function accessTokenStoreBlocksDescendantsAfterFamilyRevoke(): void
+    {
+        $this->runCoroutine(function (): void {
+            $clock = static fn (): int => 1000;
+            $store = new DatabaseAccessTokenStore($this->connection, $this->tablePrefix, $clock);
+            $store->save(new AccessToken(
+                tokenHash: TokenGenerator::hash('access-family-first'),
+                clientId: 'client-1',
+                userId: 'user-1',
+                scopes: new ScopeSet(),
+                expiresAt: 2000,
+                createdAt: 1000,
+                familyId: 'access-family-strict',
+            ));
+            $store->revokeFamily('access-family-strict');
+
+            $blocked = false;
+            $descendantHash = TokenGenerator::hash('access-family-descendant');
+
+            try {
+                $store->save(new AccessToken(
+                    tokenHash: $descendantHash,
+                    clientId: 'client-1',
+                    userId: 'user-1',
+                    scopes: new ScopeSet(),
+                    expiresAt: 2000,
+                    createdAt: 1000,
+                    familyId: 'access-family-strict',
+                ));
+            } catch (FamilyRevokedException) {
+                $blocked = true;
+            }
+
+            self::assertTrue($blocked);
+            self::assertNull($store->findByHash($descendantHash));
+
+            $other = new AccessToken(
+                tokenHash: TokenGenerator::hash('access-family-other'),
+                clientId: 'client-1',
+                userId: 'user-1',
+                scopes: new ScopeSet(),
+                expiresAt: 2000,
+                createdAt: 1000,
+                familyId: 'access-family-active',
+            );
+            $store->save($other);
+            self::assertFalse($store->findByHash($other->tokenHash)?->isRevoked());
         });
     }
 

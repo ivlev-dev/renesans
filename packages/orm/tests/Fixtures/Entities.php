@@ -628,6 +628,80 @@ class DriverCheckEntity
     }
 }
 
+#[Entity(table: 'orm_driver_authors')]
+class DriverAuthor
+{
+    #[Column(type: 'int', primary: true, generated: true)]
+    /** @phpstan-ignore property.unusedType (ORM hydrates generated ids/relations via reflection) */
+    private ?int $id = null;
+
+    #[Column(type: 'string', length: 100)]
+    private string $name = '';
+
+    #[OneToMany(targetEntity: DriverNote::class, mappedBy: 'author')]
+    private Collection $notes;
+
+    public function __construct(string $name = '')
+    {
+        $this->name = $name;
+        $this->notes = new ArrayCollection();
+    }
+
+    public function getId(): ?int
+    {
+        return $this->id;
+    }
+
+    public function getName(): string
+    {
+        return $this->name;
+    }
+
+    public function getNotes(): Collection
+    {
+        return $this->notes;
+    }
+}
+
+#[Entity(table: 'orm_driver_notes')]
+class DriverNote
+{
+    #[Column(type: 'int', primary: true, generated: true)]
+    /** @phpstan-ignore property.unusedType (ORM hydrates generated ids/relations via reflection) */
+    private ?int $id = null;
+
+    #[Column(type: 'int')]
+    private int $score = 0;
+
+    #[ManyToOne(targetEntity: DriverAuthor::class, inversedBy: 'notes', nullable: true)]
+    private ?DriverAuthor $author = null;
+
+    public function __construct(int $score = 0)
+    {
+        $this->score = $score;
+    }
+
+    public function getId(): ?int
+    {
+        return $this->id;
+    }
+
+    public function getScore(): int
+    {
+        return $this->score;
+    }
+
+    public function getAuthor(): ?DriverAuthor
+    {
+        return $this->author;
+    }
+
+    public function setAuthor(?DriverAuthor $author): void
+    {
+        $this->author = $author;
+    }
+}
+
 class NotAnEntity
 {
     #[Column(type: 'int', primary: true)]

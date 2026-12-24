@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace Renesans\Orm\Internal;
 
 use Renesans\Orm\EntityManager;
-use Renesans\Orm\EventManager;
 use Renesans\Orm\Metadata\ClassMetadata;
 use WeakReference;
 
@@ -175,6 +174,6 @@ final class ProxyLoader
             $markInitialized();
         }
 
-        $this->entityManager->getEventManager()->dispatch(EventManager::POST_LOAD, $proxy, $this->entityManager);
+        $this->hydrator->queuePostLoad($proxy);
     }
 }

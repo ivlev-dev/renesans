@@ -444,7 +444,7 @@ final class EntityManager
             $this->buildIdentityKey($metadata, $values),
         );
         $this->unitOfWork->cancelScheduledChanges($entity);
-        $this->events->dispatch(EventManager::POST_LOAD, $entity, $this);
+        $this->hydrator->queuePostLoad($entity);
     }
 
     public function contains(object $entity): bool

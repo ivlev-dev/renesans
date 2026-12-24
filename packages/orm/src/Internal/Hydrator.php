@@ -11,6 +11,7 @@ use Renesans\Orm\Metadata\AssociationMetadata;
 use Renesans\Orm\Metadata\ClassMetadata;
 use Renesans\Orm\Metadata\PropertyMetadata;
 use ReflectionClass;
+use Throwable;
 use WeakMap;
 
 /**
@@ -22,6 +23,9 @@ final class Hydrator
 {
     private int $hydrationBatchDepth = 0;
 
+    /** @var list<object> */
+    private array $deferredPostLoad = [];
+
     private readonly EntityManager $entityManager;
 
     public function __construct(EntityManager $entityManager)
@@ -32,6 +36,7 @@ final class Hydrator
     public function reset(): void
     {
         $this->hydrationBatchDepth = 0;
+        $this->deferredPostLoad = [];
     }
 
     /**
@@ -76,14 +81,61 @@ final class Hydrator
         $isTopLevel = $this->hydrationBatchDepth === 0;
         $this->hydrationBatchDepth++;
 
-        try {
-            return $callback();
-        } finally {
-            $this->hydrationBatchDepth--;
-
-            if ($isTopLevel) {
-                $this->entityManager->flushDeferredEagerCollections();
+        if (!$isTopLevel) {
+            try {
+                return $callback();
+            } finally {
+                $this->hydrationBatchDepth--;
             }
+        }
+
+        try {
+            $result = $callback();
+        } catch (Throwable $error) {
+            try {
+                $this->entityManager->flushDeferredEagerCollections();
+            } catch (Throwable) {
+            }
+
+            $this->hydrationBatchDepth--;
+            $this->deferredPostLoad = [];
+
+            throw $error;
+        }
+
+        try {
+            $this->entityManager->flushDeferredEagerCollections();
+        } catch (Throwable $error) {
+            $this->hydrationBatchDepth--;
+            $this->deferredPostLoad = [];
+
+            throw $error;
+        }
+
+        $this->hydrationBatchDepth--;
+        $this->dispatchDeferredPostLoad();
+
+        return $result;
+    }
+
+    public function queuePostLoad(object $entity): void
+    {
+        if ($this->hydrationBatchDepth === 0) {
+            $this->entityManager->getEventManager()->dispatch(EventManager::POST_LOAD, $entity, $this->entityManager);
+
+            return;
+        }
+
+        $this->deferredPostLoad[] = $entity;
+    }
+
+    private function dispatchDeferredPostLoad(): void
+    {
+        $entities = $this->deferredPostLoad;
+        $this->deferredPostLoad = [];
+
+        foreach ($entities as $entity) {
+            $this->entityManager->getEventManager()->dispatch(EventManager::POST_LOAD, $entity, $this->entityManager);
         }
     }
 
@@ -111,7 +163,7 @@ final class Hydrator
         $snapshot = $this->appendAssociationSnapshots($metadata, $row, $snapshot);
         $this->entityManager->getUnitOfWork()->registerManagedWithIdentity($entity, $metadata, $snapshot, $identityKey);
         $this->entityManager->hydrateAssociations($entity, $metadata, $row);
-        $this->entityManager->getEventManager()->dispatch(EventManager::POST_LOAD, $entity, $this->entityManager);
+        $this->queuePostLoad($entity);
 
         return $entity;
     }

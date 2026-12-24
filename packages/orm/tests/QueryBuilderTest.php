@@ -5,13 +5,16 @@ declare(strict_types=1);
 namespace Renesans\Orm\Tests;
 
 require_once __DIR__ . '/TestCase.php';
+require_once __DIR__ . '/Fixtures/RecordingConnection.php';
 
 use PHPUnit\Framework\Attributes\Test;
 use Renesans\Orm\EntityManager;
 use Renesans\Orm\Exception\OrmException;
 use Renesans\Orm\QueryBuilder;
+use Renesans\Orm\Tests\Fixtures\FakeConnection;
 use Renesans\Orm\Tests\Fixtures\Post;
 use Renesans\Orm\Tests\Fixtures\Profile;
+use Renesans\Orm\Tests\Fixtures\RecordingConnection;
 use Renesans\Orm\Tests\Fixtures\Tag;
 use Renesans\Orm\Tests\Fixtures\User;
 
@@ -192,6 +195,133 @@ final class QueryBuilderTest extends TestCase
                 static fn (Post $post): string => $post->getTitle(),
                 $postPage->getItems(),
             ));
+        });
+    }
+
+    #[Test]
+    public function itGeneratesPortableToManyEntitySelectSqlAcrossDrivers(): void
+    {
+        $this->runCoroutine(function (): void {
+            foreach (['sqlite', 'mysql', 'pgsql'] as $driver) {
+                $em = new EntityManager(new FakeConnection($driver));
+                $sql = (new QueryBuilder($em, User::class, 'u'))
+                    ->innerJoin('posts', 'p')
+                    ->orderBy('p.views', 'DESC')
+                    ->addOrderBy('u.name', 'ASC')
+                    ->setFirstResult(1)
+                    ->setMaxResults(2)
+                    ->getSQL();
+
+                self::assertStringNotContainsString('SELECT DISTINCT', $sql);
+                self::assertStringContainsString('ROW_NUMBER() OVER', $sql);
+                self::assertStringContainsString('INNER JOIN (', $sql);
+                self::assertStringContainsString('__renesans_row_number = 1', $sql);
+                self::assertStringContainsString('ORDER BY', $sql);
+                self::assertStringContainsString('LIMIT 2', $sql);
+                self::assertStringContainsString('OFFSET 1', $sql);
+                $quote = $driver === 'mysql' ? '`' : '"';
+                self::assertStringContainsString('p.' . $quote . 'views' . $quote, $sql);
+            }
+
+            $connection = new RecordingConnection(new FakeConnection('pgsql'));
+            $em = new EntityManager($connection);
+            $page = (new QueryBuilder($em, User::class, 'u'))
+                ->leftJoin('posts', 'p')
+                ->orderBy('p.views', 'DESC')
+                ->paginate(1, 2);
+
+            self::assertSame(0, $page->getTotal());
+            self::assertCount(1, $connection->queried);
+            $countSql = $connection->queried[0]['sql'];
+            self::assertStringStartsWith('SELECT COUNT(*) FROM (', $countSql);
+            self::assertStringNotContainsString('DISTINCT', $countSql);
+            self::assertStringNotContainsString('ORDER BY', $countSql);
+            self::assertStringContainsString('__renesans_row_number = 1', $countSql);
+        });
+    }
+
+    #[Test]
+    public function itOrdersCountsAndPaginatesToManyJoinsByJoinedFields(): void
+    {
+        $this->runCoroutine(function (): void {
+            $em = $this->createManager([User::class, Post::class, Profile::class]);
+            $alice = new User('Alice', 30);
+            $bob = new User('Bob', 20);
+            $carol = new User('Carol', 40);
+
+            foreach (['A-low' => 10, 'A-high' => 50] as $title => $views) {
+                $post = new Post($title);
+                $post->setViews($views);
+                $alice->addPost($post);
+            }
+
+            $bobPost = new Post('B-mid');
+            $bobPost->setViews(30);
+            $bob->addPost($bobPost);
+            $carolPost = new Post('C-mid');
+            $carolPost->setViews(40);
+            $carol->addPost($carolPost);
+
+            foreach ([$alice, $bob, $carol] as $user) {
+                $em->persist($user);
+            }
+
+            $em->flush();
+            $em->clear();
+
+            $asc = (new QueryBuilder($em, User::class, 'u'))
+                ->innerJoin('posts', 'p')
+                ->orderBy('p.views', 'ASC')
+                ->getResult();
+            self::assertSame(['Alice', 'Bob', 'Carol'], array_map(
+                static fn (User $user): string => $user->getName(),
+                $asc,
+            ));
+
+            $desc = (new QueryBuilder($em, User::class, 'u'))
+                ->innerJoin('posts', 'p')
+                ->orderBy('p.views', 'DESC')
+                ->getResult();
+            self::assertSame(['Alice', 'Carol', 'Bob'], array_map(
+                static fn (User $user): string => $user->getName(),
+                $desc,
+            ));
+
+            $arrayRows = (new QueryBuilder($em, User::class, 'u'))
+                ->innerJoin('posts', 'p')
+                ->orderBy('p.views', 'DESC')
+                ->getArrayResult();
+            self::assertCount(3, $arrayRows);
+            self::assertSame(['Alice', 'Carol', 'Bob'], array_map(
+                static fn (array $row): string => is_string($row['name'] ?? null) ? $row['name'] : '',
+                $arrayRows,
+            ));
+
+            $firstPage = (new QueryBuilder($em, User::class, 'u'))
+                ->innerJoin('posts', 'p')
+                ->orderBy('p.views', 'DESC')
+                ->paginate(1, 2);
+            self::assertSame(3, $firstPage->getTotal());
+            self::assertSame(['Alice', 'Carol'], array_map(
+                static fn (User $user): string => $user->getName(),
+                $firstPage->getItems(),
+            ));
+
+            $secondPage = (new QueryBuilder($em, User::class, 'u'))
+                ->innerJoin('posts', 'p')
+                ->orderBy('p.views', 'DESC')
+                ->paginate(2, 2);
+            self::assertSame(3, $secondPage->getTotal());
+            self::assertSame(['Bob'], array_map(
+                static fn (User $user): string => $user->getName(),
+                $secondPage->getItems(),
+            ));
+
+            $regularSql = (new QueryBuilder($em, Post::class, 'p'))
+                ->leftJoin('author', 'a')
+                ->orderBy('p.id', 'ASC')
+                ->getSQL();
+            self::assertStringNotContainsString('__renesans_roots', $regularSql);
         });
     }
 

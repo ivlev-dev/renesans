@@ -578,7 +578,7 @@ final class QueryBuilder
         }
 
         if ($entitySelect && $this->hasToManyJoin()) {
-            $selectSql = 'DISTINCT ' . $selectSql;
+            return $this->compileToManyEntitySelect();
         }
 
         $rootMetadata = $this->aliases[$alias];
@@ -630,6 +630,150 @@ final class QueryBuilder
         [$sql, $parameters] = $this->bindParameters($sql, $positional);
 
         return [$sql, $parameters, $entitySelect];
+    }
+
+    /**
+     * @return array{0: string, 1: list<mixed>, 2: bool}
+     */
+    private function compileToManyEntitySelect(): array
+    {
+        $driver = $this->driver;
+        $alias = $this->rootAlias;
+        $rootMetadata = $this->aliases[$alias];
+        $candidatesAlias = '__renesans_candidates';
+        $rootsAlias = '__renesans_roots';
+        $idColumns = $rootMetadata->getIdentifierColumnNames();
+        $innerSelect = [];
+        $candidateSelect = [];
+        $partitionColumns = [];
+        $joinConditions = [];
+
+        foreach ($idColumns as $index => $column) {
+            $generated = '__renesans_id_' . $index;
+            $quoted = $alias . '.' . SqlHelper::quoteColumn($column, $driver);
+            $innerSelect[] = $quoted . ' AS ' . $generated;
+            $candidateSelect[] = $candidatesAlias . '.' . $generated;
+            $partitionColumns[] = $quoted;
+            $joinConditions[] = $rootsAlias . '.' . $generated . ' = ' . $quoted;
+        }
+
+        $orderParts = $this->parseOrderByParts();
+        $resolvedOrders = [];
+
+        foreach ($orderParts as $index => $order) {
+            $resolved = $this->replaceIdentifiers($order['expr'], $this->aliases);
+            $generated = '__renesans_order_' . $index;
+            $resolvedOrders[] = ['expr' => $resolved, 'direction' => $order['direction']];
+            $innerSelect[] = $resolved . ' AS ' . $generated;
+            $candidateSelect[] = $candidatesAlias . '.' . $generated;
+        }
+
+        $windowOrder = '';
+
+        if ($resolvedOrders !== []) {
+            $windowParts = [];
+
+            foreach ($resolvedOrders as $order) {
+                $windowParts[] = $order['expr'] . ($order['direction'] === null ? '' : ' ' . $order['direction']);
+            }
+
+            $windowOrder = ' ORDER BY ' . implode(', ', $windowParts);
+        }
+
+        $innerSelect[] = 'ROW_NUMBER() OVER (PARTITION BY ' . implode(', ', $partitionColumns) . $windowOrder
+            . ') AS __renesans_row_number';
+        $innerSql = 'SELECT ' . implode(', ', $innerSelect)
+            . ' FROM ' . SqlHelper::quoteTable($rootMetadata->tableName, $driver) . ' ' . $alias;
+
+        foreach ($this->joins as $join) {
+            $innerSql .= ' ' . $this->buildJoinSql($join, $this->aliases);
+        }
+
+        $whereClauses = $this->resolveWhereClauses($rootMetadata);
+
+        if ($whereClauses !== []) {
+            $innerSql .= ' WHERE ' . $this->buildConditionSql($whereClauses, $this->aliases);
+        }
+
+        if ($this->groupByParts !== []) {
+            $groupParts = [];
+
+            foreach ($this->groupByParts as $part) {
+                $groupParts[] = $this->replaceIdentifiers($part, $this->aliases);
+            }
+
+            $innerSql .= ' GROUP BY ' . implode(', ', $groupParts);
+        }
+
+        if ($this->havingClauses !== []) {
+            $innerSql .= ' HAVING ' . $this->buildConditionSql($this->havingClauses, $this->aliases);
+        }
+
+        $derivedSql = 'SELECT ' . implode(', ', $candidateSelect)
+            . ' FROM (' . $innerSql . ') ' . $candidatesAlias
+            . ' WHERE ' . $candidatesAlias . '.__renesans_row_number = 1';
+
+        if ($resolvedOrders !== []) {
+            $derivedSql .= ' ORDER BY ' . $this->buildOrderByAliases($candidatesAlias, $resolvedOrders);
+        }
+
+        $derivedSql .= $this->buildLimitOffset();
+        $sql = 'SELECT ' . $alias . '.* FROM ' . SqlHelper::quoteTable($rootMetadata->tableName, $driver) . ' ' . $alias
+            . ' INNER JOIN (' . $derivedSql . ') ' . $rootsAlias
+            . ' ON ' . implode(' AND ', $joinConditions);
+
+        if ($resolvedOrders !== []) {
+            $sql .= ' ORDER BY ' . $this->buildOrderByAliases($rootsAlias, $resolvedOrders);
+        }
+
+        $positional = $this->collectClauseParameters($whereClauses);
+        $havingPositional = $this->collectClauseParameters($this->havingClauses);
+
+        foreach ($havingPositional as $value) {
+            $positional[] = $value;
+        }
+
+        [$sql, $parameters] = $this->bindParameters($sql, $positional);
+
+        return [$sql, $parameters, true];
+    }
+
+    /**
+     * @return list<array{expr: string, direction: ?string}>
+     */
+    private function parseOrderByParts(): array
+    {
+        $parsed = [];
+
+        foreach ($this->orderByParts as $part) {
+            $expr = trim($part);
+            $direction = null;
+            $matches = [];
+
+            if (preg_match('/^(.*?)\s+(ASC|DESC)$/i', $expr, $matches) === 1) {
+                $expr = $matches[1];
+                $direction = strtoupper($matches[2]);
+            }
+
+            $parsed[] = ['expr' => $expr, 'direction' => $direction];
+        }
+
+        return $parsed;
+    }
+
+    /**
+     * @param list<array{expr: string, direction: ?string}> $orders
+     */
+    private function buildOrderByAliases(string $tableAlias, array $orders): string
+    {
+        $parts = [];
+
+        foreach ($orders as $index => $order) {
+            $parts[] = $tableAlias . '.__renesans_order_' . $index
+                . ($order['direction'] === null ? '' : ' ' . $order['direction']);
+        }
+
+        return implode(', ', $parts);
     }
 
     /**

@@ -139,6 +139,7 @@ $transport = new SmtpTransport(new SmtpOptions(
     allowSelfSigned: false,
     maxResponseLineBytes: 4096,
     maxMessageBytes: null,
+    allowInsecureAuth: false,
 ));
 ```
 
@@ -148,6 +149,7 @@ $transport = new SmtpTransport(new SmtpOptions(
 - `encryption`: `SmtpEncryption::None` (обычный TCP), `SmtpEncryption::StartTls` (`STARTTLS` после `EHLO`, повторный `EHLO`), `SmtpEncryption::Tls` (implicit TLS: TLS-рукопожатие сразу после TCP-подключения);
 - `username` / `password` — опциональны; если `username` задан и метод не `None`, пароль обязателен;
 - `authMethod`: `Auto` (PLAIN, затем LOGIN из возможностей сервера), `Plain`, `Login`, `None`. При `None` или без `username` аутентификация не выполняется. Если `username` задан, но сервер не рекламирует `AUTH`, выбрасывается `SmtpException` на этапе `AUTH`;
+- `allowInsecureAuth`: по умолчанию `false`; `AUTH` (`PLAIN`/`LOGIN`) по незашифрованному соединению (`encryption: SmtpEncryption::None`) по умолчанию запрещён с `SmtpException` на этапе `AUTH`. Явное `true` разрешает передачу учётных данных без TLS (не рекомендуется). С `SmtpEncryption::StartTls` и `SmtpEncryption::Tls` опция не требуется;
 - `timeout` — таймаут в секундах на подключение, TLS-рукопожатие, чтение ответа и запись (по умолчанию `10.0`); должен быть положительным конечным числом;
 - `heloDomain` — имя для `EHLO`/`HELO` (по умолчанию `gethostname()` или `localhost`);
 - TLS: `verifyPeer` (по умолчанию `true`), `verifyPeerName` (по умолчанию `true`), `caFile`, `peerName` (по умолчанию `host`), `allowSelfSigned` (по умолчанию `false`);
@@ -161,7 +163,7 @@ $transport = new SmtpTransport(new SmtpOptions(
 - чтение многострочных ответов `250-...` / `250 ...`, проверка кодов, лимит длины строки и количества строк, обработка EOF/обрыва соединения;
 - `EHLO` с разбором возможностей; при ответе `500`/`502`/`504` — fallback на `HELO`;
 - `STARTTLS`: требует рекламации `STARTTLS`, проверяет `220`, включает TLS с контекстом проверки сертификата и повторяет `EHLO`;
-- `AUTH PLAIN` (с initial response и обработкой `334`) и `AUTH LOGIN`; пароль и base64-данные аутентификации никогда не попадают в текст исключений;
+- `AUTH PLAIN` (с initial response и обработкой `334`) и `AUTH LOGIN` отправляются только после установления TLS (`StartTls`/`Tls`) либо при явном `allowInsecureAuth: true`; иначе до подключения выбрасывается `SmtpException` на этапе `AUTH`. Пароль и base64-данные аутентификации никогда не попадают в текст исключений;
 - `MAIL FROM` использует `sender`, если он задан, иначе `from`; `RCPT TO` отправляется для всех `to` + `cc` + `bcc`; `Bcc` отсутствует в MIME-заголовках;
 - `DATA`: нормализация переводов строк к CRLF, dot-stuffing (каждая строка, начинающаяся с `.`, удваивается), завершение `\r\n.\r\n`, проверка `250`;
 - после успешной отправки отправляется `QUIT`; ошибки `QUIT` игнорируются, сокет в любом случае закрывается в `finally`.
@@ -169,6 +171,7 @@ $transport = new SmtpTransport(new SmtpOptions(
 ### Обработка ошибок SMTP
 
 - `TransportException` — сетевые ошибки, таймауты, отказ подключения, ошибки TLS-рукопожатия, превышение лимита размера. Свойство/метод `getStage()`: `connect`, `tls`, `greeting`, `EHLO`, `HELO`, `STARTTLS`, `AUTH`, `MAIL FROM`, `RCPT TO`, `DATA`, `QUIT`, `send`.
+- Запрещённый `AUTH` без TLS (без `allowInsecureAuth: true`) — `SmtpException` с `getStage() === 'AUTH'`, `getResponseCode() === null`.
 - `SmtpException extends TransportException` — ошибки SMTP-протокола и неожиданные коды ответов. Дополнительно `getResponseCode(): ?int` (например, `535`, `550`, `450`) и `getStage(): ?string`.
 
 ## DKIM

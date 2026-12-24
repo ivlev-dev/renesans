@@ -69,6 +69,8 @@ final class SmtpTransport implements TransportInterface
 
     private function sendInternal(Message $message, string $mime): void
     {
+        $this->assertAuthIsAllowed();
+
         $connection = null;
 
         try {
@@ -115,6 +117,24 @@ final class SmtpTransport implements TransportInterface
         } finally {
             $connection?->close();
         }
+    }
+
+    private function assertAuthIsAllowed(): void
+    {
+        if (
+            $this->options->encryption !== SmtpEncryption::None
+            || $this->options->allowInsecureAuth
+            || $this->options->username === null
+            || $this->options->authMethod === SmtpAuthMethod::None
+        ) {
+            return;
+        }
+
+        throw new SmtpException(
+            'SMTP AUTH over an unencrypted connection is not allowed; use STARTTLS/TLS or set allowInsecureAuth to true',
+            null,
+            'AUTH',
+        );
     }
 
     /**

@@ -38,6 +38,8 @@ final readonly class SmtpOptions
 
     public ?int $maxMessageBytes;
 
+    public bool $allowInsecureAuth;
+
     public function __construct(
         string $host,
         int $port = 25,
@@ -54,6 +56,7 @@ final readonly class SmtpOptions
         bool $allowSelfSigned = false,
         int $maxResponseLineBytes = 4096,
         ?int $maxMessageBytes = null,
+        bool $allowInsecureAuth = false,
     ) {
         $host = trim($host);
 
@@ -128,5 +131,6 @@ final readonly class SmtpOptions
         $this->allowSelfSigned = $allowSelfSigned;
         $this->maxResponseLineBytes = $maxResponseLineBytes;
         $this->maxMessageBytes = $maxMessageBytes;
+        $this->allowInsecureAuth = $allowInsecureAuth;
     }
 }

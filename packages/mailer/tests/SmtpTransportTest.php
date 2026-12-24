@@ -62,6 +62,7 @@ final class SmtpTransportTest extends TestCase
             password: 'secret',
             timeout: 2.0,
             heloDomain: 'client.test',
+            allowInsecureAuth: true,
         ));
         $message = new Message(
             from: new Address('sender@example.com', 'Sender'),
@@ -128,6 +129,7 @@ final class SmtpTransportTest extends TestCase
             password: 'login-pass',
             timeout: 2.0,
             heloDomain: 'client.test',
+            allowInsecureAuth: true,
         ));
 
         $transport->send(self::simpleMessage());
@@ -155,6 +157,7 @@ final class SmtpTransportTest extends TestCase
             authMethod: SmtpAuthMethod::Login,
             timeout: 2.0,
             heloDomain: 'client.test',
+            allowInsecureAuth: true,
         ));
 
         $transport->send(self::simpleMessage());
@@ -179,6 +182,7 @@ final class SmtpTransportTest extends TestCase
             authMethod: SmtpAuthMethod::Plain,
             timeout: 2.0,
             heloDomain: 'client.test',
+            allowInsecureAuth: true,
         ));
 
         $transport->send(self::simpleMessage());
@@ -187,6 +191,69 @@ final class SmtpTransportTest extends TestCase
         self::assertStringStartsWith('AUTH PLAIN ', $commands[1]);
         self::assertSame(base64_encode("\0user\0pass"), $commands[2]);
         self::assertSame('MAIL FROM:<sender@example.com>', $commands[3]);
+    }
+
+    #[Test]
+    public function rejectsPlaintextAuthByDefault(): void
+    {
+        $password = 'SuperSecretPassword123';
+        $server = $this->startServer([
+            'auth' => ['PLAIN', 'LOGIN'],
+            'username' => 'user',
+            'password' => $password,
+        ]);
+        $options = new SmtpOptions(
+            host: '127.0.0.1',
+            port: $server->port,
+            username: 'user',
+            password: $password,
+            timeout: 2.0,
+            heloDomain: 'client.test',
+        );
+        self::assertFalse($options->allowInsecureAuth);
+
+        $transport = new SmtpTransport($options);
+
+        try {
+            $transport->send(self::simpleMessage());
+            self::fail('Expected SmtpException');
+        } catch (SmtpException $error) {
+            self::assertSame('AUTH', $error->getStage());
+            self::assertNull($error->getResponseCode());
+            self::assertStringContainsString('unencrypted connection', $error->getMessage());
+            self::assertStringContainsString('allowInsecureAuth', $error->getMessage());
+            self::assertStringNotContainsString($password, $error->getMessage());
+        }
+
+        self::assertSame([], $server->commands());
+        self::assertNull($server->data());
+    }
+
+    #[Test]
+    public function allowsPlaintextAuthWithExplicitOptIn(): void
+    {
+        $server = $this->startServer([
+            'auth' => ['PLAIN'],
+            'username' => 'user',
+            'password' => 'pass',
+        ]);
+        $transport = new SmtpTransport(new SmtpOptions(
+            host: '127.0.0.1',
+            port: $server->port,
+            username: 'user',
+            password: 'pass',
+            timeout: 2.0,
+            heloDomain: 'client.test',
+            allowInsecureAuth: true,
+        ));
+
+        self::assertTrue($transport->getOptions()->allowInsecureAuth);
+        $transport->send(self::simpleMessage());
+
+        $commands = $server->commands();
+        self::assertStringStartsWith('AUTH PLAIN ', $commands[1]);
+        self::assertContains('MAIL FROM:<sender@example.com>', $commands);
+        self::assertNotNull($server->data());
     }
 
     #[Test]
@@ -204,6 +271,7 @@ final class SmtpTransportTest extends TestCase
             password: $password,
             timeout: 2.0,
             heloDomain: 'client.test',
+            allowInsecureAuth: true,
         ));
 
         try {
@@ -266,6 +334,7 @@ final class SmtpTransportTest extends TestCase
             password: 'secret',
             timeout: 2.0,
             heloDomain: 'client.test',
+            allowInsecureAuth: true,
         ));
 
         try {
@@ -287,6 +356,7 @@ final class SmtpTransportTest extends TestCase
             authMethod: SmtpAuthMethod::Plain,
             timeout: 2.0,
             heloDomain: 'client.test',
+            allowInsecureAuth: true,
         ));
 
         try {
@@ -553,8 +623,13 @@ final class SmtpTransportTest extends TestCase
         self::assertCount(2, $ehloPositions);
         self::assertLessThan($startTlsIndex, $ehloPositions[0]);
         self::assertGreaterThan($startTlsIndex, $ehloPositions[1]);
+        self::assertFalse($transport->getOptions()->allowInsecureAuth);
         self::assertContains('MAIL FROM:<sender@example.com>', $commands);
         self::assertNotNull($server->data());
+        self::assertNotSame([], array_values(array_filter(
+            $commands,
+            static fn (string $command): bool => str_starts_with($command, 'AUTH '),
+        )));
     }
 
     #[Test]
@@ -659,6 +734,36 @@ final class SmtpTransportTest extends TestCase
         ));
         $transport2->send(self::simpleMessage());
         self::assertNotNull($server2->data());
+    }
+
+    #[Test]
+    public function implicitTlsWithAuthSucceedsWithoutInsecureOptIn(): void
+    {
+        $server = $this->startServer([
+            'mode' => 'tls',
+            'auth' => ['PLAIN'],
+            'username' => 'user',
+            'password' => 'pass',
+        ]);
+        $transport = new SmtpTransport(new SmtpOptions(
+            host: '127.0.0.1',
+            port: $server->port,
+            encryption: SmtpEncryption::Tls,
+            username: 'user',
+            password: 'pass',
+            timeout: 3.0,
+            heloDomain: 'client.test',
+            caFile: $server->certPath(),
+            peerName: 'localhost',
+        ));
+
+        self::assertFalse($transport->getOptions()->allowInsecureAuth);
+        $transport->send(self::simpleMessage());
+
+        $commands = $server->commands();
+        self::assertStringStartsWith('AUTH PLAIN ', $commands[1]);
+        self::assertContains('MAIL FROM:<sender@example.com>', $commands);
+        self::assertNotNull($server->data());
     }
 
     #[Test]

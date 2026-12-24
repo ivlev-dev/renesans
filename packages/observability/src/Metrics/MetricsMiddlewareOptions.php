@@ -32,9 +32,24 @@ final readonly class MetricsMiddlewareOptions
         array $excludePaths = ['/health', '/health/live', '/health/ready', '/metrics'],
         public string $unmatchedRoute = 'unmatched',
         ?callable $normalizePath = null,
+        public string $overflowRoute = '*',
+        public int $maxRouteCardinality = 512,
+        public int $maxRouteLength = 256,
     ) {
         if ($unmatchedRoute === '') {
             throw new InvalidArgumentException('Unmatched route label must not be empty');
+        }
+
+        if ($overflowRoute === '') {
+            throw new InvalidArgumentException('Overflow route label must not be empty');
+        }
+
+        if ($maxRouteCardinality < 1) {
+            throw new InvalidArgumentException('Maximum route cardinality must be at least 1');
+        }
+
+        if ($maxRouteLength < 1) {
+            throw new InvalidArgumentException('Maximum route label length must be at least 1');
         }
 
         $normalized = [];

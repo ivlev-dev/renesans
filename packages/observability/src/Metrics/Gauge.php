@@ -25,9 +25,15 @@ final class Gauge implements MetricInterface
     public function __construct(
         private readonly string $name,
         private readonly string $help = '',
+        int $maxSeries = 10_000,
     ) {
         MetricValidator::validateName($name);
-        $this->state = new GaugeState();
+
+        if ($maxSeries < 1) {
+            throw new InvalidArgumentException('Metric maxSeries must be at least 1');
+        }
+
+        $this->state = new GaugeState($maxSeries);
         $this->header = ($help === ''
             ? '# HELP ' . $name
             : '# HELP ' . $name . ' ' . MetricValidator::escapeHelp($help))
@@ -91,7 +97,7 @@ final class Gauge implements MetricInterface
     public function set(float $value): self
     {
         MetricValidator::assertFinite($value, 'Gauge value');
-        $key = $this->resolveSeriesKey();
+        $key = $this->resolveWriteKey();
         $this->writeValue($key, $value);
 
         return $this;
@@ -100,7 +106,7 @@ final class Gauge implements MetricInterface
     public function inc(float $amount = 1.0): self
     {
         MetricValidator::assertFinite($amount, 'Gauge increment');
-        $key = $this->resolveSeriesKey();
+        $key = $this->resolveWriteKey();
         $series = $this->state->series;
 
         if (!isset($series[$key])) {
@@ -117,7 +123,7 @@ final class Gauge implements MetricInterface
     public function dec(float $amount = 1.0): self
     {
         MetricValidator::assertFinite($amount, 'Gauge decrement');
-        $key = $this->resolveSeriesKey();
+        $key = $this->resolveWriteKey();
         $series = $this->state->series;
 
         if (!isset($series[$key])) {
@@ -199,6 +205,26 @@ final class Gauge implements MetricInterface
         }
 
         $this->state->series[$key]['value'] = $value;
+    }
+
+    private function resolveWriteKey(): string
+    {
+        $key = $this->resolveSeriesKey();
+
+        if ($this->labels === [] || isset($this->state->series[$key])) {
+            return $key;
+        }
+
+        $limited = MetricValidator::limitLabels($this->labels, $this->state->series, $this->state->maxSeries);
+
+        if ($limited === $this->labels) {
+            return $key;
+        }
+
+        $this->labels = $limited;
+        $this->seriesKey = MetricValidator::seriesKey($limited);
+
+        return $this->seriesKey;
     }
 
     private function resolveSeriesKey(): string

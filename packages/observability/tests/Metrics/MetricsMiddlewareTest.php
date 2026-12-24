@@ -240,10 +240,91 @@ final class MetricsMiddlewareTest extends TestCase
             self::addToAssertionCount(1);
         }
 
+        foreach ([
+            static fn (): MetricsMiddlewareOptions => new MetricsMiddlewareOptions(overflowRoute: ''),
+            static fn (): MetricsMiddlewareOptions => new MetricsMiddlewareOptions(maxRouteCardinality: 0),
+            static fn (): MetricsMiddlewareOptions => new MetricsMiddlewareOptions(maxRouteLength: 0),
+        ] as $factory) {
+            try {
+                $factory();
+                self::fail('Invalid metrics middleware options must fail');
+            } catch (\InvalidArgumentException) {
+                self::addToAssertionCount(1);
+            }
+        }
+
         $options = new MetricsMiddlewareOptions(normalizePath: static fn (string $path): int => 123);
 
         $this->expectException(\InvalidArgumentException::class);
         $options->normalizePath('/x');
+    }
+
+    #[Test]
+    public function boundsRouteCardinalityWithOverflowLabel(): void
+    {
+        $registry = new MetricsRegistry();
+        $options = new MetricsMiddlewareOptions(
+            excludePaths: [],
+            normalizePath: static fn (string $path): string => $path,
+            maxRouteCardinality: 3,
+        );
+        $middleware = new MetricsMiddleware($registry, $options);
+
+        foreach (['/a', '/b', '/c', '/d', '/e', '/a'] as $path) {
+            $middleware->process(new ServerRequest('GET', $path), new RequestHandlerSpy(new Response(200)));
+        }
+
+        $rendered = $registry->render();
+        self::assertStringContainsString('http_requests_total{method="GET",route="/a",status="200"} 2', $rendered);
+        self::assertStringContainsString('http_requests_total{method="GET",route="/b",status="200"} 1', $rendered);
+        self::assertStringContainsString('http_requests_total{method="GET",route="*",status="200"} 3', $rendered);
+        self::assertStringNotContainsString('route="/c"', $rendered);
+        self::assertStringNotContainsString('route="/d"', $rendered);
+        self::assertStringNotContainsString('route="/e"', $rendered);
+        self::assertSame(3, substr_count($rendered, 'http_requests_total{'));
+        self::assertSame(3, substr_count($rendered, 'http_request_duration_seconds_count{'));
+        self::assertStringContainsString('http_request_duration_seconds_count{method="GET",route="*"} 3', $rendered);
+    }
+
+    #[Test]
+    public function truncatesLongRouteLabels(): void
+    {
+        $registry = new MetricsRegistry();
+        $options = new MetricsMiddlewareOptions(
+            excludePaths: [],
+            normalizePath: static fn (string $path): string => $path,
+            maxRouteLength: 12,
+        );
+        $middleware = new MetricsMiddleware($registry, $options);
+        $long = '/'.str_repeat('a', 100);
+
+        $middleware->process(new ServerRequest('GET', $long), new RequestHandlerSpy(new Response(200)));
+
+        $rendered = $registry->render();
+        self::assertStringContainsString(
+            'http_requests_total{method="GET",route="/aaaaaaaaaaa",status="200"} 1',
+            $rendered,
+        );
+        self::assertStringNotContainsString($long, $rendered);
+    }
+
+    #[Test]
+    public function truncatesMultibyteRouteLabelsToValidUtf8(): void
+    {
+        $registry = new MetricsRegistry();
+        $options = new MetricsMiddlewareOptions(
+            excludePaths: [],
+            normalizePath: static fn (string $path): string => $path,
+            maxRouteLength: 5,
+        );
+        $middleware = new MetricsMiddleware($registry, $options);
+        $request = (new ServerRequest('GET', '/x'))->withAttribute('_route', '/привет');
+
+        $middleware->process($request, new RequestHandlerSpy(new Response(200)));
+
+        $rendered = $registry->render();
+        self::assertStringContainsString('route="/пр"', $rendered);
+        self::assertSame(1, preg_match('//u', $rendered));
     }
 
     #[Test]

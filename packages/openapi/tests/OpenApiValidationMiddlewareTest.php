@@ -362,15 +362,17 @@ final class OpenApiValidationMiddlewareTest extends TestCase
         self::assertSame(500, $bad->getStatusCode());
         self::assertSame('application/problem+json', $bad->getHeaderLine('Content-Type'));
         $payload = $this->decode($bad);
-        self::assertSame('Response validation failed', $payload['detail']);
-        self::assertIsArray($payload['errors']);
-        self::assertArrayHasKey('response.id', $payload['errors']);
-        self::assertArrayHasKey('response.name', $payload['errors']);
+        self::assertSame('Internal Server Error', $payload['detail']);
+        self::assertArrayNotHasKey('errors', $payload);
+        self::assertStringNotContainsString('response.id', (string) $bad->getBody());
+        self::assertStringNotContainsString('response.name', (string) $bad->getBody());
 
         $undocumented = $this->dispatch($middleware, $request, static function (): ResponseInterface {
             return new Response(418, ['Content-Type' => 'application/json'], '{}');
         });
         self::assertSame(500, $undocumented->getStatusCode());
+        self::assertSame('Internal Server Error', $this->decode($undocumented)['detail']);
+        self::assertArrayNotHasKey('errors', $this->decode($undocumented));
 
         $streaming = $this->dispatch($middleware, $request, static function (): ResponseInterface {
             return new Response(200, ['Content-Type' => 'text/event-stream'], "data: hi\n\n");
@@ -403,6 +405,55 @@ final class OpenApiValidationMiddlewareTest extends TestCase
         self::assertSame(200, $logged->getStatusCode());
         self::assertSame('{"id":"bad"}', (string) $logged->getBody());
         self::assertContains('OpenAPI response validation failed', $logger->messages);
+    }
+
+    #[Test]
+    public function responseValidationFailureHidesInternalErrorsWhileLoggingDetails(): void
+    {
+        $logger = new class () extends AbstractLogger {
+            /** @var list<array{level: mixed, message: string, context: array<array-key, mixed>}> */
+            public array $records = [];
+
+            public function log($level, string|\Stringable $message, array $context = []): void
+            {
+                $this->records[] = [
+                    'level' => $level,
+                    'message' => (string) $message,
+                    'context' => $context,
+                ];
+            }
+        };
+        $middleware = new OpenApiValidationMiddleware(
+            $this->document(),
+            new OpenApiValidationOptions(validateResponse: true),
+            $logger,
+        );
+        $request = new ServerRequest('GET', 'http://localhost/items/5', ['X-Token' => 'secret']);
+
+        $response = $this->dispatch($middleware, $request, static function (): ResponseInterface {
+            return new Response(200, ['Content-Type' => 'application/json'], '{"id":"bad","secret":"leak"}');
+        });
+
+        self::assertSame(500, $response->getStatusCode());
+        self::assertSame('application/problem+json', $response->getHeaderLine('Content-Type'));
+        $body = (string) $response->getBody();
+        $payload = $this->decode($response);
+        self::assertSame(500, $payload['status']);
+        self::assertSame('Internal Server Error', $payload['title']);
+        self::assertSame('Internal Server Error', $payload['detail']);
+        self::assertArrayNotHasKey('errors', $payload);
+        self::assertArrayNotHasKey('exception', $payload);
+        self::assertArrayNotHasKey('trace', $payload);
+        self::assertStringNotContainsString('response.id', $body);
+        self::assertStringNotContainsString('response.name', $body);
+        self::assertStringNotContainsString('leak', $body);
+
+        self::assertCount(1, $logger->records);
+        self::assertSame('warning', $logger->records[0]['level']);
+        self::assertSame('OpenAPI response validation failed', $logger->records[0]['message']);
+        self::assertArrayHasKey('errors', $logger->records[0]['context']);
+        self::assertIsArray($logger->records[0]['context']['errors']);
+        self::assertNotEmpty($logger->records[0]['context']['errors']);
     }
 
     #[Test]

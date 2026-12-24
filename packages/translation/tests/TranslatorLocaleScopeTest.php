@@ -6,10 +6,17 @@ namespace Renesans\Translation\Tests;
 
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
+use Renesans\EventLoop\EventLoop;
+use Renesans\EventLoop\Loop;
 use Renesans\Translation\Catalogs\ArrayCatalog;
 use Renesans\Translation\Translator;
 use Renesans\Translation\ValidationTranslator;
 use RuntimeException;
+use Time\Duration;
+
+use function Renesans\Coroutine\async;
+use function Renesans\Coroutine\await;
+use function Renesans\Coroutine\delay;
 
 final class TranslatorLocaleScopeTest extends TestCase
 {
@@ -131,5 +138,73 @@ final class TranslatorLocaleScopeTest extends TestCase
         self::assertSame('ru', $translator->getBaseLocale());
         self::assertSame('ru', $translator->getLocale());
         self::assertSame('Привет', $translator->translate('hello'));
+    }
+
+    #[Test]
+    public function setLocaleInsideCoroutinesIsIsolatedAndDoesNotMutateBaseLocale(): void
+    {
+        $loop = new EventLoop();
+        Loop::set($loop);
+
+        try {
+            $translator = $this->translator();
+            $results = [];
+
+            $ru = async(static function () use ($translator, &$results): void {
+                $before = $translator->getLocale();
+                $translator->setLocale('ru');
+                delay(0.005);
+                $results['ru'] = [
+                    'before' => $before,
+                    'locale' => $translator->getLocale(),
+                    'text' => $translator->translate('hello'),
+                    'base' => $translator->getBaseLocale(),
+                ];
+            });
+            $de = async(static function () use ($translator, &$results): void {
+                $before = $translator->getLocale();
+                $translator->setLocale('de');
+                delay(0.005);
+                $results['de'] = [
+                    'before' => $before,
+                    'locale' => $translator->getLocale(),
+                    'text' => $translator->translate('hello'),
+                    'base' => $translator->getBaseLocale(),
+                ];
+            });
+
+            $this->runLoop($loop);
+            await($ru);
+            await($de);
+
+            self::assertSame(
+                ['before' => 'en', 'locale' => 'ru', 'text' => 'Привет', 'base' => 'en'],
+                $results['ru'],
+            );
+            self::assertSame(
+                ['before' => 'en', 'locale' => 'de', 'text' => 'Hallo', 'base' => 'en'],
+                $results['de'],
+            );
+            self::assertSame('en', $translator->getBaseLocale());
+            self::assertSame('en', $translator->getLocale());
+            self::assertSame('Hello', $translator->translate('hello'));
+        } finally {
+            Loop::reset();
+        }
+    }
+
+    private function runLoop(EventLoop $loop, float $timeoutSeconds = 1.0): void
+    {
+        $deadline = \hrtime(true) + (int) ($timeoutSeconds * 1_000_000_000);
+
+        while (!$loop->isIdle()) {
+            $now = \hrtime(true);
+            if ($now >= $deadline) {
+                self::fail('Event loop did not become idle in time');
+            }
+
+            $remaining = min(20_000_000, $deadline - $now);
+            $loop->runOnce(Duration::fromNanoseconds(max(1, $remaining)));
+        }
     }
 }

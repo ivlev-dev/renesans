@@ -378,7 +378,7 @@ $middleware = new OpenApiValidationMiddleware($document, [
 
 Поведение:
 
-- `enforce`: при ошибке запроса возвращает `400` (или настроенный `statusCode`) с `Content-Type: application/problem+json` (`Renesans\Http\Error\ProblemDetails`), поля ошибок — в `errors`; `failureHandler($result, $request)` может вернуть свой `ResponseInterface`; при ошибке валидации ответа возвращается `500` Problem Details.
+- `enforce`: при ошибке запроса возвращает `400` (или настроенный `statusCode`) с `Content-Type: application/problem+json` (`Renesans\Http\Error\ProblemDetails`), поля ошибок — в `errors`; `failureHandler($result, $request)` может вернуть свой `ResponseInterface`; при ошибке валидации ответа возвращается обобщённый `500` Problem Details без внутренних подробностей (детали ошибок пишутся в логгер).
 - `log`: пишет `warning` в логгер (если передан) с контекстом `errors` и пропускает запрос/ответ дальше без изменений.
 - `ignorePaths` поддерживает `*` (например `/docs*`), `ignoreMethods` регистронезависимы.
 - `OpenApiValidationMiddleware::validator()`/`options()` дают доступ к скомпилированному валидатору и опциям; валидатор компилирует таблицу путей один раз при создании, а готовый `OpenApiRequestValidator` можно переиспользовать между запросами.

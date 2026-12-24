@@ -6,6 +6,11 @@ namespace Renesans\Observability\Metrics\Internal;
 
 final class HistogramState
 {
+    public function __construct(
+        public readonly int $maxSeries = 10_000,
+    ) {
+    }
+
     /**
      * @var list<string>|null
      */

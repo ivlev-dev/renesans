@@ -9,6 +9,19 @@ use RuntimeException;
 
 final class ChildProcess implements ProcessInterface
 {
+    private const string GROUP_BOOTSTRAP = <<<'PHP'
+$sid = function_exists('posix_setsid') ? @posix_setsid() : false;
+if (($sid === false || $sid < 0) && function_exists('posix_setpgid')) {
+    @posix_setpgid(0, 0);
+}
+$command = $argv[1] ?? null;
+if (!is_string($command) || $command === '' || !function_exists('pcntl_exec')) {
+    exit(127);
+}
+pcntl_exec($command, array_slice($argv, 2));
+exit(127);
+PHP;
+
     /**
      * @var resource|null
      */
@@ -24,6 +37,8 @@ final class ChildProcess implements ProcessInterface
     private bool $closed = false;
 
     private ?int $pid = null;
+
+    private ?int $processGroupId = null;
 
     private ?int $exitCode = null;
 
@@ -70,10 +85,12 @@ final class ChildProcess implements ProcessInterface
         }
 
         $processEnv = self::buildEnv($env, $inheritEnv);
+        $isolatedGroup = self::supportsProcessGroups();
+        $launchCommand = $isolatedGroup ? self::wrapInProcessGroup($command) : $command;
 
         $pipes = [];
         // Process/signal may already have exited or be unavailable; failure is handled by caller.
-        $process = @proc_open($command, $descriptors, $pipes, $workingDirectory, $processEnv);
+        $process = @proc_open($launchCommand, $descriptors, $pipes, $workingDirectory, $processEnv);
 
         if (!is_resource($process)) {
             throw new RuntimeException('Failed to start process');
@@ -96,6 +113,37 @@ final class ChildProcess implements ProcessInterface
 
         $this->pipes = $remainingPipes;
         $this->refresh();
+
+        if ($isolatedGroup && $this->pid !== null) {
+            $this->processGroupId = $this->pid;
+        }
+    }
+
+    private static function supportsProcessGroups(): bool
+    {
+        return (function_exists('posix_setsid') || function_exists('posix_setpgid'))
+            && function_exists('pcntl_exec');
+    }
+
+    /**
+     * @param string|list<string> $command
+     * @return list<string>
+     */
+    private static function wrapInProcessGroup(string|array $command): array
+    {
+        $arguments = ['--'];
+
+        if (is_string($command)) {
+            $arguments[] = '/bin/sh';
+            $arguments[] = '-c';
+            $arguments[] = $command;
+        } else {
+            foreach ($command as $part) {
+                $arguments[] = $part;
+            }
+        }
+
+        return [PHP_BINARY, '-r', self::GROUP_BOOTSTRAP, ...$arguments];
     }
 
     /**
@@ -174,8 +222,7 @@ final class ChildProcess implements ProcessInterface
             return false;
         }
 
-        // Process/signal may already have exited or be unavailable; failure is handled by caller.
-        return @proc_terminate($this->process, $signal);
+        return $this->signalProcess($signal);
     }
 
     public function wait(): int
@@ -220,16 +267,13 @@ final class ChildProcess implements ProcessInterface
             throw new InvalidArgumentException('Signal must be a positive integer');
         }
 
-        $process = $this->process;
-
-        if ($process === null) {
+        if ($this->process === null) {
             $this->close();
 
             return $this->exitCode ?? -1;
-            // Process/signal may already have exited or be unavailable; failure is handled by caller.
         }
 
-        @proc_terminate($process, $signal);
+        $this->signalProcess($signal);
 
         $deadline = microtime(true) + $timeoutSeconds;
         $delay = 500;
@@ -251,9 +295,8 @@ final class ChildProcess implements ProcessInterface
             $delay = min($delay * 2, 5000);
         }
 
-        // Process/signal may already have exited or be unavailable; failure is handled by caller.
         if ($this->running && is_resource($this->process)) {
-            @proc_terminate($this->process, SIGKILL);
+            $this->signalProcess(SIGKILL);
             $delay = 500;
 
             while (true) {
@@ -293,8 +336,24 @@ final class ChildProcess implements ProcessInterface
         }
 
         $this->process = null;
+        $this->processGroupId = null;
         $this->running = false;
         $this->closed = true;
+    }
+
+    private function signalProcess(int $signal): bool
+    {
+        $group = $this->processGroupId;
+
+        if ($group !== null && function_exists('posix_kill') && @posix_kill(-$group, $signal)) {
+            return true;
+        }
+
+        if (!is_resource($this->process)) {
+            return false;
+        }
+
+        return @proc_terminate($this->process, $signal);
     }
 
     public function __destruct()
@@ -303,9 +362,8 @@ final class ChildProcess implements ProcessInterface
             return;
         }
 
-        // Process/signal may already have exited or be unavailable; failure is handled by caller.
         if ($this->running && is_resource($this->process)) {
-            @proc_terminate($this->process, SIGKILL);
+            $this->signalProcess(SIGKILL);
         }
 
         $this->close();

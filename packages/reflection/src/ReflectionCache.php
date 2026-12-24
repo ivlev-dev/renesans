@@ -193,6 +193,11 @@ final class ReflectionCache
         }
 
         $metadata = MetadataBuilder::buildProperty($reflection);
+        if ($reflection->isPrivate() && strcasecmp($metadata->declaringClass, $normalizedClass) !== 0) {
+            throw new MemberNotFoundException(
+                'Property "' . $property . '" not found in class "' . $normalizedClass . '"',
+            );
+        }
         $this->properties[$classKey][strtolower($metadata->name)] = $metadata;
 
         return $metadata;

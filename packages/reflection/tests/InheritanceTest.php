@@ -73,6 +73,33 @@ final class InheritanceTest extends TestCase
         $traitProperty = $cache->property(ChildFixture::class, 'traitProp');
         self::assertSame('traitProp', $traitProperty->name);
         self::assertSame(5, $traitProperty->defaultValue);
+
+        $ownPrivate = $cache->property(BaseFixture::class, 'parentPrivateProp');
+        self::assertSame('parentPrivateProp', $ownPrivate->name);
+        self::assertSame(BaseFixture::class, $ownPrivate->declaringClass);
+        self::assertTrue($ownPrivate->isPrivate);
+    }
+
+    #[Test]
+    public function itDoesNotExposeParentPrivatePropertyThroughChildClass(): void
+    {
+        $cache = new ReflectionCache();
+
+        try {
+            $cache->property(ChildFixture::class, 'parentPrivateProp');
+            self::fail('Parent private property must not be exposed for child class');
+        } catch (MemberNotFoundException) {
+            self::addToAssertionCount(1);
+        }
+
+        $cache->warmUp([ChildFixture::class]);
+
+        try {
+            $cache->property(ChildFixture::class, 'parentPrivateProp');
+            self::fail('Parent private property must not be exposed after warmUp');
+        } catch (MemberNotFoundException) {
+            self::addToAssertionCount(1);
+        }
     }
 
     #[Test]

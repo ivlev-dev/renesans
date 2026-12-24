@@ -128,6 +128,46 @@ final class MetricValidator
 
     /**
      * @param array<string, string> $labels
+     * @return array<string, string>
+     */
+    public static function wildcardLabels(array $labels): array
+    {
+        $wildcard = [];
+
+        foreach ($labels as $name => $value) {
+            $wildcard[$name] = '*';
+        }
+
+        return $wildcard;
+    }
+
+    /**
+     * @param array<string, string> $labels
+     * @param array<array-key, mixed> $series
+     * @return array<string, string>
+     */
+    public static function limitLabels(array $labels, array $series, int $maxSeries): array
+    {
+        if ($labels === []) {
+            return [];
+        }
+
+        $wildcard = self::wildcardLabels($labels);
+        $wildcardKey = self::seriesKey($wildcard);
+
+        if (!isset($series[$wildcardKey]) && count($series) >= $maxSeries - 1) {
+            return $wildcard;
+        }
+
+        if (count($series) >= $maxSeries) {
+            return $wildcard;
+        }
+
+        return $labels;
+    }
+
+    /**
+     * @param array<string, string> $labels
      * @param list<string> $labelNames
      */
     public static function assertLabelNames(array $labels, array $labelNames, string $metric): void

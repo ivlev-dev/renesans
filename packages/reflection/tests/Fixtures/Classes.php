@@ -34,6 +34,8 @@ abstract class BaseFixture implements FixtureInterface
 
     public string $overridden = 'parent';
 
+    private string $parentPrivateProp = 'secret';
+
     public function __construct(
         protected string $baseArg = 'x',
     ) {
@@ -47,6 +49,11 @@ abstract class BaseFixture implements FixtureInterface
     public function parentMethod(?self $other = null): static
     {
         return $this;
+    }
+
+    public function parentPrivateValue(): string
+    {
+        return $this->parentPrivateProp;
     }
 
     public function overriddenMethod(): string

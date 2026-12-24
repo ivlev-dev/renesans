@@ -169,6 +169,56 @@ PHP,
     }
 
     #[Test]
+    public function itRunsInOwnProcessGroupAndSigkillTerminatesDescendants(): void
+    {
+        $parentFile = $this->temp->path('parent.txt');
+        $grandchildFile = $this->temp->path('grandchild.txt');
+        $groupFile = $this->temp->path('group.txt');
+        $code = sprintf(
+            <<<'PHP'
+pcntl_async_signals(true);
+pcntl_signal(SIGTERM, SIG_IGN);
+file_put_contents(%s, (string) getmypid());
+file_put_contents(%s, posix_getpgrp() . ':' . getmypid());
+$child = pcntl_fork();
+if ($child === 0) {
+    pcntl_signal(SIGTERM, SIG_IGN);
+    file_put_contents(%s, (string) getmypid());
+    while (true) { usleep(100000); }
+}
+while (true) { usleep(100000); }
+PHP,
+            var_export($parentFile, true),
+            var_export($groupFile, true),
+            var_export($grandchildFile, true),
+        );
+        $process = new ChildProcess([PHP_BINARY, '-r', $code]);
+        $grandchildPid = null;
+
+        try {
+            self::assertTrue($this->waitUntil(static fn (): bool => is_file($grandchildFile)));
+            self::assertTrue($this->waitUntil(static fn (): bool => is_file($groupFile)));
+            $grandchildPid = (int) file_get_contents($grandchildFile);
+            self::assertGreaterThan(0, $grandchildPid);
+            self::assertTrue($this->isAliveNotZombie($grandchildPid));
+
+            $parentPid = $process->getPid();
+            self::assertIsInt($parentPid);
+            self::assertSame($parentPid . ':' . $parentPid, file_get_contents($groupFile));
+
+            $process->stop(0.25);
+
+            self::assertFalse($process->isRunning());
+            self::assertTrue($this->waitUntil(fn (): bool => !$this->isAliveNotZombie($grandchildPid)));
+        } finally {
+            if (is_int($grandchildPid) && $this->isAliveNotZombie($grandchildPid)) {
+                @posix_kill($grandchildPid, SIGKILL);
+            }
+            $process->close();
+        }
+    }
+
+    #[Test]
     public function itSendsSignalsToRunningProcess(): void
     {
         $signalFile = $this->temp->path('usr1.txt');

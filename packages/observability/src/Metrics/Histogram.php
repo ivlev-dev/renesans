@@ -43,10 +43,16 @@ final class Histogram implements MetricInterface
         private readonly string $name,
         private readonly string $help = '',
         array $buckets = self::DEFAULT_BUCKETS,
+        int $maxSeries = 10_000,
     ) {
         MetricValidator::validateName($name);
+
+        if ($maxSeries < 1) {
+            throw new InvalidArgumentException('Metric maxSeries must be at least 1');
+        }
+
         $this->bounds = self::validateBuckets($buckets);
-        $this->state = new HistogramState();
+        $this->state = new HistogramState($maxSeries);
         $this->header = ($help === ''
             ? '# HELP ' . $name
             : '# HELP ' . $name . ' ' . MetricValidator::escapeHelp($help))
@@ -127,7 +133,7 @@ final class Histogram implements MetricInterface
     {
         MetricValidator::assertFinite($value, 'Histogram observation');
 
-        $key = $this->resolveSeriesKey();
+        $key = $this->resolveWriteKey();
 
         if (!isset($this->state->series[$key])) {
             $this->state->series[$key] = [
@@ -259,6 +265,26 @@ final class Histogram implements MetricInterface
         $output .= $this->name . '_count' . $renderedLabels . ' ' . $count . "\n";
 
         return $output;
+    }
+
+    private function resolveWriteKey(): string
+    {
+        $key = $this->resolveSeriesKey();
+
+        if ($this->labels === [] || isset($this->state->series[$key])) {
+            return $key;
+        }
+
+        $limited = MetricValidator::limitLabels($this->labels, $this->state->series, $this->state->maxSeries);
+
+        if ($limited === $this->labels) {
+            return $key;
+        }
+
+        $this->labels = $limited;
+        $this->seriesKey = MetricValidator::seriesKey($limited);
+
+        return $this->seriesKey;
     }
 
     private function resolveSeriesKey(): string

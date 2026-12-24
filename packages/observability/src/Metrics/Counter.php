@@ -25,9 +25,15 @@ final class Counter implements MetricInterface
     public function __construct(
         private readonly string $name,
         private readonly string $help = '',
+        int $maxSeries = 10_000,
     ) {
         MetricValidator::validateName($name);
-        $this->state = new CounterState();
+
+        if ($maxSeries < 1) {
+            throw new InvalidArgumentException('Metric maxSeries must be at least 1');
+        }
+
+        $this->state = new CounterState($maxSeries);
         $this->header = ($help === ''
             ? '# HELP ' . $name
             : '# HELP ' . $name . ' ' . MetricValidator::escapeHelp($help))
@@ -96,7 +102,7 @@ final class Counter implements MetricInterface
             throw new InvalidArgumentException('Counter increment must not be negative');
         }
 
-        $key = $this->resolveSeriesKey();
+        $key = $this->resolveWriteKey();
         $series = $this->state->series;
 
         if (!isset($series[$key])) {
@@ -165,6 +171,26 @@ final class Counter implements MetricInterface
         }
 
         return $output;
+    }
+
+    private function resolveWriteKey(): string
+    {
+        $key = $this->resolveSeriesKey();
+
+        if ($this->labels === [] || isset($this->state->series[$key])) {
+            return $key;
+        }
+
+        $limited = MetricValidator::limitLabels($this->labels, $this->state->series, $this->state->maxSeries);
+
+        if ($limited === $this->labels) {
+            return $key;
+        }
+
+        $this->labels = $limited;
+        $this->seriesKey = MetricValidator::seriesKey($limited);
+
+        return $this->seriesKey;
     }
 
     private function resolveSeriesKey(): string

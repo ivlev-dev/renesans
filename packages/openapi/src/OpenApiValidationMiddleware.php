@@ -131,11 +131,7 @@ final class OpenApiValidationMiddleware implements MiddlewareInterface
 
     private function responseFailureResponse(ResponseValidationResult $result): ResponseInterface
     {
-        return ProblemDetails::create(
-            500,
-            'Response validation failed',
-            $result->errorsByField(),
-        );
+        return ProblemDetails::create(500);
     }
 
     private function isIgnored(string $method, string $path): bool

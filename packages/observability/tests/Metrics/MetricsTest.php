@@ -399,6 +399,53 @@ final class MetricsTest extends TestCase
     }
 
     #[Test]
+    public function labeledSeriesCardinalityIsBoundedWithWildcardOverflow(): void
+    {
+        $counter = new Counter('events_total', '', 3);
+
+        foreach (['a', 'b', 'c', 'd', 'e'] as $value) {
+            $counter->withLabels(['route' => $value])->inc();
+        }
+
+        $rendered = $counter->render();
+        self::assertStringContainsString('events_total{route="a"} 1', $rendered);
+        self::assertStringContainsString('events_total{route="b"} 1', $rendered);
+        self::assertStringContainsString('events_total{route="*"} 3', $rendered);
+        self::assertStringNotContainsString('route="c"', $rendered);
+        self::assertStringNotContainsString('route="d"', $rendered);
+        self::assertSame(3, substr_count($rendered, "\n") - 2);
+        self::assertSame(5.0, $counter->value());
+
+        $gauge = new Gauge('connections', '', 2);
+        $gauge->withLabels(['user' => 'a'])->inc(1.0);
+        $gauge->withLabels(['user' => 'b'])->inc(2.0);
+        $gauge->withLabels(['user' => 'c'])->inc(3.0);
+        $gaugeRendered = $gauge->render();
+        self::assertStringContainsString('connections{user="a"} 1', $gaugeRendered);
+        self::assertStringContainsString('connections{user="*"} 5', $gaugeRendered);
+        self::assertStringNotContainsString('user="b"', $gaugeRendered);
+        self::assertSame(2, substr_count($gaugeRendered, "\n") - 2);
+
+        $histogram = new Histogram('latency', '', [0.5, 1.0], 2);
+        $histogram->withLabels(['route' => 'a'])->observe(0.1);
+        $histogram->withLabels(['route' => 'b'])->observe(0.2);
+        $histogram->withLabels(['route' => 'c'])->observe(0.3);
+        $histogramRendered = $histogram->render();
+        self::assertStringContainsString('latency_count{route="a"} 1', $histogramRendered);
+        self::assertStringContainsString('latency_count{route="*"} 2', $histogramRendered);
+        self::assertStringNotContainsString('route="b"', $histogramRendered);
+
+        foreach ([0, -1] as $invalid) {
+            try {
+                new Counter('invalid_max', '', $invalid);
+                self::fail('maxSeries must be positive');
+            } catch (InvalidArgumentException) {
+                self::addToAssertionCount(1);
+            }
+        }
+    }
+
+    #[Test]
     public function labeledHandleWorksAfterReset(): void
     {
         $counter = new Counter('requests_total');

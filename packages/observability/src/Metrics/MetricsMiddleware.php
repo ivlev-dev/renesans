@@ -8,6 +8,7 @@ use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
 use Psr\Http\Server\MiddlewareInterface;
 use Psr\Http\Server\RequestHandlerInterface;
+use Renesans\Observability\Metrics\Internal\BoundedLabelSet;
 
 final class MetricsMiddleware implements MiddlewareInterface
 {
@@ -16,6 +17,8 @@ final class MetricsMiddleware implements MiddlewareInterface
     private readonly Counter $requests;
 
     private readonly Histogram $duration;
+
+    private readonly BoundedLabelSet $routeLabels;
 
     /**
      * @var array<string, Counter>
@@ -36,6 +39,11 @@ final class MetricsMiddleware implements MiddlewareInterface
         $this->duration = $registry->histogram(
             'http_request_duration_seconds',
             'HTTP request duration in seconds',
+        );
+        $this->routeLabels = new BoundedLabelSet(
+            $this->options->maxRouteCardinality,
+            $this->options->overflowRoute,
+            $this->options->maxRouteLength,
         );
     }
 
@@ -61,6 +69,7 @@ final class MetricsMiddleware implements MiddlewareInterface
 
         $method = strtoupper($request->getMethod());
         $route = $routeAttribute ?? $this->options->normalizePath($path) ?? $this->options->unmatchedRoute;
+        $route = $this->routeLabels->label($route);
         $started = hrtime(true);
         $status = 500;
 

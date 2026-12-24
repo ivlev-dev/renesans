@@ -70,12 +70,13 @@ final class Translator
 
         $coroutine = self::currentCoroutine();
         if ($coroutine !== null) {
-            if ($this->coroutineLocales !== null && isset($this->coroutineLocales[$coroutine])) {
-                $this->coroutineLocales[$coroutine] = $locale;
+            $this->coroutineLocales ??= new WeakMap();
+            $this->coroutineLocales[$coroutine] = $locale;
 
-                return;
-            }
-        } elseif ($this->localeScopeStack !== []) {
+            return;
+        }
+
+        if ($this->localeScopeStack !== []) {
             array_pop($this->localeScopeStack);
             $this->localeScopeStack[] = $locale;
 

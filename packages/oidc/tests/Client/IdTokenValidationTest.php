@@ -15,6 +15,7 @@ use Renesans\Jwt\Key\KeySet;
 use Renesans\Jwt\JwtManager;
 use Renesans\Jwt\JwtOptions;
 use Renesans\Oidc\Client\DiscoveryClient;
+use Renesans\Oidc\Client\JwksFetcher;
 use Renesans\Oidc\Client\OidcClient;
 use Renesans\Oidc\Exception\InvalidIdTokenException;
 use Renesans\Oidc\Exception\InvalidStateException;
@@ -480,6 +481,62 @@ final class IdTokenValidationTest extends OidcTestCase
         self::assertSame('user-1', $result->subject());
         self::assertSame(2, $jwksCalls);
         self::assertSame(3, $http->requestCount());
+    }
+
+    #[Test]
+    public function unknownKidStormIsThrottledAndRotationIsPickedUpAfterCooldown(): void
+    {
+        $http = new FakeHttpClient();
+        $oldKey = $this->rsaKey('old-kid');
+        $newKey = $this->rsaKey('new-kid');
+        $jwksCalls = 0;
+        $http->route(function (RequestInterface $request) use ($oldKey, $newKey, &$jwksCalls): ResponseInterface {
+            if (str_ends_with((string) $request->getUri(), '/jwks')) {
+                $jwksCalls++;
+
+                return $this->jsonResponse($jwksCalls >= 3 ? $this->jwksFor($oldKey, $newKey) : $this->jwksFor($oldKey));
+            }
+
+            return $this->jsonResponse(['error' => 'not_found'], 404);
+        });
+        $metadata = $this->providerMetadata();
+        $fetcher = new JwksFetcher($http, $this->clock(), 3600, null, false, false, 30);
+        $validator = new \Renesans\Oidc\Client\IdTokenValidator($this->oidcOptions(), $fetcher, $this->clock());
+        $claims = [
+            'iss' => 'https://op.example.com',
+            'sub' => 'user-1',
+            'aud' => 'client-1',
+            'iat' => $this->now,
+            'exp' => $this->now + 3600,
+        ];
+        $validator->validate($this->idToken($oldKey, $claims), $metadata);
+        self::assertSame(1, $jwksCalls);
+
+        $payload = Base64Url::encode(json_encode($claims, JSON_THROW_ON_ERROR));
+
+        for ($i = 0; $i < 25; $i++) {
+            $header = Base64Url::encode(json_encode([
+                'alg' => 'RS256',
+                'typ' => 'JWT',
+                'kid' => 'unknown-' . $i,
+            ], JSON_THROW_ON_ERROR));
+            $token = $header . '.' . $payload . '.' . Base64Url::encode('invalid-signature');
+
+            try {
+                $validator->validate($token, $metadata);
+                self::fail('Expected unknown kid rejection');
+            } catch (InvalidIdTokenException) {
+                $this->addToAssertionCount(1);
+            }
+        }
+
+        self::assertSame(2, $jwksCalls);
+
+        $this->now += 30;
+        $valid = $validator->validate($this->idToken($newKey, $claims), $metadata);
+
+        self::assertSame('user-1', $valid->getSubject());
+        self::assertSame(3, $jwksCalls);
     }
 
     #[Test]

@@ -23,6 +23,11 @@ final class JwksFetcher implements JwksProviderInterface
     private readonly ClientInterface $httpClient;
 
     /**
+     * @var array<string, int>
+     */
+    private array $refreshCooldowns = [];
+
+    /**
      * @param (Closure(): int)|null $clock
      */
     public function __construct(
@@ -32,9 +37,14 @@ final class JwksFetcher implements JwksProviderInterface
         ?JwksCacheInterface $cache = null,
         private readonly bool $allowInsecureHttp = false,
         bool $allowUnsafeRedirectingClient = false,
+        private readonly int $refreshCooldownSeconds = 30,
     ) {
         if ($this->ttlSeconds < 1) {
             throw new \InvalidArgumentException('JWKS cache TTL must be positive');
+        }
+
+        if ($this->refreshCooldownSeconds < 0) {
+            throw new \InvalidArgumentException('JWKS refresh cooldown must not be negative');
         }
 
         $this->cache = $cache ?? new InMemoryJwksCache($this->clock, $this->ttlSeconds);
@@ -55,6 +65,14 @@ final class JwksFetcher implements JwksProviderInterface
             if ($cached !== null) {
                 return $cached;
             }
+        } elseif (!$this->reserveForcedRefresh($jwksUri, $now)) {
+            $cached = $this->cache->get($jwksUri, $now);
+
+            if ($cached !== null) {
+                return $cached;
+            }
+
+            throw new JwksException('JWKS refresh is throttled; try again later');
         }
 
         $keys = $this->fetch($jwksUri);
@@ -67,11 +85,34 @@ final class JwksFetcher implements JwksProviderInterface
     {
         if ($jwksUri === null) {
             $this->cache->clear();
+            $this->refreshCooldowns = [];
 
             return;
         }
 
         $this->cache->delete($jwksUri);
+        unset($this->refreshCooldowns[$jwksUri]);
+    }
+
+    private function reserveForcedRefresh(string $jwksUri, int $now): bool
+    {
+        if ($this->refreshCooldownSeconds === 0) {
+            return true;
+        }
+
+        if ($this->cache instanceof JwksRefreshThrottleInterface) {
+            return $this->cache->reserveRefresh($jwksUri, $now, $this->refreshCooldownSeconds);
+        }
+
+        $blockedUntil = $this->refreshCooldowns[$jwksUri] ?? null;
+
+        if ($blockedUntil !== null && $blockedUntil > $now) {
+            return false;
+        }
+
+        $this->refreshCooldowns[$jwksUri] = $now + $this->refreshCooldownSeconds;
+
+        return true;
     }
 
     private function fetch(string $jwksUri): KeySet

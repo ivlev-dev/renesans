@@ -14,13 +14,22 @@ use Renesans\Oidc\Provider\JwkExporter;
 use Renesans\Redis\RedisClient;
 use Throwable;
 
-final class RedisJwksCache implements JwksCacheInterface
+final class RedisJwksCache implements JwksCacheInterface, JwksRefreshThrottleInterface
 {
     private const int SCAN_COUNT = 200;
 
     private const int MAX_SCAN_ITERATIONS = 1000000;
 
     private const int DECODED_CACHE_LIMIT = 64;
+
+    private const string REFRESH_COOLDOWN_SCRIPT = <<<'LUA'
+local current = tonumber(redis.call('GET', KEYS[1]) or '0')
+if current > tonumber(ARGV[1]) then
+    return 0
+end
+redis.call('SET', KEYS[1], ARGV[2], 'EX', ARGV[3])
+return 1
+LUA;
 
     /**
      * @var \WeakMap<KeyInterface, string>|null
@@ -130,7 +139,23 @@ final class RedisJwksCache implements JwksCacheInterface
     {
         $key = $this->redisKey($jwksUri);
         unset($this->decodedCache[$key]);
-        $this->redis->del($key);
+        $this->redis->del($key, $this->cooldownKey($jwksUri));
+    }
+
+    public function reserveRefresh(string $jwksUri, int $now, int $cooldownSeconds): bool
+    {
+        if ($cooldownSeconds <= 0) {
+            return true;
+        }
+
+        $blockedUntil = $now + $cooldownSeconds;
+        $result = $this->redis->eval(
+            self::REFRESH_COOLDOWN_SCRIPT,
+            [$this->cooldownKey($jwksUri)],
+            [(string) $now, (string) $blockedUntil, (string) $cooldownSeconds],
+        );
+
+        return $result === 1 || $result === '1' || $result === true;
     }
 
     public function clear(): void
@@ -264,6 +289,11 @@ final class RedisJwksCache implements JwksCacheInterface
     private function redisKey(string $jwksUri): string
     {
         return $this->prefix . $jwksUri;
+    }
+
+    private function cooldownKey(string $jwksUri): string
+    {
+        return $this->prefix . 'refresh-cooldown:' . hash('sha256', $jwksUri);
     }
 
     private function globPattern(): string

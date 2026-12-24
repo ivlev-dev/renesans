@@ -7,6 +7,7 @@ namespace Renesans\AuthStorage\OAuth2\Client;
 use Closure;
 use InvalidArgumentException;
 use Renesans\AuthStorage\AbstractDatabaseStore;
+use Renesans\AuthStorage\OAuth2\Client\Internal\TokenPayloadCodec;
 use Renesans\AuthStorage\TableNames;
 use Renesans\Database\ConnectionInterface;
 use Renesans\OAuth2\Client\Exception\OAuth2ClientException;
@@ -15,15 +16,22 @@ use Renesans\OAuth2\Client\TokenStoreInterface;
 
 final class DatabaseTokenStore extends AbstractDatabaseStore implements TokenStoreInterface
 {
+    private readonly TokenPayloadCodec $codec;
+
     /**
      * @param (Closure(): int)|null $clock
+     * @param (callable(string, string): string)|null $encrypt
+     * @param (callable(string, string): string)|null $decrypt
      */
     public function __construct(
         ConnectionInterface $connection,
         string $tablePrefix = '',
         ?Closure $clock = null,
+        ?callable $encrypt = null,
+        ?callable $decrypt = null,
     ) {
         parent::__construct($connection, $tablePrefix, $clock);
+        $this->codec = new TokenPayloadCodec($encrypt, $decrypt);
     }
 
     public function get(string $key = 'default'): ?OAuth2Token
@@ -57,7 +65,7 @@ final class DatabaseTokenStore extends AbstractDatabaseStore implements TokenSto
 
             $payload = $row['payload'] ?? null;
 
-            $token = is_string($payload) ? self::decode($payload) : null;
+            $token = is_string($payload) ? $this->codec->decode($payload, $key) : null;
 
             if ($token === null) {
                 $this->deleteRow(TableNames::OAUTH2_CLIENT_TOKENS, 'token_key', $key);
@@ -85,18 +93,7 @@ final class DatabaseTokenStore extends AbstractDatabaseStore implements TokenSto
             }
         }
 
-        try {
-            $payload = self::encodeJson([
-                'access_token' => $token->accessToken,
-                'token_type' => $token->tokenType,
-                'refresh_token' => $token->refreshToken,
-                'expires_at' => $token->expiresAt,
-                'scopes' => $token->scopes,
-                'raw_response' => $token->rawResponse,
-            ]);
-        } catch (InvalidArgumentException $error) {
-            throw new OAuth2ClientException('Unable to encode OAuth2 token', 0, $error);
-        }
+        $payload = $this->codec->encode($token, $key);
 
         $this->run(
             fn (): int => $this->upsert(
@@ -175,7 +172,7 @@ final class DatabaseTokenStore extends AbstractDatabaseStore implements TokenSto
 
                 $payload = $row['payload'] ?? null;
 
-                if (is_string($payload) && self::decode($payload) !== null) {
+                if (is_string($payload) && $this->codec->decode($payload, $tokenKey) !== null) {
                     try {
                         self::decodeNullableInt($row['expires_at'] ?? null, 'expires_at');
                         continue;
@@ -207,76 +204,4 @@ final class DatabaseTokenStore extends AbstractDatabaseStore implements TokenSto
         }
     }
 
-    private static function decode(string $payload): ?OAuth2Token
-    {
-        try {
-            $decoded = self::decodeJson($payload);
-        } catch (InvalidArgumentException) {
-            return null;
-        }
-
-        if (!is_array($decoded)) {
-            return null;
-        }
-
-        $accessToken = $decoded['access_token'] ?? null;
-        $tokenType = $decoded['token_type'] ?? null;
-        $refreshToken = $decoded['refresh_token'] ?? null;
-        $expiresAt = $decoded['expires_at'] ?? null;
-        $scopes = $decoded['scopes'] ?? null;
-        $rawResponse = $decoded['raw_response'] ?? null;
-
-        if (!is_string($accessToken) || trim($accessToken) === '') {
-            return null;
-        }
-
-        if (!is_string($tokenType) || $tokenType === '') {
-            return null;
-        }
-
-        if ($refreshToken !== null && !is_string($refreshToken)) {
-            return null;
-        }
-
-        if ($expiresAt !== null && !is_int($expiresAt)) {
-            return null;
-        }
-
-        if (!is_array($scopes) || !array_is_list($scopes)) {
-            return null;
-        }
-
-        foreach ($scopes as $scope) {
-            if (!is_string($scope)) {
-                return null;
-            }
-        }
-
-        if ($rawResponse !== null) {
-            if (!is_array($rawResponse) || (array_is_list($rawResponse) && $rawResponse !== [])) {
-                return null;
-            }
-
-            foreach ($rawResponse as $name => $_) {
-                if (!is_string($name)) {
-                    return null;
-                }
-            }
-        }
-
-        /** @var list<string> $scopes */
-        /** @var array<string, mixed>|null $rawResponse */
-        try {
-            return new OAuth2Token(
-                $accessToken,
-                $tokenType,
-                $refreshToken,
-                $expiresAt,
-                $scopes,
-                $rawResponse,
-            );
-        } catch (InvalidArgumentException) {
-            return null;
-        }
-    }
 }

@@ -120,6 +120,94 @@ final class JwksFetcherTest extends OidcTestCase
     }
 
     #[Test]
+    public function throttlesForcedRefreshesAndPicksUpRotatedKeyAfterCooldown(): void
+    {
+        $http = new FakeHttpClient();
+        $oldKey = $this->rsaKey('old-kid');
+        $newKey = $this->rsaKey('new-kid');
+        $requests = 0;
+        $http->route(function (RequestInterface $request) use ($oldKey, $newKey, &$requests): ResponseInterface {
+            $requests++;
+
+            return $this->jsonResponse($requests >= 3 ? $this->jwksFor($oldKey, $newKey) : $this->jwksFor($oldKey));
+        });
+        $fetcher = new JwksFetcher($http, $this->clock(), 3600, null, false, false, 30);
+        $uri = 'https://op.example.com/jwks';
+
+        $first = $fetcher->getKeys($uri);
+        self::assertSame(1, $first->count());
+        self::assertSame('old-kid', $first->keys()[0]->kid());
+        self::assertSame(1, $requests);
+
+        $forced = $fetcher->getKeys($uri, true);
+        self::assertSame(1, $forced->count());
+        self::assertSame(2, $requests);
+
+        $throttled = $fetcher->getKeys($uri, true);
+        self::assertSame(1, $throttled->count());
+        self::assertSame('old-kid', $throttled->keys()[0]->kid());
+        self::assertSame(2, $requests);
+
+        $this->now += 29;
+        $stillThrottled = $fetcher->getKeys($uri, true);
+        self::assertSame('old-kid', $stillThrottled->keys()[0]->kid());
+        self::assertSame(2, $requests);
+
+        $this->now += 1;
+        $fresh = $fetcher->getKeys($uri, true);
+        self::assertSame(2, $fresh->count());
+        self::assertSame('new-kid', $fresh->keys()[1]->kid());
+        self::assertSame(3, $requests);
+    }
+
+    #[Test]
+    public function throttlesFailedForcedRefreshAndResetsOnClear(): void
+    {
+        $http = new FakeHttpClient();
+        $key = $this->rsaKey('old-kid');
+        $uri = 'https://op.example.com/jwks';
+        $http->enqueue(
+            $this->jsonResponse(['error' => 'unavailable'], 503),
+            $this->jsonResponse($this->jwksFor($key)),
+            $this->jsonResponse($this->jwksFor($key)),
+        );
+        $fetcher = new JwksFetcher($http, $this->clock(), 3600, null, false, false, 30);
+
+        try {
+            $fetcher->getKeys($uri, true);
+            self::fail('Expected JWKS HTTP error');
+        } catch (JwksException $exception) {
+            self::assertStringContainsString('503', $exception->getMessage());
+        }
+
+        try {
+            $fetcher->getKeys($uri, true);
+            self::fail('Expected throttled refresh');
+        } catch (JwksException $exception) {
+            self::assertStringContainsString('throttled', $exception->getMessage());
+        }
+
+        self::assertSame(1, $http->requestCount());
+
+        $this->now += 30;
+        $recovered = $fetcher->getKeys($uri, true);
+        self::assertSame('old-kid', $recovered->keys()[0]->kid());
+        self::assertSame(2, $http->requestCount());
+
+        $fetcher->clearCache($uri);
+        $afterClear = $fetcher->getKeys($uri, true);
+        self::assertSame('old-kid', $afterClear->keys()[0]->kid());
+        self::assertSame(3, $http->requestCount());
+    }
+
+    #[Test]
+    public function rejectsNegativeRefreshCooldown(): void
+    {
+        $this->expectException(\InvalidArgumentException::class);
+        new JwksFetcher(new FakeHttpClient(), $this->clock(), 3600, null, false, false, -1);
+    }
+
+    #[Test]
     public function wrapsTransportErrorsAndValidatesTtl(): void
     {
         $failing = new class () implements ClientInterface, NonRedirectingHttpClientInterface, AddressFilteringHttpClientInterface {

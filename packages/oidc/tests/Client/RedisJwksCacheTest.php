@@ -261,6 +261,52 @@ final class RedisJwksCacheTest extends RedisOidcTestCase
     }
 
     #[Test]
+    public function forcedRefreshCooldownIsSharedAcrossFetchersViaRedis(): void
+    {
+        $client = $this->createClient();
+        $prefix = $this->redisPrefix . 'jwks:';
+        $http = new FakeHttpClient();
+        $key = $this->rsaKey('kid-1');
+        $http->route(fn (RequestInterface $request): ResponseInterface => $this->jsonResponse($this->jwksFor($key)));
+        $cacheOne = new RedisJwksCache($client, $prefix, $this->clock(), 60);
+        $cacheTwo = new RedisJwksCache($client, $prefix, $this->clock(), 60);
+        $fetcherOne = new JwksFetcher($http, $this->clock(), 60, $cacheOne, false, false, 30);
+        $fetcherTwo = new JwksFetcher($http, $this->clock(), 60, $cacheTwo, false, false, 30);
+        $uri = 'https://op.example.com/jwks';
+
+        $result = $this->runInCoroutine(function () use ($fetcherOne, $fetcherTwo, $http, $uri): array {
+            $fetcherOne->getKeys($uri);
+            $afterWarm = $http->requestCount();
+            $fetcherOne->getKeys($uri, true);
+            $afterFirstForce = $http->requestCount();
+            $second = $fetcherTwo->getKeys($uri, true);
+            $afterSecondForce = $http->requestCount();
+            $this->now += 29;
+            $fetcherTwo->getKeys($uri, true);
+            $afterCooldownMinusOne = $http->requestCount();
+            $this->now += 1;
+            $fetcherTwo->getKeys($uri, true);
+            $afterCooldown = $http->requestCount();
+
+            return [
+                $afterWarm,
+                $afterFirstForce,
+                $second,
+                $afterSecondForce,
+                $afterCooldownMinusOne,
+                $afterCooldown,
+            ];
+        });
+
+        self::assertSame(1, $result[0]);
+        self::assertSame(2, $result[1]);
+        self::assertInstanceOf(KeySet::class, $result[2]);
+        self::assertSame(2, $result[3]);
+        self::assertSame(2, $result[4]);
+        self::assertSame(3, $result[5]);
+    }
+
+    #[Test]
     public function rejectsInvalidConfiguration(): void
     {
         $client = $this->createClient();

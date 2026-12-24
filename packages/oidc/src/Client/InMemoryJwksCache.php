@@ -8,12 +8,17 @@ use Closure;
 use InvalidArgumentException;
 use Renesans\Jwt\Key\KeySet;
 
-final class InMemoryJwksCache implements JwksCacheInterface
+final class InMemoryJwksCache implements JwksCacheInterface, JwksRefreshThrottleInterface
 {
     /**
      * @var array<string, array{keys: KeySet, expiresAt: int}>
      */
     private array $entries = [];
+
+    /**
+     * @var array<string, int>
+     */
+    private array $refreshCooldowns = [];
 
     /**
      * @param (Closure(): int)|null $clock
@@ -54,12 +59,30 @@ final class InMemoryJwksCache implements JwksCacheInterface
 
     public function delete(string $jwksUri): void
     {
-        unset($this->entries[$jwksUri]);
+        unset($this->entries[$jwksUri], $this->refreshCooldowns[$jwksUri]);
     }
 
     public function clear(): void
     {
         $this->entries = [];
+        $this->refreshCooldowns = [];
+    }
+
+    public function reserveRefresh(string $jwksUri, int $now, int $cooldownSeconds): bool
+    {
+        if ($cooldownSeconds <= 0) {
+            return true;
+        }
+
+        $blockedUntil = $this->refreshCooldowns[$jwksUri] ?? null;
+
+        if ($blockedUntil !== null && $blockedUntil > $now) {
+            return false;
+        }
+
+        $this->refreshCooldowns[$jwksUri] = $now + $cooldownSeconds;
+
+        return true;
     }
 
     private function now(): int

@@ -114,7 +114,7 @@ $logoutUrl = $client->buildEndSessionUrl($result->idToken(), null, 'logout-state
 
 ### Discovery, JWKS, UserInfo
 
-`JwksFetcher` (реализует `JwksProviderInterface`) загружает `jwks_uri` через защищённый PSR-18-клиент (см. SSRF/redirect-политику выше; конструктор также принимает `allowInsecureHttp` и `allowUnsafeRedirectingClient`), отклоняет 3xx, парсит `JwkSet` и кеширует ключи с TTL. При неизвестном `kid` выполняется одно принудительное обновление JWKS. Кеш сбрасывается через `clearJwksCache()`.
+`JwksFetcher` (реализует `JwksProviderInterface`) загружает `jwks_uri` через защищённый PSR-18-клиент (см. SSRF/redirect-политику выше; конструктор также принимает `allowInsecureHttp`, `allowUnsafeRedirectingClient` и `refreshCooldownSeconds` со значением по умолчанию 30), отклоняет 3xx, парсит `JwkSet` и кеширует ключи с TTL. При неизвестном `kid` выполняется одно принудительное обновление JWKS, после чего повторные принудительные обновления ограничиваются cooldown-интервалом: в пределах окна возвращается закешированный набор ключей без HTTP-запроса и токен с неизвестным `kid` отклоняется, поэтому storm с рандомными `kid` не вызывает запросы к JWKS на каждый запрос. После cooldown (или сброса кеша через `clearJwksCache()`) новый `kid` подхватывается легитимно. Cooldown хранится в `InMemoryJwksCache`/`RedisJwksCache` через опциональный `JwksRefreshThrottleInterface` (в Redis — атомарно через Lua, общий для нескольких процессов/экземпляров fetcher), для сторонних кешей используется локальный fallback. Неудачная попытка принудительного обновления также учитывается в cooldown. Кеш сбрасывается через `clearJwksCache()`.
 
 ### Redis-хранилища
 
@@ -176,8 +176,11 @@ $client = new OidcClient(
   четвёртым аргументом конструктора (`?JwksCacheInterface $cache = null`), сохраняя обратную совместимость.
   `RedisJwksCache` (префикс `renesans:oidc:jwks:`) сериализует публичные ключи с `kid`/`alg` в JSON, хранит TTL
   и разделяет записи по `jwks_uri` (то есть по issuer), поддерживает `delete()`/`clear()`. При неизвестном `kid`
-  `IdTokenValidator` вызывает `getKeys($jwksUri, true)`, что выполняет force-refresh и перезаписывает Redis-кеш.
-  Проверка `forceRefresh` и очистка доступны также через `JwksFetcher::getKeys($uri, true)` и `clearCache()`.
+  `IdTokenValidator` вызывает `getKeys($jwksUri, true)`, что выполняет force-refresh и перезаписывает Redis-кеш,
+  но не чаще чем раз в `refreshCooldownSeconds` (по умолчанию 30 секунд): cooldown-ключ хранится в Redis и
+  резервируется атомарно, поэтому несколько процессов не устраивают параллельный storm; `delete()`/`clear()`
+  сбрасывают и cooldown. Проверка `forceRefresh` и очистка доступны также через `JwksFetcher::getKeys($uri, true)`
+  и `clearCache()`; `refreshCooldownSeconds: 0` отключает ограничение.
 
 ## OpenID Provider
 
@@ -262,7 +265,7 @@ $userInfoHandler = $provider->userInfoHandler($accessTokens, $oauth2Options);
 
 Проверка ID Token в `OidcClient`:
 
-- подпись проверяется через `JwtManager` с ключами из JWKS (`jwks_uri`) и кешем с TTL; при неизвестном `kid` — одно обновление JWKS;
+- подпись проверяется через `JwtManager` с ключами из JWKS (`jwks_uri`) и кешем с TTL; при неизвестном `kid` — одно обновление JWKS с cooldown/троттлингом против kid-storm (по умолчанию не чаще раза в 30 секунд на `jwks_uri`);
 - запрещены `alg=none`, HMAC-алгоритмы с публичным JWKS, алгоритмы вне `id_token_signing_alg_values_supported`;
 - поддерживаются RS/ES/EdDSA;
 - `iss` — точное совпадение с нормализованным issuer;

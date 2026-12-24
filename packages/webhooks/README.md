@@ -129,8 +129,12 @@ SSRF-политику `Renesans\NetworkPolicy\IpAddressPolicy`:
   приватный/служебный адрес блокирует URL; пустой/невалидный ответ DNS — блокировка;
 - `allowed_hosts` — дополнительный allowlist (`example.com`, `*.example.com`), действует даже
   при `allow_private=true`;
-- `allow_private=true` — только для локальной разработки/тестов: отключает проверку private/
-  reserved (но не allowlist).
+- `allow_private=true` — только для локальной разработки/тестов: разрешает private/loopback
+  адреса (но не allowlist), при этом metadata `169.254.169.254`/`100.100.100.200`,
+  link-local `169.254/16`/`fe80::/10`, metadata `fd00:ec2::254`, multicast/reserved,
+  CGNAT, NAT64/IPv4-mapped metadata и запрещённые имена `metadata*`/`instance-data` блокируются
+  всегда; DNS-ответы проверяются и при `allow_private=true`, а connection-time фильтр
+  (`isAddressAllowed`) не пропускает эти диапазоны.
 
 Защита от redirect SSRF и DNS rebinding:
 
@@ -215,8 +219,9 @@ endpoint'ах добавляется `:<endpointId>`), `maxAttempts` (1–20).
 Классификация результата (`DeliveryResult`):
 
 - `2xx` — успех, запись DLQ для `deliveryId` удаляется;
-- `408`, `429`, `5xx`, сетевые ошибки/таймауты (`ClientExceptionInterface`) — retryable;
-- прочие `4xx`, `3xx` (редиректы не преследуются), заблокированный политикой URL — постоянная
+- `408`, `429`, `5xx`, сетевые ошибки/таймауты (`ClientExceptionInterface`) и транзитные
+  DNS-ошибки (`WebhookDnsResolutionException`: исключение резолвера/пустой DNS-ответ) — retryable;
+- прочие `4xx`, `3xx` (редиректы не преследуются), заблокированный политикой URL/адрес — постоянная
   ошибка без повторов;
 - `410 Gone` — постоянная ошибка; при `disableEndpointOnGone=true` endpoint автоматически
   отключается (`enabled=false`, `updated_at=now`).
@@ -359,7 +364,7 @@ return [
         'user_agent' => 'Renesans Webhooks/0.1',
     ],
     // 'clock' => callable | id сервиса (по умолчанию time())
-    // 'sleeper' => callable(int): void | id сервиса (по умолчанию usleep)
+    // 'sleeper' => callable(int): void | id сервиса (по умолчанию coroutine delay/отложенный retry)
 ];
 ```
 
@@ -378,13 +383,16 @@ store при `boot()` только если endpoint с таким `id` ещё �
 
 `WebhookException` (базовый `RuntimeException`), `InvalidWebhookEndpointException`,
 `InvalidWebhookSecretException`, `InvalidWebhookSignatureException`,
-`WebhookUrlBlockedException`, `WebhookStoreException`, `WebhookDeliveryException`.
+`WebhookUrlBlockedException`, `WebhookDnsResolutionException`, `WebhookStoreException`,
+`WebhookDeliveryException`.
 
 ## Ограничения
 
-- Ретраи выполняются синхронно внутри `dispatch()`/`deliverJob()` (с `usleep` между попытками)
-  либо по одной попытке за вызов `retryFailed()`; фонового планировщика пакет не запускает —
-  используйте `renesans/scheduler`/cron для `retryFailed()`.
+- Внутри корутины пауза между попытками в `dispatch()`/`deliverJob()` использует
+  неблокирующий `Renesans\Coroutine\delay`; вне корутины без явного `sleeper` retryable-ошибка
+  сохраняется в DLQ как non-terminal с `next_attempt_at` (отложенное планирование), а не
+  блокирует процесс. `retryFailed()` выполняет по одной попытке для due-записей; фонового
+  планировщика пакет не запускает — используйте `renesans/scheduler`/cron для `retryFailed()`.
 - Нет автоматической очистки DLQ по TTL/размеру — вызывайте `deleteFailed()`/`listFailed()`.
 - Нет шифрования секретов и payload в JSON-хранилищах на диске (только права `0600`).
 - DNS pinning выполняется только для `Renesans\Http\Client\HttpClient`; произвольный PSR-18

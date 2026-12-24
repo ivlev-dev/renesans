@@ -10,10 +10,14 @@ use JsonException;
 use Psr\Http\Client\ClientExceptionInterface;
 use Psr\Http\Client\ClientInterface;
 use Psr\Http\Message\ResponseInterface;
+use Renesans\Coroutine\Coroutine;
 use Renesans\Http\Message\Request;
 use Renesans\Webhooks\Exception\WebhookDeliveryException;
+use Renesans\Webhooks\Exception\WebhookDnsResolutionException;
 use Renesans\Webhooks\Internal\WebhookHttpTransport;
 use Throwable;
+
+use function Renesans\Coroutine\delay;
 
 final class WebhookDispatcher
 {
@@ -28,8 +32,8 @@ final class WebhookDispatcher
     /** @var Closure */
     private readonly Closure $clock;
 
-    /** @var Closure */
-    private readonly Closure $sleeper;
+    /** @var Closure|null */
+    private readonly ?Closure $sleeper;
 
     /**
      * @param (callable(): int)|null $clock Unix timestamp provider (for deterministic tests).
@@ -58,13 +62,7 @@ final class WebhookDispatcher
             $allowUnsafeRedirectingClient,
         );
         $this->clock = $clock === null ? static fn (): int => time() : Closure::fromCallable($clock);
-        $this->sleeper = $sleeper === null
-            ? static function (int $seconds): void {
-                if ($seconds > 0) {
-                    usleep($seconds * 1_000_000);
-                }
-            }
-        : Closure::fromCallable($sleeper);
+        $this->sleeper = $sleeper === null ? null : Closure::fromCallable($sleeper);
     }
 
     /**
@@ -538,8 +536,46 @@ final class WebhookDispatcher
                 );
             }
 
-            ($this->sleeper)($delay);
+            if (!$this->pauseBeforeRetry($delay)) {
+                return new DeliveryResult(
+                    deliveryId: $deliveryId,
+                    webhookId: $webhookId,
+                    endpointId: $endpoint->id,
+                    event: $event,
+                    success: false,
+                    statusCode: $outcome['statusCode'],
+                    attempts: $attempt,
+                    maxAttempts: $maxAttempts,
+                    durationMs: $totalDurationMs,
+                    error: $outcome['error'],
+                    responseSnippet: $outcome['snippet'],
+                    retryable: $outcome['retryable'],
+                    terminal: false,
+                    nextAttemptAt: $nextAttemptAt,
+                );
+            }
         }
+    }
+
+    private function pauseBeforeRetry(int $delaySeconds): bool
+    {
+        if ($this->sleeper !== null) {
+            ($this->sleeper)($delaySeconds);
+
+            return true;
+        }
+
+        if ($delaySeconds <= 0) {
+            return true;
+        }
+
+        if (Coroutine::getCurrent() !== null) {
+            delay($delaySeconds);
+
+            return true;
+        }
+
+        return false;
     }
 
     /**
@@ -565,17 +601,21 @@ final class WebhookDispatcher
     ): array {
         try {
             $this->urlPolicy->assertAllowed($endpoint->url);
-        } catch (Throwable $error) {
-            $message = 'Webhook URL blocked: ' . $error->getMessage();
-
-            if (strlen($message) > 1000) {
-                $message = substr($message, 0, 1000);
-            }
-
+        } catch (WebhookDnsResolutionException $error) {
             return [
                 'success' => false,
                 'statusCode' => null,
-                'error' => $message,
+                'error' => self::errorMessage('Webhook URL resolution failed: ', $error),
+                'snippet' => null,
+                'retryable' => true,
+                'gone' => false,
+                'durationMs' => 0.0,
+            ];
+        } catch (Throwable $error) {
+            return [
+                'success' => false,
+                'statusCode' => null,
+                'error' => self::errorMessage('Webhook URL blocked: ', $error),
                 'snippet' => null,
                 'retryable' => false,
                 'gone' => false,
@@ -615,16 +655,11 @@ final class WebhookDispatcher
             $response = $this->httpClient->sendRequest($request);
         } catch (ClientExceptionInterface $error) {
             $durationMs = (hrtime(true) - $startedAt) / 1_000_000;
-            $message = 'Webhook delivery failed: ' . $error->getMessage();
-
-            if (strlen($message) > 1000) {
-                $message = substr($message, 0, 1000);
-            }
 
             return [
                 'success' => false,
                 'statusCode' => null,
-                'error' => $message,
+                'error' => self::errorMessage('Webhook delivery failed: ', $error),
                 'snippet' => null,
                 'retryable' => true,
                 'gone' => false,
@@ -817,6 +852,17 @@ final class WebhookDispatcher
         } catch (JsonException $error) {
             throw new WebhookDeliveryException('Unable to encode webhook payload: ' . $error->getMessage(), 0, $error);
         }
+    }
+
+    private static function errorMessage(string $prefix, Throwable $error): string
+    {
+        $message = $prefix . $error->getMessage();
+
+        if (strlen($message) > 1000) {
+            return substr($message, 0, 1000);
+        }
+
+        return $message;
     }
 
     private function now(): int

@@ -4,6 +4,6 @@ declare(strict_types=1);
 
 namespace Renesans\Webhooks\Exception;
 
-final class WebhookUrlBlockedException extends WebhookException
+class WebhookUrlBlockedException extends WebhookException
 {
 }

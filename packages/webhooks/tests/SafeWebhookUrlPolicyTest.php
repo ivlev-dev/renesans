@@ -135,20 +135,118 @@ final class SafeWebhookUrlPolicyTest extends TestCase
     #[Test]
     public function allowPrivatePermitsLocalDevelopmentButKeepsAllowlist(): void
     {
-        $policy = new SafeWebhookUrlPolicy(allowPrivate: true);
+        $policy = new SafeWebhookUrlPolicy(allowPrivate: true, resolveDns: false);
 
         self::assertTrue($policy->isAllowed('http://localhost:8080/hook'));
         self::assertTrue($policy->isAllowed('http://127.0.0.1/hook'));
         self::assertTrue($policy->isAllowed('http://10.0.0.5/hook'));
-        self::assertTrue($policy->isAllowed('http://169.254.169.254/hook'));
+        self::assertTrue($policy->isAllowed('http://172.16.0.1/hook'));
+        self::assertTrue($policy->isAllowed('http://192.168.1.1/hook'));
         self::assertTrue($policy->isAllowed('http://api.local/hook'));
         self::assertTrue($policy->isAllowed('http://[::1]:9000/hook'));
+        self::assertTrue($policy->isAllowed('http://[fc00::1]/hook'));
+        self::assertTrue($policy->isAllowed('http://[fd12::1]/hook'));
 
-        $allowlisted = new SafeWebhookUrlPolicy(allowPrivate: true, allowedHosts: ['localhost', '*.local']);
+        $allowlisted = new SafeWebhookUrlPolicy(
+            allowPrivate: true,
+            allowedHosts: ['localhost', '*.local'],
+            resolveDns: false,
+        );
         self::assertTrue($allowlisted->isAllowed('http://localhost:8080/hook'));
         self::assertTrue($allowlisted->isAllowed('http://api.local/hook'));
         self::assertFalse($allowlisted->isAllowed('http://127.0.0.1/hook'));
         self::assertFalse($allowlisted->isAllowed('http://example.com/hook'));
+    }
+
+    /**
+     * @return iterable<string, array{string}>
+     */
+    public static function allowPrivateBlockedUrls(): iterable
+    {
+        yield 'metadata v4' => ['http://169.254.169.254/latest/meta-data'];
+        yield 'link local v4' => ['http://169.254.10.20/hook'];
+        yield 'alibaba metadata' => ['http://100.100.100.200/latest/meta-data'];
+        yield 'cgnat' => ['http://100.64.0.1/hook'];
+        yield 'unspecified v4' => ['http://0.0.0.0/hook'];
+        yield 'multicast v4' => ['http://224.0.0.1/hook'];
+        yield 'reserved v4' => ['http://240.0.0.1/hook'];
+        yield 'numeric ipv4' => ['http://2130706433/hook'];
+        yield 'short numeric ipv4' => ['http://127.1/hook'];
+        yield 'metadata hostname' => ['http://metadata.google.internal/computeMetadata/v1/'];
+        yield 'metadata subdomain' => ['http://a.metadata.google.internal/'];
+        yield 'short metadata hostname' => ['http://metadata/'];
+        yield 'instance data hostname' => ['http://instance-data/'];
+        yield 'ipv6 link local' => ['http://[fe80::1]/hook'];
+        yield 'ipv6 metadata' => ['http://[fd00:ec2::254]/latest/meta-data'];
+        yield 'ipv6 unspecified' => ['http://[::]/hook'];
+        yield 'ipv6 multicast' => ['http://[ff02::1]/hook'];
+        yield 'ipv6 mapped link local' => ['http://[::ffff:169.254.169.254]/hook'];
+        yield 'ipv6 compatible link local' => ['http://[::169.254.169.254]/hook'];
+        yield 'ipv6 nat64 metadata' => ['http://[64:ff9b::a9fe:a9fe]/hook'];
+        yield 'ipv6 documentation' => ['http://[2001:db8::1]/hook'];
+    }
+
+    #[Test]
+    #[DataProvider('allowPrivateBlockedUrls')]
+    public function allowPrivateStillBlocksMetadataAndSpecialRanges(string $url): void
+    {
+        $policy = new SafeWebhookUrlPolicy(allowPrivate: true, resolveDns: false);
+
+        self::assertFalse($policy->isAllowed($url));
+
+        $this->expectException(WebhookUrlBlockedException::class);
+        $policy->assertAllowed($url);
+    }
+
+    #[Test]
+    public function allowPrivateRejectsDnsAnswersAndAddressChecksForBlockedRanges(): void
+    {
+        foreach ([
+            ['169.254.169.254'],
+            ['100.100.100.200'],
+            ['fe80::1'],
+            ['fd00:ec2::254'],
+            ['::ffff:169.254.169.254'],
+            ['::169.254.169.254'],
+            ['64:ff9b::a9fe:a9fe'],
+        ] as $answer) {
+            $policy = new SafeWebhookUrlPolicy(
+                allowPrivate: true,
+                dnsResolver: static fn (string $host): array => $answer,
+            );
+            self::assertFalse($policy->isAllowed('https://hooks.example.com/path'));
+        }
+
+        $policy = new SafeWebhookUrlPolicy(allowPrivate: true, resolveDns: false);
+        self::assertFalse($policy->isAddressAllowed('169.254.169.254'));
+        self::assertFalse($policy->isAddressAllowed('100.100.100.200'));
+        self::assertFalse($policy->isAddressAllowed('fe80::1'));
+        self::assertFalse($policy->isAddressAllowed('fd00:ec2::254'));
+        self::assertFalse($policy->isAddressAllowed('::ffff:169.254.169.254'));
+        self::assertFalse($policy->isAddressAllowed('::169.254.169.254'));
+        self::assertFalse($policy->isAddressAllowed('64:ff9b::a9fe:a9fe'));
+        self::assertTrue($policy->isAddressAllowed('127.0.0.1'));
+        self::assertTrue($policy->isAddressAllowed('10.0.0.5'));
+        self::assertTrue($policy->isAddressAllowed('::1'));
+        self::assertTrue($policy->isAddressAllowed('fc00::1'));
+    }
+
+    #[Test]
+    public function allowPrivateDnsCheckBlocksMetadataRebinding(): void
+    {
+        $calls = 0;
+        $policy = new SafeWebhookUrlPolicy(
+            allowPrivate: true,
+            dnsResolver: static function (string $_host) use (&$calls): array {
+                $calls++;
+
+                return $calls === 1 ? ['127.0.0.1'] : ['169.254.169.254'];
+            },
+        );
+
+        self::assertTrue($policy->isAllowed('http://rebind.example.com/hook'));
+        self::assertFalse($policy->isAllowed('http://rebind.example.com/hook'));
+        self::assertSame(2, $calls);
     }
 
     #[Test]

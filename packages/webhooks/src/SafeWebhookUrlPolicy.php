@@ -8,6 +8,7 @@ use Closure;
 use InvalidArgumentException;
 use Renesans\NetworkPolicy\IpAddressPolicy;
 use Renesans\Webhooks\Exception\InvalidWebhookEndpointException;
+use Renesans\Webhooks\Exception\WebhookDnsResolutionException;
 use Renesans\Webhooks\Exception\WebhookUrlBlockedException;
 use Throwable;
 
@@ -16,12 +17,28 @@ final class SafeWebhookUrlPolicy implements WebhookUrlPolicyInterface, WebhookAd
     /**
      * @var list<string>
      */
-    private const array BLOCKED_HOSTNAMES = [
-        'localhost',
+    private const array ALWAYS_BLOCKED_HOSTNAMES = [
         'metadata',
         'metadata.goog',
         'metadata.google.internal',
         'instance-data',
+    ];
+
+    /**
+     * @var list<string>
+     */
+    private const array LOCAL_HOSTNAMES = [
+        'localhost',
+    ];
+
+    /**
+     * @var list<string>
+     */
+    private const array ALLOWED_PRIVATE_IPV4_RANGES = [
+        '10.0.0.0/8',
+        '127.0.0.0/8',
+        '172.16.0.0/12',
+        '192.168.0.0/16',
     ];
 
     /** @var list<string> */
@@ -113,12 +130,12 @@ final class SafeWebhookUrlPolicy implements WebhookUrlPolicyInterface, WebhookAd
             throw new WebhookUrlBlockedException(sprintf("Webhook host '%s' is not in the allowlist", $hostname));
         }
 
-        if ($this->allowPrivate) {
-            return;
+        if (self::isAlwaysBlockedHostname($hostname)) {
+            throw new WebhookUrlBlockedException(sprintf("Webhook host '%s' is blocked", $hostname));
         }
 
         if (filter_var($hostname, FILTER_VALIDATE_IP) !== false) {
-            self::assertPublicIp($hostname);
+            $this->assertIpAllowed($hostname);
 
             return;
         }
@@ -127,13 +144,7 @@ final class SafeWebhookUrlPolicy implements WebhookUrlPolicyInterface, WebhookAd
             throw new WebhookUrlBlockedException(sprintf("Webhook host '%s' uses an ambiguous numeric form", $hostname));
         }
 
-        foreach (self::BLOCKED_HOSTNAMES as $blockedHost) {
-            if ($hostname === $blockedHost) {
-                throw new WebhookUrlBlockedException(sprintf("Webhook host '%s' is blocked", $hostname));
-            }
-        }
-
-        if (str_ends_with($hostname, '.localhost') || str_ends_with($hostname, '.local')) {
+        if (!$this->allowPrivate && self::isLocalBlockedHostname($hostname)) {
             throw new WebhookUrlBlockedException(sprintf("Webhook host '%s' is blocked", $hostname));
         }
 
@@ -144,7 +155,11 @@ final class SafeWebhookUrlPolicy implements WebhookUrlPolicyInterface, WebhookAd
         $addresses = $this->resolve($hostname);
 
         if ($addresses === []) {
-            throw new WebhookUrlBlockedException(sprintf("Webhook host '%s' could not be resolved", $hostname));
+            if ($this->allowPrivate) {
+                return;
+            }
+
+            throw new WebhookDnsResolutionException(sprintf("Webhook host '%s' could not be resolved", $hostname));
         }
 
         foreach ($addresses as $address) {
@@ -152,7 +167,7 @@ final class SafeWebhookUrlPolicy implements WebhookUrlPolicyInterface, WebhookAd
                 throw new WebhookUrlBlockedException(sprintf("Webhook host '%s' resolved to an invalid address", $hostname));
             }
 
-            self::assertPublicIp($address);
+            $this->assertIpAllowed($address);
         }
     }
 
@@ -173,12 +188,8 @@ final class SafeWebhookUrlPolicy implements WebhookUrlPolicyInterface, WebhookAd
             return false;
         }
 
-        if ($this->allowPrivate) {
-            return true;
-        }
-
         try {
-            self::assertPublicIp($ip);
+            $this->assertIpAllowed($ip);
 
             return true;
         } catch (WebhookUrlBlockedException) {
@@ -192,26 +203,28 @@ final class SafeWebhookUrlPolicy implements WebhookUrlPolicyInterface, WebhookAd
     private function resolve(string $hostname): array
     {
         if ($this->dnsResolver !== null) {
+            $addresses = [];
+
             try {
                 $resolved = ($this->dnsResolver)($hostname);
+
+                foreach ($resolved as $address) {
+                    if (!is_string($address)) {
+                        throw new WebhookUrlBlockedException(
+                            sprintf("Webhook host '%s' DNS resolver returned a non-string address", $hostname),
+                        );
+                    }
+
+                    $addresses[] = $address;
+                }
+            } catch (WebhookUrlBlockedException $error) {
+                throw $error;
             } catch (Throwable $error) {
-                throw new WebhookUrlBlockedException(
+                throw new WebhookDnsResolutionException(
                     sprintf("Webhook host '%s' DNS resolution failed", $hostname),
                     0,
                     $error,
                 );
-            }
-
-            $addresses = [];
-
-            foreach ($resolved as $address) {
-                if (!is_string($address)) {
-                    throw new WebhookUrlBlockedException(
-                        sprintf("Webhook host '%s' DNS resolver returned a non-string address", $hostname),
-                    );
-                }
-
-                $addresses[] = $address;
             }
 
             return array_values(array_unique($addresses));
@@ -259,6 +272,27 @@ final class SafeWebhookUrlPolicy implements WebhookUrlPolicyInterface, WebhookAd
         return array_values(array_unique($addresses));
     }
 
+    private function assertIpAllowed(string $ip): void
+    {
+        if (!$this->allowPrivate) {
+            self::assertPublicIp($ip);
+
+            return;
+        }
+
+        if (!self::isAlwaysBlockedIp($ip)) {
+            return;
+        }
+
+        $range = IpAddressPolicy::blockedRange($ip);
+
+        throw new WebhookUrlBlockedException(sprintf(
+            'Webhook URL resolves to blocked address %s (matches %s)',
+            $ip,
+            $range ?? 'always-blocked range',
+        ));
+    }
+
     private static function assertPublicIp(string $ip): void
     {
         $packed = inet_pton($ip);
@@ -276,6 +310,92 @@ final class SafeWebhookUrlPolicy implements WebhookUrlPolicyInterface, WebhookAd
                 $range,
             ));
         }
+    }
+
+    private static function isAlwaysBlockedIp(string $ip): bool
+    {
+        $packed = inet_pton($ip);
+
+        if ($packed === false) {
+            return true;
+        }
+
+        $length = strlen($packed);
+
+        if ($length === 4) {
+            $range = IpAddressPolicy::blockedRange($ip);
+
+            return $range !== null && !in_array($range, self::ALLOWED_PRIVATE_IPV4_RANGES, true);
+        }
+
+        if ($length !== 16) {
+            return true;
+        }
+
+        if ($packed === inet_pton('::1')) {
+            return false;
+        }
+
+        $range = IpAddressPolicy::blockedRange($ip);
+
+        if ($range === null) {
+            return false;
+        }
+
+        if ($range !== 'outside 2000::/3') {
+            return true;
+        }
+
+        $embeddedIpv4 = self::embeddedIpv4($packed);
+
+        if ($embeddedIpv4 !== null) {
+            return self::isAlwaysBlockedIp($embeddedIpv4);
+        }
+
+        if ((ord($packed[0]) & 0xFE) === 0xFC) {
+            return $packed === inet_pton('fd00:ec2::254');
+        }
+
+        return true;
+    }
+
+    private static function embeddedIpv4(string $packed): ?string
+    {
+        if (strlen($packed) !== 16) {
+            return null;
+        }
+
+        if (substr($packed, 0, 10) !== str_repeat("\x00", 10)) {
+            return null;
+        }
+
+        $marker = substr($packed, 10, 2);
+
+        if ($marker !== "\xFF\xFF" && $marker !== "\x00\x00") {
+            return null;
+        }
+
+        $ipv4 = inet_ntop(substr($packed, 12, 4));
+
+        return $ipv4 === false ? null : $ipv4;
+    }
+
+    private static function isAlwaysBlockedHostname(string $hostname): bool
+    {
+        if (in_array($hostname, self::ALWAYS_BLOCKED_HOSTNAMES, true)) {
+            return true;
+        }
+
+        return str_ends_with($hostname, '.metadata.google.internal');
+    }
+
+    private static function isLocalBlockedHostname(string $hostname): bool
+    {
+        if (in_array($hostname, self::LOCAL_HOSTNAMES, true)) {
+            return true;
+        }
+
+        return str_ends_with($hostname, '.localhost') || str_ends_with($hostname, '.local');
     }
 
     /**

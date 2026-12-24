@@ -65,7 +65,13 @@ final class WebhookHttpTransportTest extends TestCase
             $filter = $effective->getOptions()->addressFilter;
             self::assertNotNull($filter);
             self::assertTrue($filter('127.0.0.1'));
-            self::assertTrue($filter('169.254.169.254'));
+            self::assertTrue($filter('10.0.0.5'));
+            self::assertTrue($filter('::1'));
+            self::assertFalse($filter('169.254.169.254'));
+            self::assertFalse($filter('100.100.100.200'));
+            self::assertFalse($filter('fe80::1'));
+            self::assertFalse($filter('fd00:ec2::254'));
+            self::assertFalse($filter('::ffff:169.254.169.254'));
             unset($transport);
         } finally {
             $client->close();

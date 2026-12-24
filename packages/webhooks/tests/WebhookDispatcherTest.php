@@ -10,6 +10,8 @@ use Psr\Http\Client\ClientInterface;
 use Psr\Http\Message\ResponseInterface;
 use PHPUnit\Framework\TestCase;
 use Psr\Http\Message\RequestInterface;
+use Renesans\Coroutine\Coroutine;
+use Renesans\EventLoop\EventLoop;
 use Renesans\Http\Message\Response;
 use Renesans\Webhooks\DeliveryResult;
 use Renesans\Webhooks\Exception\InvalidWebhookEndpointException;
@@ -98,7 +100,7 @@ final class WebhookDispatcherTest extends TestCase
             httpClient: $http,
             policy: $policy ?? $this->policy(),
             signer: new WebhookSigner(),
-            urlPolicy: $urlPolicy ?? new SafeWebhookUrlPolicy(allowPrivate: true),
+            urlPolicy: $urlPolicy ?? new SafeWebhookUrlPolicy(allowPrivate: true, resolveDns: false),
             clock: static function () use ($clock): int {
                 /** @var \stdClass $clock */
                 return (int) $clock->now;
@@ -496,6 +498,227 @@ final class WebhookDispatcherTest extends TestCase
         self::assertStringContainsString('blocked', $result->error ?? '');
         self::assertSame(0, $http->requestCount());
         self::assertSame([], $ctx['delays']->items);
+    }
+
+    #[Test]
+    public function blocksMetadataDnsAnswerEvenWhenPrivateAddressesAreAllowed(): void
+    {
+        $policy = new SafeWebhookUrlPolicy(
+            allowPrivate: true,
+            dnsResolver: static fn (string $host): array => ['169.254.169.254'],
+        );
+        $http = new FakeHttpClient($this->ok('must-not-be-used'));
+        $ctx = $this->dispatcher(http: $http, urlPolicy: $policy);
+        $ctx['store']->save($this->endpoint());
+
+        $result = $ctx['dispatcher']->dispatch('user.created', ['id' => 1])[0];
+
+        self::assertFalse($result->success);
+        self::assertSame(1, $result->attempts);
+        self::assertFalse($result->retryable);
+        self::assertTrue($result->terminal);
+        self::assertSame(0, $http->requestCount());
+        self::assertSame([], $ctx['delays']->items);
+    }
+
+    #[Test]
+    public function retriesTransientDnsResolutionFailureThenSucceeds(): void
+    {
+        $calls = 0;
+        $policy = new SafeWebhookUrlPolicy(
+            dnsResolver: static function (string $host) use (&$calls): array {
+                $calls++;
+
+                if ($calls === 1) {
+                    throw new RuntimeException('DNS timeout');
+                }
+
+                return ['93.184.216.34'];
+            },
+        );
+        $http = new FakeHttpClient($this->ok('recovered'));
+        $ctx = $this->dispatcher(http: $http, urlPolicy: $policy);
+        $ctx['store']->save($this->endpoint());
+
+        $result = $ctx['dispatcher']->dispatch('user.created', ['id' => 1])[0];
+
+        self::assertTrue($result->success);
+        self::assertSame(2, $result->attempts);
+        self::assertSame(200, $result->statusCode);
+        self::assertSame(2, $calls);
+        self::assertSame(1, $http->requestCount());
+        self::assertSame([10], $ctx['delays']->items);
+    }
+
+    #[Test]
+    public function retriesEmptyDnsResolutionThenSucceeds(): void
+    {
+        $calls = 0;
+        $policy = new SafeWebhookUrlPolicy(
+            dnsResolver: static function (string $host) use (&$calls): array {
+                $calls++;
+
+                return $calls === 1 ? [] : ['93.184.216.34'];
+            },
+        );
+        $http = new FakeHttpClient($this->ok('recovered'));
+        $ctx = $this->dispatcher(http: $http, urlPolicy: $policy);
+        $ctx['store']->save($this->endpoint());
+
+        $result = $ctx['dispatcher']->dispatch('user.created', ['id' => 1])[0];
+
+        self::assertTrue($result->success);
+        self::assertSame(2, $result->attempts);
+        self::assertSame(2, $calls);
+        self::assertSame([10], $ctx['delays']->items);
+    }
+
+    #[Test]
+    public function transientDnsFailuresDeadLetterOnlyAfterRetryBudgetIsExhausted(): void
+    {
+        $policy = new SafeWebhookUrlPolicy(
+            dnsResolver: static function (string $host): array {
+                throw new RuntimeException('DNS timeout');
+            },
+        );
+        $http = new FakeHttpClient($this->ok('must-not-be-used'));
+        $ctx = $this->dispatcher(http: $http, urlPolicy: $policy);
+        $ctx['store']->save($this->endpoint());
+
+        $result = $ctx['dispatcher']->dispatch('user.created', ['id' => 1])[0];
+
+        self::assertFalse($result->success);
+        self::assertNull($result->statusCode);
+        self::assertSame(3, $result->attempts);
+        self::assertSame(3, $result->maxAttempts);
+        self::assertTrue($result->retryable);
+        self::assertTrue($result->terminal);
+        self::assertNull($result->nextAttemptAt);
+        self::assertStringContainsString('resolution failed', $result->error ?? '');
+        self::assertStringContainsString('DNS resolution failed', $result->error ?? '');
+        self::assertSame(0, $http->requestCount());
+        self::assertSame([10, 20], $ctx['delays']->items);
+        self::assertSame(1, $ctx['delivery']->count());
+
+        $record = $ctx['delivery']->find($result->deliveryId);
+        self::assertNotNull($record);
+        self::assertTrue($record->terminal);
+        self::assertSame(3, $record->attempts);
+        self::assertSame(0, $record->nextAttemptAt);
+    }
+
+    #[Test]
+    public function schedulesRetryLaterInsteadOfBlockingOutsideCoroutine(): void
+    {
+        $store = new InMemoryWebhookStore();
+        $store->save($this->endpoint());
+        $delivery = new InMemoryWebhookDeliveryStore();
+        $clock = new \stdClass();
+        $clock->now = 1700000000;
+        $http = new FakeHttpClient(
+            new Response(500, [], 'temporary'),
+            $this->ok('recovered'),
+        );
+        $dispatcher = new WebhookDispatcher(
+            store: $store,
+            deliveryStore: $delivery,
+            httpClient: $http,
+            policy: $this->policy([
+                'maxAttempts' => 3,
+                'baseDelaySeconds' => 3600,
+                'maxDelaySeconds' => 604800,
+            ]),
+            signer: new WebhookSigner(),
+            urlPolicy: new SafeWebhookUrlPolicy(allowPrivate: true, resolveDns: false),
+            clock: static function () use ($clock): int {
+                return (int) $clock->now;
+            },
+        );
+
+        $startedAt = hrtime(true);
+        $result = $dispatcher->dispatch('user.created', ['id' => 1])[0];
+        $elapsedSeconds = (hrtime(true) - $startedAt) / 1_000_000_000;
+
+        self::assertLessThan(1.0, $elapsedSeconds);
+        self::assertFalse($result->success);
+        self::assertSame(1, $result->attempts);
+        self::assertTrue($result->retryable);
+        self::assertFalse($result->terminal);
+        self::assertSame(1700003600, $result->nextAttemptAt);
+        self::assertSame(1, $http->requestCount());
+
+        $record = $delivery->find($result->deliveryId);
+        self::assertNotNull($record);
+        self::assertFalse($record->terminal);
+        self::assertSame(1700003600, $record->nextAttemptAt);
+        self::assertSame(1, $record->attempts);
+
+        $clock->now = 1700003600;
+        $retryResults = $dispatcher->retryFailed();
+
+        self::assertCount(1, $retryResults);
+        self::assertTrue($retryResults[0]->success);
+        self::assertSame(2, $retryResults[0]->attempts);
+        self::assertSame(2, $http->requestCount());
+        self::assertSame(0, $delivery->count());
+    }
+
+    #[Test]
+    public function retryDelayInsideCoroutineDoesNotBlockEventLoop(): void
+    {
+        $store = new InMemoryWebhookStore();
+        $store->save($this->endpoint());
+        $delivery = new InMemoryWebhookDeliveryStore();
+        $loop = new EventLoop();
+        $timerFired = false;
+        $retrySawTimer = false;
+        $loop->delay(0.05, static function () use (&$timerFired): void {
+            $timerFired = true;
+        });
+        $http = new FakeHttpClient(
+            new Response(500, [], 'temporary'),
+            static function (RequestInterface $request) use (&$timerFired, &$retrySawTimer): Response {
+                $retrySawTimer = $timerFired;
+
+                return new Response(200, [], 'recovered');
+            },
+        );
+        $dispatcher = new WebhookDispatcher(
+            store: $store,
+            deliveryStore: $delivery,
+            httpClient: $http,
+            policy: $this->policy([
+                'maxAttempts' => 2,
+                'baseDelaySeconds' => 1,
+                'maxDelaySeconds' => 10,
+            ]),
+            signer: new WebhookSigner(),
+            urlPolicy: new SafeWebhookUrlPolicy(allowPrivate: true, resolveDns: false),
+            clock: static fn (): int => 1700000000,
+        );
+
+        $future = Coroutine::createOn(
+            $loop,
+            static fn (): array => $dispatcher->dispatch('user.created', ['id' => 1]),
+        )->getFuture();
+        $deadline = hrtime(true) + 5_000_000_000;
+
+        while (!$future->isSettled()) {
+            if (hrtime(true) >= $deadline) {
+                self::fail('Coroutine dispatch did not finish in time');
+            }
+
+            $loop->runOnce();
+        }
+
+        $results = $future->await();
+        self::assertIsArray($results);
+        self::assertCount(1, $results);
+        self::assertInstanceOf(DeliveryResult::class, $results[0]);
+        self::assertTrue($results[0]->success);
+        self::assertSame(2, $results[0]->attempts);
+        self::assertTrue($timerFired);
+        self::assertTrue($retrySawTimer);
     }
 
     #[Test]

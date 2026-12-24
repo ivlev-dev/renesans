@@ -28,6 +28,9 @@
         <testsuite name="Application">
             <directory>packages/application/tests</directory>
         </testsuite>
+        <testsuite name="ApplicationBindings">
+            <directory>packages/application-bindings/tests</directory>
+        </testsuite>
         <testsuite name="Logger">
             <directory>packages/logger/tests</directory>
         </testsuite>
@@ -156,6 +159,7 @@
         </testsuite>
         <testsuite name="AuthStorage">
             <directory>packages/auth-storage/tests</directory>
+            <directory>packages/auth-storage-oauth2-client/tests</directory>
         </testsuite>
         <testsuite name="Mailer">
             <directory>packages/mailer/tests</directory>

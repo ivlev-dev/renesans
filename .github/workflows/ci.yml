@@ -154,7 +154,7 @@ jobs:
       - name: Проверить порог покрытия
         run: >
           docker compose exec -T php php scripts/check-coverage.php
-          --coverage=coverage.xml --min-total=20 --min-critical=10
+          --coverage=coverage.xml --min-total=80 --min-critical=70
 
       - name: Запустить тесты skeleton
         run: docker compose exec -T php ./vendor/bin/phpunit -c skeleton/phpunit.xml --colors=never

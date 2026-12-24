@@ -177,6 +177,7 @@
     "autoload-dev": {
         "psr-4": {
             "Renesans\\Application\\Tests\\": "packages/application/tests/",
+            "Renesans\\Bindings\\Tests\\": "packages/application-bindings/tests/",
             "Renesans\\Config\\Tests\\": "packages/config/tests/",
             "Renesans\\Coroutine\\Tests\\": "packages/coroutine/tests/",
             "Renesans\\DI\\Tests\\": "packages/di/tests/",
@@ -227,6 +228,7 @@
             "Renesans\\DevServer\\Tests\\": "packages/dev-server/tests/",
             "Renesans\\Csrf\\Tests\\": "packages/csrf/tests/",
             "Renesans\\AuthStorage\\Tests\\": "packages/auth-storage/tests/",
+            "Renesans\\AuthStorage\\OAuth2\\Client\\Tests\\": "packages/auth-storage-oauth2-client/tests/",
             "Renesans\\Mailer\\Tests\\": "packages/mailer/tests/",
             "Renesans\\Runtime\\Tests\\": "packages/runtime/tests/",
             "Renesans\\Observability\\Tests\\": "packages/observability/tests/",

@@ -4,33 +4,54 @@
 declare(strict_types=1);
 
 /**
- * Консервативный coverage-гейт для CI по Clover-отчёту PHPUnit/PCOV.
+ * Coverage-гейт для CI по Clover-отчёту PHPUnit/PCOV.
  *
  * Проверяет:
  *  - наличие непустых данных покрытия (stmt lines);
- *  - общий процент покрытых строк не ниже --min-total (по умолчанию 20%);
- *  - процент покрытых строк в критичных пакетах (http, quic, jwt, auth, security)
- *    не ниже --min-critical (по умолчанию 10%).
+ *  - общий процент покрытых строк не ниже --min-total (по умолчанию 80%);
+ *  - процент покрытых строк в критичных пакетах не ниже --min-critical
+ *    (по умолчанию 70%).
  *
- * Пороги намеренно консервативные: гейт ловит деградацию/пропажу покрытия,
- * не падая на различиях окружения. Полный список опций — --help.
+ * Полный список опций — --help.
  */
 
-const CRITICAL_PACKAGES = ['http-core', 'http-server', 'http2', 'quic', 'jwt', 'auth', 'security'];
+const DEFAULT_MIN_TOTAL = 80.0;
+const DEFAULT_MIN_CRITICAL = 70.0;
+const CRITICAL_PACKAGES = [
+    'http-core',
+    'http-server',
+    'http2',
+    'quic',
+    'jwt',
+    'auth',
+    'security',
+    'application-bindings',
+    'auth-audit',
+    'auth-storage',
+    'auth-storage-auth',
+    'auth-storage-oauth2-client',
+    'auth-storage-oauth2-server',
+    'auth-storage-oidc',
+    'auth-storage-rate-limit',
+    'auth-storage-two-factor',
+    'auth-storage-webauthn',
+    'testing-phpunit',
+];
 
 final class CoverageCheckException extends RuntimeException
 {
 }
 
 /**
+ * @param array<int, mixed> $argv
  * @return array{coverage:string, min_total:float, min_critical:float, help:bool}
  */
 function parseCoverageOptions(array $argv): array
 {
     $options = [
         'coverage' => getcwd() . '/coverage.xml',
-        'min_total' => 20.0,
-        'min_critical' => 10.0,
+        'min_total' => DEFAULT_MIN_TOTAL,
+        'min_critical' => DEFAULT_MIN_CRITICAL,
         'help' => false,
     ];
 
@@ -86,18 +107,21 @@ function parsePercent(string $value, string $option): float
 
 function printCoverageHelp(): void
 {
-    echo <<<'TXT'
+    $minTotal = rtrim(rtrim(sprintf('%.2F', DEFAULT_MIN_TOTAL), '0'), '.');
+    $minCritical = rtrim(rtrim(sprintf('%.2F', DEFAULT_MIN_CRITICAL), '0'), '.');
+    $criticalPackages = implode(', ', CRITICAL_PACKAGES);
+
+    echo <<<TXT
 Использование: php scripts/check-coverage.php [опции]
 
 Опции:
   --coverage=FILE        Clover XML отчёт (по умолчанию ./coverage.xml)
-  --min-total=PERCENT    Минимальное общее покрытие строк (по умолчанию 20)
-  --min-critical=PERCENT Минимальное покрытие каждого критичного пакета (по умолчанию 10)
+  --min-total=PERCENT    Минимальное общее покрытие строк (по умолчанию {$minTotal})
+  --min-critical=PERCENT Минимальное покрытие каждого критичного пакета (по умолчанию {$minCritical})
   --help, -h             Показать эту справку
 
-Критичные пакеты: http, quic, jwt, auth, security.
+Критичные пакеты: {$criticalPackages}.
 Код выхода: 0 — пороги выполнены, 1 — нарушение/ошибка чтения отчёта.
-
 TXT;
 }
 
@@ -179,6 +203,9 @@ function parseClover(string $path): array
     ];
 }
 
+/**
+ * @param array{covered:int,total:int} $stats
+ */
 function percent(array $stats): float
 {
     if ($stats['total'] === 0) {
@@ -188,6 +215,9 @@ function percent(array $stats): float
     return $stats['covered'] / $stats['total'] * 100.0;
 }
 
+/**
+ * @param array<int, mixed> $argv
+ */
 function runCoverageCheck(array $argv): int
 {
     try {
@@ -235,7 +265,7 @@ function runCoverageCheck(array $argv): int
 
     foreach (CRITICAL_PACKAGES as $package) {
         if (!isset($coverage['packages'][$package]) || $coverage['packages'][$package]['total'] === 0) {
-            printf("Критичный пакет %-8s: нет данных покрытия\n", $package);
+            printf("Критичный пакет %-32s: нет данных покрытия\n", $package);
             $failures[] = sprintf('пакет %s отсутствует в отчёте покрытия', $package);
             continue;
         }
@@ -243,7 +273,7 @@ function runCoverageCheck(array $argv): int
         $stats = $coverage['packages'][$package];
         $packagePercent = percent($stats);
         printf(
-            "Критичный пакет %-8s: %.2f%% (%d/%d), порог %.2f%%\n",
+            "Критичный пакет %-32s: %.2f%% (%d/%d), порог %.2f%%\n",
             $package,
             $packagePercent,
             $stats['covered'],

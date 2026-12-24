@@ -13,6 +13,8 @@ final class Http1BodyStream implements StreamInterface
 
     private bool $closed = false;
 
+    private bool $complete = false;
+
     private int $chunkRemaining = 0;
 
     private bool $chunkNeedTerminator = false;
@@ -40,6 +42,7 @@ final class Http1BodyStream implements StreamInterface
 
         if (!$chunked && ($contentLength === null || $contentLength === 0)) {
             $this->eof = true;
+            $this->complete = true;
         }
     }
 
@@ -125,6 +128,7 @@ final class Http1BodyStream implements StreamInterface
 
             if ($remaining <= 0) {
                 $this->eof = true;
+                $this->complete = true;
 
                 return '';
             }
@@ -142,6 +146,7 @@ final class Http1BodyStream implements StreamInterface
 
             if ($this->remainingLength <= 0) {
                 $this->eof = true;
+                $this->complete = true;
             }
 
             return $chunk;
@@ -173,6 +178,7 @@ final class Http1BodyStream implements StreamInterface
             }
 
             $this->eof = true;
+            $this->complete = true;
 
             return $contents;
         }
@@ -212,6 +218,11 @@ final class Http1BodyStream implements StreamInterface
         return $this->eof;
     }
 
+    public function isComplete(): bool
+    {
+        return $this->complete;
+    }
+
     public function drain(): void
     {
         if (!$this->chunked && !$this->eof && !$this->closed && $this->remainingLength !== null) {
@@ -234,6 +245,7 @@ final class Http1BodyStream implements StreamInterface
             }
 
             $this->eof = true;
+            $this->complete = true;
 
             return;
         }
@@ -318,6 +330,7 @@ final class Http1BodyStream implements StreamInterface
         if ($size === 0) {
             $this->readTrailers();
             $this->eof = true;
+            $this->complete = true;
 
             return false;
         }

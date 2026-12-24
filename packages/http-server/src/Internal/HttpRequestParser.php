@@ -233,7 +233,7 @@ final class HttpRequestParser
             return new EmptyStream();
         }
 
-        [$chunked, $contentLength] = $this->resolveBodyFraming($headers);
+        [$chunked, $contentLength] = $this->resolveBodyFraming($headers, $protocolVersion);
         $hasBody = $chunked || ($contentLength !== null && $contentLength > 0);
 
         if (
@@ -586,12 +586,16 @@ final class HttpRequestParser
      * @param array<string, array{name: string, values: list<string>}> $headers
      * @return array{bool, ?int}
      */
-    private function resolveBodyFraming(array $headers): array
+    private function resolveBodyFraming(array $headers, string $protocolVersion): array
     {
         $teHeaders = $headers['transfer-encoding']['values'] ?? [];
         $clHeaders = $headers['content-length']['values'] ?? [];
 
         if ($teHeaders !== []) {
+            if ($protocolVersion !== '1.1') {
+                throw new HttpException(400, 'Transfer-Encoding is not allowed before HTTP/1.1');
+            }
+
             if ($clHeaders !== []) {
                 throw new HttpException(400, 'Both Transfer-Encoding and Content-Length are present');
             }

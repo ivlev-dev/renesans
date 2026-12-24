@@ -45,6 +45,12 @@ final class ResponseSerializationTest extends HttpTestCase
                 '/custom-status' => new Response(418, [], 'teapot'),
                 '/custom-reason' => new Response(200, [], 'fine', '1.1', 'Everything Fine'),
                 '/explicit-length' => new Response(200, ['Content-Length' => '5'], 'hello'),
+                '/mismatched-length' => new Response(200, ['Content-Length' => '999'], 'hello'),
+                '/conflicting-framing' => new Response(
+                    200,
+                    ['Content-Length' => '5', 'Transfer-Encoding' => 'chunked'],
+                    'hello',
+                ),
                 '/close' => new Response(200, ['Connection' => 'close'], 'bye'),
                 '/http10-chunked' => new Response(200, [], new UnboundedStream('raw-until-close')),
                 default => new Response(404, ['Content-Type' => 'text/plain'], 'missing'),
@@ -80,6 +86,34 @@ final class ResponseSerializationTest extends HttpTestCase
 
             $cookies = $this->httpRequest($server, 'GET', '/cookies');
             $this->assertSame(['Mon, 01 Jan 2024 00:00:00 GMT'], $cookies->getHeaderValues('Date'));
+        });
+    }
+
+    #[Test]
+    public function mismatchedContentLengthIsReplacedWithChunkedFraming(): void
+    {
+        $server = $this->createResponseServer();
+
+        $this->inCoroutine(function () use ($server): void {
+            $response = $this->httpRequest($server, 'GET', '/mismatched-length');
+            $this->assertSame(200, $response->status);
+            $this->assertFalse($response->hasHeader('Content-Length'));
+            $this->assertSame('chunked', \strtolower((string) $response->getHeader('Transfer-Encoding')));
+            $this->assertSame('hello', $response->body);
+        });
+    }
+
+    #[Test]
+    public function transferEncodingSupersedesContentLength(): void
+    {
+        $server = $this->createResponseServer();
+
+        $this->inCoroutine(function () use ($server): void {
+            $response = $this->httpRequest($server, 'GET', '/conflicting-framing');
+            $this->assertSame(200, $response->status);
+            $this->assertFalse($response->hasHeader('Content-Length'));
+            $this->assertSame('chunked', \strtolower((string) $response->getHeader('Transfer-Encoding')));
+            $this->assertSame('hello', $response->body);
         });
     }
 

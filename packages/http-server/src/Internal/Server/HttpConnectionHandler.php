@@ -142,8 +142,7 @@ final class HttpConnectionHandler
 
             $requestBody = $request->getBody();
 
-            if ($requestBody instanceof Http1BodyStream && !$requestBody->eof()) {
-                // Never drain an unfinished request body indefinitely: close the connection instead.
+            if ($requestBody instanceof Http1BodyStream && !$requestBody->isComplete()) {
                 $connection->close();
 
                 return;

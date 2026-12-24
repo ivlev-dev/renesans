@@ -55,9 +55,15 @@ final class ResponseSerializer
         $hasTransferEncoding = isset($headerMap['transfer-encoding']);
         $body = $response->getBody();
         $bodySize = $body->getSize();
+        $buffer = null;
+
+        if ($bodyAllowed && !$isHead && $bodySize !== null && $bodySize <= self::CHUNK_SIZE) {
+            $buffer = self::bodyContents($body);
+            $bodySize = \strlen($buffer);
+        }
 
         if (
-            $bodySize !== null
+            $buffer !== null
             && $bodySize <= self::CHUNK_SIZE
             && self::isSmallResponseEligible(
                 $bodyAllowed,
@@ -67,6 +73,7 @@ final class ResponseSerializer
                 $responseVersion,
                 $requestClose,
                 $headerMap,
+                $bodySize,
             )
         ) {
             $head = self::smallResponseHead(
@@ -78,7 +85,7 @@ final class ResponseSerializer
                 $bodySize,
                 $options,
             );
-            $connection->write($head . self::bodyContents($body));
+            $connection->write($head . $buffer);
 
             return false;
         }
@@ -93,12 +100,32 @@ final class ResponseSerializer
             $bodySize,
             $isHead,
             $requestIsHttp10,
+            $headerMap,
             $headers,
             $forceClose,
         );
 
         if ($requestIsHttp10 && $bodyAllowed) {
             $headers = self::withoutHeader($headers, 'transfer-encoding');
+        }
+
+        $buffer = null;
+
+        if ($bodyAllowed && !$isHead && $mode === 'fixed' && $bodySize !== null && $bodySize <= self::CHUNK_SIZE) {
+            $buffer = self::bodyContents($body);
+
+            if (\strlen($buffer) !== $bodySize) {
+                $headers = self::withoutHeader($headers, 'content-length');
+
+                if ($requestIsHttp10) {
+                    $mode = 'raw';
+                } else {
+                    $headers[] = ['Transfer-Encoding', 'chunked'];
+                    $mode = 'chunked';
+                }
+
+                $forceClose = true;
+            }
         }
 
         $requestKeepAlive = \in_array('keep-alive', $requestConnectionTokens, true);
@@ -132,7 +159,7 @@ final class ResponseSerializer
             return $close;
         }
 
-        return self::writeBody($body, $connection, $head, $mode, $bodySize, $close);
+        return self::writeBody($body, $connection, $head, $mode, $bodySize, $close, $buffer);
     }
 
     /**
@@ -171,6 +198,7 @@ final class ResponseSerializer
         string $responseVersion,
         bool $requestClose,
         array $headerMap,
+        int $bodySize,
     ): bool {
         return $bodyAllowed
             && !$isHead
@@ -178,7 +206,40 @@ final class ResponseSerializer
             && !$requestIsHttp10
             && $responseVersion === '1.1'
             && !$requestClose
-            && !isset($headerMap['connection']);
+            && !isset($headerMap['connection'])
+            && self::declaredLengthMatches($headerMap, $bodySize);
+    }
+
+    /**
+     * @param array<string, array{name: string, values: array<string>}> $headerMap
+     */
+    private static function declaredLengthMatches(array $headerMap, int $bodySize): bool
+    {
+        if (!isset($headerMap['content-length'])) {
+            return true;
+        }
+
+        return self::declaredContentLength($headerMap) === $bodySize;
+    }
+
+    /**
+     * @param array<string, array{name: string, values: array<string>}> $headerMap
+     */
+    private static function declaredContentLength(array $headerMap): ?int
+    {
+        $values = $headerMap['content-length']['values'] ?? [];
+
+        if (\count($values) !== 1) {
+            return null;
+        }
+
+        $token = \trim($values[0]);
+
+        if ($token === '' || \ctype_digit($token) === false) {
+            return null;
+        }
+
+        return (int) $token;
     }
 
     /**
@@ -240,6 +301,7 @@ final class ResponseSerializer
     }
 
     /**
+     * @param array<string, array{name: string, values: array<string>}> $headerMap
      * @param list<array{string, string}> $headers
      */
     private static function resolveFramingMode(
@@ -250,6 +312,7 @@ final class ResponseSerializer
         ?int $bodySize,
         bool $isHead,
         bool $requestIsHttp10,
+        array $headerMap,
         array &$headers,
         bool &$forceClose,
     ): string {
@@ -260,6 +323,7 @@ final class ResponseSerializer
         }
 
         if ($hasTransferEncoding) {
+            $headers = self::withoutHeader($headers, 'content-length');
             $transferEncoding = \strtolower($response->getHeaderLine('Transfer-Encoding'));
 
             if (!$requestIsHttp10 && \str_contains($transferEncoding, 'chunked')) {
@@ -272,7 +336,27 @@ final class ResponseSerializer
         }
 
         if ($hasContentLength) {
-            return 'fixed';
+            $declared = self::declaredContentLength($headerMap);
+
+            if ($declared !== null && $bodySize !== null && $declared === $bodySize) {
+                return 'fixed';
+            }
+
+            $headers = self::withoutHeader($headers, 'content-length');
+
+            if ($isHead) {
+                return 'none';
+            }
+
+            if (!$requestIsHttp10) {
+                $headers[] = ['Transfer-Encoding', 'chunked'];
+
+                return 'chunked';
+            }
+
+            $forceClose = true;
+
+            return 'raw';
         }
 
         if ($bodySize !== null) {
@@ -362,27 +446,55 @@ final class ResponseSerializer
         string $mode,
         ?int $bodySize,
         bool $close,
+        ?string $buffer,
     ): bool {
+        if ($mode === 'fixed' && $buffer !== null) {
+            $connection->write($head . $buffer);
+
+            return $close;
+        }
+
         if ($body->isSeekable()) {
             $body->rewind();
         }
 
         if ($mode === 'fixed') {
-            if ($bodySize !== null && $bodySize <= self::CHUNK_SIZE) {
+            if ($bodySize === null) {
+                $connection->write($head);
+                self::writeRawBody($body, $connection);
+
+                return true;
+            }
+
+            if ($bodySize <= self::CHUNK_SIZE) {
                 $connection->write($head . $body->getContents());
 
                 return $close;
             }
 
-            self::writeRawBody($body, $connection, $head);
-
-            return $close;
+            return $close || !self::writeBoundedBody($body, $connection, $head, $bodySize);
         }
 
         $connection->write($head);
 
         if ($mode === 'chunked') {
+            if ($buffer !== null) {
+                if ($buffer !== '') {
+                    $connection->write(\dechex(\strlen($buffer)) . "\r\n" . $buffer . "\r\n");
+                }
+
+                $connection->write("0\r\n\r\n");
+
+                return $close;
+            }
+
             self::writeChunkedBody($body, $connection);
+
+            return $close;
+        }
+
+        if ($buffer !== null) {
+            $connection->write($buffer);
 
             return $close;
         }
@@ -390,6 +502,29 @@ final class ResponseSerializer
         self::writeRawBody($body, $connection);
 
         return $close;
+    }
+
+    private static function writeBoundedBody(
+        StreamInterface $body,
+        Connection $connection,
+        string $head,
+        int $declaredLength,
+    ): bool {
+        $connection->write($head);
+        $remaining = $declaredLength;
+
+        while ($remaining > 0) {
+            $chunk = $body->read(\min($remaining, self::CHUNK_SIZE));
+
+            if ($chunk === '') {
+                return false;
+            }
+
+            $connection->write($chunk);
+            $remaining -= \strlen($chunk);
+        }
+
+        return true;
     }
 
     /**

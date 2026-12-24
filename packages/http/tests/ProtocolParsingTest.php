@@ -484,6 +484,7 @@ final class ProtocolParsingTest extends HttpTestCase
         yield 'negative content length' => ["POST / HTTP/1.1\r\nHost: x\r\nContent-Length: -1\r\n\r\n"];
         yield 'conflicting content length' => ["POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 5\r\nContent-Length: 6\r\n\r\n"];
         yield 'content length and transfer encoding' => ["POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 0\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n"];
+        yield 'http 1.0 transfer encoding' => ["POST / HTTP/1.0\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n"];
         yield 'invalid chunk size' => ["POST / HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\nZZ\r\n"];
         yield 'missing chunk terminator' => ["POST / HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n1\r\naXX"];
     }
@@ -502,6 +503,29 @@ final class ProtocolParsingTest extends HttpTestCase
             $this->assertSame('text/plain', $response->getHeader('Content-Type'));
             $this->assertSame('close', \strtolower((string) $response->getHeader('Connection')));
             $this->assertStringNotContainsString('Stack trace', $response->body);
+        });
+    }
+
+    #[Test]
+    public function closingUnreadRequestBodyClosesConnectionInsteadOfReusingIt(): void
+    {
+        $server = $this->startHttpServer();
+        $server->setHandler(static function (ServerRequestInterface $request): ResponseInterface {
+            $request->getBody()->close();
+
+            return new Response(200, ['Content-Type' => 'text/plain'], 'ok');
+        });
+
+        $this->inCoroutine(function () use ($server): void {
+            $client = $this->connect($server->getAddress());
+            $client->write(
+                "POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 5\r\n\r\nhello"
+                . "GET / HTTP/1.1\r\nHost: x\r\n\r\n",
+            );
+            $response = $client->readResponse();
+            $this->assertSame(200, $response->status);
+            $this->assertSame('ok', $response->body);
+            $this->assertSame('', $client->readUntilEof());
         });
     }
 

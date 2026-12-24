@@ -13,6 +13,7 @@ final class SchedulerOptions
         public readonly ?int $maxIterations = null,
         public readonly ?float $maxRuntimeSeconds = null,
         public readonly bool $runImmediately = true,
+        public readonly ?float $taskTimeoutSeconds = 300.0,
     ) {
         if (!\is_finite($this->tickIntervalSeconds) || $this->tickIntervalSeconds <= 0.0) {
             throw new InvalidSchedulerException('Tick interval must be a finite positive number');
@@ -26,6 +27,12 @@ final class SchedulerOptions
             && (!\is_finite($this->maxRuntimeSeconds) || $this->maxRuntimeSeconds <= 0.0)
         ) {
             throw new InvalidSchedulerException('Max runtime must be a finite positive number');
+        }
+
+        if ($this->taskTimeoutSeconds !== null
+            && (!\is_finite($this->taskTimeoutSeconds) || $this->taskTimeoutSeconds <= 0.0)
+        ) {
+            throw new InvalidSchedulerException('Task timeout must be a finite positive number');
         }
     }
 }

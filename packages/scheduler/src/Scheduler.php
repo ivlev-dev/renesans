@@ -14,8 +14,11 @@ use Renesans\EventLoop\Timer;
 use Renesans\Scheduler\Exception\InvalidCronExpressionException;
 use Renesans\Scheduler\Exception\InvalidSchedulerException;
 
+use function Renesans\Coroutine\timeout;
+
 final class Scheduler
 {
+    public const float DEFAULT_TASK_TIMEOUT_SECONDS = 300.0;
     /** @var array<string, ScheduledTask> */
     private array $tasks = [];
 
@@ -191,8 +194,14 @@ final class Scheduler
     /**
      * @return list<TaskResult>
      */
-    public function runDue(?int $now = null): array
+    public function runDue(?int $now = null, ?float $taskTimeoutSeconds = self::DEFAULT_TASK_TIMEOUT_SECONDS): array
     {
+        if ($taskTimeoutSeconds !== null
+            && (!\is_finite($taskTimeoutSeconds) || $taskTimeoutSeconds <= 0.0)
+        ) {
+            throw new InvalidSchedulerException('Task timeout must be a finite positive number');
+        }
+
         $timestamp = $now ?? $this->now();
         $results = [];
 
@@ -268,7 +277,7 @@ final class Scheduler
             $start = \hrtime(true);
 
             try {
-                $this->invoke($task);
+                $this->invoke($task, $taskTimeoutSeconds);
                 $duration = (\hrtime(true) - $start) / 1_000_000_000;
                 $results[] = new TaskResult(
                     $task->name,
@@ -335,7 +344,7 @@ final class Scheduler
             try {
                 $coroutine = Coroutine::createOnImmediate($this->loop, function () use ($options, $currentIteration): void {
                     try {
-                        $this->runDue();
+                        $this->runDue(null, $options->taskTimeoutSeconds);
                     } catch (\Throwable $error) {
                         $this->logger?->error('Scheduler tick failed', ['exception' => $error]);
                     } finally {
@@ -516,7 +525,7 @@ final class Scheduler
                     $this->loop,
                     function () use ($options, $iteration, $afterTick): void {
                         try {
-                            $this->runDue();
+                            $this->runDue(null, $options->taskTimeoutSeconds);
                         } catch (\Throwable $error) {
                             $this->logger?->error('Scheduler tick failed', ['exception' => $error]);
                         } finally {
@@ -632,13 +641,21 @@ final class Scheduler
         }
     }
 
-    private function invoke(ScheduledTask $task): mixed
+    private function invoke(ScheduledTask $task, ?float $timeoutSeconds): mixed
     {
         $handler = $task->handler;
         $result = $handler instanceof JobInterface ? $handler->handle() : $handler();
 
         if ($result instanceof Future) {
-            return $result->await();
+            if ($timeoutSeconds === null) {
+                return $result->await();
+            }
+
+            return timeout(
+                $result,
+                $timeoutSeconds,
+                \sprintf("Scheduled task '%s' timed out after %.3f seconds", $task->name, $timeoutSeconds),
+            )->await();
         }
 
         return $result;

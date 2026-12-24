@@ -7,6 +7,8 @@ namespace Renesans\Scheduler\Tests;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\AbstractLogger;
+use Renesans\Coroutine\Deferred;
+use Renesans\Coroutine\Exception\TimeoutException;
 use Renesans\Coroutine\Future;
 use Renesans\EventLoop\EventLoop;
 use Renesans\EventLoop\Loop;
@@ -413,6 +415,7 @@ final class SchedulerTest extends TestCase
         self::assertSame(1.0, $defaults->tickIntervalSeconds);
         self::assertNull($defaults->maxIterations);
         self::assertNull($defaults->maxRuntimeSeconds);
+        self::assertSame(300.0, $defaults->taskTimeoutSeconds);
         self::assertTrue($defaults->runImmediately);
 
         $invalid = [
@@ -426,6 +429,10 @@ final class SchedulerTest extends TestCase
             static fn () => new SchedulerOptions(maxRuntimeSeconds: -0.5),
             static fn () => new SchedulerOptions(maxRuntimeSeconds: INF),
             static fn () => new SchedulerOptions(maxRuntimeSeconds: NAN),
+            static fn () => new SchedulerOptions(taskTimeoutSeconds: 0.0),
+            static fn () => new SchedulerOptions(taskTimeoutSeconds: -1.0),
+            static fn () => new SchedulerOptions(taskTimeoutSeconds: INF),
+            static fn () => new SchedulerOptions(taskTimeoutSeconds: NAN),
         ];
 
         foreach ($invalid as $factory) {
@@ -436,6 +443,52 @@ final class SchedulerTest extends TestCase
                 self::assertNotSame('', $error->getMessage());
             }
         }
+    }
+
+    #[Test]
+    public function runDueFailsHungFutureTaskAfterTimeout(): void
+    {
+        $scheduler = new Scheduler(null, $this->loop);
+        $scheduler->add('hung', '* * * * *', static function (): Future {
+            return (new Deferred())->getFuture();
+        });
+
+        $started = \hrtime(true);
+        $results = $this->runInCoroutine(static function () use ($scheduler): array {
+            return $scheduler->runDue(null, 0.05);
+        });
+        $elapsed = (\hrtime(true) - $started) / 1_000_000_000;
+
+        self::assertCount(1, $results);
+        self::assertSame(TaskStatus::Failed, $results[0]->status);
+        self::assertInstanceOf(TimeoutException::class, $results[0]->error);
+        self::assertStringContainsString('hung', $results[0]->error->getMessage());
+        self::assertLessThan(1.0, $elapsed);
+    }
+
+    #[Test]
+    public function daemonRecoversAfterHungTaskTimeoutAndStopsAtMaxIterations(): void
+    {
+        $scheduler = new Scheduler(null, $this->loop);
+        $calls = 0;
+        $scheduler->add('hung', '* * * * *', static function () use (&$calls): Future {
+            $calls++;
+
+            return (new Deferred())->getFuture();
+        });
+
+        $started = \hrtime(true);
+        $scheduler->daemon(new SchedulerOptions(
+            tickIntervalSeconds: 0.01,
+            maxIterations: 2,
+            runImmediately: true,
+            taskTimeoutSeconds: 0.02,
+        ));
+        $elapsed = (\hrtime(true) - $started) / 1_000_000_000;
+
+        self::assertSame(1, $calls);
+        self::assertFalse($scheduler->isRunning());
+        self::assertLessThan(1.0, $elapsed);
     }
 
     private function utcTimestamp(string $dateTime): int

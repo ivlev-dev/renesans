@@ -6,6 +6,7 @@ namespace Renesans\Http\Internal;
 
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
+use Psr\Log\LoggerInterface;
 use Renesans\Coroutine\Future;
 use Renesans\Http\HttpServerOptions;
 use Renesans\Http\Message\ReasonPhrases;
@@ -124,6 +125,7 @@ final class Http2Connection
         ?float $frameTimeout = null,
         ?float $headerTimeout = null,
         private readonly ?RequestScopeInterface $requestScope = null,
+        private readonly ?LoggerInterface $logger = null,
     ) {
         $defaultTimeout = $options->keepAliveTimeout > 0.0 ? $options->keepAliveTimeout : null;
         $resolvedFrameTimeout = $frameTimeout ?? $defaultTimeout ?? self::DEFAULT_FRAME_TIMEOUT;
@@ -264,7 +266,8 @@ final class Http2Connection
             $this->sendGoAway(ErrorCode::PROTOCOL_ERROR, $error->getMessage());
         } catch (ConnectionClosedException) {
             // Peer already closed the connection; no GOAWAY can be sent.
-        } catch (Throwable) {
+        } catch (Throwable $error) {
+            $this->logError('HTTP/2 connection failed', $error);
             $this->sendGoAway(ErrorCode::INTERNAL_ERROR, 'Internal server error');
         } finally {
             $this->closing = true;
@@ -290,7 +293,8 @@ final class Http2Connection
         if ($body->isSeekable()) {
             try {
                 $body->rewind();
-            } catch (Throwable) {
+            } catch (Throwable $error) {
+                $this->logWarning('Failed to rewind HTTP/2 upgrade request body', $error);
                 $request = $request->withBody(new Stream($rawBody));
             }
         } else {
@@ -317,13 +321,21 @@ final class Http2Connection
 
                     try {
                         $this->pushManager->maybeStartPushes($stream, $request);
-                    } catch (Throwable) {
-                        // Push initiation failure must not abort the main response.
+                    } catch (Throwable $error) {
+                        $this->logWarning(
+                            'HTTP/2 push initiation failed',
+                            $error,
+                            ['stream_id' => $stream->id],
+                        );
                     }
 
                     $this->sender->sendResponse($stream, $response, $request->getMethod(), $request);
-                } catch (Throwable) {
-                    // Request handler failures are isolated to this stream.
+                } catch (Throwable $error) {
+                    $this->logError(
+                        'HTTP/2 upgrade request handler failed',
+                        $error,
+                        ['stream_id' => $stream->id],
+                    );
                 } finally {
                     $stream->responseDone = true;
                     $stream->bodyStream?->close();
@@ -501,6 +513,7 @@ final class Http2Connection
 
         try {
             $head = RequestHeaderValidator::validate($headers);
+            $contentLength = Http2RequestValidator::validate($head);
         } catch (HeaderException) {
             $this->writer->sendRstStream($streamId, ErrorCode::PROTOCOL_ERROR);
 
@@ -518,8 +531,6 @@ final class Http2Connection
 
             return;
         }
-
-        $contentLength = $head->getContentLength();
 
         if ($contentLength !== null && $contentLength > $this->options->maxBodyBytes) {
             $this->startRejectingStream($streamId, 413, $endStream, $head);
@@ -586,8 +597,12 @@ final class Http2Connection
         $this->spawn(function () use ($stream, $response): void {
             try {
                 $this->sender->sendResponse($stream, $response, 'GET');
-            } catch (Throwable) {
-                // Best-effort protocol error response; stream cleanup runs in finally.
+            } catch (Throwable $error) {
+                $this->logWarning(
+                    'Failed to send HTTP/2 rejection response',
+                    $error,
+                    ['stream_id' => $stream->id, 'status' => $response->getStatusCode()],
+                );
             } finally {
                 $stream->responseDone = true;
                 $this->maybeCloseStream($stream);
@@ -629,8 +644,12 @@ final class Http2Connection
 
                     try {
                         $this->pushManager->maybeStartPushes($stream, $request);
-                    } catch (Throwable) {
-                        // Push initiation failure must not abort the main response.
+                    } catch (Throwable $error) {
+                        $this->logWarning(
+                            'HTTP/2 push initiation failed',
+                            $error,
+                            ['stream_id' => $stream->id],
+                        );
                     }
 
                     $this->sender->sendResponse($stream, $response, $head->method, $request);
@@ -646,12 +665,20 @@ final class Http2Connection
                                 ),
                                 $head->method,
                             );
-                        } catch (Throwable) {
-                            // Best-effort error response; stream cleanup runs in finally.
+                        } catch (Throwable $sendError) {
+                            $this->logWarning(
+                                'Failed to send HTTP/2 error response',
+                                $sendError,
+                                ['stream_id' => $stream->id, 'status' => $error->getStatusCode()],
+                            );
                         }
                     }
-                } catch (Throwable) {
-                    // Request handler failures are isolated to this stream.
+                } catch (Throwable $error) {
+                    $this->logError(
+                        'HTTP/2 request handler failed',
+                        $error,
+                        ['stream_id' => $stream->id, 'method' => $head->method],
+                    );
                 } finally {
                     $stream->responseDone = true;
                     $stream->bodyStream?->close();
@@ -721,6 +748,14 @@ final class Http2Connection
             if (!$stream->rejecting && $stream->errorStatus === null) {
                 $newLength = $stream->receivedBodyBytes + $dataLength;
 
+                if ($stream->contentLength !== null && $newLength > $stream->contentLength) {
+                    $this->creditConnection($dataLength);
+                    $stream->bodyStream?->fail(new HttpException(400, 'Content-Length mismatch'));
+                    $this->resetStream($stream, ErrorCode::PROTOCOL_ERROR);
+
+                    return;
+                }
+
                 if ($newLength > $this->options->maxBodyBytes) {
                     $stream->errorStatus = 413;
                     $stream->rejecting = true;
@@ -784,8 +819,12 @@ final class Http2Connection
         try {
             $this->flushStreamCredit($stream, true);
             $this->flushConnectionCredit(true);
-        } catch (Throwable) {
-            // Best-effort credit flush on stream teardown; peer may be gone.
+        } catch (Throwable $error) {
+            $this->logWarning(
+                'Failed to flush HTTP/2 flow-control credit',
+                $error,
+                ['stream_id' => $stream->id],
+            );
         }
     }
 
@@ -888,8 +927,12 @@ final class Http2Connection
     {
         try {
             $this->writer->writeWindowUpdate($streamId, $increment);
-        } catch (Throwable) {
-            // Best-effort WINDOW_UPDATE; peer may have closed the connection.
+        } catch (Throwable $error) {
+            $this->logWarning(
+                'Failed to write HTTP/2 WINDOW_UPDATE frame',
+                $error,
+                ['stream_id' => $streamId, 'increment' => $increment],
+            );
         }
     }
 
@@ -1092,11 +1135,21 @@ final class Http2Connection
                             new Response($status, ['Content-Type' => 'text/plain'], ReasonPhrases::get($status)),
                             $head->method,
                         );
-                    } catch (Throwable) {
-                        // Best-effort HttpException response; stream cleanup runs in finally.
+                    } catch (Throwable $sendError) {
+                        $this->logWarning(
+                            'Failed to send pushed HTTP/2 error response',
+                            $sendError,
+                            ['stream_id' => $stream->id, 'status' => $error->getStatusCode()],
+                        );
                     }
                 }
-            } catch (Throwable) {
+            } catch (Throwable $error) {
+                $this->logError(
+                    'Pushed HTTP/2 request handler failed',
+                    $error,
+                    ['stream_id' => $stream->id, 'method' => $head->method],
+                );
+
                 if (!$stream->reset && !$this->closing) {
                     try {
                         $this->sender->sendResponse(
@@ -1104,8 +1157,12 @@ final class Http2Connection
                             new Response(500, ['Content-Type' => 'text/plain'], ReasonPhrases::get(500)),
                             $head->method,
                         );
-                    } catch (Throwable) {
-                        // Best-effort 500 response; stream cleanup runs in finally.
+                    } catch (Throwable $sendError) {
+                        $this->logWarning(
+                            'Failed to send pushed HTTP/2 error response',
+                            $sendError,
+                            ['stream_id' => $stream->id, 'status' => 500],
+                        );
                     }
                 }
             } finally {
@@ -1184,8 +1241,12 @@ final class Http2Connection
         try {
             $debugData = \substr($debug, 0, 256);
             $this->writer->writeFrame(GoAway::encode($this->streams->getLastClientStreamId(), $code, $debugData));
-        } catch (Throwable) {
-            // Best-effort GOAWAY; peer may have already closed the connection.
+        } catch (Throwable $error) {
+            $this->logWarning(
+                'Failed to send HTTP/2 GOAWAY frame',
+                $error,
+                ['error_code' => $code->name],
+            );
         }
     }
 
@@ -1217,8 +1278,12 @@ final class Http2Connection
         $future = async(function () use ($callback, $id): void {
             try {
                 $callback();
-            } catch (Throwable) {
-                // Detached protocol task failures are contained; stream state is finalized in finally.
+            } catch (Throwable $error) {
+                $this->logError(
+                    'Detached HTTP/2 task failed',
+                    $error,
+                    ['task_id' => $id],
+                );
             } finally {
                 unset($this->tasks[$id]);
             }
@@ -1235,10 +1300,26 @@ final class Http2Connection
             foreach ($tasks as $task) {
                 try {
                     await($task);
-                } catch (Throwable) {
-                    // Task may fail during shutdown; close must finish regardless.
+                } catch (Throwable $error) {
+                    $this->logWarning('HTTP/2 task failed during connection shutdown', $error);
                 }
             }
         }
+    }
+
+    /**
+     * @param array<string, int|string> $context
+     */
+    private function logWarning(string $message, Throwable $error, array $context = []): void
+    {
+        $this->logger?->warning($message, ['exception' => $error] + $context);
+    }
+
+    /**
+     * @param array<string, int|string> $context
+     */
+    private function logError(string $message, Throwable $error, array $context = []): void
+    {
+        $this->logger?->error($message, ['exception' => $error] + $context);
     }
 }

@@ -16,6 +16,9 @@
         "renesans/http2": "^0.1.0",
         "renesans/server": "^0.1.0"
     },
+    "suggest": {
+        "psr/log": "Опциональный PSR-3 логгер для фиксации ошибок HTTP/2-соединения"
+    },
     "autoload": {
         "psr-4": {
             "Renesans\\Http\\": "src/"

@@ -7,6 +7,7 @@ namespace Renesans\Http;
 use Psr\EventDispatcher\EventDispatcherInterface as PsrEventDispatcherInterface;
 use Psr\Http\Message\ServerRequestInterface;
 use Psr\Http\Server\MiddlewareInterface;
+use Psr\Log\LoggerInterface;
 use Psr\Http\Server\RequestHandlerInterface;
 use Renesans\EventLoop\EventLoop;
 use Renesans\EventLoop\Loop;
@@ -54,6 +55,7 @@ final class HttpServer
         ?HttpServerOptions $options = null,
         ?RequestScopeInterface $requestScope = null,
         ?PsrEventDispatcherInterface $eventDispatcher = null,
+        ?LoggerInterface $logger = null,
     ) {
         $this->options = $options ?? new HttpServerOptions();
         $this->lifecycleEvents = new RequestLifecycleEvents($eventDispatcher);
@@ -66,6 +68,7 @@ final class HttpServer
             $this->options,
             $dispatcher->dispatch(...),
             $this->requestScope,
+            $logger,
         );
         $this->upgradeHandlers = new UpgradeHandlerRegistry();
         $upgradePipeline = new UpgradePipelineRunner($this->pipeline, $errorTracker);
@@ -142,6 +145,18 @@ final class HttpServer
         $this->requestScope->setScope($requestScope);
 
         return $this;
+    }
+
+    public function setLogger(?LoggerInterface $logger): self
+    {
+        $this->http2->setLogger($logger);
+
+        return $this;
+    }
+
+    public function getLogger(): ?LoggerInterface
+    {
+        return $this->http2->getLogger();
     }
 
     public function getRequestScope(): ?RequestScopeInterface

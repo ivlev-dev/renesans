@@ -37,6 +37,18 @@ final class Http2RequestBuilder
             throw new HeaderException('Request :scheme does not match connection TLS state');
         }
 
+        $contentLength = Http2RequestValidator::validate($head);
+
+        if ($maxBodyBytes !== null && $contentLength !== null && $contentLength > $maxBodyBytes) {
+            throw new HttpException(413, 'Content-Length exceeds max body bytes');
+        }
+
+        $bodySize = $body->getSize();
+
+        if ($contentLength !== null && $bodySize !== null && $bodySize !== $contentLength) {
+            throw new HttpException(400, 'Content-Length mismatch');
+        }
+
         $headers = [];
 
         foreach ($head->headers as [$name, $value]) {
@@ -98,10 +110,10 @@ final class Http2RequestBuilder
             $mediaType = \strtolower(\trim(\explode(';', $contentType, 2)[0]));
 
             if ($mediaType === 'application/x-www-form-urlencoded') {
-                $rawFormBody = $body->getContents();
+                $rawFormBody = self::readBody($body, $contentLength);
                 $body = new Stream($rawFormBody);
             } elseif ($mediaType === 'multipart/form-data') {
-                $rawMultipartBody = $body->getContents();
+                $rawMultipartBody = self::readBody($body, $contentLength);
                 $multipartContentType = $contentType;
                 $body = new Stream($rawMultipartBody);
             }
@@ -148,6 +160,17 @@ final class Http2RequestBuilder
         }
 
         return $request;
+    }
+
+    private static function readBody(StreamInterface $body, ?int $contentLength): string
+    {
+        $rawBody = $body->getContents();
+
+        if ($contentLength !== null && \strlen($rawBody) !== $contentLength) {
+            throw new HttpException(400, 'Content-Length mismatch');
+        }
+
+        return $rawBody;
     }
 
     /**

@@ -6,6 +6,7 @@ namespace Renesans\Http\Internal\Server;
 
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
+use Psr\Log\LoggerInterface;
 use Renesans\Http\HttpServerOptions;
 use Renesans\Http\Internal\Http2Connection;
 use Renesans\Server\Connection;
@@ -24,6 +25,8 @@ final class Http2ConnectionRunner
     /** @var (callable(Connection, string): void)|null */
     private mixed $webTransportHandler = null;
 
+    private ?LoggerInterface $logger;
+
     /**
      * @param \Closure(ServerRequestInterface): ResponseInterface $dispatch
      */
@@ -31,7 +34,19 @@ final class Http2ConnectionRunner
         private readonly HttpServerOptions $options,
         private readonly \Closure $dispatch,
         private readonly RequestScopeRunner $scope,
+        ?LoggerInterface $logger = null,
     ) {
+        $this->logger = $logger;
+    }
+
+    public function setLogger(?LoggerInterface $logger): void
+    {
+        $this->logger = $logger;
+    }
+
+    public function getLogger(): ?LoggerInterface
+    {
+        return $this->logger;
     }
 
     /**
@@ -87,6 +102,7 @@ final class Http2ConnectionRunner
             $this->dispatch,
             $pushHandler,
             requestScope: $this->scope->getScope(),
+            logger: $this->logger,
         );
         $http2->run($buffered, $prefaceExpected, $settingsPayload, $upgradeRequest);
     }

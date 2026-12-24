@@ -27,7 +27,12 @@ final class FakeMysqlServer
 
     public int $sslRequests = 0;
 
+    public int $acceptedClients = 0;
+
     public ?string $executeError = null;
+
+    /** @var list<string>|null */
+    public ?array $queryResponsePackets = null;
 
     private int $nextStatementId = 1;
 
@@ -43,6 +48,7 @@ final class FakeMysqlServer
         $this->watcher = $loop->onReadable($socket, function (mixed $server) use ($loop): void {
             while (($client = @\stream_socket_accept($server, 0)) !== false) {
                 \stream_set_blocking($client, false);
+                $this->acceptedClients++;
                 $id = (int) $client;
                 $this->clients[$id] = [
                     'socket' => $client,
@@ -187,6 +193,19 @@ final class FakeMysqlServer
 
         switch ($command) {
             case Protocol::COM_QUERY:
+                if ($this->queryResponsePackets !== null) {
+                    $packets = $this->queryResponsePackets;
+                    $this->queryResponsePackets = null;
+                    $responseSequence = 1;
+
+                    foreach ($packets as $responsePayload) {
+                        $this->writePacket($socket, $responsePayload, $responseSequence);
+                        $responseSequence = ($responseSequence + 1) & 0xFF;
+                    }
+
+                    break;
+                }
+
                 $this->writePacket($socket, "\x00\x01\x00", 1);
                 break;
             case Protocol::COM_STMT_PREPARE:

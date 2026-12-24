@@ -286,7 +286,8 @@ final class MysqlConnection implements ConnectionInterface
 
             return $this->runPrepared($compiledSql, $compiledParams, $deadline);
         } catch (ProtocolException $error) {
-            throw new QueryException('MySQL protocol error: ' . $error->getMessage(), $compiledSql);
+            $this->markBroken();
+            throw new QueryException('MySQL protocol error: ' . $error->getMessage(), $compiledSql, $error);
         }
     }
 
@@ -317,6 +318,9 @@ final class MysqlConnection implements ConnectionInterface
             }
 
             return $result;
+        } catch (ProtocolException $error) {
+            $this->markBroken();
+            throw $error;
         } catch (\Throwable $error) {
             if ($cached) {
                 if ($this->statements->removeIf($sql, $statementId)) {
@@ -675,6 +679,14 @@ final class MysqlConnection implements ConnectionInterface
         if ($this->isClosed()) {
             throw new ConnectionException('MySQL connection is closed');
         }
+    }
+
+    private function markBroken(): void
+    {
+        $this->closed = true;
+        $this->statements->clear();
+        $this->transactionDepth = 0;
+        $this->stream->close();
     }
 
     private static function parseStatementCacheSize(mixed $value): int

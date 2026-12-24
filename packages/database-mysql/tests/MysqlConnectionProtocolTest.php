@@ -8,12 +8,15 @@ use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 use Renesans\Database\ConnectionInterface;
 use Renesans\Database\ConnectionOptions;
+use Renesans\Database\ConnectionPool;
 use Renesans\Database\CoroutineRunner;
 use Renesans\Database\Exception\ConnectionException;
+use Renesans\Database\Exception\QueryException;
 use Renesans\Database\Exception\UniqueConstraintViolationException;
 use Renesans\Database\Mysql\Internal\Protocol;
 use Renesans\Database\Mysql\MysqlDriver;
 use Renesans\Database\Mysql\Tests\Support\FakeMysqlServer;
+use Renesans\Database\PoolOptions;
 use Renesans\EventLoop\EventLoop;
 use Renesans\EventLoop\Loop;
 use Time\Duration;
@@ -139,6 +142,91 @@ final class MysqlConnectionProtocolTest extends TestCase
 
             $connection->close();
         } finally {
+            $server->close();
+        }
+    }
+
+    #[Test]
+    public function closesConnectionOnProtocolErrorInResultset(): void
+    {
+        $server = FakeMysqlServer::start($this->loop);
+
+        try {
+            $connection = $this->connect($server);
+            $server->queryResponsePackets = ["\x01", ''];
+
+            try {
+                $this->runCoroutine(static fn () => $connection->query('SELECT broken'));
+                self::fail('Expected QueryException');
+            } catch (QueryException $error) {
+                self::assertSame(
+                    'MySQL protocol error: Empty MySQL column definition packet',
+                    $error->getMessage(),
+                );
+                self::assertSame('SELECT broken', $error->getSql());
+                self::assertInstanceOf(\Throwable::class, $error->getPrevious());
+            }
+
+            self::assertTrue($connection->isClosed());
+
+            try {
+                $this->runCoroutine(static fn () => $connection->query('SELECT 1'));
+                self::fail('Expected ConnectionException');
+            } catch (ConnectionException) {
+                self::addToAssertionCount(1);
+            }
+        } finally {
+            $server->close();
+        }
+    }
+
+    #[Test]
+    public function poolDiscardsConnectionAfterProtocolErrorInResultset(): void
+    {
+        $server = FakeMysqlServer::start($this->loop);
+        $pool = new ConnectionPool(
+            new MysqlDriver(),
+            new ConnectionOptions(
+                'mysql',
+                '127.0.0.1',
+                $server->port(),
+                'database',
+                'user',
+                'password',
+                [
+                    'connect_timeout' => 2.0,
+                    'request_timeout' => 2.0,
+                ],
+            ),
+            new PoolOptions(maxConnections: 1, maxIdle: 1),
+            $this->loop,
+        );
+
+        try {
+            $server->queryResponsePackets = ["\x01", ''];
+
+            try {
+                $this->runCoroutine(static fn () => $pool->query('SELECT broken'));
+                self::fail('Expected QueryException');
+            } catch (QueryException $error) {
+                self::assertStringContainsString('MySQL protocol error', $error->getMessage());
+            }
+
+            self::assertSame(
+                ['created' => 0, 'idle' => 0, 'active' => 0, 'waiting' => 0, 'closed' => false],
+                $pool->stats(),
+            );
+            self::assertSame(1, $server->acceptedClients);
+
+            $result = $this->runCoroutine(static fn () => $pool->query('SELECT 1'));
+            self::assertSame(1, $result->affectedRows());
+            self::assertSame(2, $server->acceptedClients);
+            self::assertSame(
+                ['created' => 1, 'idle' => 1, 'active' => 0, 'waiting' => 0, 'closed' => false],
+                $pool->stats(),
+            );
+        } finally {
+            $pool->close();
             $server->close();
         }
     }

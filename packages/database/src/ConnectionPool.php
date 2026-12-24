@@ -244,6 +244,14 @@ final class ConnectionPool implements ConnectionInterface
             $this->closeConnection($entry['connection']);
         }
 
+        $pins = $this->pins;
+        $this->pins = [];
+        $this->active = max(0, $this->active - \count($pins));
+
+        foreach ($pins as $pin) {
+            $this->closeConnection($pin['connection']);
+        }
+
         $waiters = $this->waiters;
         $this->waiters = [];
 

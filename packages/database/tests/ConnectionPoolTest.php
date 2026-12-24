@@ -470,6 +470,82 @@ final class ConnectionPoolTest extends DatabaseTestCase
     }
 
     #[Test]
+    public function itClosesPinnedConnectionsAndClearsPinsOnPoolClose(): void
+    {
+        $pool = $this->createPool();
+
+        $this->runInCoroutine(static function () use ($pool): void {
+            $pool->beginTransaction();
+            $pool->query('select 1');
+            self::assertTrue($pool->inTransaction());
+            self::assertSame(1, $pool->stats()['active']);
+
+            $pool->close();
+
+            self::assertFalse($pool->inTransaction());
+            self::assertSame(
+                ['created' => 0, 'idle' => 0, 'active' => 0, 'waiting' => 0, 'closed' => true],
+                $pool->stats(),
+            );
+        });
+
+        $connection = $this->driver->connections[0];
+        self::assertTrue($connection->isClosed());
+        self::assertSame(['begin', 'query:select 1', 'close'], $connection->calls);
+
+        $pool->close();
+        self::assertSame(
+            ['created' => 0, 'idle' => 0, 'active' => 0, 'waiting' => 0, 'closed' => true],
+            $pool->stats(),
+        );
+    }
+
+    #[Test]
+    public function itReleasesPinnedTransactionWhenPoolClosedConcurrently(): void
+    {
+        $pool = $this->createPool(new PoolOptions(maxConnections: 1));
+        $release = new Deferred($this->loop);
+
+        $future = async(static function () use ($pool, $release): string {
+            $pool->beginTransaction();
+            $pool->query('select 1');
+            self::assertTrue($pool->inTransaction());
+            $release->getFuture()->await();
+
+            try {
+                $pool->commit();
+            } catch (ConnectionException $error) {
+                return $error->getMessage();
+            }
+
+            return 'committed';
+        });
+
+        $deadline = hrtime(true) + 1_000_000_000;
+
+        while ($pool->stats()['active'] === 0) {
+            if (hrtime(true) >= $deadline) {
+                self::fail('Pool did not pin a transaction connection in time');
+            }
+
+            $this->loop->runOnce(Duration::fromMilliseconds(2));
+        }
+
+        self::assertSame(1, $pool->stats()['active']);
+
+        $pool->close();
+        self::assertSame(
+            ['created' => 0, 'idle' => 0, 'active' => 0, 'waiting' => 0, 'closed' => true],
+            $pool->stats(),
+        );
+        self::assertTrue($this->driver->connections[0]->isClosed());
+
+        $release->resolve();
+        self::assertSame('Connection pool is closed', $this->awaitFuture($future));
+        self::assertSame(['begin', 'query:select 1', 'close'], $this->driver->connections[0]->calls);
+    }
+
+    #[Test]
     public function itClosesActiveConnectionWhenReleasedAfterPoolClose(): void
     {
         $pool = $this->createPool(new PoolOptions(maxConnections: 1));

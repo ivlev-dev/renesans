@@ -48,6 +48,32 @@ redis.call('DEL', KEYS[1])
 return 1
 LUA;
 
+    private const string CONSUME_SCRIPT = <<<'LUA'
+local values = redis.call('HMGET', KEYS[1], 'data', 'expiresAt', 'revoked')
+local data = values[1]
+if not data then
+    return nil
+end
+local expiresAt = tonumber(values[2] or '0')
+if expiresAt <= tonumber(ARGV[1]) then
+    local familyId = redis.call('HGET', KEYS[1], 'familyId')
+    if familyId and familyId ~= '' then
+        local familyKey = ARGV[2] .. familyId
+        redis.call('SREM', familyKey, ARGV[3])
+        if redis.call('SCARD', familyKey) == 0 then
+            redis.call('DEL', familyKey)
+        end
+    end
+    redis.call('DEL', KEYS[1])
+    return nil
+end
+if values[3] == '1' then
+    return nil
+end
+redis.call('HSET', KEYS[1], 'revoked', '1')
+return data
+LUA;
+
     private const string REVOKE_SCRIPT = <<<'LUA'
 if redis.call('EXISTS', KEYS[1]) == 1 then
     redis.call('HSET', KEYS[1], 'revoked', '1')
@@ -179,6 +205,36 @@ LUA;
         }
 
         return $this->findByHash(TokenGenerator::hash($token));
+    }
+
+    public function consumeByHash(string $tokenHash): ?RefreshToken
+    {
+        if ($tokenHash === '') {
+            return null;
+        }
+
+        return $this->execute(function () use ($tokenHash): ?RefreshToken {
+            $key = $this->key('refresh:' . $tokenHash);
+            $raw = $this->redis->eval(
+                self::CONSUME_SCRIPT,
+                [$key],
+                [$this->now(), $this->key('refresh_family:'), $tokenHash],
+            );
+
+            if (!is_string($raw)) {
+                return null;
+            }
+
+            $token = $this->decode($raw, true);
+
+            if ($token === null) {
+                $this->removeToken($key, $tokenHash);
+
+                return null;
+            }
+
+            return $token;
+        }, 'Failed to consume OAuth2 refresh token in Redis');
     }
 
     public function revokeByHash(string $tokenHash): void

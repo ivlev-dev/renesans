@@ -413,6 +413,81 @@ abstract class AbstractOAuth2StoreTestCase extends AbstractDatabaseTestCase
     }
 
     #[Test]
+    public function refreshTokenConsumeMarksRevokedOnceAndRejectsExpired(): void
+    {
+        $this->runCoroutine(function (): void {
+            $now = 1000;
+            $clock = static function () use (&$now): int {
+                return $now;
+            };
+            $store = new DatabaseRefreshTokenStore($this->connection, $this->tablePrefix, $clock);
+            $hash = TokenGenerator::hash('refresh-consume');
+            $store->save(new RefreshToken(
+                tokenHash: $hash,
+                clientId: 'client-1',
+                userId: 'user-1',
+                scopes: new ScopeSet(['openid']),
+                expiresAt: 2000,
+                createdAt: 1000,
+                familyId: 'family-consume',
+            ));
+
+            self::assertNull($store->consumeByHash(''));
+            self::assertNull($store->consumeByHash('missing'));
+            $consumed = $store->consumeByHash($hash);
+            self::assertNotNull($consumed);
+            self::assertTrue($consumed->isRevoked());
+            self::assertNull($store->consumeByHash($hash));
+            self::assertTrue($store->findByHash($hash)?->isRevoked());
+
+            $expiringHash = TokenGenerator::hash('refresh-expiring-consume');
+            $store->save(new RefreshToken(
+                tokenHash: $expiringHash,
+                clientId: 'client-1',
+                userId: null,
+                scopes: new ScopeSet(),
+                expiresAt: 1060,
+                createdAt: 1000,
+                familyId: 'family-expiring-consume',
+            ));
+            $now = 1060;
+            self::assertNull($store->consumeByHash($expiringHash));
+            self::assertNull($store->findByHash($expiringHash));
+        });
+    }
+
+    #[Test]
+    public function refreshTokenConsumeIsAtomicUnderConcurrency(): void
+    {
+        $this->runCoroutine(function (): void {
+            $clock = static fn (): int => 1000;
+            $store = new DatabaseRefreshTokenStore($this->connection, $this->tablePrefix, $clock);
+            $secondConnection = $this->connectAnother(static::DRIVER);
+            $secondStore = new DatabaseRefreshTokenStore($secondConnection, $this->tablePrefix, $clock);
+            $hash = TokenGenerator::hash('refresh-concurrent');
+            $store->save(new RefreshToken(
+                tokenHash: $hash,
+                clientId: 'client-1',
+                userId: 'user-1',
+                scopes: new ScopeSet(),
+                expiresAt: 2000,
+                createdAt: 1000,
+                familyId: 'family-concurrent',
+            ));
+            $futures = [
+                async(static fn () => $store->consumeByHash($hash)),
+                async(static fn () => $secondStore->consumeByHash($hash)),
+            ];
+
+            $results = all($futures)->await();
+            $consumed = array_values(array_filter($results, static fn ($token): bool => $token !== null));
+            self::assertCount(1, $consumed);
+            self::assertTrue($consumed[0]->isRevoked());
+            self::assertTrue($store->findByHash($hash)?->isRevoked());
+        });
+    }
+
+    #[Test]
     public function authorizationCodeConsumeIsAtomicUnderConcurrency(): void
     {
         $this->runCoroutine(function (): void {

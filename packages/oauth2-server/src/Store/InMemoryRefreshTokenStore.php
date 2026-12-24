@@ -68,6 +68,19 @@ final class InMemoryRefreshTokenStore implements RefreshTokenStoreInterface
         return $this->findByHash(TokenGenerator::hash($token));
     }
 
+    public function consumeByHash(string $tokenHash): ?RefreshToken
+    {
+        $token = $this->findByHash($tokenHash);
+
+        if ($token === null || $token->isRevoked()) {
+            return null;
+        }
+
+        $token->revoke();
+
+        return $token;
+    }
+
     public function revokeByHash(string $tokenHash): void
     {
         $token = $this->tokens[$tokenHash] ?? null;

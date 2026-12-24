@@ -17,7 +17,7 @@ Namespace `Renesans\AuthStorage\OAuth2\Server`:
 - `DatabaseClientStore` — `Renesans\OAuth2\Server\Store\ClientStoreInterface`
 - `DatabaseAuthorizationCodeStore` — `Renesans\OAuth2\Server\Store\AuthorizationCodeStoreInterface`
 - `DatabaseAccessTokenStore` — `Renesans\OAuth2\Server\Store\AccessTokenStoreInterface`
-- `DatabaseRefreshTokenStore` — `Renesans\OAuth2\Server\Store\RefreshTokenStoreInterface`
+- `DatabaseRefreshTokenStore` — `Renesans\OAuth2\Server\Store\RefreshTokenStoreInterface` (включая атомарный `consumeByHash` через compare-and-swap)
 
 ## Обратная совместимость
 

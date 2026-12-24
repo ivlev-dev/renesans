@@ -44,8 +44,8 @@ final class IntrospectionEndpoint implements RequestHandlerInterface
             $client = $this->authenticator->authenticate($request, $params);
 
             if (
-                $this->options->introspectionClients !== null
-                && !in_array($client->clientId, $this->options->introspectionClients, true)
+                $this->options->introspectionClients === null
+                || !in_array($client->clientId, $this->options->introspectionClients, true)
             ) {
                 throw new UnauthorizedClientException(
                     'Client is not authorized to introspect tokens',

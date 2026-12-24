@@ -112,6 +112,103 @@ final class DatabaseRefreshTokenStore extends AbstractDatabaseStore implements R
         return $this->findByHash(TokenGenerator::hash($token));
     }
 
+    public function consumeByHash(string $tokenHash): ?RefreshToken
+    {
+        if ($tokenHash === '') {
+            return null;
+        }
+
+        $table = $this->table(TableNames::REFRESH_TOKENS);
+        $hashColumn = $this->column('token_hash');
+        $revokedColumn = $this->column('revoked');
+        $expiresColumn = $this->column('expires_at');
+
+        return $this->run(function () use ($table, $hashColumn, $revokedColumn, $expiresColumn, $tokenHash): ?RefreshToken {
+            $now = $this->now();
+
+            if ($this->driver() === 'pgsql') {
+                $updateSql = $this->cachedSql(
+                    'consume_refresh_token',
+                    fn (): string => 'UPDATE ' . $table . ' SET ' . $revokedColumn . ' = ?'
+                        . ' WHERE ' . $hashColumn . ' = ? AND ' . $revokedColumn . ' = ?'
+                        . ' AND ' . $expiresColumn . ' > ? RETURNING *',
+                );
+                $row = $this->connection->execute($updateSql, [1, $tokenHash, 0, $now])->first();
+
+                if ($row !== null) {
+                    $token = $this->decode($row);
+
+                    if ($token === null) {
+                        $this->deleteRow(TableNames::REFRESH_TOKENS, 'token_hash', $tokenHash);
+
+                        return null;
+                    }
+
+                    return $token;
+                }
+
+                $row = $this->connection->query(
+                    'SELECT * FROM ' . $table . ' WHERE ' . $hashColumn . ' = ?',
+                    [$tokenHash],
+                )->first();
+
+                if ($row === null) {
+                    return null;
+                }
+
+                $token = $this->decode($row);
+
+                if ($token === null || $token->isExpired($now)) {
+                    $this->deleteRow(TableNames::REFRESH_TOKENS, 'token_hash', $tokenHash);
+                }
+
+                return null;
+            }
+
+            $row = $this->connection->query(
+                'SELECT * FROM ' . $table . ' WHERE ' . $hashColumn . ' = ?',
+                [$tokenHash],
+            )->first();
+
+            if ($row === null) {
+                return null;
+            }
+
+            $token = $this->decode($row);
+
+            if ($token === null) {
+                $this->deleteRow(TableNames::REFRESH_TOKENS, 'token_hash', $tokenHash);
+
+                return null;
+            }
+
+            if ($token->isExpired($now)) {
+                $this->deleteRow(TableNames::REFRESH_TOKENS, 'token_hash', $tokenHash);
+
+                return null;
+            }
+
+            if ($token->isRevoked()) {
+                return null;
+            }
+
+            $updated = $this->connection->execute(
+                'UPDATE ' . $table . ' SET ' . $revokedColumn . ' = ?'
+                . ' WHERE ' . $hashColumn . ' = ? AND ' . $revokedColumn . ' = ?'
+                . ' AND ' . $expiresColumn . ' > ?',
+                [1, $tokenHash, 0, $now],
+            );
+
+            if ($updated->affectedRows() !== 1) {
+                return null;
+            }
+
+            $token->revoke();
+
+            return $token;
+        }, 'Failed to consume OAuth2 refresh token', StoreException::class);
+    }
+
     public function revokeByHash(string $tokenHash): void
     {
         if ($tokenHash === '') {

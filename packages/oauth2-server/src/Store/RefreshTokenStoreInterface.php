@@ -14,6 +14,8 @@ interface RefreshTokenStoreInterface
 
     public function findByToken(string $token): ?RefreshToken;
 
+    public function consumeByHash(string $tokenHash): ?RefreshToken;
+
     public function revokeByHash(string $tokenHash): void;
 
     public function revokeByToken(string $token): void;

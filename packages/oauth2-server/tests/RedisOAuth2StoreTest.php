@@ -862,6 +862,125 @@ final class RedisOAuth2StoreTest extends RedisTestCase
     }
 
     #[Test]
+    public function refreshTokenConsumeMarksTokenRevokedExactlyOnceAndRejectsExpired(): void
+    {
+        $client = $this->createClient();
+        $now = 1000;
+        $clock = static function () use (&$now): int {
+            return $now;
+        };
+        $store = new RedisRefreshTokenStore($client, $this->prefix(), $clock);
+        $raw = 'raw-refresh-consume';
+        $hash = TokenGenerator::hash($raw);
+        $token = new RefreshToken(
+            tokenHash: $hash,
+            clientId: 'web-app',
+            userId: 'user-1',
+            scopes: ScopeSet::fromString('openid profile'),
+            expiresAt: 2000,
+            createdAt: 1000,
+            familyId: $hash,
+        );
+        $expiringRaw = 'raw-refresh-expiring-consume';
+        $expiringHash = TokenGenerator::hash($expiringRaw);
+        $expiring = new RefreshToken(
+            tokenHash: $expiringHash,
+            clientId: 'web-app',
+            userId: 'user-2',
+            scopes: new ScopeSet(),
+            expiresAt: 1200,
+            createdAt: 1000,
+            familyId: $expiringHash,
+        );
+
+        $result = $this->runInCoroutine(function () use ($store, $client, $token, $expiring, &$now): array {
+            $empty = $store->consumeByHash('');
+            $missing = $store->consumeByHash('missing');
+            $store->save($token);
+            $consumed = $store->consumeByHash($token->tokenHash);
+            $consumedAgain = $store->consumeByHash($token->tokenHash);
+            $foundAfter = $store->findByHash($token->tokenHash);
+
+            $store->save($expiring);
+            $now = 1200;
+            $expired = $store->consumeByHash($expiring->tokenHash);
+            $expiredExists = $client->exists($this->prefix() . 'refresh:' . $expiring->tokenHash);
+            $expiredFamilyExists = $client->exists($this->prefix() . 'refresh_family:' . $expiring->familyId);
+
+            return [
+                'empty' => $empty,
+                'missing' => $missing,
+                'consumed' => $consumed,
+                'consumedAgain' => $consumedAgain,
+                'foundAfter' => $foundAfter,
+                'expired' => $expired,
+                'expiredExists' => $expiredExists,
+                'expiredFamilyExists' => $expiredFamilyExists,
+            ];
+        });
+
+        self::assertNull($result['empty']);
+        self::assertNull($result['missing']);
+        self::assertInstanceOf(RefreshToken::class, $result['consumed']);
+        self::assertTrue($result['consumed']->isRevoked());
+        self::assertSame($hash, $result['consumed']->tokenHash);
+        self::assertNull($result['consumedAgain']);
+        self::assertInstanceOf(RefreshToken::class, $result['foundAfter']);
+        self::assertTrue($result['foundAfter']->isRevoked());
+        self::assertNull($result['expired']);
+        self::assertSame(0, $result['expiredExists']);
+        self::assertSame(0, $result['expiredFamilyExists']);
+    }
+
+    #[Test]
+    public function refreshTokenConsumeIsAtomicAcrossConcurrentConsumers(): void
+    {
+        $client = $this->createClient(null, new RedisPoolOptions(maxConnections: 16));
+        $now = 1000;
+        $store = new RedisRefreshTokenStore($client, $this->prefix(), static function () use (&$now): int {
+            return $now;
+        });
+        $hash = TokenGenerator::hash('concurrent-refresh');
+        $token = new RefreshToken(
+            tokenHash: $hash,
+            clientId: 'web-app',
+            userId: 'user-1',
+            scopes: new ScopeSet(),
+            expiresAt: 2000,
+            createdAt: 1000,
+            familyId: $hash,
+        );
+
+        $result = $this->runInCoroutine(function () use ($store, $token): array {
+            $store->save($token);
+            $futures = [];
+
+            for ($index = 0; $index < 12; $index++) {
+                $futures[] = async(static fn (): ?RefreshToken => $store->consumeByHash($token->tokenHash));
+            }
+
+            $consumed = 0;
+            $rejected = 0;
+
+            foreach ($futures as $future) {
+                $value = await($future);
+
+                if ($value !== null) {
+                    self::assertTrue($value->isRevoked());
+                    $consumed++;
+                } else {
+                    $rejected++;
+                }
+            }
+
+            return [$consumed, $rejected];
+        });
+
+        self::assertSame(1, $result[0]);
+        self::assertSame(11, $result[1]);
+    }
+
+    #[Test]
     public function purgeRemovesCorruptedWrongTypeExpiredAndOrphanFamilyEntries(): void
     {
         $client = $this->createClient();

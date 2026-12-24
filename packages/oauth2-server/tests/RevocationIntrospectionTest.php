@@ -13,7 +13,11 @@ final class RevocationIntrospectionTest extends OAuthTestCase
     #[Test]
     public function introspectionReturnsActiveAccessTokenMetadata(): void
     {
-        $options = new ServerOptions(clock: $this->clock(), issuer: 'https://auth.example.com');
+        $options = new ServerOptions(
+            clock: $this->clock(),
+            issuer: 'https://auth.example.com',
+            introspectionClients: ['web-app'],
+        );
         [$server, $clients, $codes, $accessTokens, $refreshTokens, ] = $this->createDefaults($options);
         $auth = $this->authorizationEndpoint($clients, $codes, $options);
         $token = $server->tokenEndpoint();
@@ -48,7 +52,8 @@ final class RevocationIntrospectionTest extends OAuthTestCase
     #[Test]
     public function introspectionSupportsRefreshTokensAndHints(): void
     {
-        [$server, $clients, $codes, $accessTokens, $refreshTokens, $options] = $this->createDefaults();
+        $options = new ServerOptions(clock: $this->clock(), introspectionClients: ['web-app']);
+        [$server, $clients, $codes, $accessTokens, $refreshTokens, ] = $this->createDefaults($options);
         $auth = $this->authorizationEndpoint($clients, $codes, $options);
         $token = $server->tokenEndpoint();
         $tokens = $this->issueTokensViaCodeFlow($token, $auth);
@@ -91,7 +96,8 @@ final class RevocationIntrospectionTest extends OAuthTestCase
     #[Test]
     public function introspectionReturnsInactiveForUnknownExpiredAndRevokedTokens(): void
     {
-        [$server, $clients, $codes, $accessTokens, $refreshTokens, $options] = $this->createDefaults();
+        $options = new ServerOptions(clock: $this->clock(), introspectionClients: ['web-app']);
+        [$server, $clients, $codes, $accessTokens, $refreshTokens, ] = $this->createDefaults($options);
         $auth = $this->authorizationEndpoint($clients, $codes, $options);
         $token = $server->tokenEndpoint();
         $tokens = $this->issueTokensViaCodeFlow($token, $auth);
@@ -114,6 +120,31 @@ final class RevocationIntrospectionTest extends OAuthTestCase
             'token_type_hint' => 'refresh_token',
         ], 'web-app', 'app-secret'));
         self::assertTrue($this->decodeJson($stillValidRefresh)['active']);
+    }
+
+    #[Test]
+    public function introspectionDeniesByDefaultWithoutAllowlist(): void
+    {
+        $defaultOptions = new ServerOptions(clock: $this->clock());
+        [$server, $clients, $codes, $accessTokens, $refreshTokens, ] = $this->createDefaults($defaultOptions);
+        $auth = $this->authorizationEndpoint($clients, $codes, $defaultOptions);
+        $token = $server->tokenEndpoint();
+        $tokens = $this->issueTokensViaCodeFlow($token, $auth);
+        $introspection = $this->introspectionEndpoint($clients, $accessTokens, $refreshTokens, $defaultOptions);
+
+        $forbidden = $introspection->handle($this->tokenRequest([
+            'token' => (string) $tokens['access_token'],
+        ], 'web-app', 'app-secret'));
+        self::assertSame(403, $forbidden->getStatusCode());
+        self::assertSame('unauthorized_client', $this->decodeJson($forbidden)['error']);
+
+        $emptyOptions = new ServerOptions(clock: $this->clock(), introspectionClients: []);
+        $emptyIntrospection = $this->introspectionEndpoint($clients, $accessTokens, $refreshTokens, $emptyOptions);
+        $emptyForbidden = $emptyIntrospection->handle($this->tokenRequest([
+            'token' => (string) $tokens['access_token'],
+        ], 'web-app', 'app-secret'));
+        self::assertSame(403, $emptyForbidden->getStatusCode());
+        self::assertSame('unauthorized_client', $this->decodeJson($emptyForbidden)['error']);
     }
 
     #[Test]
@@ -153,7 +184,8 @@ final class RevocationIntrospectionTest extends OAuthTestCase
     #[Test]
     public function revocationRevokesAccessTokens(): void
     {
-        [$server, $clients, $codes, $accessTokens, $refreshTokens, $options] = $this->createDefaults();
+        $options = new ServerOptions(clock: $this->clock(), introspectionClients: ['web-app']);
+        [$server, $clients, $codes, $accessTokens, $refreshTokens, ] = $this->createDefaults($options);
         $auth = $this->authorizationEndpoint($clients, $codes, $options);
         $token = $server->tokenEndpoint();
         $tokens = $this->issueTokensViaCodeFlow($token, $auth);
@@ -185,7 +217,8 @@ final class RevocationIntrospectionTest extends OAuthTestCase
     #[Test]
     public function revocationRevokesRefreshTokenAndAssociatedAccessTokens(): void
     {
-        [$server, $clients, $codes, $accessTokens, $refreshTokens, $options] = $this->createDefaults();
+        $options = new ServerOptions(clock: $this->clock(), introspectionClients: ['web-app']);
+        [$server, $clients, $codes, $accessTokens, $refreshTokens, ] = $this->createDefaults($options);
         $auth = $this->authorizationEndpoint($clients, $codes, $options);
         $token = $server->tokenEndpoint();
         $tokens = $this->issueTokensViaCodeFlow($token, $auth);
@@ -214,7 +247,8 @@ final class RevocationIntrospectionTest extends OAuthTestCase
     #[Test]
     public function revocationSupportsHintFallbackAndAlwaysReturns200ForUnknownTokens(): void
     {
-        [$server, $clients, $codes, $accessTokens, $refreshTokens, $options] = $this->createDefaults();
+        $options = new ServerOptions(clock: $this->clock(), introspectionClients: ['web-app']);
+        [$server, $clients, $codes, $accessTokens, $refreshTokens, ] = $this->createDefaults($options);
         $auth = $this->authorizationEndpoint($clients, $codes, $options);
         $token = $server->tokenEndpoint();
         $revocation = $this->revocationEndpoint($clients, $accessTokens, $refreshTokens, $options);
@@ -253,7 +287,8 @@ final class RevocationIntrospectionTest extends OAuthTestCase
     #[Test]
     public function revocationIgnoresTokensOfOtherClientsAndValidatesInput(): void
     {
-        [$server, $clients, $codes, $accessTokens, $refreshTokens, $options] = $this->createDefaults();
+        $options = new ServerOptions(clock: $this->clock(), introspectionClients: ['web-app']);
+        [$server, $clients, $codes, $accessTokens, $refreshTokens, ] = $this->createDefaults($options);
         $auth = $this->authorizationEndpoint($clients, $codes, $options);
         $token = $server->tokenEndpoint();
         $tokens = $this->issueTokensViaCodeFlow($token, $auth);

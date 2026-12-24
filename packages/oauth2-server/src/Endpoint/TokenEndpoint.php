@@ -250,7 +250,13 @@ final class TokenEndpoint implements RequestHandlerInterface
         }
 
         if ($this->options->enableRefreshRotation) {
-            $this->refreshTokens->revokeByHash($token->tokenHash);
+            $consumed = $this->refreshTokens->consumeByHash($token->tokenHash);
+
+            if ($consumed === null) {
+                $this->tokens->revokeFamily($token->familyId);
+
+                throw new InvalidGrantException('Refresh token has been revoked');
+            }
         }
 
         $boundJkt = $dpopJkt ?? $token->dpopJkt;

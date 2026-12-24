@@ -33,6 +33,7 @@ final class JwtAccessTokenTest extends OAuthTestCase
             jwtManager: $manager,
             jwtAlgorithm: 'HS256',
             accessTokenTtl: 300,
+            introspectionClients: ['web-app', 'service'],
         );
     }
 

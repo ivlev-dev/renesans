@@ -173,7 +173,7 @@ Handler можно передать и через фасад: `$server->authoriz
 
 ### IntrospectionEndpoint (`POST /introspect`, RFC 7662)
 
-- Требует аутентификацию клиента; опция `introspectionClients` ограничивает список client_id (иначе 403 `unauthorized_client`).
+- Требует аутентификацию клиента; интроспекция разрешена только client_id из явного allowlist `introspectionClients` (если опция не задана или пуста — 403 `unauthorized_client`).
 - Параметры `token`, `token_type_hint`.
 - Активный access-токен: `active: true`, `scope`, `client_id`, `sub`, `username` (если есть пользователь), `token_type: "Bearer"`, `exp`, `iat`, `nbf`, `iss`/`aud` (если задан issuer), `jti` (для JWT/при наличии).
 - Активный refresh-токен: `active: true`, `scope`, `client_id`, `sub`, `username`, `exp`, `iat`, `nbf`, `iss`/`aud`.
@@ -182,7 +182,7 @@ Handler можно передать и через фасад: `$server->authoriz
 ## Grants и PKCE
 
 - `authorization_code`: обязательный `redirect_uri` (exact string match), привязка кода к клиенту, одноразовость через `consume()`, проверка срока по `authorizationCodeTtl`, проверка PKCE (`S256`/`plain`, verifier 43–128 символов `[A-Za-z0-9\-._~]`, constant-time сравнение; `code_challenge_method` обязателен при наличии `code_challenge`, `plain` по умолчанию запрещён и разрешается только явной опцией `allowPlainPkce: true`). Для public-клиентов PKCE обязателен и на authorization, и на token endpoint. Неудачная проверка verifier не сжигает код.
-- `refresh_token`: ротация по умолчанию (`enableRefreshRotation: true`) — старый токен отзывается, новый получает `parentTokenHash` и тот же `familyId`. Повторное использование отозванного токена отклоняется и отзывает всё семейство (refresh и access). Scope можно сужать, расширять относительно исходного grant или scope клиента нельзя (`invalid_scope`). При `enableRefreshRotation: false` старый refresh остаётся валидным.
+- `refresh_token`: ротация по умолчанию (`enableRefreshRotation: true`) — старый токен атомарно потребляется (`consumeByHash`) и отзывается, новый получает `parentTokenHash` и тот же `familyId`. Повторное или конкурентное использование отозванного токена отклоняется и отзывает всё семейство (refresh и access). Scope можно сужать, расширять относительно исходного grant или scope клиента нельзя (`invalid_scope`). При `enableRefreshRotation: false` старый refresh остаётся валидным.
 - `client_credentials`: только confidential-клиенты; scopes ограничены scopes клиента; refresh-токен не выдаётся.
 - Неподдерживаемый grant — `unsupported_grant_type`; grant не разрешён клиенту — `unauthorized_client`.
 
@@ -196,7 +196,7 @@ Handler можно передать и через фасад: `$server->authoriz
 - `AccessToken` — `tokenHash`, `clientId`, `userId`, `scopes`, `expiresAt`, `createdAt`, `tokenType`, `jti`, `familyId`, `revoked`, `isUsable()`, `revoke()`, `subject()`.
 - `RefreshToken` — `tokenHash`, `clientId`, `userId`, `scopes`, `expiresAt`, `createdAt`, `familyId`, `parentTokenHash`, `revoked`.
 
-Хранилища (`Renesans\OAuth2\Server\Store`): интерфейсы `ClientStoreInterface`, `AuthorizationCodeStoreInterface`, `AccessTokenStoreInterface`, `RefreshTokenStoreInterface`; in-memory реализации с TTL-очисткой по часам (`?Closure $clock`): `InMemoryClientStore` (`addClient`/`save`/`find`), `InMemoryAuthorizationCodeStore` (`save`/`find`/`consume`/`delete`/`purge`), `InMemoryAccessTokenStore` и `InMemoryRefreshTokenStore` (`findByToken`/`findByHash`/`revokeByToken`/`revokeByHash`/`revokeFamily`/`purge`).
+Хранилища (`Renesans\OAuth2\Server\Store`): интерфейсы `ClientStoreInterface`, `AuthorizationCodeStoreInterface`, `AccessTokenStoreInterface`, `RefreshTokenStoreInterface`; in-memory реализации с TTL-очисткой по часам (`?Closure $clock`): `InMemoryClientStore` (`addClient`/`save`/`find`), `InMemoryAuthorizationCodeStore` (`save`/`find`/`consume`/`delete`/`purge`), `InMemoryAccessTokenStore` и `InMemoryRefreshTokenStore` (`findByToken`/`findByHash`/`consumeByHash`/`revokeByToken`/`revokeByHash`/`revokeFamily`/`purge`).
 
 Raw-коды и raw-токены наружу отдаются только один раз (в redirect/JSON-ответе), в хранилище попадают только их sha256-хеши. Поиск выполняется по хешу от предъявленного значения.
 
@@ -209,7 +209,7 @@ Raw-коды и raw-токены наружу отдаются только од
 - `Renesans\OAuth2\Server\Store\Redis\RedisClientStore` — `ClientStoreInterface` (`save`, `addClient`, `find`, `remove`, `count`), хранит `Client` целиком: `clientId`, `name`, `secretHash`, `redirectUris`, `allowedGrantTypes`, `scopes`, `confidential`, `tokenEndpointAuthMethod`.
 - `Renesans\OAuth2\Server\Store\Redis\RedisAuthorizationCodeStore` — `AuthorizationCodeStoreInterface` (`save`, `find`, `consume`, `delete`, `purge`, `count`). Код хранится по `codeHash` с PKCE/nonce/authTime/used; `consume()` атомарно (Lua) помечает код использованным и возвращает его только один раз.
 - `Renesans\OAuth2\Server\Store\Redis\RedisAccessTokenStore` — `AccessTokenStoreInterface` (`save`, `findByHash`, `findByToken`, `revokeByHash`, `revokeByToken`, `revokeFamily`, `deleteByHash`, `purge`, `count`). Хранит поля модели и индекс `familyId` в Redis set для атомарного `revokeFamily()`.
-- `Renesans\OAuth2\Server\Store\Redis\RedisRefreshTokenStore` — `RefreshTokenStoreInterface` (`save`, `findByHash`, `findByToken`, `revokeByHash`, `revokeByToken`, `revokeFamily`, `deleteByHash`, `purge`, `count`). Поддерживает `familyId`, `parentTokenHash`, ротацию и отзыв семейства при reuse detection.
+- `Renesans\OAuth2\Server\Store\Redis\RedisRefreshTokenStore` — `RefreshTokenStoreInterface` (`save`, `findByHash`, `findByToken`, `consumeByHash`, `revokeByHash`, `revokeByToken`, `revokeFamily`, `deleteByHash`, `purge`, `count`). Поддерживает `familyId`, `parentTokenHash`, ротацию; `consumeByHash()` атомарно (Lua) отзывает токен и возвращает его только один раз, `revokeFamily()` атомарно отзывает семейство при reuse detection.
 
 Настройка и пример:
 
@@ -314,7 +314,7 @@ $options = new ServerOptions(
 - Public-клиенты не имеют секрета и обязаны использовать PKCE; `code_challenge_method` обязателен явно, `plain` по умолчанию запрещён (`allowPlainPkce: false`); секреты confidential-клиентов хранятся только как sha256-хеш и сравниваются через `hash_equals`.
 - Device verification принимает userId только из доверенного атрибута запроса, требует настроенный rate limiter (fail-closed) и не доверяет `user_id` из тела/query; аутентификация и CSRF-защита браузерной формы — на стороне приложения.
 - Basic-credentials декодируются через url-decode; одновременно Basic и form-credentials запрещены.
-- Authorization-коды одноразовые (`consume`), с TTL; refresh-токены ротируются по умолчанию, при replay отзывается всё семейство.
+- Authorization-коды одноразовые (`consume`), с TTL; refresh-токены атомарно ротируются по умолчанию (`consumeByHash`), при replay отзывается всё семейство.
 - Токены генерируются через `random_bytes(32)` и base64url (`Security\TokenGenerator`); наружу raw-значение отдаётся один раз, в хранилищах только хеши.
 - Ответы с токенами и ошибками сопровождаются `Cache-Control: no-store`, `Pragma: no-cache`; токены не логируются.
 - Для JWT проверяется подпись и claims через `renesans/jwt` (включая `exp`, `nbf`, `iat`, `iss`), плюс состояние revoked в хранилище.

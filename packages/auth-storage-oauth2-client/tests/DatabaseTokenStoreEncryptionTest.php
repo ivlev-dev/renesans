@@ -32,7 +32,7 @@ final class DatabaseTokenStoreEncryptionTest extends AbstractDatabaseTestCase
             $clock = static function () use (&$now): int {
                 return $now;
             };
-            $legacy = new DatabaseTokenStore($this->connection, $this->tablePrefix, $clock);
+            $legacy = new DatabaseTokenStore($this->connection, $this->tablePrefix, $clock, allowPlaintext: true);
             $legacy->save(new OAuth2Token(
                 'legacy-access',
                 'Bearer',
@@ -173,11 +173,79 @@ final class DatabaseTokenStoreEncryptionTest extends AbstractDatabaseTestCase
     }
 
     #[Test]
+    public function rejectsMissingCallbacksByDefaultAndAllowsExplicitPlaintextOptIn(): void
+    {
+        $this->runCoroutine(function (): void {
+            $clock = static fn (): int => 1000;
+
+            try {
+                new DatabaseTokenStore($this->connection, $this->tablePrefix, $clock);
+                self::fail('Expected InvalidArgumentException');
+            } catch (InvalidArgumentException $error) {
+                self::assertStringContainsString('callbacks', $error->getMessage());
+                self::assertStringContainsString('allowPlaintext', $error->getMessage());
+            }
+
+            $encrypter = $this->encrypter();
+            $encrypt = static fn (string $plaintext, string $aad): string => $encrypter->encrypt($plaintext, $aad);
+
+            try {
+                new DatabaseTokenStore($this->connection, $this->tablePrefix, $clock, $encrypt, null, true);
+                self::fail('Expected InvalidArgumentException');
+            } catch (InvalidArgumentException $error) {
+                self::assertStringContainsString('both encrypt and decrypt', $error->getMessage());
+            }
+
+            $plaintextStore = new DatabaseTokenStore(
+                $this->connection,
+                $this->tablePrefix,
+                $clock,
+                allowPlaintext: true,
+            );
+            $plaintextStore->save(new OAuth2Token(
+                'plain-access',
+                'Bearer',
+                'plain-refresh',
+                null,
+                ['openid'],
+                ['raw' => 'plain-raw-value'],
+            ), 'plain');
+
+            $row = $this->connection->query(
+                'SELECT payload FROM ' . $this->quotedTable(TableNames::OAUTH2_CLIENT_TOKENS)
+                . ' WHERE token_key = ?',
+                ['plain'],
+            )->first();
+            self::assertNotNull($row);
+            $payload = $row['payload'] ?? null;
+            self::assertIsString($payload);
+            self::assertStringContainsString('plain-access', $payload);
+            self::assertStringContainsString('plain-refresh', $payload);
+            self::assertStringContainsString('plain-raw-value', $payload);
+
+            $loaded = $plaintextStore->get('plain');
+            self::assertNotNull($loaded);
+            self::assertSame('plain-access', $loaded->accessToken);
+            self::assertSame('plain-refresh', $loaded->refreshToken);
+            self::assertSame(['raw' => 'plain-raw-value'], $loaded->rawResponse);
+
+            $encryptedStore = new DatabaseTokenStore(
+                $this->connection,
+                $this->tablePrefix,
+                $clock,
+                $encrypt,
+                static fn (string $ciphertext, string $aad): string => $encrypter->decrypt($ciphertext, $aad),
+            );
+            self::assertSame('plain-access', $encryptedStore->get('plain')?->accessToken);
+        });
+    }
+
+    #[Test]
     public function cleanupKeepsEncryptedAndLegacyTokensAndRemovesCorruptRows(): void
     {
         $this->runCoroutine(function (): void {
             $clock = static fn (): int => 1000;
-            $legacy = new DatabaseTokenStore($this->connection, $this->tablePrefix, $clock);
+            $legacy = new DatabaseTokenStore($this->connection, $this->tablePrefix, $clock, allowPlaintext: true);
             $legacy->save(new OAuth2Token('legacy-access', 'Bearer', null, 3000), 'legacy');
             $encrypter = $this->encrypter();
             $store = new DatabaseTokenStore(

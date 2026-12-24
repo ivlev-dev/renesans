@@ -29,11 +29,17 @@ final class TokenPayloadCodec
      * @param (callable(string, string): string)|null $encrypt
      * @param (callable(string, string): string)|null $decrypt
      */
-    public function __construct(?callable $encrypt = null, ?callable $decrypt = null)
+    public function __construct(?callable $encrypt = null, ?callable $decrypt = null, bool $allowPlaintext = false)
     {
         if (($encrypt === null) !== ($decrypt === null)) {
             throw new InvalidArgumentException(
                 'OAuth2 token encryption requires both encrypt and decrypt callbacks or neither.',
+            );
+        }
+
+        if ($encrypt === null && !$allowPlaintext) {
+            throw new InvalidArgumentException(
+                'OAuth2 token encryption is not configured; pass encrypt and decrypt callbacks backed by an application key, or explicitly opt in to legacy plaintext storage with allowPlaintext: true.',
             );
         }
 

@@ -171,7 +171,7 @@ abstract class AbstractOAuth2ClientStoreTestCase extends AbstractDatabaseTestCas
             $clock = static function () use (&$now): int {
                 return $now;
             };
-            $store = new DatabaseTokenStore($this->connection, $this->tablePrefix, $clock);
+            $store = new DatabaseTokenStore($this->connection, $this->tablePrefix, $clock, allowPlaintext: true);
             self::assertNull($store->get());
             self::assertFalse($store->has());
 
@@ -243,7 +243,7 @@ abstract class AbstractOAuth2ClientStoreTestCase extends AbstractDatabaseTestCas
             $clock = static function () use (&$now): int {
                 return $now;
             };
-            $store = new DatabaseTokenStore($this->connection, $this->tablePrefix, $clock);
+            $store = new DatabaseTokenStore($this->connection, $this->tablePrefix, $clock, allowPlaintext: true);
             $store->save(new OAuth2Token('keep', expiresAt: 3000), 'keep');
             $store->save(new OAuth2Token('expired', expiresAt: 1200), 'expired');
             $store->save(new OAuth2Token('corrupt', expiresAt: 3000), 'corrupt');
@@ -268,7 +268,7 @@ abstract class AbstractOAuth2ClientStoreTestCase extends AbstractDatabaseTestCas
             self::assertSame('refresh', $refreshed->accessToken);
 
             $otherSchema = $this->createExtraSchema();
-            $other = new DatabaseTokenStore($this->connection, $otherSchema->tablePrefix(), $clock);
+            $other = new DatabaseTokenStore($this->connection, $otherSchema->tablePrefix(), $clock, allowPlaintext: true);
             $other->save(new OAuth2Token('other-token'), 'keep');
             $kept = $store->get('keep');
             self::assertNotNull($kept);
@@ -278,7 +278,7 @@ abstract class AbstractOAuth2ClientStoreTestCase extends AbstractDatabaseTestCas
             self::assertSame('other-token', $otherToken->accessToken);
 
             $this->expectException(OAuth2ClientException::class);
-            (new DatabaseTokenStore($this->connection, 'missing_tables_', $clock))->get();
+            (new DatabaseTokenStore($this->connection, 'missing_tables_', $clock, allowPlaintext: true))->get();
         });
     }
 }

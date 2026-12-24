@@ -29,9 +29,10 @@ final class DatabaseTokenStore extends AbstractDatabaseStore implements TokenSto
         ?Closure $clock = null,
         ?callable $encrypt = null,
         ?callable $decrypt = null,
+        bool $allowPlaintext = false,
     ) {
         parent::__construct($connection, $tablePrefix, $clock);
-        $this->codec = new TokenPayloadCodec($encrypt, $decrypt);
+        $this->codec = new TokenPayloadCodec($encrypt, $decrypt, $allowPlaintext);
     }
 
     public function get(string $key = 'default'): ?OAuth2Token

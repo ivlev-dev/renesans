@@ -4,13 +4,21 @@ declare(strict_types=1);
 
 namespace Renesans\Quic\Internal;
 
+use Renesans\Quic\QuicException;
+
 /**
  * Appends potentially out-of-order or overlapping chunks to a byte stream buffer.
+ *
+ * Overlapping regions are accepted only when they are byte-identical to the
+ * data already received (RFC 9000 Section 4.5); any conflict raises a
+ * protocol violation so the connection can be closed with PROTOCOL_VIOLATION.
  *
  * @internal
  */
 final class ReassemblyBuffer
 {
+    public const string CONFLICT_MESSAGE = 'Overlapping QUIC stream data conflicts with previously received bytes';
+
     /**
      * @param array<int, string> $pending
      */
@@ -23,7 +31,11 @@ final class ReassemblyBuffer
         $currentLength = \strlen($buffer);
 
         if ($offset < $currentLength) {
-            $overlap = $currentLength - $offset;
+            $overlap = \min($currentLength - $offset, \strlen($data));
+
+            if (\substr_compare($buffer, $data, $offset, $overlap) !== 0) {
+                throw new QuicException(self::CONFLICT_MESSAGE);
+            }
 
             if ($overlap >= \strlen($data)) {
                 return '';
@@ -33,14 +45,9 @@ final class ReassemblyBuffer
             $offset = $currentLength;
         }
 
-        if ($offset > $currentLength) {
-            $pending[$offset] = ($pending[$offset] ?? '') . $data;
+        self::insertPending($pending, $offset, $data);
 
-            return '';
-        }
-
-        $buffer .= $data;
-        $appended = $data;
+        $appended = '';
         $bufferLength = \strlen($buffer);
 
         while (isset($pending[$bufferLength])) {
@@ -52,5 +59,56 @@ final class ReassemblyBuffer
         }
 
         return $appended;
+    }
+
+    /**
+     * @param array<int, string> $pending
+     */
+    private static function insertPending(array &$pending, int $offset, string $data): void
+    {
+        $end = $offset + \strlen($data);
+
+        foreach ($pending as $pendingOffset => $pendingData) {
+            $pendingEnd = $pendingOffset + \strlen($pendingData);
+            $overlapStart = \max($offset, $pendingOffset);
+            $overlapEnd = \min($end, $pendingEnd);
+
+            if ($overlapStart >= $overlapEnd) {
+                continue;
+            }
+
+            if (\substr($data, $overlapStart - $offset, $overlapEnd - $overlapStart)
+                !== \substr($pendingData, $overlapStart - $pendingOffset, $overlapEnd - $overlapStart)
+            ) {
+                throw new QuicException(self::CONFLICT_MESSAGE);
+            }
+        }
+
+        foreach ($pending as $pendingOffset => $pendingData) {
+            $pendingEnd = $pendingOffset + \strlen($pendingData);
+
+            if ($pendingEnd <= $offset || $pendingOffset >= $end) {
+                continue;
+            }
+
+            if ($pendingOffset <= $offset && $pendingEnd >= $end) {
+                return;
+            }
+
+            if ($pendingOffset >= $offset && $pendingEnd <= $end) {
+                unset($pending[$pendingOffset]);
+                continue;
+            }
+
+            if ($pendingOffset < $offset) {
+                $pending[$pendingOffset] = \substr($pendingData, 0, $offset - $pendingOffset);
+                continue;
+            }
+
+            unset($pending[$pendingOffset]);
+            $pending[$end] = \substr($pendingData, $end - $pendingOffset);
+        }
+
+        $pending[$offset] = $data;
     }
 }

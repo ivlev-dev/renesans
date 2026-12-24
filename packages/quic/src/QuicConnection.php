@@ -121,6 +121,8 @@ final class QuicConnection
 
     private int $packetsReceived = 0;
 
+    private ?float $lastActivityAt = null;
+
     private readonly CongestionController $congestion;
 
     private readonly Pacer $pacer;
@@ -319,6 +321,10 @@ final class QuicConnection
         $datagrams = $this->outgoingDatagrams;
         $this->outgoingDatagrams = [];
 
+        if ($datagrams !== []) {
+            $this->lastActivityAt = $now ?? \microtime(true);
+        }
+
         return $datagrams;
     }
 
@@ -454,6 +460,7 @@ final class QuicConnection
         }
 
         $this->packetsReceived++;
+        $this->lastActivityAt = $now ?? \microtime(true);
 
         $payload = $packet['payload'];
 
@@ -920,6 +927,10 @@ final class QuicConnection
 
     public function nextTimeout(?float $now = null): ?float
     {
+        if ($this->closed) {
+            return null;
+        }
+
         $now ??= \microtime(true);
 
         if ($this->ackPending && $this->ackDeadline === null) {
@@ -927,6 +938,11 @@ final class QuicConnection
         }
 
         $earliest = $this->lossRecovery->earliestDeadline($now, $this->peerMaxAckDelay());
+        $idleDeadline = $this->idleDeadline();
+
+        if ($idleDeadline !== null && ($earliest === null || $idleDeadline < $earliest)) {
+            $earliest = $idleDeadline;
+        }
 
         $head = $this->sendScheduler->peek();
 
@@ -968,8 +984,25 @@ final class QuicConnection
      */
     public function onTimeout(?float $now = null): array
     {
+        if ($this->closed) {
+            return [];
+        }
+
         $now ??= \microtime(true);
+        $idleDeadline = $this->idleDeadline();
+
+        if ($idleDeadline !== null && $now >= $idleDeadline) {
+            $this->closed = true;
+            $this->listeners->notifyClose($this);
+
+            return [];
+        }
+
         $this->lossRecovery->onTimeout($now, $this->peerMaxAckDelay());
+
+        if ($this->lossRecovery->ptoTimedOut()) {
+            return $this->close(0x10, 'No viable path');
+        }
 
         if ($this->ackPending && ($this->ackDeadline === null || $now >= $this->ackDeadline)) {
             $this->ackDeadline = $now;
@@ -983,7 +1016,52 @@ final class QuicConnection
      */
     public function retransmitUnacked(): array
     {
-        return $this->onTimeout(\microtime(true) + 1_000_000_000.0);
+        if ($this->closed) {
+            return [];
+        }
+
+        $now = \microtime(true) + 1_000_000_000.0;
+        $this->lossRecovery->onTimeout($now, $this->peerMaxAckDelay());
+
+        if ($this->lossRecovery->ptoTimedOut()) {
+            return $this->close(0x10, 'No viable path');
+        }
+
+        return $this->flush();
+    }
+
+    private function idleDeadline(): ?float
+    {
+        if ($this->lastActivityAt === null) {
+            return null;
+        }
+
+        $timeout = $this->effectiveIdleTimeout();
+
+        if ($timeout === null || $timeout <= 0.0) {
+            return null;
+        }
+
+        $floor = 3.0 * $this->lossRecovery->probeTimeout($this->peerMaxAckDelay());
+
+        return $this->lastActivityAt + \max($timeout, $floor);
+    }
+
+    private function effectiveIdleTimeout(): ?float
+    {
+        $timeoutMs = null;
+
+        foreach ([$this->localTransportParameters, $this->peerTransportParameters()] as $parameters) {
+            if ($parameters === null || $parameters->maxIdleTimeout <= 0) {
+                continue;
+            }
+
+            $timeoutMs = $timeoutMs === null
+                ? $parameters->maxIdleTimeout
+                : \min($timeoutMs, $parameters->maxIdleTimeout);
+        }
+
+        return $timeoutMs === null ? null : $timeoutMs / 1000.0;
     }
 
     /**

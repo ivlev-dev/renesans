@@ -225,11 +225,11 @@ final class QuicInternalComponentsTest extends TestCase
         self::assertSame([5 => 'world'], $pending);
         self::assertSame('helloworld', ReassemblyBuffer::append($buffer, $pending, 0, 'hello'));
         self::assertSame([], $pending);
-        self::assertSame('', ReassemblyBuffer::append($buffer, $pending, 3, 'lo!!'));
+        self::assertSame('', ReassemblyBuffer::append($buffer, $pending, 3, 'lo'));
         self::assertSame('', ReassemblyBuffer::append($buffer, $pending, 12, '!'));
         self::assertSame('??!', ReassemblyBuffer::append($buffer, $pending, 10, '??'));
         self::assertSame('helloworld??!', $buffer);
-        self::assertSame('Z', ReassemblyBuffer::append($buffer, $pending, 11, 'XYZ'));
+        self::assertSame('Z', ReassemblyBuffer::append($buffer, $pending, 11, '?!Z'));
         self::assertSame('helloworld??!Z', $buffer);
     }
 

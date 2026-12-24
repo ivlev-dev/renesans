@@ -22,6 +22,7 @@ final class ConnectionLossRecovery
     private const float GRANULARITY = 0.001;
     private const int LEVEL_APPLICATION = 2;
     private const int LEVEL_EARLY = 3;
+    private const int MAX_CONSECUTIVE_PTO = 6;
 
     /** @var array<int, array<int, array{sentAt: float|null, size: int, frames: list<Frame>, level: int}>> */
     private array $sentPackets = [];
@@ -51,6 +52,8 @@ final class ConnectionLossRecovery
     private int $packetsLost = 0;
 
     private int $retransmissions = 0;
+
+    private bool $ptoTimedOut = false;
 
     /**
      * @param Closure(int, list<Frame>): void $queuePacket
@@ -173,9 +176,26 @@ final class ConnectionLossRecovery
 
         $this->untimedPacketSince = null;
 
+        $spaces = [];
+
+        foreach ($due as [$level, $_]) {
+            $spaces[self::packetNumberSpace($level)] = true;
+        }
+
+        foreach (\array_keys($spaces) as $space) {
+            if (++$this->ptoCount[$space] > self::MAX_CONSECUTIVE_PTO) {
+                $this->ptoTimedOut = true;
+            }
+        }
+
+        if ($this->ptoTimedOut) {
+            ($this->flushPending)($now);
+
+            return;
+        }
+
         foreach ($due as [$level, $frames]) {
             $this->retransmissions++;
-            $this->ptoCount[self::packetNumberSpace($level)]++;
             ($this->queuePacket)($level, $frames);
         }
 
@@ -451,6 +471,16 @@ final class ConnectionLossRecovery
     public function retransmissions(): int
     {
         return $this->retransmissions;
+    }
+
+    public function probeTimeout(float $maxAckDelay): float
+    {
+        return $this->ptoTimeout(self::LEVEL_APPLICATION, $maxAckDelay);
+    }
+
+    public function ptoTimedOut(): bool
+    {
+        return $this->ptoTimedOut;
     }
 
     private function updateRtt(float $sample): void

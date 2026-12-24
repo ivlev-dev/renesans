@@ -53,6 +53,10 @@ final class QuicServer
 
     private const float UNVALIDATED_CONNECTION_TTL = 60.0;
 
+    private const int DEFAULT_MAX_IDLE_TIMEOUT_MS = 30_000;
+
+    private readonly TransportParameters $parameters;
+
     /**
      * @param OpenSSLAsymmetricKey|string $privateKey
      * @param (\Closure(): float)|null    $clock optional monotonic/epoch clock for tests
@@ -61,7 +65,7 @@ final class QuicServer
         string $address,
         private readonly string $certificate,
         private readonly OpenSSLAsymmetricKey|string $privateKey,
-        private readonly ?TransportParameters $parameters = null,
+        ?TransportParameters $parameters = null,
         private readonly int $signatureScheme = CertificateVerify::ECDSA_SECP256R1_SHA256,
         private readonly string $alpn = 'h3',
         private readonly bool $requireRetry = true,
@@ -100,6 +104,12 @@ final class QuicServer
             throw new InvalidArgumentException('rateLimitBurst must be positive');
         }
 
+        if ($parameters === null) {
+            $parameters = TransportParameters::defaults();
+            $parameters->maxIdleTimeout = self::DEFAULT_MAX_IDLE_TIMEOUT_MS;
+        }
+
+        $this->parameters = $parameters;
         $this->clock = $clock;
         $this->retrySecret = $retrySecret ?? \random_bytes(32);
         $this->statelessResetSecret = $statelessResetSecret ?? \random_bytes(32);
@@ -121,6 +131,7 @@ final class QuicServer
     {
         $this->socket->start();
         $this->running = true;
+        $this->scheduleTimeout();
     }
 
     public function stop(): void
@@ -242,10 +253,11 @@ final class QuicServer
         }
 
         try {
-            $outgoing = $connection->receiveDatagram($datagram->data);
+            $outgoing = $connection->receiveDatagram($datagram->data, $now);
         } catch (QuicException) {
-            if ($created || !$connection->isConnected()) {
+            if ($created || !$connection->isConnected() || $connection->isClosed()) {
                 unset($this->connections[$peer], $this->connectionCreatedAt[$peer]);
+                $this->forgetConnectionNotification($connection);
             }
 
             return;
@@ -259,7 +271,7 @@ final class QuicServer
                 $callback($connection);
             }
 
-            $outgoing = [...$outgoing, ...$connection->flush()];
+            $outgoing = [...$outgoing, ...$connection->flush($now)];
         }
 
         if ($migrated) {
@@ -362,6 +374,13 @@ final class QuicServer
     private function pruneStaleConnections(float $now): void
     {
         foreach ($this->connections as $peer => $connection) {
+            if ($connection->isClosed()) {
+                unset($this->connections[$peer], $this->connectionCreatedAt[$peer]);
+                $this->forgetConnectionNotification($connection);
+
+                continue;
+            }
+
             $createdAt = $this->connectionCreatedAt[$peer] ?? null;
 
             if ($createdAt === null || $connection->isAddressValidated() || $connection->isConnected()) {
@@ -531,9 +550,10 @@ final class QuicServer
         }
 
         $earliest = null;
+        $now = $this->now();
 
         foreach ($this->connections as $connection) {
-            $timeout = $connection->nextTimeout();
+            $timeout = $connection->nextTimeout($now);
 
             if ($timeout !== null && ($earliest === null || $timeout < $earliest)) {
                 $earliest = $timeout;
@@ -551,15 +571,22 @@ final class QuicServer
                 return;
             }
 
+            $now = $this->now();
+
             foreach ($this->connections as $peer => $connection) {
                 try {
-                    $outgoing = $connection->onTimeout();
+                    $outgoing = $connection->onTimeout($now);
                 } catch (QuicException) {
                     continue;
                 }
 
                 foreach ($outgoing as $wire) {
                     $this->socket->sendTo($wire, $peer);
+                }
+
+                if ($connection->isClosed()) {
+                    unset($this->connections[$peer], $this->connectionCreatedAt[$peer]);
+                    $this->forgetConnectionNotification($connection);
                 }
             }
 

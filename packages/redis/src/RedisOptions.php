@@ -8,6 +8,12 @@ final class RedisOptions
 {
     public const int DEFAULT_MAX_RESPONSE_BYTES = 64 * 1024 * 1024;
 
+    public const float DEFAULT_SUBSCRIBE_RECONNECT_TIMEOUT = 30.0;
+
+    public const float DEFAULT_SUBSCRIBE_RECONNECT_INITIAL_DELAY = 0.1;
+
+    public const float DEFAULT_SUBSCRIBE_RECONNECT_MAX_DELAY = 2.0;
+
     public readonly ?string $password;
 
     public readonly ?string $tlsPeerName;
@@ -36,6 +42,9 @@ final class RedisOptions
         public readonly bool $tlsVerifyPeerName = true,
         string $tlsMinVersion = '1.2',
         ?string $auth = null,
+        public readonly float $subscribeReconnectTimeout = self::DEFAULT_SUBSCRIBE_RECONNECT_TIMEOUT,
+        public readonly float $subscribeReconnectInitialDelay = self::DEFAULT_SUBSCRIBE_RECONNECT_INITIAL_DELAY,
+        public readonly float $subscribeReconnectMaxDelay = self::DEFAULT_SUBSCRIBE_RECONNECT_MAX_DELAY,
     ) {
         if ($password !== null && $auth !== null && $password !== $auth) {
             throw new \InvalidArgumentException('Redis options "password" and "auth" conflict');
@@ -58,6 +67,15 @@ final class RedisOptions
 
         self::validateTimeout($this->connectTimeout, 'Connect timeout');
         self::validateTimeout($this->commandTimeout, 'Command timeout');
+        self::validateTimeout($this->subscribeReconnectTimeout, 'Subscribe reconnect timeout');
+        self::validateTimeout($this->subscribeReconnectInitialDelay, 'Subscribe reconnect initial delay');
+        self::validateTimeout($this->subscribeReconnectMaxDelay, 'Subscribe reconnect max delay');
+
+        if ($this->subscribeReconnectMaxDelay < $this->subscribeReconnectInitialDelay) {
+            throw new \InvalidArgumentException(
+                'Subscribe reconnect max delay must not be less than initial delay',
+            );
+        }
 
         if ($this->clientName === '') {
             throw new \InvalidArgumentException('Redis client name must not be empty');
@@ -155,6 +173,21 @@ final class RedisOptions
             connectTimeout: self::floatValue($config, 'connect_timeout', 5.0),
             commandTimeout: self::floatValue($config, 'command_timeout', 30.0),
             clientName: self::stringValue($config, 'client_name', 'renesans-redis'),
+            subscribeReconnectTimeout: self::floatValue(
+                $config,
+                'subscribe_reconnect_timeout',
+                self::DEFAULT_SUBSCRIBE_RECONNECT_TIMEOUT,
+            ),
+            subscribeReconnectInitialDelay: self::floatValue(
+                $config,
+                'subscribe_reconnect_initial_delay',
+                self::DEFAULT_SUBSCRIBE_RECONNECT_INITIAL_DELAY,
+            ),
+            subscribeReconnectMaxDelay: self::floatValue(
+                $config,
+                'subscribe_reconnect_max_delay',
+                self::DEFAULT_SUBSCRIBE_RECONNECT_MAX_DELAY,
+            ),
             maxResponseBytes: self::intValue($config, 'max_response_bytes', self::DEFAULT_MAX_RESPONSE_BYTES),
             tls: $tls,
             tlsCaFile: self::stringOption($config, ['tls_ca_file', 'ca']),
@@ -344,6 +377,9 @@ final class RedisOptions
                 'password' => 'password',
                 'connect_timeout' => 'connect_timeout',
                 'command_timeout' => 'command_timeout',
+                'subscribe_reconnect_timeout' => 'subscribe_reconnect_timeout',
+                'subscribe_reconnect_initial_delay' => 'subscribe_reconnect_initial_delay',
+                'subscribe_reconnect_max_delay' => 'subscribe_reconnect_max_delay',
                 'client_name' => 'client_name',
                 'max_response_bytes' => 'max_response_bytes',
                 default => throw new \InvalidArgumentException(

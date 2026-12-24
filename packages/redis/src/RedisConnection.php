@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Renesans\Redis;
 
 use Renesans\Coroutine\Coroutine;
+use Renesans\Coroutine\Exception\OperationCancelledException;
 use Renesans\EventLoop\EventLoop;
 use Renesans\EventLoop\Loop;
 use Renesans\Redis\Exception\CommandException;
@@ -18,8 +19,11 @@ use Renesans\Redis\Internal\RespDecoder;
 use Renesans\Redis\Internal\RespEncoder;
 use Renesans\Redis\Internal\RespError;
 use Renesans\Redis\Internal\RespPush;
+use Renesans\Redis\Internal\SubscriptionClosedException;
 use Renesans\Redis\Internal\TlsConfig;
 use Renesans\Redis\Internal\TlsHandshake;
+
+use function Renesans\Coroutine\delay;
 
 final class RedisConnection
 {
@@ -32,6 +36,8 @@ final class RedisConnection
 
     private bool $closed = false;
 
+    private bool $closedByUser = false;
+
     private bool $subscribed = false;
 
     private int $protocolVersion = 2;
@@ -41,14 +47,13 @@ final class RedisConnection
      */
     private array $handshakeWarnings = [];
 
-    private readonly RespDecoder $decoder;
+    private RespDecoder $decoder;
 
     private function __construct(
         mixed $stream,
         private readonly RedisOptions $options,
-        EventLoop $loop,
+        private readonly EventLoop $loop,
     ) {
-        unset($loop);
         if (!is_resource($stream)) {
             throw new \InvalidArgumentException('Stream must be a valid resource');
         }
@@ -60,9 +65,17 @@ final class RedisConnection
 
     public static function connect(RedisOptions $options, ?EventLoop $loop = null): self
     {
+        return self::connectWithTimeout($options, $loop, $options->connectTimeout);
+    }
+
+    private static function connectWithTimeout(
+        RedisOptions $options,
+        ?EventLoop $loop,
+        float $connectTimeout,
+    ): self {
         self::requireCoroutine();
         $loop ??= Coroutine::requireCurrent()->getLoop();
-        $deadline = self::deadlineAfter($options->connectTimeout);
+        $deadline = self::deadlineAfter($connectTimeout);
         $tls = TlsConfig::fromOptions($options);
         $host = $options->host;
         $isUnix = \str_starts_with($host, '/') || \str_starts_with($host, 'unix://');
@@ -142,7 +155,7 @@ final class RedisConnection
         try {
             $connection->handshake();
         } catch (\Throwable $error) {
-            $connection->close();
+            $connection->closeTransport();
 
             if ($error instanceof ConnectionException) {
                 throw $error;
@@ -231,7 +244,7 @@ final class RedisConnection
                 $this->writeAll(RespEncoder::encodeCommand('DISCARD'), $discardDeadline);
                 $this->readReply($discardDeadline);
             } catch (\Throwable) {
-                $this->close();
+                $this->closeTransport();
             }
 
             throw $error;
@@ -277,28 +290,38 @@ final class RedisConnection
     /**
      * @param array<array-key, mixed> $channels
      * @param callable(string, string): mixed $callback
+     * @param array<array-key, mixed> $patterns
      */
-    public function subscribe(array $channels, callable $callback): void
+    public function subscribe(array $channels, callable $callback, array $patterns = []): void
     {
         self::requireCoroutine();
         $this->ensureOpen();
+        $channelNames = self::normalizeSubscriptionTargets($channels, 'Redis channel names');
+        $patternNames = self::normalizeSubscriptionTargets($patterns, 'Redis pattern names');
 
-        if ($channels === []) {
-            throw new \InvalidArgumentException('At least one Redis channel must be provided');
+        if ($channelNames === [] && $patternNames === []) {
+            throw new \InvalidArgumentException('At least one Redis channel or pattern must be provided');
         }
 
-        $args = [];
+        $this->subscribed = true;
 
-        foreach ($channels as $channel) {
-            if (!is_string($channel) || $channel === '') {
-                throw new \InvalidArgumentException('Redis channel names must be non-empty strings');
+        try {
+            $this->sendSubscriptions($channelNames, $patternNames);
+        } catch (ConnectionException $error) {
+            if (self::isCancellation($error)) {
+                return;
             }
 
-            $args[] = $channel;
-        }
+            try {
+                $this->ensureSubscriptionNotClosed();
+            } catch (SubscriptionClosedException) {
+                return;
+            }
 
-        $this->writeAll(RespEncoder::encodeCommand('SUBSCRIBE', $args), null);
-        $this->subscribed = true;
+            if (!$this->reconnectAndResubscribe($channelNames, $patternNames, $error)) {
+                return;
+            }
+        }
 
         while (true) {
             if ($this->isClosed()) {
@@ -307,8 +330,22 @@ final class RedisConnection
 
             try {
                 $frame = $this->readFrame(null);
-            } catch (ConnectionException) {
-                return;
+            } catch (ConnectionException $error) {
+                if (self::isCancellation($error)) {
+                    return;
+                }
+
+                try {
+                    $this->ensureSubscriptionNotClosed();
+                } catch (SubscriptionClosedException) {
+                    return;
+                }
+
+                if (!$this->reconnectAndResubscribe($channelNames, $patternNames, $error)) {
+                    return;
+                }
+
+                continue;
             }
 
             if ($frame instanceof RespError) {
@@ -349,18 +386,13 @@ final class RedisConnection
 
     public function close(): void
     {
-        if ($this->closed) {
+        $this->closedByUser = true;
+
+        if ($this->closed && !is_resource($this->stream)) {
             return;
         }
 
-        $this->closed = true;
-        $this->decoder->reset();
-        $stream = $this->stream;
-        $this->stream = null;
-
-        if (is_resource($stream)) {
-            fclose($stream);
-        }
+        $this->closeTransport();
     }
 
     public function isClosed(): bool
@@ -384,6 +416,190 @@ final class RedisConnection
     public function getHandshakeWarnings(): array
     {
         return $this->handshakeWarnings;
+    }
+
+    /**
+     * @param array<array-key, mixed> $targets
+     * @return list<string>
+     */
+    private static function normalizeSubscriptionTargets(array $targets, string $label): array
+    {
+        $normalized = [];
+
+        foreach ($targets as $target) {
+            if (!is_string($target) || $target === '') {
+                throw new \InvalidArgumentException($label . ' must be non-empty strings');
+            }
+
+            $normalized[] = $target;
+        }
+
+        return $normalized;
+    }
+
+    /**
+     * @param list<string> $channels
+     * @param list<string> $patterns
+     */
+    private function sendSubscriptions(array $channels, array $patterns): void
+    {
+        if ($channels !== []) {
+            $this->writeAll(RespEncoder::encodeCommand('SUBSCRIBE', $channels), null);
+        }
+
+        if ($patterns !== []) {
+            $this->writeAll(RespEncoder::encodeCommand('PSUBSCRIBE', $patterns), null);
+        }
+    }
+
+    /**
+     * @param list<string> $channels
+     * @param list<string> $patterns
+     */
+    private function reconnectAndResubscribe(
+        array $channels,
+        array $patterns,
+        ConnectionException $lastError,
+    ): bool {
+        $deadline = self::deadlineAfter($this->options->subscribeReconnectTimeout);
+        $delaySeconds = $this->options->subscribeReconnectInitialDelay;
+        $maxDelaySeconds = $this->options->subscribeReconnectMaxDelay;
+
+        while (true) {
+            $remaining = ($deadline - hrtime(true)) / 1_000_000_000;
+
+            if ($remaining <= 0.0) {
+                throw $this->reconnectTimeoutException($lastError);
+            }
+
+            $connectTimeout = min($this->options->connectTimeout, $remaining);
+
+            try {
+                $this->ensureSubscriptionNotClosed();
+                $replacement = self::connectWithTimeout($this->options, $this->loop, $connectTimeout);
+
+                try {
+                    $this->ensureSubscriptionNotClosed();
+                } catch (SubscriptionClosedException) {
+                    $replacement->closeTransport();
+
+                    return false;
+                }
+
+                $this->adoptConnection($replacement);
+                $this->sendSubscriptions($channels, $patterns);
+
+                return true;
+            } catch (SubscriptionClosedException) {
+                return false;
+            } catch (ConnectionException $error) {
+                if (self::isCancellation($error)) {
+                    return false;
+                }
+
+                try {
+                    $this->ensureSubscriptionNotClosed();
+                } catch (SubscriptionClosedException) {
+                    $this->closeTransport();
+
+                    return false;
+                }
+
+                $lastError = $error;
+                $this->closeTransport();
+            }
+
+            $remaining = ($deadline - hrtime(true)) / 1_000_000_000;
+
+            if ($remaining <= 0.0) {
+                throw $this->reconnectTimeoutException($lastError);
+            }
+
+            $sleep = min($delaySeconds, $remaining);
+
+            try {
+                delay($sleep);
+                $this->ensureSubscriptionNotClosed();
+            } catch (OperationCancelledException) {
+                return false;
+            } catch (SubscriptionClosedException) {
+                return false;
+            }
+
+            $delaySeconds = min($maxDelaySeconds, $delaySeconds * 2.0);
+        }
+    }
+
+    private function adoptConnection(self $replacement): void
+    {
+        $stream = $replacement->stream;
+
+        if (!is_resource($stream)) {
+            throw new ConnectionException('Redis reconnect did not establish a stream');
+        }
+
+        $decoder = $replacement->decoder;
+        $protocolVersion = $replacement->protocolVersion;
+        $warnings = $replacement->handshakeWarnings;
+        $replacement->stream = null;
+        $replacement->closed = true;
+        $replacement->closedByUser = true;
+        $this->closeTransport();
+        $this->stream = $stream;
+        $this->decoder = $decoder;
+        $this->closed = false;
+        $this->closedByUser = false;
+        $this->protocolVersion = $protocolVersion;
+
+        foreach ($warnings as $warning) {
+            $this->handshakeWarnings[] = $warning;
+        }
+    }
+
+    private function ensureSubscriptionNotClosed(): void
+    {
+        if ($this->closedByUser) {
+            throw new SubscriptionClosedException('Redis subscription closed by user');
+        }
+    }
+
+    private function closeTransport(): void
+    {
+        $this->closed = true;
+        $this->decoder->reset();
+        $stream = $this->stream;
+        $this->stream = null;
+
+        if (is_resource($stream)) {
+            fclose($stream);
+        }
+    }
+
+    private function reconnectTimeoutException(ConnectionException $lastError): ConnectionException
+    {
+        return new ConnectionException(
+            \sprintf(
+                'Redis subscribe reconnect timed out after %.3f seconds',
+                $this->options->subscribeReconnectTimeout,
+            ),
+            0,
+            $lastError,
+        );
+    }
+
+    private static function isCancellation(ConnectionException $error): bool
+    {
+        $previous = $error->getPrevious();
+
+        while ($previous !== null) {
+            if ($previous instanceof OperationCancelledException) {
+                return true;
+            }
+
+            $previous = $previous->getPrevious();
+        }
+
+        return false;
     }
 
     private function handshake(): void
@@ -476,7 +692,7 @@ final class RedisConnection
             } catch (IncompleteFrameException) {
                 $this->fill($deadline);
             } catch (ProtocolException $error) {
-                $this->close();
+                $this->closeTransport();
 
                 throw new ConnectionException('Invalid RESP frame: ' . $error->getMessage(), 0, $error);
             }
@@ -502,7 +718,7 @@ final class RedisConnection
             $chunk = @fread($stream, self::READ_CHUNK_SIZE);
 
             if ($chunk === false) {
-                $this->close();
+                $this->closeTransport();
 
                 throw new ConnectionException('Failed to read from Redis connection');
             }
@@ -514,7 +730,7 @@ final class RedisConnection
             }
 
             if (feof($stream)) {
-                $this->close();
+                $this->closeTransport();
 
                 throw new ConnectionException('Redis connection closed by peer');
             }
@@ -522,10 +738,10 @@ final class RedisConnection
             try {
                 Io::await(true, $stream, $deadline, 'Redis read timed out');
             } catch (TimeoutException $error) {
-                $this->close();
+                $this->closeTransport();
                 throw $error;
             } catch (ConnectionException $error) {
-                $this->close();
+                $this->closeTransport();
                 throw $error;
             }
         }
@@ -559,7 +775,7 @@ final class RedisConnection
             $written = @fwrite($stream, $chunk);
 
             if ($written === false) {
-                $this->close();
+                $this->closeTransport();
 
                 throw new ConnectionException('Failed to write to Redis connection');
             }
@@ -571,7 +787,7 @@ final class RedisConnection
             }
 
             if (feof($stream)) {
-                $this->close();
+                $this->closeTransport();
 
                 throw new ConnectionException('Redis connection closed by peer');
             }
@@ -579,10 +795,10 @@ final class RedisConnection
             try {
                 Io::await(false, $stream, $deadline, 'Redis write timed out');
             } catch (TimeoutException $error) {
-                $this->close();
+                $this->closeTransport();
                 throw $error;
             } catch (ConnectionException $error) {
-                $this->close();
+                $this->closeTransport();
                 throw $error;
             }
         }

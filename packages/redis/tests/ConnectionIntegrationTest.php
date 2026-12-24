@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Renesans\Redis\Tests;
 
 require_once __DIR__ . '/RedisTestCase.php';
+require_once __DIR__ . '/Support/FakeRedisServer.php';
 
 use PHPUnit\Framework\Attributes\Test;
 use Renesans\Coroutine\Future;
@@ -13,6 +14,8 @@ use Renesans\Redis\Exception\ConnectionException;
 use Renesans\Redis\Exception\CoroutineRequiredException;
 use Renesans\Redis\Exception\TimeoutException;
 use Renesans\Redis\RedisConnection;
+use Renesans\Redis\RedisOptions;
+use Renesans\Redis\Tests\Support\FakeRedisServer;
 
 use function Renesans\Coroutine\async;
 use function Renesans\Coroutine\delay;
@@ -286,6 +289,119 @@ final class ConnectionIntegrationTest extends RedisTestCase
     }
 
     #[Test]
+    public function subscribeReconnectsAndResubscribesChannelsAndPatternsAfterDrop(): void
+    {
+        $clientName = 'renesans-redis-sub:' . bin2hex(random_bytes(6));
+        $subscriberOptions = $this->redisOptions([
+            'client_name' => $clientName,
+            'command_timeout' => 2.0,
+            'subscribe_reconnect_timeout' => 5.0,
+            'subscribe_reconnect_initial_delay' => 0.05,
+            'subscribe_reconnect_max_delay' => 0.2,
+        ]);
+        $publisherOptions = $this->redisOptions();
+        $channel = $this->key('reconnect:channel');
+        $pattern = $this->key('reconnect:pattern:*');
+        $patternChannel = $this->key('reconnect:pattern:one');
+        $received = [];
+
+        $subscriber = async(function () use ($subscriberOptions, $channel, $pattern, &$received): void {
+            $connection = $this->trackConnection(RedisConnection::connect($subscriberOptions, $this->loop));
+            $connection->subscribe(
+                [$channel],
+                static function (string $receivedChannel, string $message) use (&$received): ?bool {
+                    $received[] = [$receivedChannel, $message];
+
+                    return count($received) >= 3 ? false : null;
+                },
+                [$pattern],
+            );
+        });
+
+        $controller = async(function () use (
+            $publisherOptions,
+            $clientName,
+            $channel,
+            $patternChannel,
+            &$received,
+        ): void {
+            $publisher = $this->trackConnection(RedisConnection::connect($publisherOptions, $this->loop));
+            $admin = $this->trackConnection(RedisConnection::connect($publisherOptions, $this->loop));
+            $this->publishUntilReceived($publisher, $channel, 'first', 1, $received);
+            $clientId = $this->findClientIdByName($admin, $clientName);
+            $killed = $admin->command('CLIENT', 'KILL', 'ID', $clientId);
+            self::assertSame(1, (int) $killed);
+            $this->publishUntilReceived($publisher, $patternChannel, 'second', 2, $received);
+            $this->publishUntilReceived($publisher, $channel, 'third', 3, $received);
+        });
+
+        $this->awaitFuture(Future::all([$subscriber, $controller]), 8.0);
+
+        self::assertSame(
+            [
+                [$channel, 'first'],
+                [$patternChannel, 'second'],
+                [$channel, 'third'],
+            ],
+            $received,
+        );
+    }
+
+    #[Test]
+    public function subscribeReconnectTimesOutWithBackoffWhenServerUnavailable(): void
+    {
+        $connectionLog = sys_get_temp_dir() . '/renesans-fake-redis-accept-' . bin2hex(random_bytes(6)) . '.log';
+        $fake = new FakeRedisServer([
+            'connection_log_file' => $connectionLog,
+            'disconnect_after_command' => 'SUBSCRIBE',
+            'reject_after_first_connection' => true,
+        ]);
+        $connection = null;
+
+        try {
+            $options = new RedisOptions(
+                host: '127.0.0.1',
+                port: $fake->port(),
+                clientName: 'renesans-redis-timeout',
+                connectTimeout: 0.2,
+                commandTimeout: 0.5,
+                tls: false,
+                subscribeReconnectTimeout: 0.4,
+                subscribeReconnectInitialDelay: 0.05,
+                subscribeReconnectMaxDelay: 0.1,
+            );
+            $startedAt = hrtime(true);
+
+            try {
+                $this->runInCoroutine(function () use ($options, &$connection): void {
+                    $connection = $this->trackConnection(RedisConnection::connect($options, $this->loop));
+                    $connection->subscribe(['test:unavailable'], static fn (): bool => true);
+                }, 5.0);
+                self::fail('Expected ConnectionException after reconnect timeout');
+            } catch (ConnectionException $error) {
+                self::assertStringContainsString('reconnect timed out', strtolower($error->getMessage()));
+            }
+
+            $elapsed = (hrtime(true) - $startedAt) / 1_000_000_000;
+            self::assertGreaterThanOrEqual(0.3, $elapsed);
+            self::assertLessThan(2.0, $elapsed);
+            self::assertInstanceOf(RedisConnection::class, $connection);
+            self::assertTrue($connection->isClosed());
+            $attempts = is_file($connectionLog)
+                ? array_filter(explode("\n", trim((string) file_get_contents($connectionLog))))
+                : [];
+            self::assertGreaterThanOrEqual(3, count($attempts));
+            self::assertLessThanOrEqual(20, count($attempts));
+        } finally {
+            $fake->stop();
+
+            if (is_file($connectionLog)) {
+                @unlink($connectionLog);
+            }
+        }
+    }
+
+    #[Test]
     public function commandTimeoutThrowsTimeoutExceptionAndClosesConnection(): void
     {
         $options = $this->redisOptions(['command_timeout' => 0.3]);
@@ -307,5 +423,62 @@ final class ConnectionIntegrationTest extends RedisTestCase
         self::assertGreaterThanOrEqual(0.2, $elapsed);
         self::assertLessThan(2.0, $elapsed);
         self::assertTrue($connection->isClosed());
+    }
+
+    /**
+     * @param array<int, array{0: string, 1: string}> $received
+     */
+    private function publishUntilReceived(
+        RedisConnection $publisher,
+        string $channel,
+        string $message,
+        int $expected,
+        array &$received,
+    ): void {
+        $delivered = false;
+        $deadline = hrtime(true) + 3_000_000_000;
+
+        while (count($received) < $expected) {
+            if (hrtime(true) >= $deadline) {
+                throw new \RuntimeException('Failed to deliver subscribed message in time');
+            }
+
+            if (!$delivered && (int) $publisher->command('PUBLISH', $channel, $message) >= 1) {
+                $delivered = true;
+            }
+
+            delay(0.01);
+        }
+    }
+
+    private function findClientIdByName(RedisConnection $connection, string $clientName): int
+    {
+        $list = $connection->command('CLIENT', 'LIST');
+
+        if (!is_string($list)) {
+            throw new \RuntimeException('Unexpected CLIENT LIST reply');
+        }
+
+        foreach (explode("\n", trim($list)) as $line) {
+            $fields = [];
+
+            foreach (explode(' ', trim($line)) as $field) {
+                $parts = explode('=', $field, 2);
+
+                if (count($parts) === 2) {
+                    $fields[$parts[0]] = $parts[1];
+                }
+            }
+
+            if (
+                ($fields['name'] ?? null) === $clientName
+                && isset($fields['id'])
+                && ctype_digit($fields['id'])
+            ) {
+                return (int) $fields['id'];
+            }
+        }
+
+        throw new \RuntimeException('Subscriber client was not found in CLIENT LIST');
     }
 }

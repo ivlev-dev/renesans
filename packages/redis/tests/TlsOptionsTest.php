@@ -104,6 +104,9 @@ final class TlsOptionsTest extends TestCase
             . '&tls_min_version=1.3'
             . '&connect_timeout=2.5'
             . '&command_timeout=4'
+            . '&subscribe_reconnect_timeout=6'
+            . '&subscribe_reconnect_initial_delay=0.2'
+            . '&subscribe_reconnect_max_delay=1.5'
             . '&client_name=dsn-client',
         );
 
@@ -120,6 +123,9 @@ final class TlsOptionsTest extends TestCase
         self::assertSame('1.3', $options->tlsMinVersion);
         self::assertSame(2.5, $options->connectTimeout);
         self::assertSame(4.0, $options->commandTimeout);
+        self::assertSame(6.0, $options->subscribeReconnectTimeout);
+        self::assertSame(0.2, $options->subscribeReconnectInitialDelay);
+        self::assertSame(1.5, $options->subscribeReconnectMaxDelay);
         self::assertSame('dsn-client', $options->clientName);
     }
 

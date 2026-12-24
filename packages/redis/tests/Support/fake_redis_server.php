@@ -11,6 +11,13 @@ $unixSocket = isset($config['unix_socket']) && is_string($config['unix_socket'])
 $cert = isset($config['cert']) && is_string($config['cert']) ? $config['cert'] : null;
 $key = isset($config['key']) && is_string($config['key']) ? $config['key'] : null;
 $logFile = isset($config['log_file']) && is_string($config['log_file']) ? $config['log_file'] : null;
+$connectionLogFile = isset($config['connection_log_file']) && is_string($config['connection_log_file'])
+    ? $config['connection_log_file']
+    : null;
+$disconnectAfterCommand = isset($config['disconnect_after_command']) && is_string($config['disconnect_after_command'])
+    ? strtoupper($config['disconnect_after_command'])
+    : null;
+$rejectAfterFirstConnection = ($config['reject_after_first_connection'] ?? false) === true;
 
 if ($unixSocket !== null) {
     @unlink($unixSocket);
@@ -224,15 +231,47 @@ function fakeDispatch(array $args, array $config, bool &$authenticated): string
         case 'QUIT':
             return "+OK\r\n";
 
+        case 'SUBSCRIBE':
+        case 'PSUBSCRIBE':
+            $arguments = array_slice($args, 1);
+
+            if ($arguments === []) {
+                return "-ERR wrong number of arguments for '" . strtolower($command) . "' command\r\n";
+            }
+
+            $kind = $command === 'SUBSCRIBE' ? 'subscribe' : 'psubscribe';
+            $reply = '';
+            $count = 0;
+
+            foreach ($arguments as $argument) {
+                $count++;
+                $reply .= "*3\r\n" . fakeBulk($kind) . fakeBulk($argument) . ':' . $count . "\r\n";
+            }
+
+            return $reply;
+
         default:
             return "-ERR unknown command '" . $args[0] . "'\r\n";
     }
 }
 
+$connectionCount = 0;
+
 for (;;) {
     $client = @stream_socket_accept($server, 10);
 
     if ($client === false) {
+        continue;
+    }
+
+    $connectionCount++;
+
+    if ($connectionLogFile !== null) {
+        @file_put_contents($connectionLogFile, (string) $connectionCount . "\n", FILE_APPEND);
+    }
+
+    if ($rejectAfterFirstConnection && $connectionCount > 1) {
+        @fclose($client);
         continue;
     }
 
@@ -265,6 +304,10 @@ for (;;) {
         fakeWriteAll($client, fakeDispatch($command, $config, $authenticated));
 
         if ($name === 'QUIT') {
+            break;
+        }
+
+        if ($disconnectAfterCommand !== null && $name === $disconnectAfterCommand) {
             break;
         }
     }

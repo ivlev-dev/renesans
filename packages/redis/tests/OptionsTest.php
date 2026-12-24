@@ -28,6 +28,9 @@ final class OptionsTest extends RedisTestCase
         self::assertSame(30.0, $options->commandTimeout);
         self::assertSame('renesans-redis', $options->clientName);
         self::assertSame(64 * 1024 * 1024, $options->maxResponseBytes);
+        self::assertSame(30.0, $options->subscribeReconnectTimeout);
+        self::assertSame(0.1, $options->subscribeReconnectInitialDelay);
+        self::assertSame(2.0, $options->subscribeReconnectMaxDelay);
     }
 
     #[Test]
@@ -41,6 +44,9 @@ final class OptionsTest extends RedisTestCase
             'database' => '3',
             'connect_timeout' => '1.5',
             'command_timeout' => 2,
+            'subscribe_reconnect_timeout' => '4.5',
+            'subscribe_reconnect_initial_delay' => '0.25',
+            'subscribe_reconnect_max_delay' => '1.5',
             'client_name' => 'app',
             'max_response_bytes' => 1048576,
             'unknown_option' => 'ignored',
@@ -53,6 +59,9 @@ final class OptionsTest extends RedisTestCase
         self::assertSame(3, $options->database);
         self::assertSame(1.5, $options->connectTimeout);
         self::assertSame(2.0, $options->commandTimeout);
+        self::assertSame(4.5, $options->subscribeReconnectTimeout);
+        self::assertSame(0.25, $options->subscribeReconnectInitialDelay);
+        self::assertSame(1.5, $options->subscribeReconnectMaxDelay);
         self::assertSame('app', $options->clientName);
         self::assertSame(1048576, $options->maxResponseBytes);
     }
@@ -79,6 +88,13 @@ final class OptionsTest extends RedisTestCase
             static fn (): RedisOptions => new RedisOptions(connectTimeout: INF),
             static fn (): RedisOptions => new RedisOptions(commandTimeout: 0.0),
             static fn (): RedisOptions => new RedisOptions(commandTimeout: NAN),
+            static fn (): RedisOptions => new RedisOptions(subscribeReconnectTimeout: 0.0),
+            static fn (): RedisOptions => new RedisOptions(subscribeReconnectInitialDelay: 0.0),
+            static fn (): RedisOptions => new RedisOptions(subscribeReconnectMaxDelay: INF),
+            static fn (): RedisOptions => new RedisOptions(
+                subscribeReconnectInitialDelay: 1.0,
+                subscribeReconnectMaxDelay: 0.5,
+            ),
             static fn (): RedisOptions => new RedisOptions(clientName: ''),
             static fn (): RedisOptions => new RedisOptions(maxResponseBytes: 0),
             static fn (): RedisOptions => new RedisOptions(maxResponseBytes: -1),

@@ -467,14 +467,15 @@ final class RedisClient
     /**
      * @param list<string> $channels
      * @param callable(string, string): mixed $callback
+     * @param list<string> $patterns
      */
-    public function subscribe(array $channels, callable $callback): void
+    public function subscribe(array $channels, callable $callback, array $patterns = []): void
     {
-        $this->execute('SUBSCRIBE', function () use ($channels, $callback): void {
+        $this->execute('SUBSCRIBE', function () use ($channels, $callback, $patterns): void {
             $connection = $this->pool->acquire();
 
             try {
-                $connection->subscribe($channels, $callback);
+                $connection->subscribe($channels, $callback, $patterns);
             } finally {
                 $connection->close();
                 $this->pool->release($connection);

@@ -43,14 +43,7 @@ final class Migrator
      */
     public function pending(): array
     {
-        return CoroutineRunner::run(function (): array {
-            $migrations = $this->loader->load();
-            $logged = $this->repository->exists() ? $this->repository->loggedVersions() : [];
-            $pending = array_values(array_diff(array_keys($migrations), $logged));
-            sort($pending, \SORT_STRING);
-
-            return $pending;
-        });
+        return CoroutineRunner::run(fn (): array => $this->pendingVersions($this->loader->load()));
     }
 
     /**
@@ -81,9 +74,15 @@ final class Migrator
     public function fresh(): array
     {
         return CoroutineRunner::run(function (): array {
-            (new SchemaWiper($this->connection))->wipe();
+            $this->acquireLock();
 
-            return $this->migrateInternal(null, false);
+            try {
+                (new SchemaWiper($this->connection))->wipe();
+
+                return $this->migrateInternal(null, false);
+            } finally {
+                $this->releaseLock();
+            }
         });
     }
 
@@ -211,9 +210,7 @@ final class Migrator
     private function migrateInternal(?int $limit, bool $dryRun): array
     {
         $migrations = $this->loader->load();
-        $logged = $this->repository->exists() ? $this->repository->loggedVersions() : [];
-        $pending = array_values(array_diff(array_keys($migrations), $logged));
-        sort($pending, \SORT_STRING);
+        $pending = $this->pendingVersions($migrations);
 
         if ($pending === []) {
             if (!$dryRun) {
@@ -256,6 +253,16 @@ final class Migrator
 
         try {
             $this->repository->ensureTable();
+            $pending = $this->pendingVersions($migrations);
+
+            if ($pending === []) {
+                return [];
+            }
+
+            if ($limit !== null && $limit > 0) {
+                $pending = array_slice($pending, 0, $limit);
+            }
+
             $batch = $this->repository->getNextBatch();
             $records = [];
             $transactional = $this->usesTransactionalDdl();
@@ -263,6 +270,19 @@ final class Migrator
             foreach ($pending as $version) {
                 $migration = $migrations[$version];
                 $name = $this->migrationName($version, $migration);
+
+                if ($this->repository->has($version)) {
+                    $records[] = [
+                        'version' => $version,
+                        'name' => $name,
+                        'status' => 'skipped',
+                        'executionMs' => 0,
+                        'sql' => null,
+                    ];
+
+                    continue;
+                }
+
                 $start = hrtime(true);
                 $executionMs = 0;
 
@@ -317,7 +337,7 @@ final class Migrator
             return [];
         }
 
-        return $this->rollbackRecords($this->rollbackCandidates($steps), $dryRun);
+        return $this->rollbackRecords(fn (): array => $this->rollbackCandidates($steps), $dryRun);
     }
 
     /**
@@ -325,41 +345,31 @@ final class Migrator
      */
     private function resetInternal(): array
     {
+        return $this->rollbackRecords(fn (): array => $this->resetCandidates(), false);
+    }
+
+    /**
+     * @return list<array{version: string, name: string, batch: int, appliedAt: string, executionMs: int}>
+     */
+    private function resetCandidates(): array
+    {
         if (!$this->repository->exists()) {
             return [];
         }
 
-        $ran = $this->repository->getRan();
-
-        if ($ran === []) {
-            return [];
-        }
-
-        return $this->rollbackRecords(array_reverse($ran), false);
+        return array_reverse($this->repository->getRan());
     }
 
     /**
-     * @param list<array{version: string, name: string, batch: int, appliedAt: string, executionMs: int}> $records
+     * @param callable(): list<array{version: string, name: string, batch: int, appliedAt: string, executionMs: int}> $candidateProvider
      * @return list<array{version: string, name: string, status: string, executionMs: int, sql: ?list<string>}>
      */
-    private function rollbackRecords(array $records, bool $dryRun): array
+    private function rollbackRecords(callable $candidateProvider, bool $dryRun): array
     {
-        if ($records === []) {
+        $targets = $this->buildRollbackTargets($candidateProvider());
+
+        if ($targets === []) {
             return [];
-        }
-
-        $migrations = $this->loader->load();
-        $targets = [];
-
-        foreach ($records as $record) {
-            $version = $record['version'];
-            $migration = $migrations[$version] ?? null;
-
-            if ($migration === null) {
-                throw new MigrationException(sprintf("Migration '%s' not found", $version));
-            }
-
-            $targets[] = ['record' => $record, 'migration' => $migration];
         }
 
         if ($dryRun) {
@@ -390,6 +400,7 @@ final class Migrator
         $this->acquireLock();
 
         try {
+            $targets = $this->buildRollbackTargets($candidateProvider());
             $result = [];
             $transactional = $this->usesTransactionalDdl();
 
@@ -397,6 +408,19 @@ final class Migrator
                 $record = $target['record'];
                 $migration = $target['migration'];
                 $version = $record['version'];
+
+                if (!$this->repository->has($version)) {
+                    $result[] = [
+                        'version' => $version,
+                        'name' => $record['name'],
+                        'status' => 'skipped',
+                        'executionMs' => 0,
+                        'sql' => null,
+                    ];
+
+                    continue;
+                }
+
                 $start = hrtime(true);
                 $executionMs = 0;
 
@@ -468,6 +492,42 @@ final class Migrator
         $selected = array_slice($ran, -$steps);
 
         return array_reverse($selected);
+    }
+
+    /**
+     * @param array<string, MigrationInterface> $migrations
+     * @return list<string>
+     */
+    private function pendingVersions(array $migrations): array
+    {
+        $logged = $this->repository->exists() ? $this->repository->loggedVersions() : [];
+        $pending = array_values(array_diff(array_keys($migrations), $logged));
+        sort($pending, \SORT_STRING);
+
+        return $pending;
+    }
+
+    /**
+     * @param list<array{version: string, name: string, batch: int, appliedAt: string, executionMs: int}> $records
+     * @return list<array{record: array{version: string, name: string, batch: int, appliedAt: string, executionMs: int}, migration: MigrationInterface}>
+     */
+    private function buildRollbackTargets(array $records): array
+    {
+        $migrations = $this->loader->load();
+        $targets = [];
+
+        foreach ($records as $record) {
+            $version = $record['version'];
+            $migration = $migrations[$version] ?? null;
+
+            if ($migration === null) {
+                throw new MigrationException(sprintf("Migration '%s' not found", $version));
+            }
+
+            $targets[] = ['record' => $record, 'migration' => $migration];
+        }
+
+        return $targets;
     }
 
     private function migrationName(string $version, MigrationInterface $migration): string

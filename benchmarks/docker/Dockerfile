@@ -1,8 +1,8 @@
 # syntax=docker/dockerfile:1
 
-FROM ghcr.io/roadrunner-server/roadrunner:3.5.0 AS roadrunner
+FROM ghcr.io/roadrunner-server/roadrunner:3.5.1 AS roadrunner
 
-FROM dunglas/frankenphp:1.14.1-php8.6 AS frankenphp
+FROM dunglas/frankenphp:1.14.3-php8.6 AS frankenphp
 
 FROM php:8.6-nts-bookworm
 
